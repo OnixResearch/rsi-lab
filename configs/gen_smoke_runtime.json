@@ -1,0 +1,32 @@
+{
+  "name": "smoke_rt",
+  "seed": 20260926,
+  "episodes": 600,
+  "categories": {
+    "delayed_fact": 1.0,
+    "correction": 1.0,
+    "changed_question": 1.0,
+    "absent_correct": 1.0,
+    "invalid_candidates": 1.0,
+    "no_comm": 1.0,
+    "dependent": 1.5
+  },
+  "emit_update_task": true,
+  "explore": 0.03,
+  "max_decisions_per_episode": 8,
+  "trivial_keep": 0.35,
+  "hard_negative_prob": 0.6,
+  "branch_horizon_ms": 10000,
+  "branch_max_events": 20000,
+  "scenario_timeout_ms": 15000,
+  "weights": {
+    "w_msg": 0.01,
+    "w_bytes": 1e-05,
+    "w_steps": 0.002,
+    "w_time": 2e-05,
+    "w_compute": 0.0
+  },
+  "tau": 0.05,
+  "workers": 16,
+  "scenario_files": "../runs/suites/random_s11_v2"
+}

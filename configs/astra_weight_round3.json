@@ -1,0 +1,156 @@
+{
+  "format": "rwkv-clm-astra-weight-program-pilot/1",
+  "question": "Can an Astra-authored bounded weight program with successful TRAIN-solo preservation anchors improve the retained experimental parent without solo losses on fresh cohorts?",
+  "teacher": {
+    "model": "openai-codex/gpt-6-astra",
+    "thinking": "high",
+    "calls": 1,
+    "candidates": 3,
+    "timeout_seconds": 300,
+    "fallback": null,
+    "adjudicator": null,
+    "transport": "retained UTF-8 prompt file via documented omp @file input; no truncation or extra call"
+  },
+  "parent": {
+    "path": "runs/astra-weight-program/20261114-01/candidate-2",
+    "projection_sha256": "4fd67bd6b79afa5bfec4d1da97f9cf98e17e12017af61f587a6d11b0d524090d",
+    "role": "experimental parent only; not a production promotion"
+  },
+  "pool": {
+    "seed": 281515101,
+    "train": 12,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    }
+  },
+  "program": {
+    "format": "rwkv-clm-output-weight-program/1",
+    "editable": [
+      "head.out.weight",
+      "head.out.bias"
+    ],
+    "max_edits": 8,
+    "max_preserve": 16,
+    "max_relative_norm": 0.02,
+    "probe_points_per_episode": 8,
+    "probe_selection": "up to eight evenly spaced decisions per TRAIN multi episode and parent-successful TRAIN solo episode; condition-qualified ids",
+    "solo_preservation": true,
+    "preservation_rule": "solo probes are preservation-only; every successful solo episode must have at least one selected anchor per program; soft ridge regularization, not guaranteed behavioral retention",
+    "no_solo_anchor": "stop before provider dispatch; no reseeding or retry"
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "selection": {
+    "data": "TRAIN only",
+    "order": [
+      "multi_all_correct",
+      "multi_root_success",
+      "negative_delta_norm",
+      "proposal_order"
+    ],
+    "admissible": "no loss of a parent-successful TRAIN solo episode; candidate must change weights; no source or interface changes",
+    "all_rejected": "retain parent; do not invent or retry a proposal"
+  },
+  "confirmation": {
+    "runner": "astra_weight_replication.py, not pilot confirm",
+    "binding": "materialize replication verbatim below, adding only child_sha256 from the frozen TRAIN selection before any VAL execution",
+    "interpretation": "Report estimated gain and uncertainty separately from the unchanged advancement rule; no retroactive threshold change"
+  },
+  "replication": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "question": "Does the round-three TRAIN-selected solo-anchored edit improve its frozen experimental parent across independent cohorts?",
+    "pilot": "runs/astra-weight-program/20261114-03",
+    "parent_sha256": "4fd67bd6b79afa5bfec4d1da97f9cf98e17e12017af61f587a6d11b0d524090d",
+    "cohort_seeds": [
+      281515201,
+      281515202,
+      281515203,
+      281515204,
+      281515205,
+      281515206,
+      281515207,
+      281515208
+    ],
+    "episodes_per_cohort": 24,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    },
+    "controller": {
+      "action": "argmax",
+      "communication": "rules",
+      "sidecar": null,
+      "batch_worlds": 1,
+      "max_pendings": 128
+    },
+    "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+    "primary": {
+      "metric": "whole-task all_correct",
+      "minimum_net_gains": 16,
+      "minimum_positive_cohorts": 6,
+      "ci95_lower_bound": 0,
+      "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+      "rationale": "Keep the preceding replication's +8.33-point advancement floor; measure incremental gain over the experimental parent, not the original ancestor"
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 0,
+      "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+    },
+    "execution": {
+      "host": "gb10-node-2",
+      "model_worker_seconds_total": 3600,
+      "memory_max_gib": 48,
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "threads": 2,
+      "network": "model workers network-isolated",
+      "services": "require idle GPU; never change serving services",
+      "retries": 0,
+      "teacher_calls": 0,
+      "optimizer_updates": 0,
+      "production_promotion": false,
+      "test_execution": false
+    },
+    "claims": "One additional synthetic-cohort real-model weight-program round. Not a Harbor or Rust-runtime result, a proposer comparison, production promotion or evidence of recursive self-improvement. Additional solo context means this is not a matched-budget ablation or causal comparison against the preceding proposal.",
+    "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or selecting another candidate after VAL.",
+    "custody": "retain all inputs, proposals, checkpoints, raw outcomes and resource receipts in at least two digest-verified copies"
+  },
+  "execution": {
+    "gpu_seconds_total": 1800,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "host": "gb10-node-2",
+    "services": "require idle GPU; never change serving services",
+    "network": "model workers network-isolated",
+    "retries": 0,
+    "production_promotion": false,
+    "test_execution": false,
+    "optimizer_updates": 0
+  },
+  "failure": "Any TRAIN event-cap, missing episode, checkpoint/source mismatch or worker failure invalidates this attempt before selection. No teacher retry, repair or substitute candidate.",
+  "custody": "retain every raw proposal, checkpoint and failed attempt in at least two digest-verified copies; exclude all prior pilot and replication scenarios by normalized identity"
+}

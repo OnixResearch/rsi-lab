@@ -1,0 +1,38 @@
+= Phase-5 (`Nemotron-Think-RLVR-v1`) Structured `// PLAN` CoT + High-SNR Dr. GRPO (`STOP_DEV` / `HOLD_STAY_DEV`)
+:toc: macro
+:idprefix:
+:idseparator: -
+
+*Date:* 2026-12-05 +
+*Regime:* `sleep_consolidation` (`--enable-experiment`, `AGENTS.md §1` 2026-11-27 amendment; `0.0` existing-campaign `α` spent; production Harbor/Rust runtime bundle untouched) +
+*Pre-GPU Freeze Commit:* `e079d50b` (Stage-0 v2 preregistration post-adversarial review M1–M6 & R1–R5, `26/26` unit/red-team tests PASS, `20/20` compiled Rust `compiler-lab` Cranelift JIT parity `0` discrepancies, live `G0_raw` smoke `2/8` `0.0%` trunc / `100.0%` distinct, `17`-node Lattice Nickel DAG `workflows/nemotron-think-rlvr-v1.ncl` imported cleanly) +
+*Scope Qualifier:* Dual-Spark untouched public base `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`G0_raw`), structured `3–5` line `// PLAN` CoT (`enable_thinking=False`, unified `max_tokens=1024`, exact raw `token_ids` `12`/`13` == `0`), pure binary environment-verifier Dr. GRPO (`r = all_correct ∈ {0, 1}`, `teacher_calls = 0`, std-free group advantages `r_i - mean(r)`, matched PG & KL denominator `L_norm = 384.0`, unweighted Schulman KL `β = 0.015`, `lora_rank = 32`, `lr = 3.0e-4`, whole-group accumulation, `gradient_checkpointing = True`, `P_null` + `WiSE-FT`), orchestrated via 17-node Lattice Nickel DAG (`run:25`, `17/17` nodes, `0` failures) with compiled Rust `data-lab` lineage auditing (`PASS`, `0` leaks). +
+*Receipt SHA-256 Digests:* `stage_baseline.json` `201641b6a138ad18…`, `stage_rollout_g1.json` `81bcefcf8898790f…`, `gen1_dev_gate.json` `7fff1c5c59da048a…`, `budget_ledger.json` `ca5e27f1dbe94e83…`, `final_wave_receipt.json` `ebc416e2d0125f40…`. +
+*Verdict:* **`STOP_DEV` → `HOLD_STAY_DEV` (`PHASE5_THINK_RLVR_DEV_HOLD`)** — binding `g1-dev-gate` stopped cleanly before Stage-B, before `G1` `EVAL_CONFIRM`, and before the 4-arm blind external `environment-lab` lockbox (`dev_secs = 2,635.40s <= 7,200s`, `val_secs = 1,342.38s <= 7,200s`, `0.0s` Stage-B spend, `0` lockbox calls, `0.0` frozen-campaign `α` spent).
+
+== 1. Measured Receipts & `g1-dev-gate` Scoreboard
+
+Every mechanical, token-ID, truncation, lineage, gradient-checkpointing, and compute-budget invariant passed cleanly (`step0_max_lp_diff = 0.0` bitwise even under `gradient_checkpointing = True`, `0.0%` eval truncation, `0` raw think token IDs `12`/`13`, Rust `data-lab audit-multigen-lineage` `PASS` with `0` leaks / `0` teacher calls / `7` distinct families):
+
+[cols="2,1,2,2,1,1,2",options="header"]
+|===
+| Arm | Steps / `ΔW` Frob / KL | `P5_DEV_GUARD (32)` | `P5_DEV_GUARD` Errors | `RET_24` | `OOF_36` | Completion Len (`avg / p95 / max`)
+| `G0_raw` (Untouched Base) | `0` / `0.0` / `0.0` | `7/32` (`21.9%`) | `E_SSA_BAD_OP: 17`, `E_SSA_PARSE: 5`, `E_SSA_PUBLIC_FAIL: 2`, `E_SSA_REDEF: 1` | `15/24` | `34/36` | `351.1 / 548 / 1023` (`0.0%` trunc)
+| `G1_GRPO` (Gen-1 Dr. GRPO) | `20` / `1.4617` / `0.00325` (`rel_drift = 0.91%`) | `7/32` (`21.9%`; **`3W : 3L`, `net = 0`, `p1 = 0.6562`**) | `E_SSA_BAD_OP: 18`, `E_SSA_PARSE: 3`, `E_SSA_PUBLIC_FAIL: 2`, `E_SSA_REDEF: 1`, `E_SSA_UNDEF_VAR: 1` | `14/24` (`-1`, `1L`) | `34/36` (`0L`) | `368.5 / 503 / 1024` (`0.0%` trunc)
+|===
+
+* **Gen-1 Rollout Discovery (`P5_DEV_GRPO_G1`, `32 × G=6 = 192`, `temp = 1.05`, `570.7s`):** `mixed = 14/32` (`84` kept rollouts, `pass@6 = 16/32 = 50.0%`), **`distinct = 100.0%`**, `trunc = 1.0% <= 5%`, `avg_tok = 339.9`, `0` raw think IDs.
+* **`G0_raw` `P5_EVAL_CONFIRM` Baseline (`96`, zero `G1`/Stage-B `EVAL` spend):** `11/96` (`in = 10/72`, `oof = 1/24`), `428.9s`.
+* **Binding `g1-dev-gate` Evaluation:** Failed both `net >= +3 AND p1 < 0.15` (`0`, `p1 = 0.6562`) and `retention_ok` (`RET_24` `15 -> 14`, `-1`) → routed cleanly via Lattice `condition` node 3 to `dev-hold-seal` (`run:25`, `17/17` nodes, `0` failures).
+
+== 2. Key Scientific Findings Across Phases 3–5 (The 30B Micro-Budget RLVR Plasticity-Retention Wall)
+
+1. **Native `<think>` vs Structured `// PLAN` CoT Calibration:** Live pre-preregistration smoke on `G0_raw` showed native `enable_thinking=True` hit `100%` length-stops (`4/4` at `max_tokens = 2048`, `123.4s` for 4 tasks, even at NVIDIA's `temp=0.6, top_p=0.95`), whereas concise `3–5` line `// PLAN` CoT (`enable_thinking=False`, `max_tokens = 1024`) achieved `0.0%` eval truncation, `avg = 351` tok, `0` raw think IDs, and doubled solve rate on Phase-4 tasks (`18.8% -> 37.5%`).
+2. **Matched-Denominator Dr. GRPO Eliminated Length Hacking & Under-Drift:** Setting both PG and unweighted Schulman KL to `L_norm = 384.0` with std-free advantages `r_i - mean(r)` held completion length completely stable (`p95`: `548 -> 503` tok, `0.0%` trunc) while achieving a `3×` larger weight shift than Phase-4 (`frob = 1.4617` vs `0.5567`, `rel_drift = 0.91%` vs `0.38%`, final `kl = 0.00551` vs `0.00174`) with `step0_max_lp_diff = 0.0` under gradient checkpointing.
+3. **Why Micro-Budget Binary RLVR Hit a Plasticity-Retention Wall on Synthetic `noble-ssa/0`:**
+   * **`72%` of all `G1_GRPO` failures (`18/25`) were `E_SSA_BAD_OP`** (entrenched LLVM/MLIR opcode priors like `i64.le`/`i64.sgt`/`i64.const` overriding the custom 17-opcode `noble-ssa/0` surface), whereas true logic errors were only `2/32` (`E_SSA_PUBLIC_FAIL`).
+   * At `frob = 1.46` (`20` steps over `14` mixed tasks), binary `0/1` RLVR already nudged disjoint `RET_24` down `-1` (`15 -> 14`) **before** reducing `E_SSA_BAD_OP` (`17 -> 18`, `3W:3L`).
+   * Together with Phase-4 (`frob = 0.32–0.56` = noise floor; `placebo` tied/beat `G2`), Phases 4–5 cleanly bracket the **micro-budget (`14–20` prompt, `20`-step) 30B binary-RLVR wall on a custom DSL**: below `frob ≈ 0.5` updates lie inside perturbation noise; by `frob ≈ 1.5` disjoint retention begins eroding before entrenched opcode priors unlearn.
+4. **High-Leverage Next Paths Suggested by the Data:**
+   * **Eliminate Syntax-Prior Tax:** Either run RLVR on **native Rust/Python algorithmic coding** (where `G0_raw` already knows 100% of the syntax so `100%` of credit goes to logic) OR enforce **CFG/grammar-constrained `noble-ssa/0` decoding** in vLLM (`E_SSA_BAD_OP == 0`).
+   * **Scale Data/Steps or Shift to Proof-Gated Library/Skill-Memory RSI:** Genuine RLVR weight-level improvement on a 30B model requires `10×` broader task/step scale (`256+` prompts, `100+` steps) on a native-syntax domain, whereas persistent proof-gated artifact/library RSI (`Wave K2-SSA`) already achieved `8/8` seeds (`p = 0.0039`) within our single-sprint cluster budget.

@@ -1,0 +1,5286 @@
+{
+  "algebraic_vs_lora_clauses": {
+    "alg_wins_sealed_p2_lt_0_05": false,
+    "alg_wins_tasks_p2_lt_0_05": false,
+    "lora_wins_sealed_p2_lt_0_05": false,
+    "lora_wins_tasks_p2_lt_0_05": true,
+    "rationale": "P_null LoRA significantly outperforms closed-form algebraic edit (p_2 < 0.05) without significant loss on the other primary axis",
+    "sealed_diff_alg_minus_lora": -5,
+    "sealed_p2": 0.0625,
+    "tasks_diff_alg_minus_lora": -20,
+    "tasks_p2": 1.9073486328125e-6,
+    "verdict": "LORA_BEATS_ALGEBRAIC"
+  },
+  "algebraic_vs_lora_verdict": "LORA_BEATS_ALGEBRAIC",
+  "arms": {
+    "arm_0_frozen_base": {
+      "arm": "arm_0_frozen_base",
+      "bf16_delta_frob": 0.0,
+      "details": {
+        "description": "Unmodified frozen 24L RWKV7-G1j-1.5B baseline"
+      },
+      "dev_select_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 5,
+          "base_correct": 5,
+          "both_wrong": 7,
+          "gained": 0,
+          "kept_correct": 5,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 5,
+          "base_correct": 5,
+          "both_wrong": 7,
+          "gained": 0,
+          "kept_correct": 5,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 1,
+          "base_correct": 1,
+          "both_wrong": 11,
+          "gained": 0,
+          "kept_correct": 1,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 10,
+          "base_correct": 10,
+          "both_wrong": 2,
+          "gained": 0,
+          "kept_correct": 10,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        }
+      },
+      "dev_select_48_paired": {
+        "arm_correct": 21,
+        "base_correct": 21,
+        "both_wrong": 27,
+        "gained": 0,
+        "kept_correct": 21,
+        "lost": 0,
+        "net_change": 0,
+        "newly_correct": 0,
+        "previously_correct_now_wrong": 0,
+        "total": 48
+      },
+      "dev_val_nll": 0.4197795313412205,
+      "eval_gpu_secs": 19.218274255,
+      "eval_tokens": {
+        "generated_tokens": 3319,
+        "prompt_tokens": 11492
+      },
+      "legacy_telemetry_only": {
+        "eval_12_paired": {
+          "arm_correct": 12,
+          "base_correct": 12,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 12,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "ind_32_paired": {
+          "arm_correct": 32,
+          "base_correct": 32,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 32,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 32
+        }
+      },
+      "optimizer_updates": 0,
+      "pre_eval_cost_secs": 0.0,
+      "sealed_audit_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 4,
+          "base_correct": 4,
+          "both_wrong": 8,
+          "gained": 0,
+          "kept_correct": 4,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 6,
+          "base_correct": 6,
+          "both_wrong": 6,
+          "gained": 0,
+          "kept_correct": 6,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 2,
+          "base_correct": 2,
+          "both_wrong": 10,
+          "gained": 0,
+          "kept_correct": 2,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 11,
+          "base_correct": 11,
+          "both_wrong": 1,
+          "gained": 0,
+          "kept_correct": 11,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        }
+      },
+      "sealed_audit_48_paired": {
+        "arm_correct": 23,
+        "base_correct": 23,
+        "both_wrong": 25,
+        "gained": 0,
+        "kept_correct": 23,
+        "lost": 0,
+        "net_change": 0,
+        "newly_correct": 0,
+        "previously_correct_now_wrong": 0,
+        "total": 48
+      },
+      "tasks_n64": {
+        "pass_rate": 0.09375,
+        "passed": 6,
+        "syntax_valid": 9,
+        "total": 64,
+        "vs_frozen_base_mcnemar": {
+          "a_only": 0,
+          "a_passed": 6,
+          "arm_a": "arm_0_frozen_base",
+          "arm_b": "arm_0_frozen_base",
+          "b_only": 0,
+          "b_passed": 6,
+          "both_failed": 58,
+          "both_passed": 6,
+          "diff_a_minus_b": 0,
+          "exact_p_two_sided": 1.0,
+          "n": 64
+        }
+      },
+      "total_arm_cost_secs": 19.218274255,
+      "weights_sha256": "b69df737aaad92d1c2ebe3ba9f142fa4edde3dbd88b4f29dc52d685dac330e8e"
+    },
+    "arm_1_algebraic_closed_form_edit": {
+      "arm": "arm_1_algebraic_closed_form_edit",
+      "bf16_delta_frob": 0.14731572822788028,
+      "details": {
+        "algebraic_report": {
+          "anchor_tokens_used": 1036,
+          "base_dev_val_nll": 0.4197795313412205,
+          "compiled_dev_val_nll": 0.06630704998828939,
+          "forge_tokens_used": 384,
+          "layer_end": 23,
+          "layer_start": 12,
+          "lm_head_frob": 0.00012030921593652606,
+          "max_f64_nullspace_leakage": 3.698228005154964e-16,
+          "optimizer_updates": 0,
+          "per_layer_ffn_val_frob": [
+            0.04521247720050841,
+            0.0452568607477797,
+            0.04563043207600123,
+            0.04604588390308233,
+            0.047789863642902504,
+            0.04929814723802593,
+            0.03766711188571909,
+            0.029730759604604036,
+            0.027959425692028424,
+            0.025723723205192423,
+            0.015551924412810128,
+            0.014399844044346173
+          ],
+          "per_layer_o_proj_frob": [
+            0.01919394097645687,
+            0.019132610935637607,
+            0.01952904351291619,
+            0.019509637075477888,
+            0.01925649089818043,
+            0.019889541772123567,
+            0.020595272184521583,
+            0.020411193918263352,
+            0.020734088009972423,
+            0.021060598229215143,
+            0.019216514232053873,
+            0.012298182738966804
+          ],
+          "selected_scale": 0.02,
+          "total_bf16_delta_frob": 0.1473157282278802
+        },
+        "cost_breakdown_secs": {
+          "algebraic_compile_and_scale_select_secs": 620.872661042,
+          "basis_build_secs": 11.325633774,
+          "prefix_cache_secs": 5.567720174
+        },
+        "description": "Deep L12..L23 + lm_head closed-form gradient-informed algebraic edit (optimizer_updates=0) projected onto 72-anchor P_null"
+      },
+      "dev_select_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 5,
+          "base_correct": 5,
+          "both_wrong": 7,
+          "gained": 0,
+          "kept_correct": 5,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 5,
+          "base_correct": 5,
+          "both_wrong": 7,
+          "gained": 0,
+          "kept_correct": 5,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 1,
+          "base_correct": 1,
+          "both_wrong": 11,
+          "gained": 0,
+          "kept_correct": 1,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 10,
+          "base_correct": 10,
+          "both_wrong": 2,
+          "gained": 0,
+          "kept_correct": 10,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        }
+      },
+      "dev_select_48_paired": {
+        "arm_correct": 21,
+        "base_correct": 21,
+        "both_wrong": 27,
+        "gained": 0,
+        "kept_correct": 21,
+        "lost": 0,
+        "net_change": 0,
+        "newly_correct": 0,
+        "previously_correct_now_wrong": 0,
+        "total": 48
+      },
+      "dev_val_nll": 0.06630704998828939,
+      "eval_gpu_secs": 16.493468331,
+      "eval_tokens": {
+        "generated_tokens": 2970,
+        "prompt_tokens": 11492
+      },
+      "legacy_telemetry_only": {
+        "eval_12_paired": {
+          "arm_correct": 12,
+          "base_correct": 12,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 12,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "ind_32_paired": {
+          "arm_correct": 31,
+          "base_correct": 32,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 31,
+          "lost": 1,
+          "net_change": -1,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 1,
+          "total": 32
+        }
+      },
+      "optimizer_updates": 0,
+      "pre_eval_cost_secs": 637.76601499,
+      "sealed_audit_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 4,
+          "base_correct": 4,
+          "both_wrong": 8,
+          "gained": 0,
+          "kept_correct": 4,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 6,
+          "base_correct": 6,
+          "both_wrong": 6,
+          "gained": 0,
+          "kept_correct": 6,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 2,
+          "base_correct": 2,
+          "both_wrong": 10,
+          "gained": 0,
+          "kept_correct": 2,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 11,
+          "base_correct": 11,
+          "both_wrong": 1,
+          "gained": 0,
+          "kept_correct": 11,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        }
+      },
+      "sealed_audit_48_paired": {
+        "arm_correct": 23,
+        "base_correct": 23,
+        "both_wrong": 25,
+        "gained": 0,
+        "kept_correct": 23,
+        "lost": 0,
+        "net_change": 0,
+        "newly_correct": 0,
+        "previously_correct_now_wrong": 0,
+        "total": 48
+      },
+      "tasks_n64": {
+        "pass_rate": 0.6875,
+        "passed": 44,
+        "syntax_valid": 60,
+        "total": 64,
+        "vs_frozen_base_mcnemar": {
+          "a_only": 38,
+          "a_passed": 44,
+          "arm_a": "arm_1_algebraic_closed_form_edit",
+          "arm_b": "arm_0_frozen_base",
+          "b_only": 0,
+          "b_passed": 6,
+          "both_failed": 20,
+          "both_passed": 6,
+          "diff_a_minus_b": 38,
+          "exact_p_two_sided": 7.275957614183426e-12,
+          "n": 64
+        }
+      },
+      "total_arm_cost_secs": 654.2594833210001,
+      "weights_sha256": "84d9b20ebdfc734c22e587883d56245184944c63d8f046c179e20f0805eae526"
+    },
+    "arm_2_pnull_projected_lora": {
+      "arm": "arm_2_pnull_projected_lora",
+      "bf16_delta_frob": 3.9409126031370483,
+      "details": {
+        "birth_drift_at_scale_zero_max_abs": 0.0,
+        "birth_drift_scale_zero_frob": 0.0,
+        "cost_breakdown_secs": {
+          "basis_build_secs": 11.325633774,
+          "dev_select_base_secs": 2.74460939,
+          "lora_train_secs": 555.497484459,
+          "merge_and_dev_select_secs": 69.23636257,
+          "prefix_cache_secs": 5.567720174
+        },
+        "description": "Deep L12..L23 rank-16 LoRA projected onto 72-anchor P_null with DEV-only scale selection",
+        "dev_scale_sweep": [
+          {
+            "bf16_delta_frob": 2.9606922685730455,
+            "dev_select_48_correct": 24,
+            "dev_select_48_gained": 4,
+            "dev_select_48_lost": 1,
+            "max_f64_nullspace_leakage": 2.6960077549417223e-15,
+            "meets_nll_le_0_30": true,
+            "merge_scale": 0.75,
+            "merged_dev_val_nll": 0.0029334059801781284
+          },
+          {
+            "bf16_delta_frob": 3.9409126031369923,
+            "dev_select_48_correct": 22,
+            "dev_select_48_gained": 2,
+            "dev_select_48_lost": 1,
+            "max_f64_nullspace_leakage": 2.6960077549417223e-15,
+            "meets_nll_le_0_30": true,
+            "merge_scale": 1.0,
+            "merged_dev_val_nll": 0.0018522916292812296
+          },
+          {
+            "bf16_delta_frob": 4.922228576478434,
+            "dev_select_48_correct": 20,
+            "dev_select_48_gained": 2,
+            "dev_select_48_lost": 3,
+            "max_f64_nullspace_leakage": 2.6960077549417223e-15,
+            "meets_nll_le_0_30": true,
+            "merge_scale": 1.25,
+            "merged_dev_val_nll": 0.0015111109541276694
+          }
+        ],
+        "merge_report": {
+          "layers_merged": 12,
+          "max_f64_nullspace_leakage": 2.6960077549417223e-15,
+          "merge_scale": 1.0,
+          "nullspace_projected": true,
+          "total_bf16_delta_frob": 3.9409126031369923
+        },
+        "selected_merge_scale": 1.0,
+        "train_report": {
+          "final_dev_val_nll": 0.00004260248070952988,
+          "final_train_nll": 0.00003930872669354842,
+          "initial_dev_val_nll": 0.4197795313412205,
+          "initial_train_nll": 0.4311163653925781,
+          "layer_end": 23,
+          "layer_start": 12,
+          "optimizer_updates": 64,
+          "rank": 16,
+          "step_grad_norms": [
+            5.1213674993440925,
+            3.0142258089893157,
+            1.1695606016444127,
+            1.2871992011369673,
+            2.517119298790801,
+            0.037344110020522576,
+            1.302746455101812,
+            4.741522455418666,
+            1.2652227302761523,
+            18.096979637291902,
+            0.019224037169991284,
+            0.4199105792353945,
+            0.3048471724103315,
+            0.01953778574597102,
+            0.011562519379755842,
+            0.2864344567429777,
+            0.18501620709795527,
+            0.02164608852004279,
+            0.007701965557872769,
+            0.006057808809498992,
+            1.3749354126459752,
+            0.0055329250220767364,
+            0.0177031880532358,
+            1.6666096336792924,
+            0.010472343662959578,
+            0.009312551349351994,
+            3.4999968046444683,
+            0.005019520709199283,
+            0.008956935379142194,
+            0.06618702276813623,
+            0.24975082027652032,
+            0.27722185689066214,
+            1.2238108690841165,
+            0.006328033325378525,
+            0.05858148271251326,
+            0.0034891610230312975,
+            0.007581069423462971,
+            0.04459317080576912,
+            0.005646723849412483,
+            0.12556119527222726,
+            0.007736635111743421,
+            0.010716157346564888,
+            0.019225980170877375,
+            0.18756105342515525,
+            0.031100651465373438,
+            0.01311755247520011,
+            0.25852975059405714,
+            0.008257625532832049,
+            0.024598723397821317,
+            0.006551125721891674,
+            0.006674083491234888,
+            0.006390851690306353,
+            0.0042170607452762104,
+            0.004073186939597564,
+            0.042149707182192804,
+            0.0107508022811973,
+            0.014721907491244818,
+            0.0024795753912960476,
+            0.0020801148140146162,
+            0.0051843022025726436,
+            0.006350462342283709,
+            0.00429736657927985,
+            0.006555343643299815,
+            0.0017930049253543842
+          ],
+          "step_losses": [
+            0.4311163653925781,
+            0.18460841567417713,
+            0.038878732205583764,
+            0.018008944179051488,
+            0.015407639696368757,
+            0.0004113947742588264,
+            0.14210144554116905,
+            0.010499195092325933,
+            0.011936880334040502,
+            0.19434335953387907,
+            0.00027769323601887846,
+            0.003241219225141698,
+            0.0037047123329733336,
+            0.00020623299596758698,
+            0.000136944660760145,
+            0.0015381107322339745,
+            0.0008252950126571826,
+            0.00019298885618031716,
+            0.00009545764038097278,
+            0.00006168835186483058,
+            0.0153837197430785,
+            0.000060501552586465005,
+            0.0001507876522371416,
+            0.023551298196084886,
+            0.00012211469080616126,
+            0.00007038477516268942,
+            0.04383180850552275,
+            0.00006857882487855296,
+            0.00009414330048997402,
+            0.00042688500906260684,
+            0.0011466642594963937,
+            0.0011903157052739462,
+            0.041053750428749716,
+            0.00008731047700962517,
+            0.0005661953953920739,
+            0.00006151691723629699,
+            0.00009943783491648917,
+            0.0002662524259226312,
+            0.00009180287290201831,
+            0.00048639063174243523,
+            0.0001212210240887337,
+            0.00013749847378033626,
+            0.00018535182585199472,
+            0.0012052428744561954,
+            0.00022490716050525697,
+            0.0001706573104617672,
+            0.0019158418172004036,
+            0.0001073937691714358,
+            0.0002509353501835667,
+            0.0000913735208776975,
+            0.0001039952568903058,
+            0.0000827921911988764,
+            0.00008195670775313016,
+            0.00007436503878538485,
+            0.00031505725713668303,
+            0.0001005267003051984,
+            0.0001540111929045975,
+            0.00004877276579386758,
+            0.00004821639102048737,
+            0.0000724820756429077,
+            0.00007828173086356264,
+            0.00006161242306182264,
+            0.000064870151477357,
+            0.00003930872669354842
+          ],
+          "trainable_params": 4718592
+        }
+      },
+      "dev_select_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 6,
+          "base_correct": 5,
+          "both_wrong": 6,
+          "gained": 1,
+          "kept_correct": 5,
+          "lost": 0,
+          "net_change": 1,
+          "newly_correct": 1,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 5,
+          "base_correct": 5,
+          "both_wrong": 6,
+          "gained": 1,
+          "kept_correct": 4,
+          "lost": 1,
+          "net_change": 0,
+          "newly_correct": 1,
+          "previously_correct_now_wrong": 1,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 1,
+          "base_correct": 1,
+          "both_wrong": 11,
+          "gained": 0,
+          "kept_correct": 1,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 10,
+          "base_correct": 10,
+          "both_wrong": 2,
+          "gained": 0,
+          "kept_correct": 10,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        }
+      },
+      "dev_select_48_paired": {
+        "arm_correct": 22,
+        "base_correct": 21,
+        "both_wrong": 25,
+        "gained": 2,
+        "kept_correct": 20,
+        "lost": 1,
+        "net_change": 1,
+        "newly_correct": 2,
+        "previously_correct_now_wrong": 1,
+        "total": 48
+      },
+      "dev_val_nll": 0.0018522916292812296,
+      "eval_gpu_secs": 18.733542251,
+      "eval_tokens": {
+        "generated_tokens": 2951,
+        "prompt_tokens": 11492
+      },
+      "legacy_telemetry_only": {
+        "eval_12_paired": {
+          "arm_correct": 12,
+          "base_correct": 12,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 12,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "ind_32_paired": {
+          "arm_correct": 32,
+          "base_correct": 32,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 32,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 32
+        }
+      },
+      "optimizer_updates": 64,
+      "pre_eval_cost_secs": 644.3718103670001,
+      "sealed_audit_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 7,
+          "base_correct": 4,
+          "both_wrong": 5,
+          "gained": 3,
+          "kept_correct": 4,
+          "lost": 0,
+          "net_change": 3,
+          "newly_correct": 3,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 6,
+          "base_correct": 6,
+          "both_wrong": 6,
+          "gained": 0,
+          "kept_correct": 6,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 4,
+          "base_correct": 2,
+          "both_wrong": 8,
+          "gained": 2,
+          "kept_correct": 2,
+          "lost": 0,
+          "net_change": 2,
+          "newly_correct": 2,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 11,
+          "base_correct": 11,
+          "both_wrong": 1,
+          "gained": 0,
+          "kept_correct": 11,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        }
+      },
+      "sealed_audit_48_paired": {
+        "arm_correct": 28,
+        "base_correct": 23,
+        "both_wrong": 20,
+        "gained": 5,
+        "kept_correct": 23,
+        "lost": 0,
+        "net_change": 5,
+        "newly_correct": 5,
+        "previously_correct_now_wrong": 0,
+        "total": 48
+      },
+      "tasks_n64": {
+        "pass_rate": 1.0,
+        "passed": 64,
+        "syntax_valid": 64,
+        "total": 64,
+        "vs_frozen_base_mcnemar": {
+          "a_only": 58,
+          "a_passed": 64,
+          "arm_a": "arm_2_pnull_projected_lora",
+          "arm_b": "arm_0_frozen_base",
+          "b_only": 0,
+          "b_passed": 6,
+          "both_failed": 0,
+          "both_passed": 6,
+          "diff_a_minus_b": 58,
+          "exact_p_two_sided": 6.938893903907228e-18,
+          "n": 64
+        }
+      },
+      "total_arm_cost_secs": 663.1053526180001,
+      "weights_sha256": "0cdb8d94674ad6db5c566bf50bfbc074d78bc79388a1ebb79480931e4dece78e"
+    },
+    "arm_3_unprojected_lora_matched_norm": {
+      "arm": "arm_3_unprojected_lora_matched_norm",
+      "bf16_delta_frob": 3.9409139055105893,
+      "details": {
+        "actual_bf16_delta_frob": 3.9409139055105893,
+        "actual_rel_norm_diff": 3.3047511380372705e-7,
+        "cost_breakdown_secs": {
+          "lora_train_secs": 555.497484459,
+          "norm_match_merge_secs": 32.136410065,
+          "prefix_cache_secs": 5.567720174
+        },
+        "description": "Deep L12..L23 rank-16 UNPROJECTED LoRA rescaled to match Arm 2 exact merged BF16 ||ΔW||_F (rel_norm_diff < 1e-4)",
+        "lora_train_shared_deterministic": true,
+        "matched_merge_scale": 0.9538624882698059,
+        "merge_report": {
+          "layers_merged": 12,
+          "max_f64_nullspace_leakage": 0.0,
+          "merge_scale": 0.9538624882698059,
+          "nullspace_projected": false,
+          "total_bf16_delta_frob": 3.940913905510533
+        },
+        "predicted_bf16_delta_frob": 3.9409139055105893,
+        "predicted_rel_norm_diff": 3.3047511380372705e-7,
+        "target_arm2_bf16_delta_frob": 3.9409126031370483
+      },
+      "dev_select_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 0,
+          "base_correct": 5,
+          "both_wrong": 7,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 5,
+          "net_change": -5,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 5,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 2,
+          "base_correct": 5,
+          "both_wrong": 7,
+          "gained": 0,
+          "kept_correct": 2,
+          "lost": 3,
+          "net_change": -3,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 3,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 1,
+          "base_correct": 1,
+          "both_wrong": 11,
+          "gained": 0,
+          "kept_correct": 1,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 3,
+          "base_correct": 10,
+          "both_wrong": 2,
+          "gained": 0,
+          "kept_correct": 3,
+          "lost": 7,
+          "net_change": -7,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 7,
+          "total": 12
+        }
+      },
+      "dev_select_48_paired": {
+        "arm_correct": 6,
+        "base_correct": 21,
+        "both_wrong": 27,
+        "gained": 0,
+        "kept_correct": 6,
+        "lost": 15,
+        "net_change": -15,
+        "newly_correct": 0,
+        "previously_correct_now_wrong": 15,
+        "total": 48
+      },
+      "dev_val_nll": 0.00004320094799948179,
+      "eval_gpu_secs": 12.837698886,
+      "eval_tokens": {
+        "generated_tokens": 2951,
+        "prompt_tokens": 11492
+      },
+      "legacy_telemetry_only": {
+        "eval_12_paired": {
+          "arm_correct": 0,
+          "base_correct": 12,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 12,
+          "net_change": -12,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 12,
+          "total": 12
+        },
+        "ind_32_paired": {
+          "arm_correct": 0,
+          "base_correct": 32,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 32,
+          "net_change": -32,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 32,
+          "total": 32
+        }
+      },
+      "optimizer_updates": 64,
+      "pre_eval_cost_secs": 593.201614698,
+      "sealed_audit_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 0,
+          "base_correct": 4,
+          "both_wrong": 8,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 4,
+          "net_change": -4,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 4,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 4,
+          "base_correct": 6,
+          "both_wrong": 6,
+          "gained": 0,
+          "kept_correct": 4,
+          "lost": 2,
+          "net_change": -2,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 2,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 4,
+          "base_correct": 2,
+          "both_wrong": 7,
+          "gained": 3,
+          "kept_correct": 1,
+          "lost": 1,
+          "net_change": 2,
+          "newly_correct": 3,
+          "previously_correct_now_wrong": 1,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 2,
+          "base_correct": 11,
+          "both_wrong": 1,
+          "gained": 0,
+          "kept_correct": 2,
+          "lost": 9,
+          "net_change": -9,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 9,
+          "total": 12
+        }
+      },
+      "sealed_audit_48_paired": {
+        "arm_correct": 10,
+        "base_correct": 23,
+        "both_wrong": 22,
+        "gained": 3,
+        "kept_correct": 7,
+        "lost": 16,
+        "net_change": -13,
+        "newly_correct": 3,
+        "previously_correct_now_wrong": 16,
+        "total": 48
+      },
+      "tasks_n64": {
+        "pass_rate": 1.0,
+        "passed": 64,
+        "syntax_valid": 64,
+        "total": 64,
+        "vs_frozen_base_mcnemar": {
+          "a_only": 58,
+          "a_passed": 64,
+          "arm_a": "arm_3_unprojected_lora_matched_norm",
+          "arm_b": "arm_0_frozen_base",
+          "b_only": 0,
+          "b_passed": 6,
+          "both_failed": 0,
+          "both_passed": 6,
+          "diff_a_minus_b": 58,
+          "exact_p_two_sided": 6.938893903907228e-18,
+          "n": 64
+        }
+      },
+      "total_arm_cost_secs": 606.039313584,
+      "weights_sha256": "5e952849072aea9ee9ea985e5abdb6a033781852b2af17bb830b82251b199b09"
+    },
+    "arm_3_unprojected_lora_raw_unrescaled": {
+      "arm": "arm_3_unprojected_lora_raw_unrescaled",
+      "bf16_delta_frob": 4.130729265455593,
+      "details": {
+        "cost_breakdown_secs": {
+          "lora_train_secs": 555.497484459,
+          "prefix_cache_secs": 5.567720174,
+          "raw_merge_secs": 11.404203275
+        },
+        "description": "Additional telemetry arm: Deep L12..L23 rank-16 UNPROJECTED LoRA at raw unrescaled scale=1.0",
+        "lora_train_shared_deterministic": true,
+        "merge_report": {
+          "layers_merged": 12,
+          "max_f64_nullspace_leakage": 0.0,
+          "merge_scale": 1.0,
+          "nullspace_projected": false,
+          "total_bf16_delta_frob": 4.130729265455533
+        },
+        "merge_scale": 1.0
+      },
+      "dev_select_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 0,
+          "base_correct": 5,
+          "both_wrong": 7,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 5,
+          "net_change": -5,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 5,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 3,
+          "base_correct": 5,
+          "both_wrong": 6,
+          "gained": 1,
+          "kept_correct": 2,
+          "lost": 3,
+          "net_change": -2,
+          "newly_correct": 1,
+          "previously_correct_now_wrong": 3,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 1,
+          "base_correct": 1,
+          "both_wrong": 11,
+          "gained": 0,
+          "kept_correct": 1,
+          "lost": 0,
+          "net_change": 0,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 0,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 3,
+          "base_correct": 10,
+          "both_wrong": 2,
+          "gained": 0,
+          "kept_correct": 3,
+          "lost": 7,
+          "net_change": -7,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 7,
+          "total": 12
+        }
+      },
+      "dev_select_48_paired": {
+        "arm_correct": 7,
+        "base_correct": 21,
+        "both_wrong": 26,
+        "gained": 1,
+        "kept_correct": 6,
+        "lost": 15,
+        "net_change": -14,
+        "newly_correct": 1,
+        "previously_correct_now_wrong": 15,
+        "total": 48
+      },
+      "dev_val_nll": 0.000042432623187005604,
+      "eval_gpu_secs": 12.884549834,
+      "eval_tokens": {
+        "generated_tokens": 2951,
+        "prompt_tokens": 11492
+      },
+      "legacy_telemetry_only": {
+        "eval_12_paired": {
+          "arm_correct": 0,
+          "base_correct": 12,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 12,
+          "net_change": -12,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 12,
+          "total": 12
+        },
+        "ind_32_paired": {
+          "arm_correct": 0,
+          "base_correct": 32,
+          "both_wrong": 0,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 32,
+          "net_change": -32,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 32,
+          "total": 32
+        }
+      },
+      "optimizer_updates": 64,
+      "pre_eval_cost_secs": 572.469407908,
+      "sealed_audit_48_by_domain": {
+        "arithmetic": {
+          "arm_correct": 0,
+          "base_correct": 4,
+          "both_wrong": 8,
+          "gained": 0,
+          "kept_correct": 0,
+          "lost": 4,
+          "net_change": -4,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 4,
+          "total": 12
+        },
+        "boolean_logic": {
+          "arm_correct": 4,
+          "base_correct": 6,
+          "both_wrong": 6,
+          "gained": 0,
+          "kept_correct": 4,
+          "lost": 2,
+          "net_change": -2,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 2,
+          "total": 12
+        },
+        "code_trace": {
+          "arm_correct": 3,
+          "base_correct": 2,
+          "both_wrong": 8,
+          "gained": 2,
+          "kept_correct": 1,
+          "lost": 1,
+          "net_change": 1,
+          "newly_correct": 2,
+          "previously_correct_now_wrong": 1,
+          "total": 12
+        },
+        "language_completion": {
+          "arm_correct": 2,
+          "base_correct": 11,
+          "both_wrong": 1,
+          "gained": 0,
+          "kept_correct": 2,
+          "lost": 9,
+          "net_change": -9,
+          "newly_correct": 0,
+          "previously_correct_now_wrong": 9,
+          "total": 12
+        }
+      },
+      "sealed_audit_48_paired": {
+        "arm_correct": 9,
+        "base_correct": 23,
+        "both_wrong": 23,
+        "gained": 2,
+        "kept_correct": 7,
+        "lost": 16,
+        "net_change": -14,
+        "newly_correct": 2,
+        "previously_correct_now_wrong": 16,
+        "total": 48
+      },
+      "tasks_n64": {
+        "pass_rate": 1.0,
+        "passed": 64,
+        "syntax_valid": 64,
+        "total": 64,
+        "vs_frozen_base_mcnemar": {
+          "a_only": 58,
+          "a_passed": 64,
+          "arm_a": "arm_3_unprojected_lora_raw_unrescaled",
+          "arm_b": "arm_0_frozen_base",
+          "b_only": 0,
+          "b_passed": 6,
+          "both_failed": 0,
+          "both_passed": 6,
+          "diff_a_minus_b": 58,
+          "exact_p_two_sided": 6.938893903907228e-18,
+          "n": 64
+        }
+      },
+      "total_arm_cost_secs": 585.353957742,
+      "weights_sha256": "f85e4bb2d2ebcb4ddd9459b425af6c81f37d03c9f75d7480149db51e6fff95b0"
+    }
+  },
+  "base_restore_exact": true,
+  "base_weights_sha256": "b69df737aaad92d1c2ebe3ba9f142fa4edde3dbd88b4f29dc52d685dac330e8e",
+  "campaign_alpha_spent": 0.0,
+  "campaign_ledger_status": {
+    "campaign": "continual-multitask-20261125",
+    "campaign_alpha_spent": 0.0,
+    "latest_commit": "f5d0ef27",
+    "latest_verdict": "ADVANCE",
+    "no_advance_streak": "0/5",
+    "remaining_alpha": 0.04,
+    "status": "ACTIVE"
+  },
+  "cum_gpu_secs": 1470.258342743,
+  "device_name": "NVIDIA GB10",
+  "enabled": true,
+  "format": "rwkv-clm-wave-w2-pnull-killswitch/1",
+  "gpu_cap_secs": 1620.0,
+  "norm_matching_audit": {
+    "arm_2_pnull_bf16_delta_frob": 3.9409126031370483,
+    "arm_3_matched_bf16_delta_frob": 3.9409139055105893,
+    "arm_3_matched_merge_scale": 0.9538624882698059,
+    "arm_3_raw_unrescaled_bf16_delta_frob": 4.130729265455593,
+    "rel_norm_diff": 3.3047511380372705e-7,
+    "tolerance": 0.0001,
+    "within_tolerance": true
+  },
+  "pairwise_mcnemar": {
+    "dev_select_48": [
+      {
+        "a_only": 0,
+        "a_passed": 21,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_1_algebraic_closed_form_edit",
+        "b_only": 0,
+        "b_passed": 21,
+        "both_failed": 27,
+        "both_passed": 21,
+        "diff_a_minus_b": 0,
+        "exact_p_two_sided": 1.0,
+        "n": 48
+      },
+      {
+        "a_only": 1,
+        "a_passed": 21,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_2_pnull_projected_lora",
+        "b_only": 2,
+        "b_passed": 22,
+        "both_failed": 25,
+        "both_passed": 20,
+        "diff_a_minus_b": -1,
+        "exact_p_two_sided": 1.0,
+        "n": 48
+      },
+      {
+        "a_only": 15,
+        "a_passed": 21,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 0,
+        "b_passed": 6,
+        "both_failed": 27,
+        "both_passed": 6,
+        "diff_a_minus_b": 15,
+        "exact_p_two_sided": 0.00006103515625,
+        "n": 48
+      },
+      {
+        "a_only": 15,
+        "a_passed": 21,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 1,
+        "b_passed": 7,
+        "both_failed": 26,
+        "both_passed": 6,
+        "diff_a_minus_b": 14,
+        "exact_p_two_sided": 0.000518798828125,
+        "n": 48
+      },
+      {
+        "a_only": 1,
+        "a_passed": 21,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_2_pnull_projected_lora",
+        "b_only": 2,
+        "b_passed": 22,
+        "both_failed": 25,
+        "both_passed": 20,
+        "diff_a_minus_b": -1,
+        "exact_p_two_sided": 1.0,
+        "n": 48
+      },
+      {
+        "a_only": 15,
+        "a_passed": 21,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 0,
+        "b_passed": 6,
+        "both_failed": 27,
+        "both_passed": 6,
+        "diff_a_minus_b": 15,
+        "exact_p_two_sided": 0.00006103515625,
+        "n": 48
+      },
+      {
+        "a_only": 15,
+        "a_passed": 21,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 1,
+        "b_passed": 7,
+        "both_failed": 26,
+        "both_passed": 6,
+        "diff_a_minus_b": 14,
+        "exact_p_two_sided": 0.000518798828125,
+        "n": 48
+      },
+      {
+        "a_only": 16,
+        "a_passed": 22,
+        "arm_a": "arm_2_pnull_projected_lora",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 0,
+        "b_passed": 6,
+        "both_failed": 26,
+        "both_passed": 6,
+        "diff_a_minus_b": 16,
+        "exact_p_two_sided": 0.000030517578125,
+        "n": 48
+      },
+      {
+        "a_only": 16,
+        "a_passed": 22,
+        "arm_a": "arm_2_pnull_projected_lora",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 1,
+        "b_passed": 7,
+        "both_failed": 25,
+        "both_passed": 6,
+        "diff_a_minus_b": 15,
+        "exact_p_two_sided": 0.000274658203125,
+        "n": 48
+      },
+      {
+        "a_only": 0,
+        "a_passed": 6,
+        "arm_a": "arm_3_unprojected_lora_matched_norm",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 1,
+        "b_passed": 7,
+        "both_failed": 41,
+        "both_passed": 6,
+        "diff_a_minus_b": -1,
+        "exact_p_two_sided": 1.0,
+        "n": 48
+      }
+    ],
+    "sealed_audit_48": [
+      {
+        "a_only": 0,
+        "a_passed": 23,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_1_algebraic_closed_form_edit",
+        "b_only": 0,
+        "b_passed": 23,
+        "both_failed": 25,
+        "both_passed": 23,
+        "diff_a_minus_b": 0,
+        "exact_p_two_sided": 1.0,
+        "n": 48
+      },
+      {
+        "a_only": 0,
+        "a_passed": 23,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_2_pnull_projected_lora",
+        "b_only": 5,
+        "b_passed": 28,
+        "both_failed": 20,
+        "both_passed": 23,
+        "diff_a_minus_b": -5,
+        "exact_p_two_sided": 0.0625,
+        "n": 48
+      },
+      {
+        "a_only": 16,
+        "a_passed": 23,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 3,
+        "b_passed": 10,
+        "both_failed": 22,
+        "both_passed": 7,
+        "diff_a_minus_b": 13,
+        "exact_p_two_sided": 0.004425048828125,
+        "n": 48
+      },
+      {
+        "a_only": 16,
+        "a_passed": 23,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 2,
+        "b_passed": 9,
+        "both_failed": 23,
+        "both_passed": 7,
+        "diff_a_minus_b": 14,
+        "exact_p_two_sided": 0.001312255859375,
+        "n": 48
+      },
+      {
+        "a_only": 0,
+        "a_passed": 23,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_2_pnull_projected_lora",
+        "b_only": 5,
+        "b_passed": 28,
+        "both_failed": 20,
+        "both_passed": 23,
+        "diff_a_minus_b": -5,
+        "exact_p_two_sided": 0.0625,
+        "n": 48
+      },
+      {
+        "a_only": 16,
+        "a_passed": 23,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 3,
+        "b_passed": 10,
+        "both_failed": 22,
+        "both_passed": 7,
+        "diff_a_minus_b": 13,
+        "exact_p_two_sided": 0.004425048828125,
+        "n": 48
+      },
+      {
+        "a_only": 16,
+        "a_passed": 23,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 2,
+        "b_passed": 9,
+        "both_failed": 23,
+        "both_passed": 7,
+        "diff_a_minus_b": 14,
+        "exact_p_two_sided": 0.001312255859375,
+        "n": 48
+      },
+      {
+        "a_only": 19,
+        "a_passed": 28,
+        "arm_a": "arm_2_pnull_projected_lora",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 1,
+        "b_passed": 10,
+        "both_failed": 19,
+        "both_passed": 9,
+        "diff_a_minus_b": 18,
+        "exact_p_two_sided": 0.0000400543212890625,
+        "n": 48
+      },
+      {
+        "a_only": 20,
+        "a_passed": 28,
+        "arm_a": "arm_2_pnull_projected_lora",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 1,
+        "b_passed": 9,
+        "both_failed": 19,
+        "both_passed": 8,
+        "diff_a_minus_b": 19,
+        "exact_p_two_sided": 0.0000209808349609375,
+        "n": 48
+      },
+      {
+        "a_only": 1,
+        "a_passed": 10,
+        "arm_a": "arm_3_unprojected_lora_matched_norm",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 0,
+        "b_passed": 9,
+        "both_failed": 38,
+        "both_passed": 9,
+        "diff_a_minus_b": 1,
+        "exact_p_two_sided": 1.0,
+        "n": 48
+      }
+    ],
+    "tasks_n64": [
+      {
+        "a_only": 0,
+        "a_passed": 6,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_1_algebraic_closed_form_edit",
+        "b_only": 38,
+        "b_passed": 44,
+        "both_failed": 20,
+        "both_passed": 6,
+        "diff_a_minus_b": -38,
+        "exact_p_two_sided": 7.275957614183426e-12,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 6,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_2_pnull_projected_lora",
+        "b_only": 58,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 6,
+        "diff_a_minus_b": -58,
+        "exact_p_two_sided": 6.938893903907228e-18,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 6,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 58,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 6,
+        "diff_a_minus_b": -58,
+        "exact_p_two_sided": 6.938893903907228e-18,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 6,
+        "arm_a": "arm_0_frozen_base",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 58,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 6,
+        "diff_a_minus_b": -58,
+        "exact_p_two_sided": 6.938893903907228e-18,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 44,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_2_pnull_projected_lora",
+        "b_only": 20,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 44,
+        "diff_a_minus_b": -20,
+        "exact_p_two_sided": 1.9073486328125e-6,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 44,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 20,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 44,
+        "diff_a_minus_b": -20,
+        "exact_p_two_sided": 1.9073486328125e-6,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 44,
+        "arm_a": "arm_1_algebraic_closed_form_edit",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 20,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 44,
+        "diff_a_minus_b": -20,
+        "exact_p_two_sided": 1.9073486328125e-6,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 64,
+        "arm_a": "arm_2_pnull_projected_lora",
+        "arm_b": "arm_3_unprojected_lora_matched_norm",
+        "b_only": 0,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 64,
+        "diff_a_minus_b": 0,
+        "exact_p_two_sided": 1.0,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 64,
+        "arm_a": "arm_2_pnull_projected_lora",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 0,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 64,
+        "diff_a_minus_b": 0,
+        "exact_p_two_sided": 1.0,
+        "n": 64
+      },
+      {
+        "a_only": 0,
+        "a_passed": 64,
+        "arm_a": "arm_3_unprojected_lora_matched_norm",
+        "arm_b": "arm_3_unprojected_lora_raw_unrescaled",
+        "b_only": 0,
+        "b_passed": 64,
+        "both_failed": 0,
+        "both_passed": 64,
+        "diff_a_minus_b": 0,
+        "exact_p_two_sided": 1.0,
+        "n": 64
+      }
+    ]
+  },
+  "per_example": {
+    "dev_select_48": [
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "devsel_arith_11"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "devsel_bool_11"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "devsel_trace_11"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "devsel_lang_11"
+      }
+    ],
+    "legacy_eval_12": [
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "eval_ret_11"
+      }
+    ],
+    "legacy_ind_32": [
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_11"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_12"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_13"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_14"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_15"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_16"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_17"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_18"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_19"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_20"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_21"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_22"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_23"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_24"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_25"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_26"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_27"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_28"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_29"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_30"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "probe_id": "ind_ret_31"
+      }
+    ],
+    "sealed_audit_48": [
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "arithmetic",
+        "probe_id": "sealed_arith_11"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "boolean_logic",
+        "probe_id": "sealed_bool_11"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "code_trace",
+        "probe_id": "sealed_trace_11"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_00"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": true,
+          "arm_3_unprojected_lora_raw_unrescaled": true
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_01"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_02"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_03"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_04"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": false,
+          "arm_1_algebraic_closed_form_edit": false,
+          "arm_2_pnull_projected_lora": false,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_05"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_06"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_07"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_08"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_09"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_10"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": true,
+          "arm_1_algebraic_closed_form_edit": true,
+          "arm_2_pnull_projected_lora": true,
+          "arm_3_unprojected_lora_matched_norm": false,
+          "arm_3_unprojected_lora_raw_unrescaled": false
+        },
+        "domain": "language_completion",
+        "probe_id": "sealed_lang_11"
+      }
+    ],
+    "tasks_n64": [
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:ShlConst:Mul:Neg",
+        "task_id": "w2_regvm_eval_n64_000"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 1
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:MulConst:Sub:XorConst",
+        "task_id": "w2_regvm_eval_n64_001"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 2
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 2
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Add:ShlConst:Sub:Neg",
+        "task_id": "w2_regvm_eval_n64_002"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Min:RotlConst:Xor:SarConst",
+        "task_id": "w2_regvm_eval_n64_003"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Min:SubConst:Add:Abs",
+        "task_id": "w2_regvm_eval_n64_004"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:RotlConst:Max:AddConst",
+        "task_id": "w2_regvm_eval_n64_005"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Mul:SubConst:Max:Neg",
+        "task_id": "w2_regvm_eval_n64_006"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Min:AddConst:Add:AddConst",
+        "task_id": "w2_regvm_eval_n64_007"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Mul:AddConst:And:Neg",
+        "task_id": "w2_regvm_eval_n64_008"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Sub:AddConst:And:AddConst",
+        "task_id": "w2_regvm_eval_n64_009"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:RotlConst:Mul:Neg",
+        "task_id": "w2_regvm_eval_n64_010"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Max:SubConst:Sub:Abs",
+        "task_id": "w2_regvm_eval_n64_011"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Max:ShlConst:Or:Abs",
+        "task_id": "w2_regvm_eval_n64_012"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Max:MulConst:Xor:Abs",
+        "task_id": "w2_regvm_eval_n64_013"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:ShlConst:Min:Abs",
+        "task_id": "w2_regvm_eval_n64_014"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Min:MulConst:Or:Abs",
+        "task_id": "w2_regvm_eval_n64_015"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:ShlConst:Or:SubConst",
+        "task_id": "w2_regvm_eval_n64_016"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 1
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:MulConst:Xor:SarConst",
+        "task_id": "w2_regvm_eval_n64_017"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Min:ShlConst:Min:SubConst",
+        "task_id": "w2_regvm_eval_n64_018"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Mul:ShlConst:And:Neg",
+        "task_id": "w2_regvm_eval_n64_019"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:SubConst:Min:AddConst",
+        "task_id": "w2_regvm_eval_n64_020"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Add:SubConst:Add:SubConst",
+        "task_id": "w2_regvm_eval_n64_021"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:AddConst:Min:Abs",
+        "task_id": "w2_regvm_eval_n64_022"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Mul:RotlConst:Mul:Abs",
+        "task_id": "w2_regvm_eval_n64_023"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:MulConst:Min:Abs",
+        "task_id": "w2_regvm_eval_n64_024"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Min:MulConst:And:SubConst",
+        "task_id": "w2_regvm_eval_n64_025"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Add:MulConst:Add:AddConst",
+        "task_id": "w2_regvm_eval_n64_026"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:SubConst:Min:Neg",
+        "task_id": "w2_regvm_eval_n64_027"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:ShlConst:And:Abs",
+        "task_id": "w2_regvm_eval_n64_028"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:AddConst:Or:SubConst",
+        "task_id": "w2_regvm_eval_n64_029"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:ShlConst:And:XorConst",
+        "task_id": "w2_regvm_eval_n64_030"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Min:SubConst:Xor:AddConst",
+        "task_id": "w2_regvm_eval_n64_031"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 9
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Max:AddConst:And:SarConst",
+        "task_id": "w2_regvm_eval_n64_032"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:ShlConst:And:Neg",
+        "task_id": "w2_regvm_eval_n64_033"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:SubConst:Xor:SubConst",
+        "task_id": "w2_regvm_eval_n64_034"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:SubConst:Add:Neg",
+        "task_id": "w2_regvm_eval_n64_035"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Sub:RotlConst:Or:XorConst",
+        "task_id": "w2_regvm_eval_n64_036"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:SubConst:Add:AddConst",
+        "task_id": "w2_regvm_eval_n64_037"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 3
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Add:SubConst:Max:SarConst",
+        "task_id": "w2_regvm_eval_n64_038"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Sub:SubConst:Max:SarConst",
+        "task_id": "w2_regvm_eval_n64_039"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:MulConst:Mul:Abs",
+        "task_id": "w2_regvm_eval_n64_040"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:SubConst:Xor:SarConst",
+        "task_id": "w2_regvm_eval_n64_041"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 3
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:RotlConst:Sub:AddConst",
+        "task_id": "w2_regvm_eval_n64_042"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Max:AddConst:Sub:Abs",
+        "task_id": "w2_regvm_eval_n64_043"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:RotlConst:Xor:AddConst",
+        "task_id": "w2_regvm_eval_n64_044"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 1
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:MulConst:Max:SarConst",
+        "task_id": "w2_regvm_eval_n64_045"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Add:AddConst:Min:AddConst",
+        "task_id": "w2_regvm_eval_n64_046"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:ShlConst:Max:Abs",
+        "task_id": "w2_regvm_eval_n64_047"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Sub:AddConst:Sub:SarConst",
+        "task_id": "w2_regvm_eval_n64_048"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 4
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:RotlConst:Sub:AddConst",
+        "task_id": "w2_regvm_eval_n64_049"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 6
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:MulConst:And:SarConst",
+        "task_id": "w2_regvm_eval_n64_050"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:ShlConst:Max:XorConst",
+        "task_id": "w2_regvm_eval_n64_051"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Mul:ShlConst:Max:XorConst",
+        "task_id": "w2_regvm_eval_n64_052"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 4
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Sub:SubConst:Add:Abs",
+        "task_id": "w2_regvm_eval_n64_053"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:MulConst:Mul:XorConst",
+        "task_id": "w2_regvm_eval_n64_054"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:RotlConst:And:Neg",
+        "task_id": "w2_regvm_eval_n64_055"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:AddConst:Min:Abs",
+        "task_id": "w2_regvm_eval_n64_056"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Max:ShlConst:And:SarConst",
+        "task_id": "w2_regvm_eval_n64_057"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "And:MulConst:Max:AddConst",
+        "task_id": "w2_regvm_eval_n64_058"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 0
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Or:ShlConst:Xor:SubConst",
+        "task_id": "w2_regvm_eval_n64_059"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": false,
+            "syntax_valid": true,
+            "vectors_passed": 2
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Max:RotlConst:Sub:Neg",
+        "task_id": "w2_regvm_eval_n64_060"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:AddConst:Min:XorConst",
+        "task_id": "w2_regvm_eval_n64_061"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Mul:RotlConst:And:Neg",
+        "task_id": "w2_regvm_eval_n64_062"
+      },
+      {
+        "arms": {
+          "arm_0_frozen_base": {
+            "passed": false,
+            "syntax_valid": false,
+            "vectors_passed": 0
+          },
+          "arm_1_algebraic_closed_form_edit": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_2_pnull_projected_lora": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_matched_norm": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          },
+          "arm_3_unprojected_lora_raw_unrescaled": {
+            "passed": true,
+            "syntax_valid": true,
+            "vectors_passed": 128
+          }
+        },
+        "skeleton_id": "Xor:SubConst:Xor:AddConst",
+        "task_id": "w2_regvm_eval_n64_063"
+      }
+    ]
+  },
+  "pnull_basis_telemetry": {
+    "anchor_count": 72,
+    "anchor_tokens_captured": 1036,
+    "arm_1_max_f64_nullspace_leakage": 3.698228005154964e-16,
+    "arm_2_max_f64_nullspace_leakage": 2.6960077549417223e-15,
+    "basis_build_secs": 11.325633774,
+    "ffn_dim": 8192,
+    "hidden_dim": 2048,
+    "layer_end": 23,
+    "layer_start": 12,
+    "lm_head_rank": 159,
+    "lm_head_rank_over_2048": 0.07763671875,
+    "lm_head_var_captured": 0.9950724493684033,
+    "mean_ffn_key_rank_over_2048": 0.08642578125,
+    "mean_ffn_val_rank_over_7168": 0.018035888671875,
+    "mean_o_proj_rank_over_2048": 0.07975260416666667,
+    "per_layer_ffn_key_rank": [
+      186,
+      186,
+      182,
+      185,
+      185,
+      186,
+      185,
+      181,
+      179,
+      182,
+      171,
+      116
+    ],
+    "per_layer_ffn_val_rank": [
+      171,
+      172,
+      173,
+      172,
+      176,
+      173,
+      163,
+      151,
+      115,
+      165,
+      94,
+      48
+    ],
+    "per_layer_o_proj_rank": [
+      192,
+      192,
+      192,
+      171,
+      187,
+      177,
+      165,
+      153,
+      159,
+      174,
+      136,
+      62
+    ],
+    "residual_is_not_behavioral_certificate": true,
+    "svd_rows_sampled": 288
+  },
+  "pnull_kill_switch_verdict": "KEEP_PNULL",
+  "pnull_verdict_clauses": {
+    "arm_1_algebraic_closed_form_edit": {
+      "arm_qualifies": true,
+      "base_tasks_passed": 6,
+      "beats_base_tasks_p2_lt_0_05": true,
+      "dev_val_nll": 0.06630704998828939,
+      "dev_val_nll_le_0_30": true,
+      "sealed_audit_48_lost": 0,
+      "sealed_audit_48_lost_le_1": true,
+      "sealed_audit_48_net": 0,
+      "sealed_audit_48_net_ge_0": true,
+      "tasks_passed": 44,
+      "tasks_vs_base_p2": 7.275957614183426e-12
+    },
+    "arm_2_pnull_projected_lora": {
+      "arm_qualifies": true,
+      "base_tasks_passed": 6,
+      "beats_base_tasks_p2_lt_0_05": true,
+      "dev_val_nll": 0.0018522916292812296,
+      "dev_val_nll_le_0_30": true,
+      "sealed_audit_48_lost": 0,
+      "sealed_audit_48_lost_le_1": true,
+      "sealed_audit_48_net": 5,
+      "sealed_audit_48_net_ge_0": true,
+      "tasks_passed": 64,
+      "tasks_vs_base_p2": 6.938893903907228e-18
+    },
+    "arm_2_pnull_projected_lora_sealed_lost": 0,
+    "arm_3_unprojected_lora_matched_norm_sealed_lost": 16,
+    "extra_sealed_losses_arm3_minus_arm2": 16,
+    "unproj_loses_ge_5_more_than_arm2": true,
+    "verdict": "KEEP_PNULL"
+  },
+  "python_in_inference_or_training": false,
+  "regime": "sleep_consolidation",
+  "rsilab_commit": "6e8eb497",
+  "sealed_audit_opened_strictly_post_freeze": true,
+  "sealed_audit_peeking": false,
+  "seed": 20261130202,
+  "split_hygiene": {
+    "all_reference_completions_verified": true,
+    "dev_anchors_count": 72,
+    "dev_anchors_domains": {
+      "arithmetic": 18,
+      "boolean_logic": 18,
+      "code_trace": 18,
+      "language_completion": 18
+    },
+    "dev_select_count": 48,
+    "dev_select_domains": {
+      "arithmetic": 12,
+      "boolean_logic": 12,
+      "code_trace": 12,
+      "language_completion": 12
+    },
+    "legacy_telemetry_counts": {
+      "old_dev_8": 8,
+      "old_eval_12": 12,
+      "old_ind_32": 32
+    },
+    "regvm_task_counts": {
+      "dev_val": 24,
+      "eval_n64": 64,
+      "test_vectors_per_task": 128,
+      "train": 160
+    },
+    "sealed_audit_count": 48,
+    "sealed_audit_domains": {
+      "arithmetic": 12,
+      "boolean_logic": 12,
+      "code_trace": 12,
+      "language_completion": 12
+    },
+    "zero_overlap_verified": true
+  },
+  "status": "COMPLETE",
+  "teacher_calls": 0,
+  "total_wall_secs": 1470.28352027,
+  "training_corpus_stats": {
+    "base_dev_val_nll": 0.4197795313412205,
+    "dev_val_tasks": 24,
+    "eval_n64_tasks": 64,
+    "max_train_seq_len": 256,
+    "retention_replay_in_lora_training": 0,
+    "total_masked_tokens": 7565,
+    "total_train_tokens": 36317,
+    "train_tasks": 160,
+    "truncated_train_samples": 0
+  },
+  "within_gpu_cap": true
+}

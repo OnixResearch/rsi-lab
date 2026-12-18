@@ -1,0 +1,95 @@
+{
+  "format": "rwkv-clm-protected-fit-study/1",
+  "question": "For the same LLM-authored program and successful-TRAIN protection, does a joint norm-constrained fit inside the protected space improve fresh whole-task outcomes beyond both legacy execution and merely rescaling its projected direction? The cached screen used Astra programs; the fresh study uses Opus programs after the proposer amendment.",
+  "diagnosis": {"protocol_commit": "7ad27fd", "path": "runs/astra-diagnosis/20261115-01", "scope": "Previously exposed TRAIN only; no causal whole-task or fresh-retention conclusion"},
+  "parent": {"path": "runs/astra-weight-program/20261114-03/candidate-1", "projection_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9", "advanced_by_study": false},
+  "executor": {
+    "implementation": "rwkv_clm_adapter.editgate.protected_program.apply_preserving_program",
+    "editable": ["head.out.weight", "head.out.bias"],
+    "program_format": "rwkv-clm-output-weight-program/1",
+    "max_edits": 8, "max_relative_norm": 0.02,
+    "anchors": "Every decision of every parent-successful TRAIN multi and solo trajectory; float64 SVD rank rtol1e-10, existing serialized-weight output/argmax guard rtol1e-6. No unseen-retention guarantee.",
+    "targets": "For each instruction use the unchanged parent: unit candidate contrast d, protected activation q=Qh, t=strength*max(0,margin*||Bh||-d^T Bh). No instruction is silently discarded.",
+    "solve": "Minimize ||L Delta-t||^2 + lambda0||Delta||_F^2, L_i(Delta)=d_i^T Delta q_i, subject to Delta H^T=0 and ||Delta||_F<=program.cap*||B||. K_ij=(d_i dot d_j)(q_i dot q_j); lambda0=program.ridge*trace(K)/m. Eigensolve the at-most8x8 Gram; use64 scalar bisection steps only if its ridge solution exceeds the norm cap. No backpropagation or model optimizer.",
+    "refusals": "Invalid/non-TRAIN geometry, zero contrast, fully protected instruction, full-rank anchor space, nonfinite solve, changed anchor argmax/output, or serialized norm violation refuses the candidate. Factorization/backend failure invalidates the attempt rather than becoming a favorable candidate refusal."
+  },
+  "arms": {
+    "legacy": "Unchanged apply_program followed by unchanged project_preserving; no renormalization.",
+    "norm_matched": "Take that program's legacy projected direction, scale its affine Frobenius norm to the protected executor's final serialized norm, then rerun the unchanged retention guard. Require relative norm agreement within1e-6; a zero direction or a guard failure refuses the shared candidate, never substitutes a fake successful edit.",
+    "protected": "Joint constrained solve in the protected space; exactly the same program, parent, anchors and norm cap.",
+    "references": ["unchanged parent", "existing rules policy"]
+  },
+  "cached_state_probe": {
+    "input": "runs/astra-proposer/20261115-01", "input_tree_sha256": "d63ed202828ca76e41b02546bdf5167d98a3677e40f1d39420910e13bf73f87d",
+    "output": "runs/astra-protected-fit/20261115-01",
+    "population": "All36 frozen programs from six TRAIN blocks, including18 Astra and18 heuristic programs; all806 successful-TRAIN anchors. Keep both method strata separate and keep refusals. Same captured states, not new trajectories.",
+    "metrics": ["Requested pairwise positives and preferred argmax under legacy, norm-matched and protected weights", "Final affine norm and exact per-program norm match", "Every anchor's post-cast output/argmax protection", "Joint objective residual and requested margins actually attained", "All refusals, frozen tensor/input identities and elapsed CPU cost"],
+    "eligibility_for_fresh_study": "No instrument failure; every nonrefused new patch passes the existing full anchor guard. Across all116 frozen Astra instructions, the protected arm must realize strictly more positive requested contrasts than BOTH legacy and norm-matched arms. Any refused shared candidate contributes its unchanged-parent instruction outcomes to all three arms; no dropped denominator. This is a necessary mechanism screen, not proof of fresh-task gain.",
+    "fresh_model_rollouts": 0, "teacher_calls": 0, "checkpoint_adoption": false,
+    "artifacts": "Save source/protocol/input identities, all receipts and both new output-affine patch tensors. These are explicitly patches bound to the full parent, not mislabeled runnable checkpoints. Retain two digest-verified copies."
+  },
+  "fresh_protocol_amendment": {
+    "timing": "After the b0dca48 cached-state outcome and independent review, before any fresh cohort or proposal",
+    "original_protocol_commit": "b0dca48",
+    "changes": "Make TRAIN selection tie-breaks symmetric across executors and explicitly disclose preservation/ridge semantics in the fresh teacher prompt",
+    "cached_screen_rule_and_verdict_unchanged": true,
+    "posthoc_audit": "runs/astra-protected-fit/audit-20261115-01",
+    "no_fresh_measurement_yet": true
+  },
+  "proposer_and_operational_amendment": {
+    "timing": "After the 0231b98 cached-probe closeout; before any attempt claim, fresh cohort, proposal or model rollout",
+    "reason": "openai-codex/gpt-6-astra is unavailable: the Pro Codex account's 7-day window is exhausted until 2026-11-21T16:16:41Z, the only other linked Codex account (free plan) returned usage_limit_reached for Astra, and no other subscription route exists. The user then instructed: use opus.",
+    "teacher_before": "openai-codex/gpt-6-astra", "teacher_after": "anthropic/claude-opus-5-5",
+    "operational_preflight": "One one-word connectivity call each to Astra (refused, usage limit) and Opus (OAuth credential 20, 2147 tokens) before the amendment; neither saw study data and neither is an experimental call",
+    "consequence": "The fresh study tests the three executors on Opus-authored programs. It is not an Astra result and not a proposer comparison. Every other scientific design element, seed, alpha, endpoint and retention rule is unchanged.",
+    "other_changes": "Teacher timeout 300 to 900 seconds for high-thinking Opus; deterministic response parse and quota-gated dispatch rules; complete operational execution section and driver source binding."
+  },
+  "fresh_study": {
+    "launch_condition": "Only after the cached-state eligibility screen passes, the full source gate passes and the complete source-bound operational protocol/driver is frozen before any fresh data. This preregistration does not launch the fresh study.",
+    "teacher": {"model": "anthropic/claude-opus-5-5", "thinking": "high", "calls_per_block": 1, "candidates_per_call": 3, "timeout_seconds": 900, "fallback": null, "adjudicator": null, "prompt": "TRAIN-only visible packets/candidates/scores and the three trusted executor definitions. No hidden vectors, validation outcomes or extra repair call. One shared proposal batch for all three executors. Explain that protected targets use the fixed parent, not sequential outputs; preserve selects legacy soft constraints whereas the protected arm enforces every successful-TRAIN anchor; ridge is a floor and has no effect when the norm constraint requires a larger multiplier. All36 historical probe programs hit their caps and none achieved its requested normalized margin. This is disclosed TRAIN mechanism evidence, not a forecast or validation label.", "response_parse": "Accept exactly one bare JSON object or exactly one surrounding ``` or ```json fence containing it, with exactly the key programs and three entries. Anything else, a provider/usage-limit error, or a timeout is a terminal proposal failure: no repair, retry, fallback or substitute batch. Malformed individual programs are executor refusals of their slots.", "subscription": "OAuth only: refuse active API-key credentials, verify the answering credential is an OAuth row of the requested provider and model."},
+    "pool": {"train": 24, "val_per_cohort": 24, "test": 0, "sample": {"categories": {"delayed_fact": 1, "correction": 1, "changed_question": 1, "no_comm": 1, "dependent": 1.5}, "p_intervention": 0.5}},
+    "blocks": [
+      {"index": 0, "train_seed": 281519001, "cohort_seeds": [281519201,281519202,281519203,281519204,281519205,281519206,281519207,281519208]},
+      {"index": 1, "train_seed": 281519002, "cohort_seeds": [281519301,281519302,281519303,281519304,281519305,281519306,281519307,281519308]},
+      {"index": 2, "train_seed": 281519003, "cohort_seeds": [281519401,281519402,281519403,281519404,281519405,281519406,281519407,281519408]},
+      {"index": 3, "train_seed": 281519004, "cohort_seeds": [281519501,281519502,281519503,281519504,281519505,281519506,281519507,281519508]},
+      {"index": 4, "train_seed": 281519005, "cohort_seeds": [281519601,281519602,281519603,281519604,281519605,281519606,281519607,281519608]},
+      {"index": 5, "train_seed": 281519006, "cohort_seeds": [281519701,281519702,281519703,281519704,281519705,281519706,281519707,281519708]},
+      {"index": 6, "train_seed": 281519007, "cohort_seeds": [281519801,281519802,281519803,281519804,281519805,281519806,281519807,281519808]}
+    ],
+    "exclusions": {"path": "python/configs/astra_protected_fit_exclusions.json", "sha256": "162723f0217678339afe416fe4a14895baf17b17163c7b6268d74bbae6db7db7", "pools": 136, "normalized_parents": 5778, "rule": "Reject any normalized scenario identity in the manifest or any earlier newly generated TRAIN/VAL pool. Historical validation manifests are identity-only; never inspect trajectories or outcomes for editing."},
+    "controller": {"action": "argmax", "communication": "rules", "sidecar": null, "batch_worlds": 1, "max_pendings": 128},
+    "selection": {
+      "data": "TRAIN only", "slots_per_executor": 3,
+      "shared_admissibility": "All three executor variants for a program must exist, preserve every anchor, leave all seven other projection tensors byte-identical, have zero paired parent-successful TRAIN multi and solo losses, and satisfy norm matching. A refusal consumes the shared slot.",
+      "shared_program_order": ["minimum multi whole-task successes across the three executor variants", "minimum multi root-success sum across the three variants", "sum of multi whole-task successes across the three variants", "negative maximum final relative norm across the three variants", "negative proposal index"],
+      "no_admissible": "All three study arms explicitly output the unchanged parent, still evaluated; no extra proposal, repair or retry.",
+      "paired_identity": "Select one common program index per block, not separate winners. Protected and norm-matched validation checkpoints therefore remain norm-matched and differ only in direction/within-region fit, not a different selected program or larger selected norm.",
+      "freeze": "Publish every block's shared slot, three tensor identities and TRAIN accounting before generating any fresh validation scenario. No intermediate validation inspection."
+    },
+    "validation": {"policies": ["parent","legacy","norm_matched","protected","rules"], "conditions": ["multi","solo"], "order": "Rotate the five policies by(block+cohort)%5; multi then solo within each policy", "complete_episode_records": 13440},
+    "comparison": {"series": "matched-proposer-confirmation", "study_index": 1, "alpha": 0.0125, "spending": "0.05/2^(study_index+1)", "unit": "Independent TRAIN/proposal/VAL block", "primary": "Intersection-union: one-sided exact sign tests on protected-minus-legacy, protected-minus-norm_matched, and protected-minus-parent block multi success differences must ALL have p<=0.0125. Ties are nonwins. Also require ZERO paired parent-successful solo losses across ALL seven protected outputs. A higher total solo score cannot compensate for any loss.", "reachability": "Seven positive differences give1/128=0.0078125; six positives and one nonwin give8/128=0.0625. No optional stopping, block replacement, endpoint switching or validation winner selection.", "checkpoint_adoption": false},
+    "resources": {"host": "gb10-node-2", "controller_host": "linux-host-b", "development_worker_seconds_per_block": 2700, "validation_worker_seconds_per_block": 4500, "total_worker_seconds": 50400, "development_seconds_per_arm_including_shared_proposal": 900, "validation_seconds_per_arm": 1500, "memory_max_gib": 48, "minimum_host_available_gib": 12, "swap_max_bytes": 0, "tasks_max": 256, "threads": 2, "retries": 0, "services": "Require idle GPU and unchanged user services; do not stop or change serving containers", "accounting": "Shared capture, references, embedding/startup and the single proposal wall time charged one third to each arm. No unused slot or budget reallocation. Retain teacher tokens and CPU solve costs separately. Task-scoped authority/death watchdog and hard remaining-arm deadlines required."},
+    "execution": {
+      "driver": "python/scripts/astra_protected_fit_study.py with astra_protected_fit_operator.py, astra_protected_fit_worker.sh and astra_protected_fit_report.py",
+      "host": "gb10-node-2", "controller_host": "linux-host-b", "authority_port": 49174,
+      "authority": "Task-scoped loopback HTTP authority on linux-host-b through an authenticated SSH reverse tunnel. Require a verified shared status before every model phase and proposal; check every ten seconds during model work. Unreachable or failed authority stops the worker. No service or account changes.",
+      "attempt_registry": "/workspace/.local/state/rsi-lab/attempts",
+      "local_development_root": "runs/astra-protected-fit/fresh-20261115-01",
+      "remote_development_root": "/workspace/rsi-spark-20261115/protected-fit-01/run",
+      "local_validation_root": "runs/astra-protected-fit/fresh-validation-20261115-01",
+      "remote_validation_root": "/workspace/rsi-spark-20261115/protected-fit-validation-01/run",
+      "final_receipt": "runs/astra-protected-fit/fresh-custody-20261115-01/FINAL.json",
+      "custody_ssh": ["-o","IdentitiesOnly=yes","-i","/workspace/.ssh/framework","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=10","-o","ServerAliveInterval=30","-J","workstation-host","user@192.0.2.11"],
+      "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+      "selection_file": "python/configs/astra_protected_fit_round1_selected.json",
+      "teacher_preflight_max_used_fraction": 0.85,
+      "teacher_dispatch": "Run the seven proposals on the controller after all seven parent captures and before any candidate phase. The controller may wait, uncharged, before dispatching a proposal phase until every window of the provider is at most 0.85 used; the in-phase preflight refuses above that. No retry after dispatch.",
+      "action_cache": "Development uses an isolated copy of runs/astra-proposer/validation-20261115-01-cache/actions.sqlite; validation uses an isolated copy of the post-development cache. Cached text embeddings carry no outcome information.",
+      "workspace": "Isolated Spark workspace from a git-archive python export at the frozen revision, the previously used pinned venv (torch 2.14.0+cu130), private caches and temporary files. Network-isolated model workers under systemd user units. The incumbent vllm_dsv41 container state string must be identical before and after every phase.",
+      "transfers": "rsync -a without delete between registered roots; compare complete tree digests after each transfer. Never edit a measured file.",
+      "phases": "Controller prepare; Spark pre-0..6; controller propose-0..6; Spark candidates-0..6 then select; publish selections; controller prepare-validation; Spark embed-val and cohort-0..7 per block, then report; independent audit; controller finalize."
+    },
+    "custody": "Freeze all executing Python/driver/protocol sources, parent/model/cache identities, ordering, resource limits and terminal gate before fresh generation. Save every selected/rejected/refused program, full checkpoint and native episode root roster. Independently recompute all13440 records and compare complete immutable payload digests on two hosts before external FINAL. No TEST, runtime/Harbor inference, production promotion or RSI claim."
+  }
+}

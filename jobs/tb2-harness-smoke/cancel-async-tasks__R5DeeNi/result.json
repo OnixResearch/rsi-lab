@@ -1,0 +1,452 @@
+{
+    "id": "5d0d02bc-4c5f-41da-b12f-6b7bb0622090",
+    "task_name": "cancel-async-tasks",
+    "trial_name": "cancel-async-tasks__R5DeeNi",
+    "trial_uri": "file:///workspace/git/rwkv-clm/jobs/tb2-harness-smoke/cancel-async-tasks__R5DeeNi",
+    "task_id": {
+        "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+        "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+        "path": "cancel-async-tasks"
+    },
+    "source": "terminal-bench",
+    "task_checksum": "283c70ca90688dc09a969d24e3ed137ba0f00d23018df68771bdf86526b82047",
+    "config": {
+        "task": {
+            "path": "cancel-async-tasks",
+            "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+            "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "terminal-bench"
+        },
+        "trial_name": "cancel-async-tasks__R5DeeNi",
+        "trials_dir": "jobs/tb2-harness-smoke",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": null,
+            "import_path": "rwkv_clm_harbor.terminal_agent:TerminalSwarmAgent",
+            "model_name": null,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": 900.0,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {
+                "swarm_binary": "/workspace/git/rwkv-clm/target/debug/swarm",
+                "backend": "deterministic-test",
+                "proposer": "none",
+                "agents": 1,
+                "budget": 8,
+                "episode_timeout_ms": 120000
+            },
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "stream": false,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "fd85a1ca-726e-4797-bad9-6b3083a53103",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "rwkv-clm-swarm-terminal",
+        "version": "0.1.0",
+        "model_info": null
+    },
+    "agent_result": {
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null,
+        "model_usage": null,
+        "rollout_details": null,
+        "metadata": {
+            "rwkv_clm_terminal": {
+                "harbor_agent_version": "0.1.0",
+                "swarm_binary_sha256": "a3e322a0036c5d3bf2b931a4c3ddcdc51305d12edc56621c8fbfe1a8da695ee7",
+                "scenario_sha256": "73afb00d8f2179782b2ef419830eb5a10012352ad3d576ba30fee45ab4bb3559",
+                "settings": {
+                    "proposer": "none",
+                    "solution_script": null,
+                    "teacher_model": null,
+                    "agents": 1,
+                    "ownership": "shared",
+                    "backend": "deterministic-test",
+                    "budget": 8,
+                    "episode_timeout_ms": 120000,
+                    "command_timeout_sec": 300,
+                    "shared_db": null,
+                    "teacher_sql": false,
+                    "growth": false,
+                    "dependent": false,
+                    "data_dir": null,
+                    "seed_state": null,
+                    "own_artifacts": false,
+                    "capabilities": null
+                },
+                "execution": {
+                    "argv": [
+                        "/workspace/git/rwkv-clm/target/debug/swarm",
+                        "demo",
+                        "local",
+                        "--scenario",
+                        "jobs/tb2-harness-smoke/cancel-async-tasks__R5DeeNi/agent/scenario.json",
+                        "--environment-socket",
+                        "jobs/tb2-harness-smoke/cancel-async-tasks__R5DeeNi/agent/environment.sock",
+                        "--environment-timeout-ms",
+                        "330000",
+                        "--backend",
+                        "deterministic-test",
+                        "--comm-policy",
+                        "deterministic",
+                        "--budget",
+                        "8",
+                        "--timeout-ms",
+                        "120000",
+                        "--request-timeout-ms",
+                        "5000",
+                        "--metrics-json",
+                        "jobs/tb2-harness-smoke/cancel-async-tasks__R5DeeNi/agent/summary.json",
+                        "--events-jsonl",
+                        "jobs/tb2-harness-smoke/cancel-async-tasks__R5DeeNi/agent/trace.jsonl"
+                    ],
+                    "pid": 1014665,
+                    "started_at": "2026-10-29T02:08:53.194452+00:00",
+                    "elapsed_seconds": 0.16568892798386514,
+                    "exit_code": 2,
+                    "timed_out": false,
+                    "interrupted": false,
+                    "error_type": null,
+                    "error": null
+                },
+                "shared_db_syncs": [],
+                "peer_deliveries": [
+                    {
+                        "task": "env-1",
+                        "peers": 0
+                    },
+                    {
+                        "task": "env-coordinator",
+                        "peers": 0
+                    }
+                ],
+                "refusals": [],
+                "capability_refusals": [],
+                "environment_ops": [
+                    {
+                        "op": "propose",
+                        "task": "env-1",
+                        "agent": "w1",
+                        "question": "Create a Python function called `async run_tasks(tasks: list[Callable[[], Awaitable[None]]], max_concurrent: int) -> None` where each task is an async job to be run and `max_concurrent` is the max number of tasks that can be run concurrently. Put the function in a file called `/app/run.py` so that it can be imported using `from run import run_tasks`.\n\nJust use the system python to implement. Feel free to install packages if you need to. Sometimes I cancel runs via keyboard interrupt but I want the tasks' cleanup code to still run.\n\n\nYour part: Create a Python function called `async run_tasks(tasks: list[Callable[[], Awaitable[None]]], max_concurrent: int) ->",
+                        "observations": [],
+                        "max": 8
+                    },
+                    {
+                        "op": "propose",
+                        "task": "env-coordinator",
+                        "agent": "c0",
+                        "question": "Create a Python function called `async run_tasks(tasks: list[Callable[[], Awaitable[None]]], max_concurrent: int) -> None` where each task is an async job to be run and `max_concurrent` is the max number of tasks that can be run concurrently. Put the function in a file called `/app/run.py` so that it can be imported using `from run import run_tasks`.\n\nJust use the system python to implement. Feel free to install packages if you need to. Sometimes I cancel runs via keyboard interrupt but I want the tasks' cleanup code to still run.\n\n\nCoordinate the parts and finish the task.",
+                        "observations": [],
+                        "max": 8
+                    }
+                ],
+                "commands_served": [],
+                "runtime": {
+                    "scenario": "harbor-terminal",
+                    "seed": 0,
+                    "label": {
+                        "transport": "local-process",
+                        "backend": "deterministic-test"
+                    },
+                    "policy": "decisions scored by backend; communication: deterministic rules",
+                    "nodes": [
+                        "local"
+                    ],
+                    "elapsed_ms": 156,
+                    "timed_out": false,
+                    "tasks": [
+                        {
+                            "id": "env-1",
+                            "assignee": "w1",
+                            "answer": null,
+                            "correct": false,
+                            "completions": 0,
+                            "cancelled": false,
+                            "messages": 0,
+                            "bytes": 0,
+                            "communication_useful": true
+                        },
+                        {
+                            "id": "env-coordinator",
+                            "assignee": "c0",
+                            "answer": null,
+                            "correct": false,
+                            "completions": 0,
+                            "cancelled": false,
+                            "messages": 2,
+                            "bytes": 356,
+                            "communication_useful": true
+                        }
+                    ],
+                    "checklist": {
+                        "delegation": false,
+                        "useful_finding": false,
+                        "evidence_fetch": false,
+                        "completion": false,
+                        "redundant_work_cancelled": false,
+                        "correction_applied": false,
+                        "no_value_task_silent": true,
+                        "recovered_after_interruption": false
+                    },
+                    "reports_published": 0,
+                    "duplicate_side_effects": 0,
+                    "interrupted_node": null,
+                    "recovery": [],
+                    "budget_used": 15,
+                    "budget_exhausted": true,
+                    "metrics": {
+                        "label": {
+                            "transport": "local-process",
+                            "backend": "deterministic-test"
+                        },
+                        "counters": {
+                            "agents_cloned": 0,
+                            "agents_retired": 0,
+                            "agents_spawned": 0,
+                            "agents_specialized": 0,
+                            "artifact_bytes": 0,
+                            "backend_calls": 3,
+                            "backend_connection_lost": 0,
+                            "backend_time_us": 1076,
+                            "bytes_sent": 356,
+                            "cancels_sent": 0,
+                            "coalesced": 0,
+                            "commands_failed": 0,
+                            "commands_proposal_expired": 0,
+                            "commands_proposal_failures": 0,
+                            "commands_proposed": 0,
+                            "commands_ran": 0,
+                            "commands_replayed": 0,
+                            "coordination_invalid": 0,
+                            "coordinator_decisions": 1,
+                            "corrections_applied": 0,
+                            "corrections_lost": 0,
+                            "decided.aggregate": 0,
+                            "decided.ask_status": 0,
+                            "decided.assign_fact": 1,
+                            "decided.assign_subtask": 0,
+                            "decided.cancel_redundant": 0,
+                            "decided.clone_self": 0,
+                            "decided.complete": 0,
+                            "decided.defer": 0,
+                            "decided.fetch_evidence": 0,
+                            "decided.reassign_fact": 0,
+                            "decided.request_information": 0,
+                            "decided.retire_child": 0,
+                            "decided.run_command": 0,
+                            "decided.search_local": 1,
+                            "decided.share_finding": 0,
+                            "decided.spawn_child": 0,
+                            "decided.specialize": 0,
+                            "decided.wait": 1,
+                            "decisions": 3,
+                            "delivered": 2,
+                            "dependents_invalidated": 0,
+                            "doc_updates_duplicate": 0,
+                            "doc_updates_redelivered": 0,
+                            "duplicate_work": 0,
+                            "duplicates": 0,
+                            "events_ingested": 12,
+                            "evidence_fetched": 0,
+                            "expired": 0,
+                            "facts_dropped": 0,
+                            "forks_shared": 0,
+                            "growth_refused.agent_budget": 0,
+                            "growth_refused.children": 0,
+                            "growth_refused.cooldown": 0,
+                            "growth_refused.generation": 0,
+                            "growth_refused.memory_budget": 0,
+                            "growth_refused.other": 0,
+                            "ingest_calls": 10,
+                            "ingest_failures": 0,
+                            "ingest_time_us": 478,
+                            "intervention_delayed": 0,
+                            "intervention_dropped": 0,
+                            "intervention_peer_down": 0,
+                            "intervention_reordered": 0,
+                            "invalid_actions": 0,
+                            "liveness_redecisions": 0,
+                            "messages_received": 2,
+                            "messages_sent": 2,
+                            "model_state_resyncs": 0,
+                            "model_state_unhealthy": 0,
+                            "overloaded": 0,
+                            "packet_notes": 0,
+                            "payload_bytes_sent": 0,
+                            "payload_items_sent": 0,
+                            "peak_agents": 2,
+                            "placeholders_unresolved": 0,
+                            "publications_stale": 0,
+                            "reassignments": 0,
+                            "rejected": 0,
+                            "rejected_latent": 0,
+                            "rejected_model_revision": 0,
+                            "rejected_not_admitted": 0,
+                            "rejected_oversize_frame": 0,
+                            "rejected_protocol_version": 0,
+                            "rejected_too_large": 0,
+                            "rejected_unbound_sender": 0,
+                            "replies_lost": 0,
+                            "reports_retracted": 0,
+                            "request_timeouts": 0,
+                            "requests_lost": 0,
+                            "requests_stalled": 0,
+                            "requests_unresolved": 0,
+                            "requests_withdrawn": 0,
+                            "retries": 0,
+                            "side_effects_applied": 0,
+                            "side_effects_suppressed": 0,
+                            "sql_failed": 0,
+                            "sql_ok": 0,
+                            "sql_rejected": 0,
+                            "sql_rows": 0,
+                            "sql_statements": 0,
+                            "sql_truncated": 0,
+                            "stale_decisions": 0,
+                            "stale_results": 0,
+                            "status_replies": 0,
+                            "status_requests": 0,
+                            "task_updates": 0,
+                            "tasks_cancelled": 0,
+                            "tasks_completed": 0,
+                            "tools_aborted": 0,
+                            "tools_cached": 0,
+                            "tools_executed": 1,
+                            "transport_errors": 0
+                        },
+                        "histograms": {
+                            "decision_us": {
+                                "count": 3,
+                                "p50": 247,
+                                "p95": 268,
+                                "p99": 268,
+                                "max": 268
+                            },
+                            "fetch_us": {
+                                "count": 0,
+                                "p50": 0,
+                                "p95": 0,
+                                "p99": 0,
+                                "max": 0
+                            },
+                            "ingest_us": {
+                                "count": 10,
+                                "p50": 36,
+                                "p95": 127,
+                                "p99": 127,
+                                "max": 127
+                            },
+                            "queue_wait_us": {
+                                "count": 2,
+                                "p50": 31,
+                                "p95": 96,
+                                "p99": 96,
+                                "max": 96
+                            },
+                            "serialize_us": {
+                                "count": 0,
+                                "p50": 0,
+                                "p95": 0,
+                                "p99": 0,
+                                "max": 0
+                            },
+                            "transport_us": {
+                                "count": 2,
+                                "p50": 68,
+                                "p95": 2641,
+                                "p99": 2641,
+                                "max": 2641
+                            }
+                        },
+                        "per_task": {
+                            "env-coordinator": {
+                                "messages": 2,
+                                "bytes": 356
+                            }
+                        },
+                        "per_kind": {
+                            "ack": {
+                                "messages": 1,
+                                "bytes": 127
+                            },
+                            "evidence_request": {
+                                "messages": 1,
+                                "bytes": 229
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0.0
+        }
+    },
+    "verifier_environment_mode": "shared",
+    "exception_info": null,
+    "started_at": "2026-10-29T02:08:49.261763Z",
+    "finished_at": "2026-10-29T02:09:14.287557Z",
+    "environment_setup": {
+        "started_at": "2026-10-29T02:08:49.262453Z",
+        "finished_at": "2026-10-29T02:08:53.193555Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-10-29T02:08:53.193586Z",
+        "finished_at": "2026-10-29T02:08:53.193632Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-10-29T02:08:53.193698Z",
+        "finished_at": "2026-10-29T02:08:53.982972Z"
+    },
+    "verifier": {
+        "started_at": "2026-10-29T02:08:54.217485Z",
+        "finished_at": "2026-10-29T02:09:03.492182Z"
+    },
+    "step_results": null
+}

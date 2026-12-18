@@ -1,0 +1,14 @@
+[project]
+name = "rwkv-clm-harbor"
+version = "0.1.0"
+description = "Harbor-backed RWKV-CLM swarm investigation harness"
+requires-python = ">=3.12"
+license = "MIT OR Apache-2.0"
+dependencies = ["harbor==0.24.0"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

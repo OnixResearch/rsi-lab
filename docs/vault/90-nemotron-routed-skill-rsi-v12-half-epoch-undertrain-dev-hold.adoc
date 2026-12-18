@@ -1,0 +1,34 @@
+= Vault Note 90: `Nemotron-RoutedSkill-RSI-v12` (`STOP_DEV` / `HOLD_STAY_DEV` — Cutting `train_g1` to `10` Steps on `20` Examples Undertrained `g1_c1` at `0.50` Epochs; `g1_c0` Hit `8/8 [100%]`)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 45
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `837122f0` (`18/18` unit tests + `AGENTS.md` size-cap test `PASS`; `920` prior `v1–v11` EVALs excluded; native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v12.ncl` with `--data-dir`, `ne:PROMOTE`, and `--progress jsonl`)
+* **Verdict:** Binding **`STOP_DEV` (`HOLD_STAY_DEV`)** cleanly gated by `lattice` (`run_id: 0`, `16/16` nodes, `completed = 6`, `0` failures; `dev_secs = 3,708.12s <= 7,200s`, `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+* **Upstream Friction:** `OnixResearch/lattice @ 2c661898, e25965be` (verified cleanly live); `OnixResearch/dots-onixos @ 69de337` (guard active); `OnixResearch/mneme` (`ec1f047d…` just released — now unblocked to fix `mneme document import` external-file staging upstream under Rising-Tide Mandate!).
+
+== 1. Measured Stage-A Receipts (Aggregate Only)
+
+* **Anti-Starvation `search-g1` (`20`/fam = `80` tasks, `repair_turns = 3`, `680.55s`):** Recovered **`30`** verified fixes across **all `4/4` clusters** (`c0=9`, `c1=15`, `c2=3`, `c3=3`; `distinct_ratio = 91.67%`, `0.0%` trunc, `0` think hits).
+* **`train_g1` (`10` steps × `4` clusters, `lr = 2.25e-4`, `kl_beta = 0.08`, `965.86s`):**
+  * Cutting `max_steps` from `11 → 10` on `20`-example clusters (`pos + rep = 20`) left `g1_c0` and `g1_c1` at **`0.50` epochs** (literally half of their own training examples unseen!) while saving only `16s` vs `v11` (`981.9s → 965.9s`).
+  * `g1_c0`: `pos=9, rep=11, steps=10, epochs=0.50, loss=0.0361, ΔF=1.138`
+  * `g1_c1`: `pos=15, rep=5, steps=10, epochs=0.50, loss=0.0767, ΔF=1.186`
+  * `g1_c2`: `pos=3, rep=10, steps=10, epochs=0.77, loss=0.3357, ΔF=1.008`
+  * `g1_c3`: `pos=3, rep=9, steps=10, epochs=0.83, loss=0.0814, ΔF=1.235`
+* **`DEV_CLUSTER_GATE_G1 (16)` & `DEV_GUARD_32` (`8`/fam, Same-Server Bit-Exact `B = 1`):**
+  * `CG1` admitted `[0, 1, 3]` (`5W : 1L`: `c0: 1W:0L`, `c1: 2W:0L`, `c3: 2W:1L`; `c2: 1W:2L` rejected).
+  * `DEV_GUARD_32` (`G0` drew a high `20/32 = 62.5%`, incl. `7/8` bitpack):
+    * `bitpack`: `7/8 → 8/8` (**`1W : 0L`, `100%`!**)
+    * `parity` (`0.50` epochs!): `5/8 → 5/8` (`1W : 1L`)
+    * `dp_forbid_run`: `4/8 → 3/8` (`0W : 1L`)
+    * `sliding` (unrouted): `4/8 → 4/8` (`0W : 0L` bit-exact)
+    * **Total:** `20/32 → 20/32` (`2W : 2L`, `0.0 pp`, `p1 = 0.6875`, **`0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits**) → Lattice cleanly sealed **`STOP_DEV` (`HOLD_STAY_DEV`)**.
+
+== 2. Key Takeaway for `v13`
+
+1. **Never drop `train_g1` to `0.50` epochs on `20`-example clusters:** Cutting `11 → 10` steps saved only `16s` while starving `g1_c1` (`15` recovered fixes) of half its own data! Restore `train_g1` to **`14` steps** (`>= 0.70` epochs on `20` examples, matching `v6` `9W:0L` & `v7` `7W:1L`) and cap `replay` cleanly so every recovered fix is trained on at least once.
+2. **Where the real DEV time (`2,352s` = 39 min!) actually goes:** `train_g1` + `train_stage_b` spend `~900s` loading Nemotron-30B twice, and `gate_g1` + `gate_stage_b` spend `~1,460s` restarting vLLM twice (`~700–760s` each for CUDA graph compilation!). Before running `v13`, we should also check whether keeping `v11`'s `12–14` Stage-A steps + `g2_per_family = 12` + `7/8/7` Stage-B steps (or speeding up vLLM LoRA boot via bounded `--compilation-config` CUDA-graph sizes!) buys `>600s` of real DEV headroom without sacrificing a single gradient step!

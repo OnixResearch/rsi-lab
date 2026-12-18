@@ -1,0 +1,66 @@
+{
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "question": "Does the round-five TRAIN-selected edit incrementally improve the frozen accepted round-three parent across fresh cohorts without observed solo regression?",
+  "pilot": "runs/astra-weight-program/20261115-05",
+  "parent_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+  "cohort_seeds": [
+    281515601,
+    281515602,
+    281515603,
+    281515604,
+    281515605,
+    281515606,
+    281515607,
+    281515608
+  ],
+  "episodes_per_cohort": 24,
+  "sample": {
+    "categories": {
+      "delayed_fact": 1,
+      "correction": 1,
+      "changed_question": 1,
+      "no_comm": 1,
+      "dependent": 1.5
+    },
+    "p_intervention": 0.5
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "primary": {
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 6,
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+    "rationale": "Owner-authorized prospective incremental advancement: the original 16/192 magnitude floor was half the first pilot's gain, not a minimum worthwhile effect for every edit. Explicit null removes only that hurdle; confidence and cohort consistency remain binding."
+  },
+  "retention": {
+    "maximum_paired_solo_losses": 0,
+    "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "model_worker_seconds_total": 3600,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "network": "model workers network-isolated",
+    "services": "require idle GPU; never change serving services",
+    "retries": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "test_execution": false
+  },
+  "claims": "One additional adaptive synthetic-cohort real-model weight-program round. Experimental advancement only, not a Harbor or Rust-runtime result, a matched-budget causal ablation, a proposer comparison, production promotion or evidence of recursive self-improvement. Repeated nominal 95% intervals do not provide an across-round false-positive guarantee; zero observed solo losses does not establish zero population risk.",
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or selecting another candidate after VAL.",
+  "custody": "retain all inputs, proposals, checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+  "child_sha256": "ee870e3067e98da25037f7334ae8a3c658fa32b784fb102db62b9be85eb4c615"
+}

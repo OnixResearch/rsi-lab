@@ -1,0 +1,53 @@
+= Phase-4 (`Nemotron-GRPO-v1`) On-Policy & Decoupled-IS Binary-Verifier RLVR/GRPO Self-RSI (`HOLD_STAY_DEV` / `CLOSED`)
+:toc: macro
+:idprefix:
+:idseparator: -
+
+*Date:* 2026-12-04 +
+*Regime:* `sleep_consolidation` (`--enable-experiment`, `AGENTS.md §1` 2026-11-27 amendment; `0.0` existing-campaign `α` spent; production Harbor/Rust bundle untouched) +
+*Pre-GPU Freeze & Fix Commits:* `fda786b2` (Stage-0 v2 preregistration post-Claude Opus 5.5 `#533` M1–M7 review, `20/20` Rust `compiler-lab` Cranelift JIT parity, live `G0_raw` `G0` smoke) + `4679392c` (`wiseft_merge_bf16` / `summarize_and_check_budgets` kwarg parity fix in both `grpo_trainer.py` & `lora_trainer.py` + AST & pure-backend regression test, `16/16` unit tests PASS) +
+*Scope Qualifier:* Dual-Spark `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` untouched public base checkpoint (`G0_raw`), pure binary environment-verifier RLVR/GRPO (`r = all_correct ∈ {0, 1}`, `teacher_calls = 0`, Schulman KL `β = 0.04`, `P_null` + WiSE-FT BF16 clone merge), unified decode cap (`enable_thinking=False`, `max_tokens=768`, `0` raw think token IDs `12`/`13`), evaluating `P4_EVAL_CONFIRM (N = 128: 96 in-family + 32 brand-new unseen OOF transfer families p4_oof_clamp_mux & p4_oof_bit_perm)`, natively orchestrated via 13-node Lattice Nickel DAG (`workflows/nemotron-phase4-grpo-rlvr.ncl`, `run:21`, `0` failures). +
+*Receipt SHA-256 Digests:* `decision_lockbox.json` `00a8331f0ee26110…`, `stage_b_evals.json` `56182d6b3369f078…`, `stage_b_batch_receipt.json` `42ed0277d1c2f9dd…`, `gen1_receipt.json` `316c54573aa105ab…`, `budget_ledger.json` `1601e6f1a0fc0a80…`. +
+*Verdict:* **`HOLD_STAY_DEV`** → **Binding Preregistered Line Closure (`PHASE4_NOTHINK_RLVR_CLOSED`)** per `AGENTS.md §2.6` and `docs/prereg/nemotron35_phase4_grpo_rlvr.md` (blind 4-arm external `environment-lab` lockbox preserved **100% unspent**).
+
+== 1. Complete 5-Arm Empirical Scoreboard
+
+Every mechanical, safety, compute-cap, and retention invariant passed cleanly (`dev_secs = 6,251.97s <= 7,200s`, `val_secs = 5,298.52s <= 7,200s`, `0.0%` truncation across all 5 arms on `P4_EVAL_CONFIRM`, `step0_max_lp_diff = 0.0` bitwise across all trained arms, `shared_gram_sha256 = 1f5bb1862e12…` across all 3 Stage-B arms, all 3 Rust `data-lab audit-multigen-lineage` checks `PASS` with `0` held-out leakage / `0` cross-gen overlap / `0` teacher calls).
+
+[cols="2,1,1,2,2,2,1,1",options="header"]
+|===
+| Arm | Steps | `ΔW` Frob / KL | `P4_DEV_GUARD (48)` | `P4_EVAL_CONFIRM` In-Family (`96`) | `P4_EVAL_CONFIRM` Brand-New OOF (`32`) | `EVAL` Total (`128`) | `RET_24` / `OOF_36`
+| `G0_raw` (Untouched Base) | 0 | `0.0` / `0.0` | `9/48` (`18.8%`) | `14/96` (`14.6%`) | **`16/32` (`50.0%`)** | `30/128` | `15/24` / `34/36`
+| `G1_GRPO` (Gen-1 On-Policy) | `24` | `0.5567` / `0.00174` | **`12/48` (`+5W:2L`)** | `15/96` (`+1`) | **`16/32` (`0` reg)** | `31/128` | `15/24` / `34/36` (`0L`)
+| `G2_GRPO` (Gen-2 On-Policy) | `20` | `0.3213` / `0.00056` | `12/48` | `17/96` (`+3`) | **`16/32` (`0` reg)** | `33/128` | `15/24` / `34/36` (`0L`)
+| `frozen_G0_GRPO` (Decoupled-IS `G0` data) | `20` | `0.3311` / `0.00052` | **`13/48`** | **`19/96` (`+5`)** | **`16/32` (`0` reg)** | **`35/128`** | `15/24` / `34/36` (`0L`)
+| `placebo_grpo` (Unbiased Uniform Shuffle, `r_adv=+0.05`) | `20` | `0.3212` / `0.00085` | `11/48` | **`19/96` (`+5`)** | **`16/32` (`0` reg)** | **`35/128`** | `15/24` / `34/36` (`0L`)
+|===
+
+=== Pre-Lockbox Gate & Paired McNemar Comparisons (`P4_EVAL_CONFIRM`, `N = 128`)
+
+* `G2_GRPO` vs `G0_raw`: `33` vs `30` (`5W : 2L`, `+3`, one-sided exact McNemar `p1 = 0.2266` — FAIL `< 0.05`)
+* `G2_GRPO` vs `G1_GRPO`: `33` vs `31` (`3W : 1L`, `+2`, `p1 = 0.3125` — FAIL `< 0.05`)
+* `G2_GRPO` vs `frozen_G0_GRPO`: `33` vs `35` (`1W : 3L`, `-2`, `p1 = 0.9375` — FAIL)
+* `G2_GRPO` vs `placebo_grpo`: `33` vs `35` (`3W : 5L`, `-2`, `p1 = 0.8555` — FAIL)
+* `G2_GRPO` vs `G0_raw` on Brand-New Unseen OOF (`32`): `16` vs `16` (`0W : 0L`, `net = 0` — **PASS**)
+* **Gen-2 Tier-3 Rollout Causal Comparison (`P4_DEV_GRPO_G2`, `40 × G=6 = 240`, identical seed `20261205`):**
+  * `G1_GRPO`: **`18/40`** mixed-variance groups (`108` rollouts, `97.5%` distinct, `pass@6 = 18/40`)
+  * `G0_raw`: **`14/40`** mixed-variance groups (`84` rollouts, `pass@6 = 14/40`)
+  * Paired `G1_GRPO` vs `G0_raw` `pass@6`: **`+4` net (`6W : 2L`, `p1 = 0.1445`)** — the first time any Gen-1 weight update out-discovered untouched `G0_raw` on harder Tier-3 Gen-2 tasks (vs `-1`, `-1`, `-1` across all three Phase-3 SFT waves).
+
+== 2. Key Scientific Findings & Audit Catches
+
+1. **GRPO + Schulman KL Completely Solved SFT's Out-of-Family Forgetting:** Whereas Phase-3d `no_think` LoRA SFT dropped **`-4/32` (`13 -> 9`)** on unseen OOF families, Phase-4 GRPO (`kl_beta = 0.04` + exact `P_null`) preserved **exact `16/32` unseen OOF transfer**, **`15/24` disjoint retention**, and **`34/36` chat anchors** with **`0` gross losses across all 5 arms**.
+2. **Why Unbiased Placebo & Exact-Step Frozen Controls Are Non-Negotiable:** Without Stage-B controls, `G0 (30) -> G1 (31) -> G2 (33)` (`+3`, `5W:2L`) plus `G1 > G0` on Gen-2 rollouts (`18/40` vs `14/40`) would look like clean 2-generation compounding. Our single-load Stage-B batch proved that **`placebo_grpo` (unbiased uniform reward shuffle, `realized_advantage_pearson_corr = +0.05`) AND `frozen_G0_GRPO` both scored `35/128`**, beating `G2_GRPO (33/128)`. At ultra-low Stage-B parameter drift (`rel_drift = 0.0023`, `kl = 0.00056`), small `P_null`-projected perturbations flip `±3–5` borderline greedy tokens (`p ≈ 0.22–0.31` noise floor), showing that **20–24 conservative `no_think` GRPO steps cannot separate genuine policy improvement from low-drift perturbation variance** on 128 held-out programs.
+3. **Engineering & Rising-Tide Catches Resolved During Wave:**
+   * Fixed vLLM `logprobs` pre-temperature (`T = 1.0`) vs HF `T = sampling_temp` mismatch inside `grpo_trainer.py` so decoupled-IS weights `w_is = clamp(exp(lp_ref_t1 - lp_beh_t1), max=2.0)` have zero temperature bias.
+   * Fixed `wiseft_merge_bf16` (`basis=` vs `basis_q=`) & `summarize_and_check_budgets` (`max_delta_frob_budget=` / `max_rel_param_drift=`) kwarg mismatches in both `grpo_trainer.py` and `lora_trainer.py` (`4679392c`) and locked them down with AST + pure-backend unit tests.
+   * Caught & fixed a subtle Lattice `L.condition` bug: `print(decision)` emitted `"HOLD\n"` (trailing newline), causing `eq:HOLD` / `eq:PROMOTE` predicates in node 9 to match neither branch and silently skip both `10-envlab-blind-lockbox` and `11-lockbox-held`! Fixed to `print(decision, end="", flush=True)` across `phase3c_stage.py`, `phase3d_stage.py`, and `phase4_grpo_stage.py` with a dedicated unit test.
+
+== 3. Binding Line Closure & Next Strategic Pivot
+
+Per the binding preregistered stop rule in `docs/prereg/nemotron35_phase4_grpo_rlvr.md` and `AGENTS.md §2.6`:
+
+* The **Phase-4 `no_think` binary-verifier RLVR/GRPO line is formally CLOSED** (blind 4-arm external `environment-lab` lockbox preserved **100% unspent**; `0.0` existing-campaign `α` spent).
+* **Next Flagship Wave Ready to Launch — `Nemotron-Latent-v1` (23-Layer Mamba-2 SSM-State Telepathy):** Stage-0 v2 preregistration (`docs/prereg/nemotron_latent_v1.md`, reviewed by Claude Opus 5.5 + Gemini 4 Neon High) and upstream `OnixResearch/inference-lab @ 10a97b0f` (`173/173` Rust tests PASS) are ready for `G0` live smoke on the 3-Spark cluster.

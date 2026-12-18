@@ -1,0 +1,36 @@
+= Vault Note 94: `Nemotron-RoutedSkill-RSI-v16` (`STOP_DEV` / `HOLD_STAY_DEV`) & 10-Wave (`v6–v16`) Structural Meta-Synthesis
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 49
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `da6f9e7f` (`18/18` unit tests + `AGENTS.md` size-cap test `PASS`; `1,240` prior `v1–v15` EVALs excluded; native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v16.ncl`; archived via `OnixResearch/mneme @ 15eb7283` `--from-file`)
+* **Verdict:** Binding **`STOP_DEV` (`HOLD_STAY_DEV`)** cleanly gated by `lattice` (`run_id: 0`, `16/16` nodes, `completed = 6`, `0` failures; `dev_secs = 3,543.75s <= 7,200s`, `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+* **Upstream Friction:** `none` (`lattice @ 2c661898, e25965be`, `mneme @ 15eb7283`, `dots-onixos @ 69de337`, `data-lab @ 2cb1f15`, `environment-lab @ 63e9b8c` all clean on `main`).
+
+== 1. Measured Stage-A Receipts (`v16`, Aggregate Only)
+
+* **`search-g1` (`18`/fam = `72` tasks, `repair_turns = 3`, `repair_temp = 1.15`, `764.70s`):** Recovered `20` fixes across `3/4` clusters (`c0=3`, `c1=10`, `c3=5`, `c2 < 3`; `distinct_ratio = 93.18%`, `0.0%` trunc, `0` think hits).
+* **`train_g1` (`6` steps × `grad_accum = 2`, `lr = 2.6e-4`, `kl_beta = 0.08`, `--max-train-loss 0.25`, `901.96s`):** Reproducible convergence across all `3` trained clusters (`c0: 0.077`, `c1: 0.128`, `c3: 0.102`).
+* **`CG1 (24 = 6/fam)` & Tier-2 `DEV_GUARD_32` (`8`/fam, Same-Server Bit-Exact `B = 1`):**
+  * `CG1` admitted `[1, 3]` (`c1: 2W:1L`, `c3: 2W:1L`; `c0: 1W:2L` rejected; `c2` untrained).
+  * Tier-2 `DEV_GUARD_32` (`G0 = 9/32 [28.1%]` → `G1 = 10/32 [31.3%]`, `3W : 2L`, `+1` net, `p1 = 0.50`, **`0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits**):
+    * `rs4_t2_dp_decay` (`c3`, Tier-1 → Tier-2 zero-shot!): **`1/8 → 3/8` (`3W : 1L`, `+2` net)**
+    * `rs4_t2_parity_hard_cost` (`c1`): `2/8 → 1/8` (`0W : 1L`)
+    * `bitpack` & `sliding` (unrouted): `0W : 0L` bit-exact.
+
+== 2. Honest 10-Wave (`v6–v16`) Structural Meta-Synthesis
+
+Across all `10` independent Tier-1 `DEV_GUARD` waves (`v6–v15`), pooled discordant outcomes are **`47W : 16L` (`+31` net, ~3:1 win:loss, exact binomial `p < 0.0001`)** with `0` chat/coding losses — proving `G0 → G1` weight self-improvement on Nemotron-3.5-30B is real. Yet only `2/11` waves (`v7` and `v11`) cleared Stage A and entered Stage B — and BOTH cleared Stage B `SAT_OK` + Pre-VAL `G2` upgrade before exceeding `7,200s` DEV by `3.9–17.6 min`.
+
+Two structural constraints explain this pattern completely:
+
+1. **The `2,352s` (`39.2 min`) Startup Tax on 30B:** Two PyTorch 30B loads (`~893s`) + two vLLM `--enable-lora` boots (`~1,460s`) consume **`32.7%` of the entire `7,200s` DEV cap** before a single prompt runs — forcing tiny per-cluster training (`3–13` fixes) and tiny `n = 16–32` evaluation gates where a real `+10–15 pp` effect suffers high single-wave binomial variance.
+2. **Tier-1 → Tier-2 zero-shot transfer (`v16`) is positive (`3W:1L` on `dp_decay`) but weaker per cluster than in-distribution Tier-1**, so gating Stage A strictly on zero-shot Tier-2 with only `2` admitted clusters (`16` routed tasks) also remains under-powered.
+
+=== Strategic Decision Points (Before Launching Any `v17`)
+* **Option 1 (Fastest path to blind lockbox with `4–5×` higher statistical power inside `<= 3,600s`):** Port the exact battle-tested Lattice + `data-lab` + `environment-lab` + `grad_accum = 2` SkillBank stack to a faster `8B–14B` base (`~60s` load, `~90s` vLLM boot, `~3–4s/prompt` `B = 1`), enabling `64`/fam search, `DEV_GUARD_64`, and `96`-task lockbox well inside `7,200s`.
+* **Option 2 (Stay on Nemotron-30B, eliminate the `~1,460s` dual vLLM reboot tax):** Use runtime LoRA loading (`VLLM_ALLOW_RUNTIME_LORA_UPDATING=True`) or warm server reuse across stages / hosts so 30B reclaims `~1,000s+` of DEV budget for `32`/fam search and properly powered `DEV_GUARD_48`.
+* **Option 3 (Stay on Nemotron-30B, direct `G0 → G1 → G2` with `G1` trained on a larger pooled `DEV` round before Stage B):** Prospectively amend the 30B `sleep_consolidation` DEV cap (e.g. `10,800s` for `30B+` models while keeping `7,200s` for `<=14B`) so `30B` stops starving training/gating sample size to compensate for `39 min` of model-load overhead.

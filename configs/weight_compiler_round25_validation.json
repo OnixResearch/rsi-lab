@@ -1,0 +1,73 @@
+{
+  "child_policy_mode": {
+    "comm": "rules",
+    "latent_k": 0
+  },
+  "child_sha256": "a6ccf80447227924330c228848e7eca052bccbdb06899086bfebae8a68e571ac",
+  "child_state_prefix": null,
+  "claims": "Zero-teacher Generation 4 Track B state-prefix round over child_4 under Option A Compounding RSI Gate: the child arm starts every agent from the selected forward-ingested shared state; the parent arm keeps the zero state. No Harbor/Rust runtime promotion.",
+  "cohort_seeds": [
+    281545201,
+    281545202,
+    281545203,
+    281545204,
+    281545205,
+    281545206,
+    281545207,
+    281545208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "rust_parity_defer": true,
+    "sidecar": null
+  },
+  "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+  "episodes_per_cohort": 24,
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching.",
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "parent_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+  "pilot": "runs/weight-compiler/20261120-25",
+  "primary": {
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+    "maximum_negative_cohorts": 1,
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4
+  },
+  "question": "Does the Round 25 selected arm satisfy Option A Compounding RSI Gate over child_4 across 8x24 fresh VAL cohorts?",
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes"
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1.0,
+      "correction": 1.0,
+      "delayed_fact": 1.0,
+      "dependent": 1.5,
+      "no_comm": 1.0
+    },
+    "p_intervention": 0.5
+  }
+}

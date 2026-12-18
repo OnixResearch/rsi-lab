@@ -1,0 +1,18 @@
+{
+  "note": "CPU fallback smoke (0.1B RWKV-7 via rwkv-pip, deterministic-test action space): proves the DAgger path end to end (round 0 eval, 2 rounds, eval); path proof only, not a model-quality result",
+  "seed": 0,
+  "device": "cpu",
+  "reward": {"c_msg": 0.01, "c_byte": 1e-05, "c_compute": 0.002, "c_delay": 2e-05},
+  "model": {"ctx_dim": 64, "key_dim": 32},
+  "rollout": {"batch_worlds": 4, "max_pendings": 5000},
+  "collect": {"rounds": 2, "episodes_per_round": 4, "chunk_episodes": 2, "beta_p": 0.5, "comm": "rules",
+              "continuation": "rules", "max_points_per_episode": 4, "branch_cap": 400, "trivial_keep": 0.35,
+              "hard_negative_prob": 0.6, "branch_horizon_ms": 10000, "branch_max_events": 20000, "tau": 0.05,
+              "weights": {"w_msg": 0.01, "w_bytes": 1e-05, "w_steps": 0.002, "w_time": 2e-05, "w_compute": 0.0},
+              "label_workers": 1},
+  "train": {"steps": 40, "batch": 32, "lr": 0.001, "weight_decay": 0.01, "warmup": 5, "width": 256, "depth": 3,
+            "lambda_kl": 0.0, "lambda_align": 0.0, "eval_every": 20, "ckpt_every": 20},
+  "select": "final",
+  "eval": {"episodes": 4, "single_agent": true, "learned_comm": false, "heldout_points_per_episode": 3,
+           "own_points_per_episode": 3, "branch_cap": 400}
+}

@@ -1,0 +1,54 @@
+= Vault Note 47: Wave S2 — `2,048` Simultaneous Live `RWKV7-G1j-1.5B` Agents on ONE DGX Spark GB10 (`2,398 tok/s`, Exact `O(1)` Context Invariance vs. `Qwen3-8B` KV-Cache Wall)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-s2, rwkv7, mega-swarm, concurrency, o1-state, kv-cache, cuda, latent-telepathy, sprint-8
+
+This note records Wave S2 (`auditor7` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), our first mega-concurrency scaling benchmark pushing live `RWKV7-G1j-1.5B` from Wave Y3's `B = 16` ceiling up to **`B = 2,048` simultaneous GPU-resident agents** on a single DGX Spark GB10 (`MemoryMax=48G`), directly contrasted against `Qwen3-8B`'s KV-cache scaling wall and validated with real `512`- and `1,024`-agent parallel synthesis + `256 B` INT8 latent telepathy waves.
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent**, `optimizer_updates = 0`, `teacher_calls = 0`, `ground_truth_peeking = false`, production bundle untouched, **`wall_secs = 536.61s <= 1,800s`** binding dev cap.
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`0.035`, `0/5`), `self-repair-20261125` (`0.045`, `0/5`), `epistemic-foraging-20261124` (`0.045`, `0/5`), `beyond-rules-20261122` (`0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `0.015`, `5/5`).
+
+== 2. Commits, `swarm-cuda` Fixes & Evidence Digest
+
+* **Commits & Artifact:** `OnixResearch/rsi-lab @ a515774a` (pre-GPU freeze `359109f9`, evidence-only `2837c1a5`): `crates/swarm-cuda/src/{g1j_gpu,lib}.rs`, `crates/rsi-runner/src/rwkv_mega_swarm.rs`, `runs/wave-s2/20261129-rwkv-mega-swarm/WAVE_S2_RWKV_MEGA_SWARM_RESULTS.json` (`sha256 = a74730088627652947c9d9a3f2f034e9a6c2d4078d0164cb3492c074883c28e6`, `gb10-node-1` `NVIDIA GB10`).
+* **Critical `swarm-cuda` Systems Fixes:**
+  1. **Fixed `B >= 683` `i32`/`u32` State-Buffer Overflow:** `launch_fill_zero_f32` and `launch_copy_f32` now chunk at `MAX_F32_ELEMS_PER_LAUNCH = 2^28` (`1 GiB`) with 64-bit pointer offsets (`24 × B × 131,072` overflows `i32` at `B >= 683` and `u32` at `B >= 1,366`).
+  2. **Micro-Chunked `lm_head` Argmax (`128` rows):** Caps transient `d_logits` at `<= 32 MiB` (vs `512 MiB` at `B = 2,048`) while keeping **all `B` recurrent states simultaneously GPU-resident**.
+  3. **`O(1)` Markov Prefix Broadcast (`broadcast_gpu_batch_slot0`):** Forks shared system/prompt state across `1,024` live agents in **`393.6 ms`**.
+
+== 3. Empirical Results (`NVIDIA GB10`, `MemoryMax=48G`, `536.61s` Total Wall)
+
+=== Track A1 — `RWKV7-G1j-1.5B` Live Agent Concurrency Sweep (`B = 1 .. 2,048`)
+
+[cols="1,1,1,1,1,1,1"]
+|===
+| Live Agents (`B`) | State Memory | Decode Wall (`t=32`) | Aggregate `tok/s` | Per-Agent `tok/s` | Exact Greedy (`{0, B/2, B-1}`) | Step-1 Min Cos
+| `1` | `13.0 MB` | `482.0 ms` | `64.31` | `64.31` | `32/32` (`100%`) | `1.000000`
+| `8` | `103.8 MB` | `637.4 ms` | `389.09` | `48.64` | `96/96` (`100%`) | `1.000000`
+| `16` | `207.6 MB` | `673.1 ms` | `736.94` | `46.06` | `70/96` (`72.9%`*) | `0.999996`
+| `32` | `415.2 MB` | `858.0 ms` | `1,156.18` | `36.13` | `96/96` (`100%`) | `0.999995`
+| `64` | `830.5 MB` | `1,257.0 ms` | `1,578.35` | `24.66` | `96/96` (`100%`) | `0.999994`
+| `128` | `1.66 GB` | `2,003.4 ms` | `1,980.67` | `15.47` | `96/96` (`100%`) | `0.999986`
+| `256` | `3.32 GB` | `3,518.7 ms` | `2,255.36` | `8.81` | `96/96` (`100%`) | `0.999994`
+| `512` | `6.64 GB` | `6,619.1 ms` | **`2,397.93`** | `4.68` | `96/96` (`100%`) | `0.999993`
+| `1,024` | `13.29 GB` | `13,389.0 ms` | `2,370.91` | `2.32` | `68/96` (`70.8%`*) | `0.999990`
+| **`2,048`** | **`26.58 GB`** | `26,737.8 ms` | **`2,374.46`** | `1.16` | **`96/96` (`100%`)** | **`0.999993`**
+|===
+
+=== Track A2 & A3 — `O(1)` Context-Length Invariance & `Qwen3-8B` KV-Cache Wall
+
+* **`32×` Context-Length Invariance (`B = 256`, `ctx = 64 -> 512 -> 2,048`):**
+  * `ctx = 64`: `12.976 MB/agent`, **`2,322.81 tok/s`**.
+  * `ctx = 512`: `12.976 MB/agent`, **`2,321.51 tok/s`**.
+  * `ctx = 2,048`: `12.976 MB/agent`, **`2,334.02 tok/s`**.
+  * Exact **`state_bytes_ratio = 1.0000`** and **`decode_tok_s_ratio = 1.0048`** — completely flat memory and throughput across `32×` context growth!
+* **Head-to-Head `Qwen3-8B` Control:** At `ctx = 2,048`, `Qwen3-8B` requires **`613.42 MB/agent` FP32 (`306.71 MB` BF16 equiv)** — `B = 32` consumes `19.63 GB` KV cache alone and degrades `1.83×` down to **`162.85 tok/s`**. `RWKV-7` delivers **`14.33×–14.7×` higher decode throughput** and **`67.0×` (`33.5×` BF16) higher `48 GB` live concurrency at `2K` context**, scaling to **`137.0×` (`67.0×` BF16) at `4K`** and **`286.4×` (`137.0×` BF16) at `8K`**!
+
+=== Track B — Real Working `512` & `1,024`-Agent Parallel Swarm Execution
+
+* **`N = 512` (`30.92s` wall, `6.64 GB`):** Prefix broadcast `220.4 ms`, parallel Rust-DSL synthesis **`2,116.6 tok/s`**, Pure-Rust VM verify `2.80 ms`, **`128/512` (`25.0%`)** zero-shot frozen-`24L` verified passes; `256`-pair `256 B` INT8 telepathy wave = **`64 KiB` wire** (`64×` vs BF16, `256/256 = 100%` causal GPU receiver state shifts, `mean L2 = 277.8`).
+* **`N = 1,024` (`62.52s` wall, `13.29 GB`):** Prefix broadcast `393.6 ms`, parallel Rust-DSL synthesis **`2,054.9 tok/s`** (`55,552` tok), VM verify `5.36 ms`, **`256/1,024` (`25.0%`)** verified passes; `512`-pair `256 B` INT8 telepathy wave = **`128 KiB` wire**, **`512/512` (`100%`)** causal receiver state shifts (`mean L2 = 279.0`).
+* **Honest Caveats:** (1) On `B = 16` & `B = 1,024`, switching from `bf16_gemv_nt_f32` to cuBLAS BF16 GEMM caused a single close-margin tie flip on `1/3` spot-check slots while step-1 cosine stayed `>= 0.999986`; (2) GB10 unified-memory `cuMemAlloc` pages reside outside `/proc/self/status` `VmRSS` (`0.45 GB`), so GPU state bytes are explicitly tracked and guarded; (3) Track B's `256 B` wave measures wire compression & causal state shift (`100%`), not trained task accuracy lift.

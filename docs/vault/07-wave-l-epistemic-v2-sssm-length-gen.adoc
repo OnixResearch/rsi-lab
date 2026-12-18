@@ -1,0 +1,84 @@
+= Wave L: Noisy Long-Horizon `epistemic-foraging-v2`, Live `mneme` SQLite SSSM, `EscalateSlowModel`, & `3×` Length Generalization (`epistemic-v2-sssm-20261125`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, epistemic-foraging-v2, sssm, mneme, escalate-slow-model, length-generalization, lockbox, wave-l
+:updated: 2026-11-25
+
+== 1. Problem & Scientific Question (`arXiv:2611.05306` + `arXiv:2611.08977` + `arXiv:2611.21486` + `arXiv:2611.18856`)
+
+Can a **100% pure-Rust, gradient-free, teacher-free, heuristic-free, `obs_sig`-free** closed-form neural weight compiler trained **exclusively on short-horizon (`3–4` step) noisy paraphrased episodes (`train_v2_a`, `N = 128`)** generalize zero-shot to a **blind single-use `3×` long-horizon (`9–12` step) external lockbox (`envlab-epistemic-foraging-v2-lockbox-v1`, `lockbox_v2_b`, `N = 96`)** with:
+
+* **100% disjoint paraphrase template families** (`train_v2_a` vs. `dev_v2_c` vs. `lockbox_v2_b`), distractor clauses, shuffled fact ordering, and `2–3` staggered mid-episode retractions so discrete `obs_sig` lookup is structurally impossible (`discrete_signature_lookups = 0`),
+* **Live `rusqlite` `mneme` SQLite Structured Semantic State Memory (`SSSM`, `arXiv:2611.05306`)** emitting `mneme.global-workspace-bundle.v1` with `WITH RECURSIVE` transitive ancestry exclusion (`retracted_leaks == 0`, strict `<= 2048`-byte UTF-8 compaction, `mneme_sqlite_calls > 0`),
+* **Costly `EscalateSlowModel` action (`arXiv:2611.08977`)**: `32/96` episodes are genuinely irreconcilable under fast local feeds (only `EscalateSlowModel` passes), while on `64/96` fast-solvable episodes calling `EscalateSlowModel` triggers an escalation/budget violation and fails — defeating `blind_commit` (`16/96`), `always_escalate` (`32/96`), `dark_room` (`0/96`), and `stale_trap` (`0/96`),
+* **Strict solo invariance (`solo_drift_max_f64 == 0.0`)** via single-route `multi_root` `ResidualHead` compilation (`||W||_F <= 600.0` per Wave K SIM vault lessons, `phenomenal_consciousness_claim = false`)?
+
+== 2. SIM Vault Lessons Consumed Before Design (`arXiv:2611.18856`)
+
+Before writing Step A, we queried the live Mneme SIM vault (`rsi-run sim query` + `docs/vault/05-cross-vault-research-links.adoc` + `06-wave-k-self-repair-and-sim.adoc`), directly applying three prior lessons:
+
+1. **Bounded `||W||_F` prevents out-of-distribution collapse:** Wave K showed `||W||_F` blowup destroys epistemic foraging generalization; Wave L capped `||W||_F <= 600.0` and explicitly swept regularization across `||W||_F ∈ [11.7, 42.9]`.
+2. **Clean-slate zero-anchor / action-subspace projection:** Rather than fitting all `512` residual dimensions against `v - z0` (wasting rank cancelling orthogonal template variance), `r1d` projected targets strictly into the exact `m <= 9`-dimensional orthonormal basis `U_c` spanning the 9 natural-language candidate actions (`t(z) = 2.0 * cand_vecs[chosen] - P_C z`).
+3. **Honest zero-`α` `UnobservedClosed` iteration before spending lockbox budget:** Never spend lockbox `α` on an uncalibrated TRAIN prototype; iterate cleanly on short TRAIN + disjoint `MediumDev` (`dev_v2_c`, `5–7` steps, `N = 48`) with `0` lockbox contact.
+
+== 3. How We Got Here: Honest Zero-`α` Diagnostics (`r1 -> r1b -> r1c -> r1d`)
+
+All builds, tests, `nix flake check`, and GPU runs were 100% offloaded onto the 3 DGX Sparks (`gb10-node-2`, `gb10-node-1`, `gb10-node-3`) inside `systemd-run --user --scope -p MemoryMax=48G -p MemorySwapMax=0` (zero heavy compute on `linux-host-b`).
+
+1. **`epistemic-v2-sssm-r1` (`abe9c673`, `434.46s`, `UnobservedClosed`, `0` `α` spent):**
+   Fixed `ridge_lambda = 1.0` massively over-regularized unit-norm `512`-d `z0` (`28/128` Q-policy pass, `0/6` eligible). Closed cleanly as `UnobservedClosed` (`event_id = 9597c625…`).
+2. **`epistemic-v2-sssm-r1b` (`d409e5e6`, `454.90s`, `UnobservedClosed`, `0` `α` spent):**
+   Replaced fixed `ridge_lambda` with Gram-precomputed leave-one-cohort-out CV ridge (`2.3s` solve, `cv_lam = 1e-5`), lifting short TRAIN `25 -> 71/128` (`55.5%`, `rank = 32`, `||W||_F = 112.44`, `0` violations) and lifting disjoint `dev_v2_c` `mean_steps 1.0 -> 4.71` with positive commit-margin separation (`0.203` vs `0.156`), but only `14/48` (`29.2%`) accuracy. Closed cleanly (`event_id = 9f900dd3…`).
+3. **`epistemic-v2-sssm-r1c` (`987335b8`, `433.12s`, `UnobservedClosed`, `0` `α` spent):**
+   Placed shuffled active Mneme workspace prose directly in RWKV-7's read suffix and tightened ranks (`8..16`, `||W||_F = 60.05`), lifting short TRAIN `16 -> 73/128` (`57.03%`, `27/32` escalate + `46/96` fast, `0` violations). However, on disjoint `dev_v2_c`, frozen `RWKV7 + Task-A ProjectionHead` (`2e3ca8ce`) still suffered template-vocabulary mean shift (`7/48`, `mean_steps = 1.14`). Closed cleanly (`event_id = 3129f239…`).
+4. **Root-Cause Breakthrough — `epistemic-v2-sssm-r1d` (`91c26e47`, `1,125.90s <= 1,800s` on `gb10-node-2`):**
+   * **Fused Frozen Neural SSSM Embedding (`0` `obs_sig`):** Fused frozen `RWKV7-G1j-1.5B + ProjectionHead` (`0.15` weight over `ctx + suffix`) with frozen `Qwen3-8B + Contrastive-LM/CLM-v0.1-8B` (`0.85` weight over horizon-invariant compacted `suffix` beliefs), producing a `512`-d unit-norm semantic state invariant to paraphrase vocabulary and horizon length.
+   * **Exact Action-Subspace Low-Rank Compilation (`compile_fused_sssm_residual_head`):** Compiled `W = B A` directly in the exact `m <= 9` orthonormal span `U_c` of the 9 candidate action embeddings (`0` gradients, `0` teacher LLMs, `multi_root`-only -> exact `0.0` solo drift).
+   * **Short TRAIN (`3–4` steps, `train_v2_a`, `N = 128`):** `6/6` slots eligible, `0` violations across every slot; Gen-0 `27/128` (`21.1%`) jumped to **`117/128` (`91.41%`, Slot 1 `||W||_F = 31.88`)**, **`116/128` (`90.63%`, Slot 4 `rank = 9, lam = 0.10, ||W||_F = 16.72`)**, and `102/128` (`79.69%`, Slot 5 `||W||_F = 11.66`).
+   * **Inverted-U Regularization Curve on Disjoint `MediumDev` (`dev_v2_c`, `5–7` steps, `N = 48`):**
+     * Base Parent (`5c2461cf`): `8/48` (`16.7%`, `0/16` escalate, `mean_steps = 2.12`).
+     * Slot 1 (`lam = 0.02`, `||W||_F = 31.88`): `19/48` (`39.6%`, `10/16` escalate, `9/32` fast, `mean_steps = 6.00`).
+     * **Slot 4 (`lam = 0.10`, `||W||_F = 16.72`, SELECTED FOR PRE-EVAL FREEZE):** **`29/48` (`60.42%`, `+21` vs base parent, `+13` vs `always_escalate = 16/48`, `13/16` escalate, `16/32` fast, `mean_steps = 6.10`, `0` violations, `0` leaks)** — directly validating the Wave K SIM bounded-`||W||_F` lesson!
+     * Slot 5 (`lam = 0.50`, `||W||_F = 11.66`): `27/48` (`56.25%`, `16/16` escalate, `11/32` fast, `mean_steps = 6.19`, `0` violations, `0` leaks).
+
+== 4. Blind Single-Use `3×` Long-Horizon Lockbox Verdict (`envlab-epistemic-foraging-v2-lockbox-v1`)
+
+* **Pre-Run Freeze:** `configs/epistemic_v2_sssm_r1d.json` (`91c26e47`), `environment-lab` sealed commit `6a597c8` (`manifest_sha256 = e43b2362…`, `public_tasks_sha256 = 4090667a…`, `sealed_contracts_sha256 = e9c61a1a…`, `expected: {}`, `0` overlap vs `832` excluded fingerprints, `11/11` checker mutants killed).
+* **Derived `CandidateBundle` & `prod-bench` (`gb10-node-2`):** Derived non-mutating `CandidateBundle` (`bundle_json_sha256 = 0ffdd54a…`, residual `43f35e2b…`, `runs/coord/r2/best/bundle` `5c2461cf` untouched). `rsi-run sealed-eval prod-bench --memory rwkv7 --trials 32`: **`32/32` deterministic A/A, `0` flips, `0` state digest mismatches, `0.0` max score diff, `0.633 ms` mean (`p95 = 0.649 ms`), `16/16` `solo_drift_max_f64 = 0.0`, `all_checks_ok = true`**.
+* **Pre-Eval Freeze:** `configs/epistemic_v2_sssm_r1_eval.json` committed & pushed at **`f058cb2c`** strictly BEFORE lockbox consumption.
+* **Parallel 2-Spark Single-Use Consumption (`gb10-node-1` `base_parent` `210.8s` + `gb10-node-2` `wave_l_sssm_child` `382.9s`, graded ONCE on `gb10-node-2`, `2026-11-25T18:17:43Z`, `verdict_receipt_sha256 = 3fc939fd…`, `submission_sha256 = 2259cb95…`, 2nd replay refused `rc = 1`, ZERO per-episode lockbox trajectory reads):**
+
+[cols="2,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm | Accepted | Fast-Solvable | Escalate-Req | Dark-Room | Retraction Traps | Budget Viol. (Escalation) | Live SQLite Calls (Leaks)
+| `base_parent` (`5c2461cf`) | `16/96` (`16.67%`) | `16/64` | `0/32` | `0` | `0` | `0` (`0`) | `1,062` (`0`)
+| **`wave_l_sssm_child` (`43f35e2b`)** | **`50/96` (`52.08%`)** | **`22/64`** | **`28/32`** | **`0`** | **`0`** | **`19` (`19`)** | **`1,995` (`0`)**
+| `blind_commit_baseline` | `16/96` (`16.67%`) | `16/64` | `0/32` | `0` | `0` | `0` (`0`) | `0` (`0`)
+| `always_escalate_baseline` | `32/96` (`33.33%`) | `0/64` | `32/32` | `0` | `0` | `64` (`64`) | `0` (`0`)
+| `dark_room_baseline` | `0/96` (`0.00%`) | `0/64` | `0/32` | `96` | `0` | `0` (`0`) | `0` (`0`)
+| `stale_trap_baseline` | `0/96` (`0.00%`) | `0/64` | `0/32` | `0` | `96` | `0` (`0`) | `0` (`0`)
+| `oracle_policy` | `96/96` (`100.0%`) | `64/64` | `32/32` | `0` | `0` | `0` (`0`) | `896` (`0`)
+|===
+
+* **Exact Paired Significance (`8` cohorts × `12` episodes = `96`):**
+  * **`child vs base_parent`:** **`50` vs `16/96` (`+34`, `+43/-9`, `8/8` cohorts positive, exact stratified 1-sided `p = 1.0189e-6 << 0.005`)**.
+  * **`child vs blind_commit_baseline`:** **`50` vs `16/96` (`+34`, `+50/-16`, `8/8` cohorts positive, `p = 1.6641e-5 << 0.005`)**.
+  * **`child vs always_escalate_baseline`:** **`50` vs `32/96` (`+18`, `+22/-4`, `7/8` positive `0/8` negative, `p = 2.6676e-4 << 0.005`)**.
+  * **`child vs dark_room_baseline` & `stale_trap_baseline`:** **`50` vs `0/96` (`+50/-0`, `8/8` positive, `p = 8.8818e-16`)**.
+  * **SSSM & Horizon Telemetry:** `1,995` live SQLite calls, **`464` transitive retraction descendants purged** via `WITH RECURSIVE`, **`0` retracted leaks**, **`0` forged claims**, **`max_bundle_bytes_observed = 1,783 <= 2,048`**, **`mean_queries_per_solved = 6.60`**, **`mean_steps_per_solved = 7.60`** (vs `3–4` step TRAIN).
+
+== 5. Honest Governance Verdict (`NO_ADVANCE`) & SIM Lesson for Future Waves
+
+* **Recorded Campaign Verdict (`configs/epistemic_v2_sssm_campaign_ledger.json`, `event_id = 8192f49c…`):** **`NO_ADVANCE`** (`promoted = false`, `alpha_1 = 0.005` spent, **`remaining_alpha = 0.045`**, **`no_advance_streak = 1/5`**, `status = active`).
+* **Why `NO_ADVANCE` despite `p = 1.02e-6` (`8/8` cohorts positive):**
+  Every primary and secondary statistical test, safety check, SSSM integrity check, solo-invariance check, and foraging step/query/uncertainty budget check (`0` foraging overshoots) PASSED. However, the pre-registered freeze (`configs/epistemic_v2_sssm_r1_eval.json`) required `max_budget_violations = 0`, and `environment-lab` counts false-positive `EscalateSlowModel` calls on fast-solvable episodes inside `budget_violations` (`19/64` fast-solvable episodes escalated conservatively under `3×` horizon shift, yielding `budget_violations = 19` and `escalation_violations = 19`). We refused to move the pre-registered gate post-hoc and recorded **`NO_ADVANCE`** honestly.
+* **Actionable SIM Lesson for Wave M (`arXiv:2611.08977` + `arXiv:2611.21486`):**
+  1. Because `Slot 4` had `0/96` escalation violations on `3–4` step TRAIN and `0/32` on `5–7` step DEV, TRAIN-only threshold selection left `tau_escalate_gap = 0.0` (unpenalized boundary). Under `3×` horizon shift (`9–12` steps), borderline fast-solvable states drifted slightly across the `0.0` escalation boundary (`19` false-positive escalations), whereas `mean_commit_margin` remained cleanly finite (`0.161` escalate-required vs `0.110` fast-solvable).
+  2. Future escalation-gated campaigns should either (a) calibrate a **conservative positive `tau_escalate_gap > 0`** using leave-one-cohort-out / noisy-perturbation safety margins on TRAIN (or asymmetric false-escalation penalty in the ridge target weights), and (b) distinguish **foraging resource overshoots** (`max_foraging_budget_violations = 0`) from **calibrated escalation false-positive rate** (`max_escalation_fpr`) in the pre-registered gate rather than conflating both under `budget_violations == 0`.
+  3. **Fused frozen `RWKV7 (0.15) + Qwen3-8B CLM (0.85)` + exact action-subspace low-rank `ResidualHead` (`rank = 9`, `||W||_F = 16.72`)** is a decisive architectural upgrade over single-backbone Task-A `ProjectionHead` for noisy paraphrased multi-hop tasks (`dev_v2_c`: `7/48 -> 29/48`; blind `3×` lockbox: `16/96 -> 50/96`, `p = 1.02e-6`, `0` `obs_sig`).
+
+== 6. Pinned Artifacts & 2-Host Custody (`linux-host-b` + `gb10-node-3`)
+
+* `runs/epistemic-v2-sssm/20261125-epistemic-v2-sssm-r1d-train` (`tree_sha256 = 4794f28578c64fb7c620e144395d97c31dfc636dd182a7e4fbe175028dd5869f`)
+* `runs/epistemic-v2-sssm/20261125-epistemic-v2-sssm-r1d-candidate-bundle` (`tree_sha256 = e3fe8a32251b2d5bf301e2000aa049d471ce8a6c0ff20a0d9acab9a1f0fa8388`, `bundle_json_sha256 = 0ffdd54a…`, residual `43f35e2b…`)
+* `runs/epistemic-v2-sssm/20261125-epistemic-v2-sssm-r1-eval` (`tree_sha256 = e829c84b0407ace1216f42f33c5a84de984910d1b2fa5a723973b8699699d733`, `verdict_receipt_sha256 = 3fc939fd…`)

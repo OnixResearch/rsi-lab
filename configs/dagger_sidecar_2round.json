@@ -1,0 +1,68 @@
+{
+  "collect": {
+    "beta_p": 0.5,
+    "branch_cap": 400,
+    "branch_horizon_ms": 10000,
+    "branch_max_events": 20000,
+    "chunk_episodes": 32,
+    "comm": "rules",
+    "continuation": "rules",
+    "episodes_per_round": 128,
+    "hard_negative_prob": 0.6,
+    "label_workers": 8,
+    "max_points_per_episode": 8,
+    "rounds": 2,
+    "tau": 0.05,
+    "trivial_keep": 0.35,
+    "weights": {
+      "w_bytes": 1e-05,
+      "w_compute": 0.0,
+      "w_msg": 0.01,
+      "w_steps": 0.002,
+      "w_time": 2e-05
+    }
+  },
+  "device": "cuda",
+  "eval": {
+    "branch_cap": 400,
+    "episodes": null,
+    "heldout_points_per_episode": 4,
+    "learned_comm": false,
+    "own_points_per_episode": 4,
+    "single_agent": true
+  },
+  "model": {
+    "ctx_dim": 256,
+    "key_dim": 128
+  },
+  "note": "Two-round GPU DAgger with the production liveness sidecar applied to every model argmax in rollouts and closed-loop eval (labels stay rules-continuation); Stage C v15 smoke, rules comm, 160 test episodes per condition",
+  "reward": {
+    "c_byte": 1e-05,
+    "c_compute": 0.002,
+    "c_delay": 2e-05,
+    "c_msg": 0.01
+  },
+  "rollout": {
+    "batch_worlds": 16,
+    "max_pendings": 5000
+  },
+  "seed": 0,
+  "select": "final",
+  "sidecar": {
+    "function": "favor_liveness_progress",
+    "margin": 5.0
+  },
+  "train": {
+    "batch": 128,
+    "ckpt_every": 100,
+    "depth": 3,
+    "eval_every": 100,
+    "lambda_align": 0.0,
+    "lambda_kl": 0.0,
+    "lr": 0.0005,
+    "steps": 600,
+    "warmup": 50,
+    "weight_decay": 0.01,
+    "width": 1536
+  }
+}

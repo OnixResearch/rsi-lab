@@ -1,0 +1,15 @@
+{
+  "seed": 0,
+  "steps": 20000,
+  "batch": 256,
+  "lr": 0.0005,
+  "weight_decay": 0.01,
+  "warmup": 500,
+  "width": 1536,
+  "depth": 3,
+  "lambda_kl": 0.0,
+  "lambda_align": 0.0,
+  "eval_every": 1000,
+  "ckpt_every": 1000,
+  "device": "cuda"
+}

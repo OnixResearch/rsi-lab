@@ -1,0 +1,43 @@
+= Nemotron-RoutedSkill-RSI-v3 (`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`): Stage-A `+31.25 pp` `CONTINUE` & Mechanistic Discovery of Single-LoRA Compositional Hijacking (`STOP_DEV` / `HOLD_STAY_DEV`)
+:id: rsi-lab-nemotron-routed-skill-rsi-v3
+:date: 2026-12-06
+:scope: project:rsi-lab
+:verdict: STOP_DEV_HOLD_STAY_DEV
+
+== Executive Summary
+
+`Nemotron-RoutedSkill-RSI-v3` rebalanced `DEV_SEARCH_G1 = 64` (`16`/family) and `DEV_SEARCH_G2 = 32` (`8`/family) on fresh seed `2026120900` (excluding all `224` prior `v1 + v2` `EVAL_CONFIRM` fingerprints, Rust `data-lab` `PASS` with `0` leaks) to drive full Stage-A `G0 → G1` training cleanly into Stage-B compositional `G1 → G2` bootstrapping on `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`regime = "sleep_consolidation"`, `teacher_calls = 0`, `optimizer_updates = 36`, `0` `EVAL_CONFIRM` peeks, `0` blind lockbox calls spent, `0.0` existing-campaign `α` spent, production bundle `5c2461cf…` untouched).
+
+* **Final Verdict:** **`STOP_DEV` / `HOLD_STAY_DEV`** (`dev_worker_secs = 4,776.56s <= 7,200s`, `val_worker_secs = 0.0s`, `eval_confirm_peeked = false`, `lockbox_calls = 0`).
+* **Stage A (`G0 → G1`) Cleared `g1-dev-gate` Decisively (`CONTINUE` — Second Independent `> +30 pp` Routed-LoRA Confirmation!):**
+  ** **Rust `data-lab` `G1` Audit:** `PASS` (`passed = true`, `clean = true`, `0` leaks, `0` dups, `0` teacher calls, `0` family imbalance).
+  ** **Admitted `G1` Clusters (`[0, 1, 3]`):** All 3 trained clusters (`g1_c0`, `g1_c1`, `g1_c3`, `12` steps each = `36` updates total, `mean = 11.1s/step`, `ΔF = 1.23–1.44`, `step0_diff = 0.0`) passed `DEV_CLUSTER_GATE_G1` with **`5W : 0L` (zero regressions)** — supplying an admitted Tier-1 parent LoRA for **all 4/4 compositional Tier-2 families**.
+  ** **Binding `DEV_GUARD_32`:** Jumped **`16/32 (50.0%) → 26/32 (81.25%)` (`13W : 3L`, net `+10`, `+31.25 pp`, exact one-sided McNemar `p1 = 0.0106`)** with **`0` chat gross losses (`45/64`)**, **`0` coding retention losses (`46/48`)**, **`0.0%` truncation**, **`0` stray think hits**, and `95.1%` distinctness.
+* **Landmark Mechanistic Discovery in Stage B (`search-stage-b`): Single-Skill LoRA Compositional Hijacking (`-21.9 pp` Negative Transfer):**
+  ** On the `32` compositional Tier-2 tasks (`DEV_SEARCH_G2`, `8`/family), routing 2-skill compositional prompts through `G1`'s single-skill Tier-1 LoRAs **degraded** both Turn-0 accuracy and total recovery relative to raw `G0_raw`:
+    *** **`G0_raw` (`frozen_G0`):** `15/32 (46.9%)` Turn-0 + `9` recovered = **`24/32 (75.0%)`** (`0.0%` trunc).
+    *** **`G1` (`SkillBank_1`):** `10/32 (31.25%)` Turn-0 + `7` recovered = **`17/32 (53.1%, -21.9 pp vs G0_raw!)`** (`4.1%` trunc), with only `1/4` Tier-2 clusters (`Cluster 7`) reaching `>= 3` recovered misses (`g2_clusters_with_ge4 = [7]`, `g2_saturation_ok = false` → binding **`STOP_DEV`** before `train-stage-b` or `VAL`).
+  ** **Exact Per-Family Cause:** While `g1_c0` (`bitpack`) gave positive transfer on `bitpack_sliding_mod` (`5/8 → 7/8, +2`), the tightly specialized 1-stage LoRAs `g1_c1` (`parity_shortest_path`) and `g1_c3` (`dp_forbid_run`, `1.71` epochs) **hijacked 2-stage compositional prompts into 1-stage single-skill priors** — collapsing `parity_path_forbid_run` from **`5/8 → 0/8 (-62.5 pp)`** and `forbid_run_sliding_mod` from **`6/8 → 2/8 (-50.0 pp)`**!
+* **Unified Scientific Law Across `v1` + `v2` + `v3` & Next Architectural Path:**
+  ** **Law 1 (Proven 3×):** Per-cluster routed PEFT LoRAs reliably deliver **`+31 to +35 pp` 1st-gen weight-level RSI on 30B with `0` chat/coding forgetting** when prompts stay tightly in-distribution (`v1` `+32.8–35.2 pp` on `EVAL_128`, `v2` `+9.4 pp` single-cluster, `v3` `+31.25 pp` on `DEV_GUARD_32`).
+  ** **Law 2 (Proven by `v3` Stage B):** Forcing an out-of-distribution 2-skill compositional prompt through a single-skill LoRA causes severe negative transfer (the exact same mechanism as `v1`'s `-46.9 pp` `placebo_wrong_route` penalty!).
+  ** **Implication for True Multi-Gen Compounding (`G0 → G1 → G2`):** Never route 2-skill compositions through a 1-skill LoRA! Instead, achieve causal `G1 → G2` compounding either via **(A) In-Distribution Difficulty-Ladder Self-Training** (where `G1` stays strictly in-distribution on harder instances of the *same* cluster where `G1` solves `40%–55%`, avoiding both `v1`'s `73%` saturation and `v3`'s compositional hijacking), OR **(B) Modular Skill-Invocation Composition** (where `G1`'s base model calls its `85%`-accurate `g1_c{A}` and `g1_c{B}` specialist LoRAs on decomposed sub-problems and consolidates the composed verified solution into a fresh `g2` adapter).
+
+== Measured Receipts (`v3` Stage A `CONTINUE` & Stage B `STOP_DEV`)
+
+[cols="2,1,1,2,1",options="header"]
+|===
+| Stage / Split | `G0_raw` Baseline | `G1` (`[g1_c0, g1_c1, g1_c3]`) | Delta / Breakdown | Gate
+
+| **Stage A: `DEV_GUARD_32` (`N = 32`)** | `16/32` (`50.0%`) | **`26/32` (`81.25%`)** | **`13W:3L`, `+10` (`+31.25 pp`, `p1 = 0.0106`)** | **`CONTINUE`**
+| **Stage A: `DEV_CLUSTER_GATE_G1` (`N = 16`)** | `7/16` (`43.8%`) | **`12/16` (`75.0%`)** | `c0: 0W/0L`, `c1: 3W/0L`, `c3: 2W/0L` (`5W:0L`) | `PASS`
+| **Stage A: `OOF_CHAT_64` & `RET_CODING_48` (`B=1`)** | `45/64` & `46/48` | **`45/64` & `46/48`** | **`0` chat losses, `0` coding losses** | `PASS`
+| **Stage B: `DEV_SEARCH_G2` (`N = 32` Tier-2)** | **`15/32 → 24/32` (`75.0%`)** | `10/32 → 17/32` (`53.1%`) | `bitpack_sliding +2`, `bitpack_parity 0`, **`parity_forbid -5` (`5→0`)**, **`forbid_sliding -4` (`6→2`)** | **`STOP_DEV`**
+| Cumulative Worker-Seconds (`DEV` / `VAL`) | — | **`4,776.56s` / `0.0s`** | `<= 7,200s` DEV, `0` EVAL peeks, `0` lockbox calls | `PASS`
+|===
+
+== Receipts & Provenance
+
+* Preregistration & Freeze Commits: `docs/prereg/nemotron-routed-skill-rsi-v3.md` (`75bb88ea`) + repair-prompt length bound fix (`5ff3a5da`); `224` prior `v1 + v2` EVAL fingerprints excluded (`12/12` unit tests PASS; Rust `data-lab` `0` leaks on `corpus` `413a7b78…`, `g1` `155294f0…` [`PASS`, clean], `stage-b` `b20c0c70…`).
+* Admitted `G1` LoRA SHA-256 Digests (`12` steps, `lr = 2.2e-4`, `kl_beta = 0.05`, `6,793,128` bytes BF16): `g1_c0` `018b844e…` (`ΔF = 1.276`), `g1_c1` `7c606b72…` (`ΔF = 1.234`), `g1_c3` `ef94fb29…` (`ΔF = 1.443`), `router_g1` `6abb2423…`.
+* Evidence Receipts: `data/evidence/routed_skill_rsi_v3/{corpus_summary,stage_baseline,stage_search_g1,train_G1_receipt,gen1_dev_gate,stage_search_stage_b,budget_ledger,final_wave_receipt}.json`.

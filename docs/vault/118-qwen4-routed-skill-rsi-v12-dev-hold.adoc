@@ -1,0 +1,58 @@
+= Vault Note 118 — Sprint 72: `Qwen4-RoutedSkill-RSI-v12` Clean Stage-A DEV Hold (`+7W:3L, p = 0.172` on `DEV_GUARD_32`; `0.0s` VAL, `0` Lockbox, `instrument_ok = true`, `trunc = 0.0%`)
+:date: 2026-12-15
+:wave: Qwen4-RoutedSkill-RSI-v12
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:upstream_friction: none
+
+== Summary
+
+`Qwen4-RoutedSkill-RSI-v12` (pre-VAL freeze `e0d42bfc`, `base_seed = 2027031200`, `STAGE0_APPROVE`, `25/25` targeted unit tests `PASS`) executed cleanly through the 16-node typed Lattice Nickel DAG (`workflows/qwen4-routed-skill-rsi-v12.ncl`, `0` failures) on the 3-Spark DGX GB10 parallel fleet and halted cleanly at Node 3 (`g1-dev-gate` -> `dev-hold-seal`) with verdict **`HOLD_STAY_DEV`**, spending **`2,598.33s` DEV**, **`0.0s` VAL**, and **`0` blind `python-algo-t4` lockbox calls** (`0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+
+All instrument, routing, difficulty, retention, and cluster-admission invariants passed (`instrument_ok = true`, `trunc_rate = 0.0%`, `raw_think_hits = 0`, `reload_max_diff = 0.0`, `sha256_all_verified = true`, `admitted_clusters = [1, 2, 3]`, `chat_gross_losses = 0`, `ret_gross_losses = 0`). The Stage-B `pos_all_solved = true` Cluster-1 qualification parity fix (`e0d42bfc`) was **not yet exercised** because Node 3 stopped strictly in Stage A DEV before Stage B.
+
+== Measured Stage-A DEV Receipts (`0.0s` VAL / `0` Lockbox)
+
+[cols="2,1,2,1", options="header"]
+|===
+| Stage / Metric | `v12` Measured | Threshold / Reference | Gate
+| `search_g1` (`48` T3 tasks, `3` repair turns) | `G0_t0 = 17/48`, `recovered = 24`, `trunc = 0.92%`, `distinct = 1.0`, `628.04s` | `trunc <= 5%`, `distinct >= 0.90` | PASS
+| `train_g1` (`g1_c1`, `g1_c2`, `g1_c3`) | `23` steps (`8/8/7`), `final_loss = 0.138 / 0.100 / 0.065`, `step0_max_lp_diff = 0.0`, `785.20s` | `loss <= 0.35`, `step0 == 0` | PASS
+| `dev_cgate_g1` (`20` tasks, `5`/fam) | `C1: +1W:0L`, `C2: +1W:1L`, `C3: +4W:0L` -> `admitted = [1, 2, 3]` | `>= 2` admitted | PASS
+| `DEV_GUARD_32` (`32` tasks, `8`/fam) | `13/32 (40.6%) -> 17/32 (53.1%)`, `+7W:3L (+12.5 pp, p1 = 0.1719)` | `p1 <= 0.05` | **HOLD (`STOP_DEV`)**
+| `OOF_CHAT` / `RET_CODING` parity probes | `0` gross losses, `0.0%` trunc, `0.0%` misroute | `0` net loss | PASS
+| Budget Ledger | `DEV = 2,598.33s <= 7,200s`; **`VAL = 0.0s`**; **`lockbox_calls = 0`** | `DEV <= 7,200s`, `VAL <= 7,200s` | PASS
+|===
+
+=== Per-Family `DEV_GUARD_32` Diagnostic (Strictly DEV)
+
+[cols="3,1,1,1,1", options="header"]
+|===
+| Tier-3 Family | Cluster | `G0` | `G1` | Paired Delta
+| `rs33_t3_bitpack_keysched` | `C0` (untrained) | `8/8` | `8/8` | `+0W:0L` (zero headroom)
+| `rs33_t3_parity_heat_dijkstra` | `C1` (`pos=4, rep=6`) | `0/8` | `2/8` | `+2W:0L`
+| `rs33_t3_sliding_triphase_pos` | `C2` (`pos=12, rep=0`) | `0/8` | `3/8` | `+3W:0L`
+| `rs33_t3_dp_quad_triphase` | `C3` (`pos=6, rep=1`) | `5/8` | `4/8` | `+2W:3L` (`+4W:0L` on `dev_cgate_g1`)
+|===
+
+== Root-Cause Finding & Follow-Up (`v13`)
+
+Comparing Stage-A DEV power across `v9–v12`:
+
+* `v9`: `DEV_GUARD_48` (`12`/fam, `36` routed tasks) -> `+14W:3L (p1 = 0.0064)` (`CONTINUE`)
+* `v10c`: `DEV_GUARD_40` (`10`/fam, `30` routed tasks) -> `+18W:0L (p1 = 4.0e-6)` (`CONTINUE`)
+* `v11`: `DEV_GUARD_32` (`8`/fam, `24` routed tasks) -> `+9W:2L (p1 = 0.0327)` (`CONTINUE`)
+* `v12`: `DEV_GUARD_32` (`8`/fam, `24` routed tasks) -> `+7W:3L (p1 = 0.1719)` (`STOP_DEV`)
+
+Across all `52` DEV Tier-3 tasks in `v12` (`dev_cgate_g1` + `dev_guard_32`), `G1` actually scored `+13W:4L (p1 = 0.0245)` with all three active clusters `[1, 2, 3]` admitted and `0.0%` truncation. Shrinking `DEV_GUARD` to `8`/fam leaves only `24` routed tasks once `C0` saturates at `8/8`, creating unnecessary Stage-A false-stop variance before Stage B can test the `pos_all_solved = true` Cluster-1 qualification parity fix.
+
+**Next step (`Qwen4-RoutedSkill-RSI-v13`):** Restore `--guard-per-family 10` (`DEV_GUARD_40` = `30` routed tasks, matching `v10c`, `+~220s` DEV -> projected `~6,680s <= 7,200s`, `0.0s` added to VAL) on a fresh seed (`2027031300`) with `47` excluded prior EVAL manifests and all Stage-B `pos_all_solved` C1 parity + `EVAL_TIER4_24` + `6`-cohort `python-algo-t4` lockbox settings unchanged.
+
+== Artifacts & Governance Footer
+
+* **Pre-VAL Freeze Commit:** `e0d42bfc`
+* **Workflow DAG:** `workflows/qwen4-routed-skill-rsi-v12.ncl`
+* **Preregistration:** `docs/prereg/qwen4-routed-skill-rsi-v12.md`
+* **Aggregate Receipts:** `data/evidence/qwen4_routed_skill_rsi_v12/{final_wave_receipt,budget_ledger,stage_search_g1,train_G1_receipt,gen1_dev_gate}.json`
+* **Adapter Weights SHA-256 (`skillbank_g1`):** `g1_c1 = 54778b0de26c74d5a49cb894d78d954e1d83d613953361b6e0816b2e28cfec91`, `g1_c2 = 2656b48bd8fb5b15f8b1c3ca87166a119cdf9bfc52700b36196613ecdc80940e`, `g1_c3 = dc2d7617c6f472eb5d59092c5d5ea2cacad80189cf59ce92b920b7632f4ab4c5` (`router_g1_sha256 = dc603adea11a24d3bd3be2a4d137060378b01424ed512a3619803da6748a96eb`)
+* **Campaign Ledger (`§2.8`):** `sleep_consolidation` / `HOLD_STAY_DEV` (`0.0s` VAL, `0` lockbox) | remaining existing-campaign `α` unchanged (`0.0` spent) | `no_advance_streak` unchanged | `Upstream Friction: none`

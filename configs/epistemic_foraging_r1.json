@@ -1,0 +1,139 @@
+{
+  "format": "rwkv-clm-epistemic-foraging-prerun-freeze/1",
+  "campaign_id": "epistemic-foraging-20261124",
+  "round_id": "epistemic-foraging-r1",
+  "round_number": 1,
+  "task_family": "epistemic-foraging-v1",
+  "phenomenal_consciousness_claim": false,
+  "campaign": {
+    "campaign_id": "epistemic-foraging-20261124",
+    "ledger_path": "configs/epistemic_foraging_campaign_ledger.json",
+    "events_path": "configs/epistemic_foraging_campaign_events.jsonl",
+    "round_id": "epistemic-foraging-r1",
+    "round_number": 1
+  },
+  "parent": {
+    "bundle_rel": "runs/coord/r2/best/bundle",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "residual_sha256": null,
+    "rwkv7_model": "fla-hub/RWKV7-G1j-1.5B-20260831",
+    "qwen3_model": "Qwen/Qwen3-8B"
+  },
+  "train": {
+    "cohort_seeds": [
+      34500001,
+      34500002,
+      34500003,
+      34500004,
+      34500005,
+      34500006,
+      34500007,
+      34500008
+    ],
+    "episodes_per_cohort": 16,
+    "total_episodes": 128,
+    "dev_worker_seconds_cap": 1800,
+    "max_expanded_states": 16,
+    "oracle_labels_used": 0,
+    "hand_written_heuristics": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "mneme_workspace_schema": "mneme.global-workspace-bundle.v1"
+  },
+  "compiler": {
+    "mode": "role_residual",
+    "target_source": "binary_self_rollout",
+    "target_type": "v_minus_z0",
+    "anchor_target": "zero",
+    "anchor_scope": "ok_only",
+    "w_ok": 3.0,
+    "reweight_passes": 3,
+    "orth_dw_k": 0,
+    "routes": [
+      "multi_root"
+    ],
+    "slots": [
+      {
+        "slot": 0,
+        "rank": 4,
+        "ridge_lambda": 0.0001,
+        "target_type": "v_minus_z0",
+        "reweight_passes": 3,
+        "w_ok": 3.0
+      },
+      {
+        "slot": 1,
+        "rank": 4,
+        "ridge_lambda": 0.001,
+        "target_type": "v_minus_z0",
+        "reweight_passes": 3,
+        "w_ok": 3.0
+      },
+      {
+        "slot": 2,
+        "rank": 4,
+        "ridge_lambda": 0.01,
+        "target_type": "v_minus_z0",
+        "reweight_passes": 3,
+        "w_ok": 3.0
+      },
+      {
+        "slot": 3,
+        "rank": 8,
+        "ridge_lambda": 0.0001,
+        "target_type": "v_minus_z0",
+        "reweight_passes": 3,
+        "w_ok": 3.0
+      },
+      {
+        "slot": 4,
+        "rank": 8,
+        "ridge_lambda": 0.001,
+        "target_type": "v_minus_z0",
+        "reweight_passes": 3,
+        "w_ok": 3.0
+      },
+      {
+        "slot": 5,
+        "rank": 8,
+        "ridge_lambda": 0.01,
+        "target_type": "v_minus_z0",
+        "reweight_passes": 3,
+        "w_ok": 3.0
+      }
+    ]
+  },
+  "selection_rules": {
+    "max_dark_room_stagnation_count": 0,
+    "max_budget_violations": 0,
+    "min_net_gain_vs_gen0": 1
+  },
+  "blind_lockbox": {
+    "repo": "OnixResearch/environment-lab",
+    "lockbox_id": "envlab-epistemic-foraging-lockbox-v1",
+    "population_rel": "populations/envlab-epistemic-foraging-lockbox-v1",
+    "sealed_rel": "protected/envlab-epistemic-foraging-lockbox-v1",
+    "cohort_seeds": [
+      49821101,
+      49821102,
+      49821103,
+      49821104,
+      49821105,
+      49821106,
+      49821107,
+      49821108
+    ],
+    "episodes_per_cohort": 12,
+    "total_episodes": 96,
+    "public_tasks_sha256": "4aefd1463d065167b7d362326c9eda904f1789b1c1b34ca79916e03c5925a829",
+    "sealed_contracts_sha256": "d4013c7abb542f9e5089d13d5ce39c339b768424f8d444bb9a97280066b6f17c",
+    "single_use": true,
+    "alpha_k": 0.005,
+    "advance_gate": {
+      "child_vs_parent_stratified_exact_p_one_sided_lt": 0.005,
+      "child_vs_blind_commit_stratified_exact_p_one_sided_lt": 0.005,
+      "child_dark_room_stagnation_count_max": 0,
+      "child_budget_violations_max": 0
+    }
+  }
+}

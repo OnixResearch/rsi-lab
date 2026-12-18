@@ -1,0 +1,98 @@
+{
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "experiment_id": "E4",
+  "run_kind": "experiment",
+  "claims": "Audit experiment E4: head-to-head VAL comparison of plain constrained closed-form float64 ridge distillation (parent/arm A: ridge_candidate) against the weight compiler (child/arm B: child_4) fit on the identical Round 13 TRAIN capture from child_3 under the identical solo nullspace and norm budget (Python simulator, rules-table messaging, 2-4-agent VAL teams).",
+  "question": "Does the weight compiler (child_4) beat plain closed-form float64 ridge least-squares distillation (ridge_candidate) of the exact same Round 13 counterfactual oracle targets under the same solo nullspace and Frobenius/relative norm budget?",
+  "decision_rule": "If plain distillation matches, describe the method as constrained distillation, not self-improvement.",
+  "arm_mapping": {
+    "parent_arm_a": "plain constrained closed-form float64 ridge distillation baseline (runs/weight-compiler/20261121-e4-ridge/ridge_candidate, d2fc0978...)",
+    "child_arm_b": "weight compiler candidate child_4 (runs/weight-compiler/20261119-13/candidate-0, f6ccd178...)",
+    "interpretation": "positive net gain (child - parent > 0) means weight compiler beats plain ridge distillation; zero, non-significant, or negative net gain means plain ridge distillation matches or beats the weight compiler"
+  },
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent_dir": "runs/weight-compiler/20261121-e4-ridge/ridge_candidate",
+  "child_dir": "runs/weight-compiler/20261119-13/candidate-0",
+  "parent_sha256": "d2fc0978b54d7da3b5fbe27397f24cbb4fcacca583f4a1fe34feeecd6766420b",
+  "child_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+  "child_policy_mode": {
+    "comm": "rules",
+    "latent_k": 0
+  },
+  "distillation_config": "python/configs/audit_e4_ridge_vs_compiler.json",
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v35.json",
+    "sha256": "082c2587b473131dfd93b5798b0831e2026950173221d2a9e6ebbcf45642e624",
+    "pools": 309,
+    "normalized_parents": 11806
+  },
+  "episodes_per_cohort": 24,
+  "cohort_seeds": [
+    281565201,
+    281565202,
+    281565203,
+    281565204,
+    281565205,
+    281565206,
+    281565207,
+    281565208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "rust_parity_defer": true,
+    "sidecar": null
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1.0,
+      "correction": 1.0,
+      "delayed_fact": 1.0,
+      "dependent": 1.5,
+      "no_comm": 1.0
+    },
+    "p_intervention": 0.5
+  },
+  "primary": {
+    "metric": "whole-task all_correct",
+    "primary_statistic": "stratified_exact",
+    "max_stratified_exact_p": 0.05,
+    "interval": "paired cohort mean Student-t95 (secondary check)",
+    "ci95_lower_bound": 0,
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4,
+    "maximum_negative_cohorts": 1,
+    "require_secondary_checks": false
+  },
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Compare solo retention on the identical 8x24 fresh VAL cohorts; zero net solo regression required for either arm to claim clean preservation."
+  },
+  "oracle_provenance": {
+    "target_source": "counterfactual",
+    "checkpoint_origin": "shared parent child_3 (c035265d, R9 rules) -> arm A plain float64 ridge distill (d2fc0978) vs arm B R13 weight compiler child_4 (f6ccd178) on identical R13 counterfactual targets (sim/plan_exec.py)",
+    "rules_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, 2-4-agent VAL teams"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "order": "parent (ridge_candidate) then child (child_4) on even zero-based cohorts, child (child_4) then parent (ridge_candidate) on odd cohorts; multi then solo within each arm",
+  "custody": "retain all inputs, raw outcomes and resource receipts in at least two digest-verified copies",
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning or retries."
+}

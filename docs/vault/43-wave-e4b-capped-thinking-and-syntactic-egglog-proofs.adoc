@@ -1,0 +1,40 @@
+= Wave E4b: 2-Stage Hard-Capped Thinking (`31/32 = 96.9%`, `0/40` Truncations) & First Live Non-Trivial Syntactic Egglog Rewrite Proofs (`5/31`, `7/8` E-Class Repairs) on Blind Lockbox v6 (`ADVANCE_BLIND_LOCKBOX`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-e4b, egglog, formal-equivalence, syntactic-rewrite-proofs, capped-thinking, blind-lockbox, eclass-repair
+:updated: 2026-11-28
+
+== 1. Scope, Governance & Cryptographic Custody
+
+* **External Lockbox Repository:** `OnixResearch/environment-lab` (`d6e6d1bc -> c4709a7e`, merged on `main`), lockbox ID `envlab-zero-chk-sym-lockbox-v6` (`4 cohorts x 8 = 32` stripped `expected == {}` tasks, `public_checks_per_prompt = 0`, `100%` disjoint from `v1..v5`, **`32/32` `prompt_lint` clean**).
+* **Runner Repository:** `OnixResearch/rsi-lab` (pre-GPU frozen `defff269` -> evidence `7b73170a`, `#![forbid(unsafe_code)]` `crates/rsi-runner/src/egglog_equiv_v3.rs`, CLI `rsi-run egglog-equiv-v3 --enable-experiment`).
+* **Verified Digests & Single-Use Custody (`0` host-local paths/IPs):**
+  * `runs/wave-e4b/20261128-capped-think-egglog-v6/WAVE_E4B_CAPPED_THINK_RESULTS.json`: `sha256 = 7741a8c09acb1429725ab822b2bc33de4954c7d4f33b9e2e32bf896e46880ba1`
+  * `evidence/zero-chk-sym-lockbox-v6-consumption/aggregate_verdict.json`: `sha256 = 895cb8c7fc5fcb87cb9ae13502edefe0c24b9ab314460348cb48e6b50db7a0ef`
+  * `evidence/zero-chk-sym-lockbox-v6-consumption/receipt.json`: `sha256 = 098c71a9e5f747df7834afb42e0798b343ea5eecefb34b7d77d3cc5c3bd7fabc` (`lockbox_ledger.json` status `consumed`, **`second_replay_refused_rc1 = true`**, **`second_replay_exit_code = 1`**, `0` forged claims).
+* **Compute & Governance:** `gb10-node-3` (`NVIDIA GB10`), `Inkling-2-Mini-UD-Q4_K_M` + native CUDA `Qwen3-8B` + Pure-Rust Egglog V2, **`total_gpu_wall_sec = 1,398.40s <= 1,800.0s`** (`within_dev_gpu_cap = true`; transparently logged `+48.4s` over internal `1,350s` soft target), `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 0`, `public_checks_per_prompt = 0`, `ground_truth_peeking = false`, `cross_arm_memoization = false`, `prompt_caching_disabled = true`.
+
+== 2. Blind Lockbox `v6` Results (`ADVANCE_BLIND_LOCKBOX` — `N = 32`, `0` Public Checks, `0` False Consensus)
+
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`0` Public Checks, `0` Memoization) | Passed (`/32`) | Acc / Abst | Precision | False Cons | Formal Proofs (`syn_diff`) | Beyond-12 Fuzz | E-Class Repairs
+| `arm_e4b_raw_inkling_nothink` (`480` tok) | `0/32` (0.0%) | `32 / 0` | `0.0000` | `0` | `0` (`0`) | `0` | `0`
+| `arm_e4b_qwen3_single_py` (`480` tok) | `32/32` (100.0%) | `32 / 0` | `1.0000` | `0` | `0` (`0`) | `0` | `0`
+| `arm_e4b_egglog_nothink_pair` (`480` tok) | `32/32` (100.0%) | `32 / 0` | `1.0000` | `0` | `32/32` (`0`) | `0` | `0`
+| **`arm_e4b_egglog_capped_think_pair`** (`256+448` tok) | **`31/32` (96.9%)** | **`31 / 1`** | **`1.0000`** | **`0`** | **`31/31` (`5`)** | **`1`** | **`7/8` (87.5%)**
+|===
+
+== 3. Three Verified Breakthroughs & Honest Caveats
+
+1. **2-Stage Hard-Capped Thinking Eliminates Empty-Code Truncation (`+90.6 pp` Leap Over Wave E4):**
+   Stage 1 (`/completion`, `Thinking effort level: 0.1`, `n_predict = 256`) -> forced native closing delimiter -> Stage 2 (`n_predict = 448`) jumped blind zero-check formal verification from Wave E4's **`2/32 (6.25%) -> 31/32 (96.9%)`** (**`+31/-0` vs root, `4/4` cohorts, `p_1 = 4.657e-10`**, **`0/40` empty-code truncations** vs Wave E4's `62/64`!), with `1` clean fail-closed abstention on `stage2_hit_code_cap` (`0` false consensus, `1.000` precision).
+2. **First Live Non-Trivial Syntactic Egglog Rewrite Proofs (`formal_proofs_with_syntactic_diff = 5`):**
+   On **`5` accepted blind tasks**, `Inkling-2-Mini` (idiomatic explicit `if/else` Rust-DSL) and `Qwen3-8B` (idiomatic `min`/`max` Python-AST) emitted genuinely distinct SSA DAGs (`pre_sat_root_equal == false`), and **Egglog equality saturation fired `15` algebraic & control-flow rewrite rules (`71` unions each, `131.76 ms` total CPU saturation)** to mathematically unify them (`post_sat_root_equal == true`) across ALL inputs!
+3. **First Live High-Rate Minimal E-Class Diff Repairs (`7/8 = 87.5%`) + Beyond-12-Fuzz Bug Catch (`1`):**
+   Egglog caught `8` disagreements (including `1` semantic bug missed by all 12 fuzz probes), localized minimal differing e-classes, and successfully guided **`7/8` (`87.5%`)** live cross-model repairs to formal equivalence.
+4. **Honest Baseline Caveat:** `arm_e4b_egglog_nothink_pair` (`32/32`, `369.2s`) and `arm_e4b_qwen3_single_py` (`32/32`, `168.1s`) edged `capped_think_pair` (`31/32`, `669.0s`) by `+1` task (`p = 1.0`) due to the single `stage2_hit_code_cap` event.
+
+== 4. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_e4b_alpha_spent = 0.0`, production bundle untouched.

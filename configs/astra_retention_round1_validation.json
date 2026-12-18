@@ -1,0 +1,72 @@
+{
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "question": "Does the complete-successful-TRAIN-protected Astra edit improve the accepted parent on fresh cohorts without observed solo loss?",
+  "pilot": "runs/astra-retention/20261115-01",
+  "parent_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+  "cohort_seeds": [
+    281517201,
+    281517202,
+    281517203,
+    281517204,
+    281517205,
+    281517206,
+    281517207,
+    281517208
+  ],
+  "episodes_per_cohort": 24,
+  "sample": {
+    "categories": {
+      "delayed_fact": 1,
+      "correction": 1,
+      "changed_question": 1,
+      "no_comm": 1,
+      "dependent": 1.5
+    },
+    "p_intervention": 0.5
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "primary": {
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 6,
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+    "rationale": "Owner-authorized prospective incremental advancement: the original 16/192 magnitude floor was half the first pilot's gain, not a minimum worthwhile effect for every edit. Explicit null removes only that hurdle; confidence and cohort consistency remain binding."
+  },
+  "retention": {
+    "maximum_paired_solo_losses": 0,
+    "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "model_worker_seconds_total": 3600,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "network": "model workers network-isolated",
+    "services": "require idle GPU; never change serving services",
+    "retries": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "test_execution": false
+  },
+  "claims": "One retention-focused pipeline attempt, not a causal ablation of projection versus shrinkage or increased TRAIN coverage, not sustained RSI, general retention, Harbor transfer or production promotion. Zero observed losses is not zero population risk. Repeated nominal confidence intervals do not provide an across-round false-positive guarantee.",
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or selecting another candidate after VAL.",
+  "custody": "retain all inputs, proposals, checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+  "child_sha256": "ba37f6270bec82135922549019944406720cb3615e6f44196f6ced38f5a24f6e",
+  "selection_binding": {
+    "source_commit": "1ff3f4a",
+    "selection_sha256": "9f8a4e57664f8b926d8cfa2084139ed6785a4c87c23f401b309b007fdb840e74",
+    "retention_plan_sha256": "9ebe059d1444db6948fc81a47fb28a6242a9da1add43729f8f2177dfdffd2450",
+    "anchors_sha256": "7ab1ea9a575a6ecf0998c5be8b9d644b92ec121c40c62c5115927c0e6f1c3313"
+  }
+}

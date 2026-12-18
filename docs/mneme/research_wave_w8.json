@@ -1,0 +1,144 @@
+{
+  "format": "rsi-lab.mneme-research/v1",
+  "scope": "project:rsi-lab",
+  "actor": "local-operator",
+  "id": "28fbcacb13252b5bb4a80b1e4aa5190d",
+  "operation_key_base": "rsi-lab-research-wave-w8-v1",
+  "source_documents": {
+    "w7_rev6_closure": {
+      "logical_path_suffix": "64-sprint23-w7-rustcore8-rev6-inconclusive-close.adoc",
+      "source_digest": "d980ee1258aa448d6dcc8bfede2549ba3ba894f4f86ef4cd4ff090bee5e3a653"
+    }
+  },
+  "proposal_template": {
+    "version": 1,
+    "question": "How do we convert Wave W7 Rev 6's +8.59 pp compile/panic gain on Qwen/Qwen3-8B BF16 into net positive, auditor-proof Weight-Level RSI (G0 -> G1 -> G2 -> WEIGHT_RSI_CONFIRMED) in Wave W8 without semantic regression?",
+    "interpretation": "Wave W7 Rev 6 (RustCore-8 v3 x12, G0 -> G1) was our first fully valid end-to-end BF16 weight-consolidation run (auditor18 AUDIT_PASS, 0/557 mismatches, 0.0 max_abs_logit_diff across 4 distinct OS PIDs, OOF_200=179/200 with 0 gross losses) and closed VALID -> INCONCLUSIVE_UNDERPOWERED (arm_2 110/256 vs arm_1 108/256, +25W/-23L, p1=0.4427; unsolved_by_all_kills +7; arm_2 vs shuffled placebo arm_4 +31, p1=0.00032). Aggregate three-state transitions (zero EVAL trajectory inspection) show compile/panic rose +8.59 pp (66.41% -> 75.00%, +18 compile->pass wins) but pass|compile fell -6.24 pp (-7 net semantic drift, 23 regressions) because W7 replayed 0 in-domain G0-solved coding programs, overfit a narrow 40-task slice (frob=2.959) with 0 F02_sigB and 0 F03_sigA examples, and used pure-positive SFT without contrastive push-away. Sprint 23/24 executes the DEV_GUARD_128 3-arm mechanism trial (w7_orig, coding_replay, zero_pass_cf) strictly on DEV splits -> Wave W8 (G0 -> G1) -> G1 -> G2 confirmed on a blind single-use environment-lab lockbox.",
+    "unresolved": [
+      "Does adding in-domain G0-solved coding-pass replay on DEV_GUARD_128 eliminate the -6.24 pp pass|compile semantic drift while preserving >= +5 pp compile/panic gain?",
+      "What unique discovery pool size (120-160 misses via fixed 3-Spark rustc) and Frobenius norm dose (frob ~ 1.0-1.5 vs W7 2.959) maximize net DEV_GUARD_128 gain under zero OOF_200 regression?",
+      "Is on-policy contrastive preference on (y_verified, y_failed_G0) needed in addition to coding_replay to advance Wave W8 G0 -> G1 and sustain causal inheritance at G1 -> G2 on the blind single-use environment-lab lockbox?"
+    ],
+    "alternatives": [
+      {
+        "id": "alt-w7-orig",
+        "title": "W7 Original Pure-Miss SFT (40 misses + 16 chat replay, 0 in-domain coding replay)",
+        "approach": "Merge 28-step LoRA (r=16, alpha=32, ga=8, L24..=L35 BF16) over 40 pure G0 misses + 16 chat REPLAY_SELF_16 + PCA_ANCHOR_36 without replaying G0-already-solved RustCore-8 programs.",
+        "status": "rejected",
+        "reason": "Measured in W7 Rev 6 (VALID / INCONCLUSIVE_UNDERPOWERED): raised compile/panic rate +8.59 pp (66.41% -> 75.00%) but induced -6.24 pp pass|compile semantic drift (25W/23L, net +2, p1=0.4427) due to 0 in-domain G0 coding-pass replay and stratum imbalance (0 F02_sigB, 0 F03_sigA)."
+      },
+      {
+        "id": "alt-coding-replay",
+        "title": "In-Domain G0-Solved Coding-Pass Replay + Balanced Pool & Moderated Dose (DEV_GUARD_128 -> Wave W8)",
+        "approach": "Pair verified self-recoveries (scaled to 120-160 unique misses with balanced (family, sig_class) coverage via fixed 3-Spark rustc) with explicit in-domain G0-solved RustCore-8 coding-pass replay, moderated Frobenius dose (frob ~ 1.0-1.5), and OOF_200 chat retention.",
+        "status": "recommended",
+        "reason": "Directly targets the W7 Rev 6 aggregate root cause of +25W/-23L churn (zero in-domain G0 coding-pass replay + narrow 40-task overfitting) while preserving the verified +8.59 pp compile/panic mechanism and OOF_200=179/200 retention."
+      },
+      {
+        "id": "alt-zero-pass-cf",
+        "title": "Zero-Pass Counterfactual / Contrastive Preference Control (y_verified vs y_failed_G0)",
+        "approach": "Test a counterfactual / contrastive push-away arm alongside w7_orig and coding_replay in DEV_GUARD_128 to measure whether explicit separation from G0 failure modes further reduces semantic drift.",
+        "status": "considered",
+        "reason": "Needed as a controlled third arm on DEV_GUARD_128 to decouple retention-via-coding-replay from explicit negative-gradient push-away before locking the Wave W8 Stage-0 preregistration."
+      }
+    ],
+    "assumptions": [],
+    "attempts": [
+      {
+        "id": "att-w7-rev6",
+        "alternative": "alt-w7-orig",
+        "setup": "Default-off --enable-experiment sleep_consolidation on Qwen/Qwen3-8B BF16 L24..=L35 (think=false, teacher_calls=0, canonical_fallback_count=0, optimizer_updates=88, Pure-Rust + CUDA on 3-Spark DGX GB10 cluster). Sealed EVAL_FRESH=256 (192 matched + 64 OOD-struct), 4 distinct OS PIDs, bit-exact reload parity (max_abs_logit_diff=0.0).",
+        "source_aliases": [
+          "w7_rev6_closure"
+        ],
+        "artifact_aliases": [
+          "w7_rev6_closure"
+        ],
+        "outcome": "inconclusive-measurement",
+        "observation": "auditor18 AUDIT_PASS (0/557 mismatches); run_validity=VALID, final_decision=INCONCLUSIVE_UNDERPOWERED (zero EVAL_FRESH rerun, NO WEIGHT_RSI_CONFIRMED). arm_2 110/256 (42.97%) vs arm_1 108/256 (42.19%), net +2 (25W/23L, p1=0.4427); unsolved_by_all_kills +7 (20W/13L); arm_2 vs arm_3 +6; arm_2 vs shuffled placebo arm_4 +31 (p1=0.00032); compile/panic +8.59 pp offset by -6.24 pp pass|compile drift; OOF_200=179/200 (0 gross losses).",
+        "unavailable": []
+      },
+      {
+        "id": "att-dev-guard-128",
+        "alternative": "alt-coding-replay",
+        "setup": "DEV_GUARD_128 3-arm coding-replay mechanism trial (w7_orig, coding_replay, zero_pass_cf) strictly on DEV splits under fixed 3-Spark rustc toolchain prior to Wave W8 Stage-0 dual review (Fable 5.2 + Astra 6.2).",
+        "source_aliases": [
+          "w7_rev6_closure"
+        ],
+        "artifact_aliases": [],
+        "outcome": "pending",
+        "observation": "",
+        "unavailable": [
+          "DEV_GUARD_128 mechanism trial artifacts pending execution on 3-Spark DGX GB10 cluster; EVAL_FRESH and blind environment-lab lockbox remain untouched."
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "id": "dec-w8-dev-guard-gate",
+        "option": "alt-coding-replay",
+        "kind": "local-research",
+        "maker": "rsi-lab-coordinator",
+        "rationale": "Gate Wave W8 Stage-0 preregistration on the DEV_GUARD_128 3-arm trial (w7_orig, coding_replay, zero_pass_cf) to verify that in-domain G0 coding-pass replay resolves W7 Rev 6 semantic drift while preserving compile/panic gains, then enforce AGENTS.md §1-§7 (Fable 5.2 + Astra 6.2 dual review, G0 smoke <=90s, DEV band 15-70% & rule-kill <=25%, unified single-cap decode, two-file EVAL custody + scripts/audit-wave.py, G0 -> G1 -> G2 causal inheritance, blind single-use environment-lab lockbox).",
+        "effective_scope": "project:rsi-lab (Sprint 23/24 sleep_consolidation Wave W8; 0.0 existing-campaign alpha spent; production bundle runs/coord/r2/best/bundle untouched)",
+        "authority_policy": "AGENTS.md §1-§7 prospective experimental governance",
+        "assumptions": [],
+        "claims": [],
+        "subsequent_work": [],
+        "supersedes": null
+      }
+    ],
+    "work": [],
+    "links": [
+      {
+        "from": "att-w7-rev6",
+        "to": "alt-w7-orig",
+        "relation": "organization",
+        "evidence": null
+      },
+      {
+        "from": "alt-w7-orig",
+        "to": "alt-coding-replay",
+        "relation": "provenance",
+        "evidence": null
+      },
+      {
+        "from": "att-dev-guard-128",
+        "to": "dec-w8-dev-guard-gate",
+        "relation": "prerequisite",
+        "evidence": null
+      }
+    ],
+    "passages": [],
+    "adrs": []
+  },
+  "passage_selections": [
+    {
+      "label": "w7-rev6-paired-contrasts",
+      "document_alias": "w7_rev6_closure",
+      "start": 4478,
+      "end": 5149,
+      "target": "att-w7-rev6",
+      "relation": "support",
+      "interpretation": "W7 Rev 6 sealed EVAL_FRESH=256 paired contrasts: arm_2 vs arm_1 +2 (25W/23L, p1=0.4427), unsolved_by_all_kills +7 (20W/13L), arm_2 vs arm_3 +6, and arm_2 vs shuffled placebo arm_4 +31 (p1=0.00032), showing real verified consolidation signal masked by churn."
+    },
+    {
+      "label": "w7-rev6-three-state-transition",
+      "document_alias": "w7_rev6_closure",
+      "start": 5150,
+      "end": 5682,
+      "target": "att-w7-rev6",
+      "relation": "support",
+      "interpretation": "W7 Rev 6 three-state transition matrix proves +8.59 pp compile/panic gain (66.41% -> 75.00%, +18 compile->pass wins) offset by -6.24 pp pass|compile drift (23 regressions: 14 public-test, 9 compile/panic)."
+    },
+    {
+      "label": "w7-rev6-root-cause-diagnosis",
+      "document_alias": "w7_rev6_closure",
+      "start": 6935,
+      "end": 8033,
+      "target": "alt-coding-replay",
+      "relation": "support",
+      "interpretation": "W7 Rev 6 aggregate root-cause diagnosis (zero EVAL trajectory inspection) identifies 0 in-domain G0 coding-pass replay, narrow 40-task overfitting (frob=2.959) with stratum imbalance, and pure-positive SFT as the direct targets for DEV_GUARD_128 and Wave W8."
+    }
+  ]
+}

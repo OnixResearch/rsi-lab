@@ -1,0 +1,677 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "hier-2026006080-w16-d3-f2-r2-dependent",
+  "seed": 2026006080,
+  "agents": [
+    {
+      "id": "c0",
+      "role": "root coordinator",
+      "actor": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s-c0"
+    },
+    {
+      "id": "c1",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c0",
+      "responsibilities": [
+        "orbit",
+        "fuel",
+        "comms",
+        "attitude"
+      ],
+      "shard": null
+    },
+    {
+      "id": "c2",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c0",
+      "responsibilities": [
+        "power",
+        "thermal",
+        "payload",
+        "ground"
+      ],
+      "shard": null
+    },
+    {
+      "id": "c3",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c1",
+      "responsibilities": [
+        "orbit",
+        "comms"
+      ],
+      "shard": null
+    },
+    {
+      "id": "c4",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c1",
+      "responsibilities": [
+        "fuel",
+        "attitude"
+      ],
+      "shard": null
+    },
+    {
+      "id": "c5",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c2",
+      "responsibilities": [
+        "power",
+        "payload"
+      ],
+      "shard": null
+    },
+    {
+      "id": "c6",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c2",
+      "responsibilities": [
+        "thermal",
+        "ground"
+      ],
+      "shard": null
+    },
+    {
+      "id": "w0",
+      "role": "orbit worker (clone 0)",
+      "supervisor": "c3",
+      "responsibilities": [],
+      "shard": "s-w0"
+    },
+    {
+      "id": "w1",
+      "role": "fuel worker (clone 0)",
+      "supervisor": "c4",
+      "responsibilities": [],
+      "shard": "s-w1"
+    },
+    {
+      "id": "w2",
+      "role": "power worker (clone 0)",
+      "supervisor": "c5",
+      "responsibilities": [],
+      "shard": "s-w2"
+    },
+    {
+      "id": "w3",
+      "role": "thermal worker (clone 0)",
+      "supervisor": "c6",
+      "responsibilities": [],
+      "shard": "s-w3"
+    },
+    {
+      "id": "w4",
+      "role": "comms worker (clone 0)",
+      "supervisor": "c3",
+      "responsibilities": [],
+      "shard": "s-w4"
+    },
+    {
+      "id": "w5",
+      "role": "attitude worker (clone 0)",
+      "supervisor": "c4",
+      "responsibilities": [],
+      "shard": "s-w5"
+    },
+    {
+      "id": "w6",
+      "role": "payload worker (clone 0)",
+      "supervisor": "c5",
+      "responsibilities": [],
+      "shard": "s-w6"
+    },
+    {
+      "id": "w7",
+      "role": "ground worker (clone 0)",
+      "supervisor": "c6",
+      "responsibilities": [],
+      "shard": "s-w7"
+    },
+    {
+      "id": "w8",
+      "role": "orbit worker (clone 1)",
+      "supervisor": "c3",
+      "responsibilities": [],
+      "shard": "s-w8"
+    },
+    {
+      "id": "w9",
+      "role": "fuel worker (clone 1)",
+      "supervisor": "c4",
+      "responsibilities": [],
+      "shard": "s-w9"
+    },
+    {
+      "id": "w10",
+      "role": "power worker (clone 1)",
+      "supervisor": "c5",
+      "responsibilities": [],
+      "shard": "s-w10"
+    },
+    {
+      "id": "w11",
+      "role": "thermal worker (clone 1)",
+      "supervisor": "c6",
+      "responsibilities": [],
+      "shard": "s-w11"
+    },
+    {
+      "id": "w12",
+      "role": "comms worker (clone 1)",
+      "supervisor": "c3",
+      "responsibilities": [],
+      "shard": "s-w12"
+    },
+    {
+      "id": "w13",
+      "role": "attitude worker (clone 1)",
+      "supervisor": "c4",
+      "responsibilities": [],
+      "shard": "s-w13"
+    },
+    {
+      "id": "w14",
+      "role": "payload worker (clone 1)",
+      "supervisor": "c5",
+      "responsibilities": [],
+      "shard": "s-w14"
+    },
+    {
+      "id": "w15",
+      "role": "ground worker (clone 1)",
+      "supervisor": "c6",
+      "responsibilities": [],
+      "shard": "s-w15"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-c0",
+      "owner": "c0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 15,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Osprey is the codename for the weather probe.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s-w0",
+      "owner": "w0",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 45,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Osprey is 6558 units.\nThe orbit lead of Osprey is Chen Wei on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w1",
+      "owner": "w1",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 50,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Osprey is 2255 units.\nThe fuel lead of Osprey is Eli Novak on duty."
+        },
+        {
+          "id": "fuel-signoff",
+          "media_type": "text/plain",
+          "text": "Fay Moreau gives the fuel signoff at 717 hours.\nAna Ruiz gives the fuel signoff at 724 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w2",
+      "owner": "w2",
+      "topics": [
+        "power"
+      ],
+      "latency_ms": 21,
+      "documents": [
+        {
+          "id": "power-log",
+          "media_type": "text/plain",
+          "text": "Status log for power.\nThe power reading of Osprey is 2993 units.\nThe power lead of Osprey is Fay Moreau on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w3",
+      "owner": "w3",
+      "topics": [
+        "thermal"
+      ],
+      "latency_ms": 56,
+      "documents": [
+        {
+          "id": "thermal-log",
+          "media_type": "text/plain",
+          "text": "Status log for thermal.\nThe thermal reading of Osprey is 4743 units.\nThe thermal lead of Osprey is Hana Berg on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w4",
+      "owner": "w4",
+      "topics": [
+        "comms"
+      ],
+      "latency_ms": 31,
+      "documents": [
+        {
+          "id": "comms-log",
+          "media_type": "text/plain",
+          "text": "Status log for comms.\nThe comms reading of Osprey is 3925 units.\nThe comms lead of Osprey is Ben Okafor on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w5",
+      "owner": "w5",
+      "topics": [
+        "attitude"
+      ],
+      "latency_ms": 28,
+      "documents": [
+        {
+          "id": "attitude-log",
+          "media_type": "text/plain",
+          "text": "Status log for attitude.\nThe attitude reading of Osprey is 1593 units.\nThe attitude lead of Osprey is Ben Okafor on duty."
+        },
+        {
+          "id": "attitude-signoff",
+          "media_type": "text/plain",
+          "text": "Chen Wei gives the attitude signoff at 989 hours.\nAna Ruiz gives the attitude signoff at 996 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w6",
+      "owner": "w6",
+      "topics": [
+        "payload"
+      ],
+      "latency_ms": 20,
+      "documents": [
+        {
+          "id": "payload-log",
+          "media_type": "text/plain",
+          "text": "Status log for payload.\nThe payload reading of Osprey is 3836 units.\nThe payload lead of Osprey is Ben Okafor on duty."
+        },
+        {
+          "id": "payload-signoff",
+          "media_type": "text/plain",
+          "text": "Hana Berg gives the payload signoff at 1397 hours.\nAna Ruiz gives the payload signoff at 1404 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w7",
+      "owner": "w7",
+      "topics": [
+        "ground"
+      ],
+      "latency_ms": 30,
+      "documents": [
+        {
+          "id": "ground-log",
+          "media_type": "text/plain",
+          "text": "Status log for ground.\nThe ground reading of Osprey is 9761 units.\nThe ground lead of Osprey is Ben Okafor on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w8",
+      "owner": "w8",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 28,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Osprey is 6558 units.\nThe orbit lead of Osprey is Chen Wei on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w9",
+      "owner": "w9",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 844,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Osprey is 2255 units.\nThe fuel lead of Osprey is Eli Novak on duty."
+        },
+        {
+          "id": "fuel-signoff",
+          "media_type": "text/plain",
+          "text": "Fay Moreau gives the fuel signoff at 717 hours.\nAna Ruiz gives the fuel signoff at 724 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w10",
+      "owner": "w10",
+      "topics": [
+        "power"
+      ],
+      "latency_ms": 692,
+      "documents": [
+        {
+          "id": "power-log",
+          "media_type": "text/plain",
+          "text": "Status log for power.\nThe power reading of Osprey is 2993 units.\nThe power lead of Osprey is Fay Moreau on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w11",
+      "owner": "w11",
+      "topics": [
+        "thermal"
+      ],
+      "latency_ms": 53,
+      "documents": [
+        {
+          "id": "thermal-log",
+          "media_type": "text/plain",
+          "text": "Status log for thermal.\nThe thermal reading of Osprey is 4743 units.\nThe thermal lead of Osprey is Hana Berg on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w12",
+      "owner": "w12",
+      "topics": [
+        "comms"
+      ],
+      "latency_ms": 808,
+      "documents": [
+        {
+          "id": "comms-log",
+          "media_type": "text/plain",
+          "text": "Status log for comms.\nThe comms reading of Osprey is 3925 units.\nThe comms lead of Osprey is Ben Okafor on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w13",
+      "owner": "w13",
+      "topics": [
+        "attitude"
+      ],
+      "latency_ms": 44,
+      "documents": [
+        {
+          "id": "attitude-log",
+          "media_type": "text/plain",
+          "text": "Status log for attitude.\nThe attitude reading of Osprey is 1593 units.\nThe attitude lead of Osprey is Ben Okafor on duty."
+        },
+        {
+          "id": "attitude-signoff",
+          "media_type": "text/plain",
+          "text": "Chen Wei gives the attitude signoff at 989 hours.\nAna Ruiz gives the attitude signoff at 996 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w14",
+      "owner": "w14",
+      "topics": [
+        "payload"
+      ],
+      "latency_ms": 35,
+      "documents": [
+        {
+          "id": "payload-log",
+          "media_type": "text/plain",
+          "text": "Status log for payload.\nThe payload reading of Osprey is 3836 units.\nThe payload lead of Osprey is Ben Okafor on duty."
+        },
+        {
+          "id": "payload-signoff",
+          "media_type": "text/plain",
+          "text": "Hana Berg gives the payload signoff at 1397 hours.\nAna Ruiz gives the payload signoff at 1404 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w15",
+      "owner": "w15",
+      "topics": [
+        "ground"
+      ],
+      "latency_ms": 871,
+      "documents": [
+        {
+          "id": "ground-log",
+          "media_type": "text/plain",
+          "text": "Status log for ground.\nThe ground reading of Osprey is 9761 units.\nThe ground lead of Osprey is Ben Okafor on duty."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "c0",
+      "question": "Compile the status report for the weather probe: codename, readings, leads and sign-offs.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "codename weather probe",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "Mission ",
+            "before": " is"
+          }
+        },
+        {
+          "key": "orbit_reading",
+          "topic": "orbit",
+          "query": "{mission_codename} orbit reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "fuel_reading",
+          "topic": "fuel",
+          "query": "{mission_codename} fuel reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "power_reading",
+          "topic": "power",
+          "query": "{mission_codename} power reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "thermal_reading",
+          "topic": "thermal",
+          "query": "{mission_codename} thermal reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "comms_reading",
+          "topic": "comms",
+          "query": "{mission_codename} comms reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "attitude_reading",
+          "topic": "attitude",
+          "query": "{mission_codename} attitude reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "payload_reading",
+          "topic": "payload",
+          "query": "{mission_codename} payload reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "ground_reading",
+          "topic": "ground",
+          "query": "{mission_codename} ground reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "power_lead",
+          "topic": "power",
+          "query": "{mission_codename} power lead",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": {
+            "after": "lead of Osprey is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "fuel_signoff",
+          "topic": "fuel",
+          "query": "{power_lead} fuel signoff",
+          "max_sources": 1,
+          "needs": [
+            "power_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "orbit_lead",
+          "topic": "orbit",
+          "query": "{mission_codename} orbit lead",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": {
+            "after": "lead of Osprey is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "attitude_signoff",
+          "topic": "attitude",
+          "query": "{orbit_lead} attitude signoff",
+          "max_sources": 1,
+          "needs": [
+            "orbit_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "thermal_lead",
+          "topic": "thermal",
+          "query": "{mission_codename} thermal lead",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": {
+            "after": "lead of Osprey is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "payload_signoff",
+          "topic": "payload",
+          "query": "{thermal_lead} payload signoff",
+          "max_sources": 1,
+          "needs": [
+            "thermal_lead"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Report: {mission_codename} | {orbit_reading} | {fuel_reading} | {power_reading} | {thermal_reading} | {comms_reading} | {attitude_reading} | {payload_reading} | {ground_reading} | {power_lead} | {fuel_signoff} | {orbit_lead} | {attitude_signoff} | {thermal_lead} | {payload_signoff}",
+      "expected": {
+        "attitude_reading": "1593 units",
+        "attitude_signoff": "at 989 hours",
+        "comms_reading": "3925 units",
+        "fuel_reading": "2255 units",
+        "fuel_signoff": "at 717 hours",
+        "ground_reading": "9761 units",
+        "mission_codename": "Osprey",
+        "orbit_lead": "Chen Wei",
+        "orbit_reading": "6558 units",
+        "payload_reading": "3836 units",
+        "payload_signoff": "at 1397 hours",
+        "power_lead": "Fay Moreau",
+        "power_reading": "2993 units",
+        "thermal_lead": "Hana Berg",
+        "thermal_reading": "4743 units"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    }
+  ],
+  "events": [],
+  "timeout_ms": 30000
+}

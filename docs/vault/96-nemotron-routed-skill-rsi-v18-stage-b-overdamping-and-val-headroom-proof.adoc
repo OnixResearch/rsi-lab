@@ -1,0 +1,32 @@
+= Vault Note 96: `Nemotron-RoutedSkill-RSI-v18` (`HOLD` at `EVAL_CONFIRM_64`) — `2/2` Warm Hot-LoRA In-Budget Pipeline & `54 min` VAL Lockbox Headroom Proven; Stage-B `g2_lr = 1.8e-4, kl_beta = 0.12` Over-Damped `G2`
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-08
+* **Sprint:** Sprint 51
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `d91f5a92` (`STAGE0_APPROVE`, `17/17` tests `PASS`, `1,328` unique prior `v1–v17c` EVALs excluded); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v18.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 63e9b8c`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD` (at `EVAL_CONFIRM_64`, `0` blind lockbox calls spent)** — clean `lattice` completion (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 6,593.63s <= 7,200s`, `val_secs = 3,948.56s <= 7,200s`, `cold_boot_secs = 0.0s`).
+* **Upstream Friction:** `none` (`lattice @ 2c661898, e25965be`, `mneme @ 15eb7283`, `dots-onixos @ 69de337`, `data-lab @ 2cb1f15`, `environment-lab @ 63e9b8c` all clean on `main`).
+
+== 1. What `v18` Proved (Infrastructure & Repeatability)
+
+1. **`2/2` Consecutive Full `G0 → G1 → G2` Runs Inside DEV Budget:** Option-2 warm hot-LoRA (`cold_boot_secs = 0.0s`; Stage-A swap `2.09s`, Stage-B swap `5.05s`, `sha256_all_verified = true`, clean unload back to base-only) + restored `DEV_GUARD_64` again cleared Stage A (`10W:3L, +10.94 pp, p1 = 0.0461`, `0` chat/coding losses) and Stage B inside `7,200s` DEV (`6,593.63s`).
+2. **`G0 → G1` Zero-Shot Tier-2 Transfer Repeated Identically (`+12.5 pp`):** On fresh unseen `EVAL_TIER2_32`, `G0 = 11/32 (34.4%) → G1 = 15/32 (46.9%, +12.5 pp)` — matching `v17c`'s exact `+12.5 pp` (`35.0% → 47.5%`).
+3. **`VAL` Lockbox Headroom Solved (`3,948.56s` vs `6,472.24s` in `v17c`):** Deduplicated same-server `B = 1` evals + `[:8]` parity probes cut `VAL eval_stage_b` by **`2,523.7s` (`42.1 min`)**, leaving **`3,251.4s` (`54.2 min`)** of headroom inside `7,200s` VAL for the 48-task blind `environment-lab` lockbox (enough to restore `EVAL_TIER2_40` at `~4,750s` VAL with `~2,450s` lockbox margin!).
+4. **Tier-1 Forgetting Reduced (`0W:4L` → `0W:1L`):** `preserve_replay_order = True` interleaved `[T1, T2, T1, T2]` replay kept `G2` at `8/16 (50.0%)` matching `G0_raw = 8/16` (`1W:1L`) and only `-1` behind `G1 = 9/16`.
+
+== 2. Why `G2` Underperformed (`HOLD` Diagnosis, Aggregate Only)
+
+* **`EVAL_TIER2_32` (`0.0%` trunc, `0` think hits, `0` chat/coding losses, `EVAL_OOD_16 = 9/16` `0` net):**
+  * `placebo_wrong_route`: `9/32 (28.1%)`
+  * `G0_raw`: `11/32 (34.4%)`
+  * `G2`: `13/32 (40.6%)` (`+6.2 pp`, `3W:1L vs G0`, `p1 = 0.3125`; `1W:3L vs G1`; `3W:3L vs frozen_G0`; `2W:6L vs placebo_shuffled`)
+  * `frozen_G0`: `13/32 (40.6%)`
+  * `G1`: `15/32 (46.9%)`
+  * `placebo_shuffled`: `17/32 (53.1%)`
+* **Root Cause (Direct `v17c` vs `v18` Controlled Contrast):**
+  * Simultaneously cutting `g2_lr` (`2.6e-4 → 1.8e-4`) AND raising `kl_beta` (`0.08 → 0.12`) **over-damped Stage-B updates**: `G2 vs G0` dropped from `16W:4L` (`20` flips, `+30.0 pp`) in `v17c` to just `3W:1L` (`4` flips, `+6.2 pp`) in `v18`, and `g2_c1` finished at higher loss (`0.151` vs `v17c`'s `0.106`).
+  * Because `placebo_shuffled` also warm-starts from `G1` (`15/32`), strong KL regularization (`0.12`) + low LR (`1.8e-4`) kept `placebo_shuffled` anchored near `G1`'s strong Tier-2 weights (`17/32`) instead of degrading it.
+* **Clean `v19` Prescription:** Restore `v17c`'s proven Stage-B learning strength (`g2_lr = 2.6e-4, kl_beta = 0.08, g2_steps = 4`) while **keeping** `v18`'s `preserve_replay_order = True` Tier-1-first interleaved replay + deduplicated `VAL` headroom (restoring `EVAL_TIER2_40`, `~4,750s` VAL with `~2,450s` lockbox margin).

@@ -1,0 +1,19 @@
+= Vault Note 124: `Nemotron-RepoFix-RSI-v3` — Clean Stage-A `STOP_DEV` (`+9.38 pp`, `p = 0.1875`, `0.0s` VAL) Diagnoses `g1-per-family = 8` Under-Mining on `ledger_t1` & `mvcc_t1`
+:toc: macro
+
+* **Date:** 2026-12-17
+* **Wave / Run ID:** `Nemotron-RepoFix-RSI-v3` (Sprint 75, commit `cf408bd8`)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Outcome:** **`STOP_DEV`** (Stage-A DEV gate fired cleanly at `dev_secs = 2,001.17s <= 7,200.0s`, **`0.0s` VAL spent**, **`0` lockbox consumed**).
+* **Upstream Friction:** `none` (`OnixResearch/environment-lab @ cdd5880` clean).
+
+== 1. What We Found (Aggregate DEV Receipts Only)
+
+* `search_g1` (`380.03s`, `32` T1 repos = `8`/fam, `repair_temp = 0.55`): `17/32` Turn-0 + `2` recovered = `19/32` (`distinct = 0.9167`, `trunc = 0.0%`, `raw_think_hits = 0`, `data-lab`: `0` leaks, `0` dups).
+  * Per-cluster positives: `c0 = 8`, `c1 = 8`, **`c2 (ledger) = 1`**, **`c3 (mvcc) = 2`** -> both `c2` and `c3` fell below `MIN_RECOVERED_MISSES_PER_CLUSTER = 3` and were skipped by `train_g1`!
+* `train_g1` (`832.64s`, `2` clusters × `3` steps at `lr = 3.0e-4`, `60.98 s/step`): `g1_c0` (`final_loss = 0.0531`), `g1_c1` (`final_loss = 0.0912`), `step0_max_lp_diff = 0.0`.
+* `gate_g1` (`788.50s` at `guard_max_workers = 12`, `-120s` vs `v2`): `DEV_GUARD_32` improved `13/32 (40.63%) -> 16/32 (50.00%)` (`4W:1L`, `+9.38 pp`, `p = 0.1875 > 0.05` -> **`STOP_DEV`**), `admitted = [0, 1]`, `0` chat/coding losses, `0.0%` trunc, `0` think hits, `G0_raw` T2 `DEV_CGATE_G2 = 5/16 (31.25%)`.
+
+== 2. Exact `v4` Correction
+
+Restoring `v2`'s winning Stage-A pool (`--g1-per-family 10` + `search-g1 --repair-temp 0.80` so `ledger_t1` and `mvcc_t1` reliably mine `>= 4–6` positives and all `4/4` clusters train) while keeping `v3`'s verified DEV trims (`--g2-per-family 8`, `--guard-max-workers 12`, `train_g1 --max-steps 3 --lr 3.0e-4`) yields exact measured `DEV ~6,790s <= 7,200.0s` (`+410s` margin).

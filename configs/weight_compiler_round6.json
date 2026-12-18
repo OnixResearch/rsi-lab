@@ -1,0 +1,209 @@
+{
+  "format": "rwkv-clm-weight-compiler-round/6",
+  "generation": 1,
+  "question": "Can the zero-teacher 4096-d two-tier split-SVD solo-bank + two-phase multi-step chain + 8-fold held-out solo CV input-layer weight compiler (rwkv_clm_adapter.editgate.apex_inp, locking 100% of Round 6 X_solo_all and all 286 historical R3+R4+R5 solo_success states in Tier-1 1e-10 hard nullspace, projecting 1,706 historical solo_failure states onto Tier-2 principal SVD knee + full-rank Fisher-SNR Woodbury D_solo while freezing head.out and every internal trunk layer bit-identical to parent) compile and CV-select a first-layer head.inp patch that clinches 0/192 paired solo losses alongside >= 6/8 positive cohorts and Student-t95 > 0 on 8x24 fresh VAL cohorts?",
+  "parent": {
+    "path": "runs/astra-weight-program/20261114-03/candidate-1",
+    "projection_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "projection_json_sha256": "4e646d48a8bc14594bc10b708e832f6eb82f13d251d13c5d1d149748509cd9e4",
+    "role": "round-six accepted experimental checkpoint"
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v6.json",
+    "sha256": "82aa7254de118edd6013c6bfc5240ed52dc7092f1dc0d42e5e0c36d3a4e09591",
+    "pools": 188,
+    "normalized_parents": 7150,
+    "rule": "Reject any scenario whose normalized_parent identity appears in the 188-pool exclusion manifest or any extra --exclude-pool; never materialize VAL pools before select freezes child_sha256"
+  },
+  "pool": {
+    "train_seed": 281525001,
+    "train": 56,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    }
+  },
+  "capture": {
+    "conditions": ["multi", "solo"],
+    "episodes": "all 56 TRAIN scenarios in both multi and solo (112 episodes total)",
+    "decisions": "every visited decision step across both successful and failed multi and solo episodes, recording both 4096-d RWKV-7 input_features (bound in input-features.safetensors) and 1536-d trunk hidden states",
+    "input_features_file": "input-features.safetensors",
+    "near_tie_tolerance": 1e-6,
+    "nonlinear_solo_drift_rtol": 1e-5
+  },
+  "compiler": {
+    "implementation": "rwkv_clm_adapter.editgate.apex_inp.compile_candidates",
+    "format": "rwkv-clm-apex-inp-compiler/1",
+    "editable": [
+      "head.inp.weight",
+      "head.inp.bias"
+    ],
+    "frozen": [
+      "head.hidden.0.weight",
+      "head.hidden.0.bias",
+      "head.norms.0.weight",
+      "head.norms.0.bias",
+      "head.out.weight",
+      "head.out.bias",
+      "logit_scale"
+    ],
+    "max_relative_norm": 0.02,
+    "candidate_slots": 4,
+    "candidate_configs": null,
+    "solo_cv_folds": 8,
+    "prior_solo_banks": [
+      {
+        "name": "round3-train-20261116-03",
+        "path": "runs/weight-compiler/20261116-03",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-03/run",
+        "all_decisions_sha256": "230d5e52c2a65e567508ef2ab7aa313234b79cc1416b35f6cc9947f60f7db661",
+        "input_features_sha256": "73b0ef61bdfbf15846d090d1b67dc88bd26bf2c040bcfd3c0597a6328a9703ff",
+        "expected_solo_states": 581
+      },
+      {
+        "name": "round4-train-20261116-04",
+        "path": "runs/weight-compiler/20261116-04",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-04/run",
+        "all_decisions_sha256": "c52fb16488d5a537ce00d8ca6bc8c51bdd3bac698bc21b79536c638c9ad0d095",
+        "input_features_sha256": "bba167a054a6ca1292f4646ae3f1a3eae16b53ea71ca920ced0bfc61ea4f11cb",
+        "expected_solo_states": 651
+      },
+      {
+        "name": "round5-train-20261116-05",
+        "path": "runs/weight-compiler/20261116-05",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-05/run",
+        "all_decisions_sha256": "4d7b58ff37c5f9b68a4f433e241bc73b800cea8b2b11e8f7ca41ade7e55cefbe",
+        "input_features_sha256": "9d3ae3bfb6aa521d6e101a5edfbed061e28b13b19ea9e44b646cad894496cfc8",
+        "expected_solo_states": 760
+      }
+    ],
+    "teacher_calls": 0,
+    "optimizer_updates": 0
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "selection": {
+    "data": "TRAIN only",
+    "maximum_paired_solo_losses": 0,
+    "maximum_solo_all_choice_changes": 0,
+    "maximum_cv_heldout_solo_succ_flips": 0,
+    "maximum_paired_multi_losses": 0,
+    "conditional_maximum_paired_multi_losses": 1,
+    "conditional_multi_loss_minimum_net_gain": 3,
+    "minimum_train_multi_net_gain": 1,
+    "ranking_order": [
+      "zero_cv_heldout_solo_all_flips",
+      "negative_cv_heldout_solo_all_flips",
+      "multi_net_gain",
+      "negative_paired_multi_losses",
+      "flipped_episodes",
+      "negative_relative_norm",
+      "negative_slot"
+    ],
+    "admissible": "zero paired TRAIN solo losses, zero closed-loop TRAIN solo choice perturbations across all visited solo episodes, zero 8-fold held-out scenario CV solo_success flips (solo_cv.ho_solo_succ_flips == 0, with zero refused folds), positive TRAIN multi net gain over parent (with 0 paired TRAIN multi losses, or <= 1 paired TRAIN multi loss iff multi_net_gain >= 3), changed head.inp weights only, head.out/hidden/norms/logit_scale byte-identical, and <= 1e-5 nonlinear float32 drift with 0 choice flips across 100% of Tier-1 solo states (current X_solo_all U prior_solo_banks solo_success)",
+    "all_rejected": "retain parent; do not materialize validation_protocol.json or run fresh VAL"
+  },
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "confirmation": {
+    "runner": "python/scripts/astra_weight_replication.py",
+    "binding": "select writes SELECTED.json, selection.json, and validation_protocol.json binding child_sha256 before any VAL pool is generated",
+    "interpretation": "Prospective incremental advancement requires paired cohort-mean Student-t95 lower bound > 0, >= 6/8 positive cohorts, and 0 paired solo losses across 8x24 fresh VAL scenarios."
+  },
+  "replication": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "question": "Does the Round 6 zero-teacher 4096-d two-tier split-SVD solo-bank + two-phase chain + CV-gated input-layer compiler TRAIN-selected edit incrementally improve the accepted experimental parent across 8x24 fresh cohorts with zero paired solo losses?",
+    "pilot": "runs/weight-compiler/20261116-06",
+    "parent_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "cohort_seeds": [
+      281525201,
+      281525202,
+      281525203,
+      281525204,
+      281525205,
+      281525206,
+      281525207,
+      281525208
+    ],
+    "episodes_per_cohort": 24,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    },
+    "controller": {
+      "action": "argmax",
+      "communication": "rules",
+      "sidecar": null,
+      "batch_worlds": 1,
+      "max_pendings": 128
+    },
+    "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+    "primary": {
+      "metric": "whole-task all_correct",
+      "minimum_net_gains": null,
+      "minimum_positive_cohorts": 6,
+      "ci95_lower_bound": 0,
+      "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+      "rationale": "Owner-authorized prospective incremental advancement: explicit null removes the pilot-specific 16/192 magnitude floor while keeping cohort Student-t95 > 0, >= 6/8 positive cohorts, and 0 paired solo losses binding."
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 0,
+      "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+    },
+    "execution": {
+      "host": "gb10-node-2",
+      "model_worker_seconds_total": 3600,
+      "memory_max_gib": 48,
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "threads": 2,
+      "network": "model workers network-isolated",
+      "services": "require idle GPU; never change serving services",
+      "retries": 0,
+      "teacher_calls": 0,
+      "optimizer_updates": 0,
+      "production_promotion": false,
+      "test_execution": false
+    },
+    "claims": "Zero-teacher deterministic 4096-d two-tier split-SVD solo-bank + two-phase multi-step chain + 8-fold CV-gated first-layer nonlinear subspace weight-compiler round on real-model rollouts. Experimental checkpoint advancement only; not a Harbor/Rust runtime promotion or TEST evaluation.",
+    "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching.",
+    "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, raw outcomes and resource receipts in at least two digest-verified copies"
+  },
+  "execution": {
+    "gpu_seconds_total": 1800,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "host": "gb10-node-2",
+    "services": "require idle GPU; never change serving services",
+    "network": "model workers network-isolated",
+    "retries": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "test_execution": false
+  },
+  "failure": "Any TRAIN event-cap, missing episode, checkpoint/source mismatch or worker failure invalidates this attempt before selection. Zero retries.",
+  "custody": "retain all TRAIN captures, candidate checkpoints, selection receipts and failed attempts in at least two digest-verified copies; exclude all 188 prior exposed pools by normalized scenario identity"
+}

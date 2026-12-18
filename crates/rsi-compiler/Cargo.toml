@@ -1,0 +1,16 @@
+[package]
+name = "rsi-compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pure-Rust closed-form residual head compiler (f64 Cholesky ridge, exact rank-1 orth, additive-rank lossless SVD, 3-pass IRLS, FP32 delta-rule associative residual)"
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

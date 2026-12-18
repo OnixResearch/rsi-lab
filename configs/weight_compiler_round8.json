@@ -1,0 +1,227 @@
+{
+  "format": "rwkv-clm-weight-compiler-round/8",
+  "generation": 2,
+  "question": "Can the zero-teacher compositional Layer-1 post-GELU (head.hidden.0) and coupled 2-layer (head.inp + head.hidden.0) weight compiler (rwkv_clm_adapter.editgate.hidden_apex, locking 100% of current-round solo_success UNION all 452 historical R3+R4+R5+R6+R7 solo_success states in Tier-1 1e-10 hard nullspace, projecting solo_failure states onto Tier-2 principal SVD knee + Kronecker Woodbury solo covariance whitening while keeping head.norms.*, head.out.*, and logit_scale bit-identical to child_1) break single-layer pre-GELU linear saturation on child_1 (ae9fb91ae225...) and satisfy the prospective Round 8+ Option A Compounding RSI Gate across 8x24 fresh VAL cohorts?",
+  "parent": {
+    "path": "runs/weight-compiler/20261116-06/candidate-3",
+    "projection_sha256": "ae9fb91ae2255b31f0cb174377a1731ad451f8498f569cd0c19b5c691b62a1fc",
+    "projection_json_sha256": "2b7f51e0701b4e07587d4538d67cd02027c44fba68711373a3affb059e77257b",
+    "role": "generation-1 round-6 replicated experimental checkpoint (child_1)"
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v8.json",
+    "sha256": "a980931ead28785378c93f6768a78bb0e88b3a6eb23eebb19484aad376e4df12",
+    "pools": 206,
+    "normalized_parents": 7646,
+    "rule": "Reject any scenario whose normalized_parent identity appears in the 206-pool (7,646-ID) exclusion manifest or any extra --exclude-pool; never materialize VAL pools before select freezes child_sha256"
+  },
+  "pool": {
+    "train_seed": 281527001,
+    "train": 56,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    }
+  },
+  "capture": {
+    "conditions": ["multi", "solo"],
+    "episodes": "all 56 TRAIN scenarios in both multi and solo (112 episodes total)",
+    "decisions": "every visited decision step across both successful and failed multi and solo episodes, recording both 4096-d RWKV-7 input_features (bound in input-features.safetensors) and 1536-d trunk hidden states",
+    "input_features_file": "input-features.safetensors",
+    "near_tie_tolerance": 1e-6,
+    "nonlinear_solo_drift_rtol": 1e-5
+  },
+  "compiler": {
+    "implementation": "rwkv_clm_adapter.editgate.hidden_apex.compile_candidates",
+    "format": "rwkv-clm-hidden-apex-compiler/1",
+    "editable": [
+      "head.inp.weight",
+      "head.inp.bias",
+      "head.hidden.0.weight",
+      "head.hidden.0.bias"
+    ],
+    "frozen": [
+      "head.norms.0.weight",
+      "head.norms.0.bias",
+      "head.out.weight",
+      "head.out.bias",
+      "logit_scale"
+    ],
+    "max_relative_norm": 0.06,
+    "candidate_slots": 4,
+    "candidate_configs": null,
+    "solo_cv_folds": 8,
+    "prior_solo_banks": [
+      {
+        "name": "round3-train-20261116-03",
+        "path": "runs/weight-compiler/20261116-03",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-03/run",
+        "all_decisions_sha256": "230d5e52c2a65e567508ef2ab7aa313234b79cc1416b35f6cc9947f60f7db661",
+        "input_features_sha256": "73b0ef61bdfbf15846d090d1b67dc88bd26bf2c040bcfd3c0597a6328a9703ff",
+        "expected_solo_states": 581
+      },
+      {
+        "name": "round4-train-20261116-04",
+        "path": "runs/weight-compiler/20261116-04",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-04/run",
+        "all_decisions_sha256": "c52fb16488d5a537ce00d8ca6bc8c51bdd3bac698bc21b79536c638c9ad0d095",
+        "input_features_sha256": "bba167a054a6ca1292f4646ae3f1a3eae16b53ea71ca920ced0bfc61ea4f11cb",
+        "expected_solo_states": 651
+      },
+      {
+        "name": "round5-train-20261116-05",
+        "path": "runs/weight-compiler/20261116-05",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-05/run",
+        "all_decisions_sha256": "4d7b58ff37c5f9b68a4f433e241bc73b800cea8b2b11e8f7ca41ade7e55cefbe",
+        "input_features_sha256": "9d3ae3bfb6aa521d6e101a5edfbed061e28b13b19ea9e44b646cad894496cfc8",
+        "expected_solo_states": 760
+      },
+      {
+        "name": "round6-train-20261116-06",
+        "path": "runs/weight-compiler/20261116-06",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-06/run",
+        "all_decisions_sha256": "a7e201c1e883ff6541462e4ab1c3b58e43d013fa61fcbe62bf50b5829f5dc811",
+        "input_features_sha256": "f6868a30edb2b21c049b52252f54606d5440ebd0efd8dbd5c382e977ea8bef48",
+        "expected_solo_states": 711
+      },
+      {
+        "name": "round7-train-20261116-07",
+        "path": "runs/weight-compiler/20261116-07",
+        "remote_path": "/workspace/rsi-spark-20261116/weight-compiler-07/run",
+        "all_decisions_sha256": "90c0513a3b9a7cf0dfd37784da26b470f2130cadcf4826a5cc58c055d8e6f2d9",
+        "input_features_sha256": "d7e1973026c14fda8cd25604dcb927c8e67bbd17987a8a723be51a14f155c8b7",
+        "expected_solo_states": 592
+      }
+    ],
+    "teacher_calls": 0,
+    "optimizer_updates": 0
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "selection": {
+    "data": "TRAIN only",
+    "maximum_paired_solo_losses": 0,
+    "maximum_solo_all_choice_changes": 0,
+    "maximum_cv_heldout_solo_succ_flips": 0,
+    "maximum_paired_multi_losses": 0,
+    "conditional_maximum_paired_multi_losses": 1,
+    "conditional_multi_loss_minimum_net_gain": 3,
+    "minimum_train_multi_net_gain": 1,
+    "ranking_order": [
+      "zero_cv_heldout_solo_all_flips",
+      "negative_cv_heldout_solo_all_flips",
+      "multi_net_gain",
+      "negative_paired_multi_losses",
+      "flipped_episodes",
+      "negative_relative_norm",
+      "negative_slot"
+    ],
+    "admissible": "zero paired TRAIN solo losses, zero closed-loop TRAIN solo choice perturbations across all visited solo episodes (solo_all_choice_changes == 0), zero 8-fold held-out scenario CV solo_success flips (solo_cv.ho_solo_succ_flips == 0, with zero refused folds, ranking ho_solo_all_flips == 0 first), positive TRAIN multi net gain over child_1 (with 0 paired TRAIN multi losses, or <= 1 paired TRAIN multi loss iff multi_net_gain >= 3), authorized head.inp/head.hidden.0 weights only with head.norms.0/head.out/logit_scale byte-identical, and <= 1e-5 nonlinear float32 drift with 0 choice flips across 100% of Tier-1 solo states (current solo_success U prior_solo_banks solo_success)",
+    "all_rejected": "retain parent child_1; do not materialize validation_protocol.json or run fresh VAL"
+  },
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "confirmation": {
+    "runner": "python/scripts/astra_weight_replication.py",
+    "binding": "select writes SELECTED.json, selection.json, and validation_protocol.json binding child_sha256 before any VAL pool is generated",
+    "interpretation": "Owner-authorized prospective Round 8+ Compounding RSI Gate (Option A): requires paired cohort-mean Student-t95 lower bound > 0 (ci95_t[0] > 0), >= 4/8 positive cohorts, <= 1/8 negative cohorts, zero net solo regression (solo_child >= solo_parent, minimum_net_solo_gains: 0), and <= 1 paired solo loss across 8x24 fresh VAL scenarios; historical Rounds 1-7 verdicts unaltered."
+  },
+  "replication": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "question": "Does the Round 8 Generation 2 compositional Layer-1 post-GELU / coupled 2-layer hidden_apex TRAIN-selected child_2 checkpoint satisfy the prospective Option A Compounding RSI Gate over child_1 across 8x24 fresh cohorts?",
+    "pilot": "runs/weight-compiler/20261116-08",
+    "parent_sha256": "ae9fb91ae2255b31f0cb174377a1731ad451f8498f569cd0c19b5c691b62a1fc",
+    "cohort_seeds": [
+      281527201,
+      281527202,
+      281527203,
+      281527204,
+      281527205,
+      281527206,
+      281527207,
+      281527208
+    ],
+    "episodes_per_cohort": 24,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    },
+    "controller": {
+      "action": "argmax",
+      "communication": "rules",
+      "sidecar": null,
+      "batch_worlds": 1,
+      "max_pendings": 128
+    },
+    "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+    "primary": {
+      "metric": "whole-task all_correct",
+      "minimum_net_gains": null,
+      "minimum_positive_cohorts": 4,
+      "maximum_negative_cohorts": 1,
+      "ci95_lower_bound": 0,
+      "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+      "rationale": "Owner-authorized prospective Round 8+ Compounding RSI Gate (Option A): requires paired cohort-mean Student-t95 lower bound > 0 (ci95_t[0] > 0), >= 4/8 positive cohorts, <= 1/8 negative cohorts, zero net solo regression (solo_child >= solo_parent, minimum_net_solo_gains: 0), and <= 1 paired solo loss across 8x24 fresh VAL cohorts; historical Rounds 1-7 verdicts unaltered."
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 1,
+      "minimum_net_solo_gains": 0,
+      "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes"
+    },
+    "execution": {
+      "host": "gb10-node-2",
+      "model_worker_seconds_total": 3600,
+      "memory_max_gib": 48,
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "threads": 2,
+      "network": "model workers network-isolated",
+      "services": "require idle GPU; never change serving services",
+      "retries": 0,
+      "teacher_calls": 0,
+      "optimizer_updates": 0,
+      "production_promotion": false,
+      "test_execution": false
+    },
+    "claims": "Zero-teacher deterministic Generation 2 compositional Layer-1 post-GELU / coupled 2-layer hidden_apex weight-compiler round on real-model rollouts over child_1 under the prospective Option A Compounding RSI Gate. Experimental checkpoint advancement only; not a Harbor/Rust runtime promotion or TEST evaluation.",
+    "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching.",
+    "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, raw outcomes and resource receipts in at least two digest-verified copies"
+  },
+  "execution": {
+    "gpu_seconds_total": 1800,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "host": "gb10-node-2",
+    "services": "require idle GPU; never change serving services",
+    "network": "model workers network-isolated",
+    "retries": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "test_execution": false
+  },
+  "failure": "Any TRAIN event-cap, missing episode, checkpoint/source mismatch or worker failure invalidates this attempt before selection. Zero retries.",
+  "custody": "retain all TRAIN captures, candidate checkpoints, selection receipts and failed attempts in at least two digest-verified copies; exclude all 206 prior exposed pools (7,646 normalized scenario identities)"
+}

@@ -1,0 +1,66 @@
+{
+  "child_sha256": "a5a5079272d7fdf4a73ba9cdc73377b9c56f460c5936f22a6f3c4ad519bf625b",
+  "claims": "Zero-teacher deterministic subspace weight-compiler round on real-model rollouts. Experimental checkpoint advancement only; not a Harbor/Rust runtime promotion or TEST evaluation.",
+  "cohort_seeds": [
+    281520201,
+    281520202,
+    281520203,
+    281520204,
+    281520205,
+    281520206,
+    281520207,
+    281520208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 128,
+    "sidecar": null
+  },
+  "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+  "episodes_per_cohort": 24,
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching.",
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "parent_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+  "pilot": "runs/weight-compiler/20261116-01",
+  "primary": {
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 6,
+    "rationale": "Owner-authorized prospective incremental advancement: explicit null removes the pilot-specific 16/192 magnitude floor while keeping cohort Student-t95 > 0, >= 6/8 positive cohorts, and 0 paired solo losses binding."
+  },
+  "question": "Does the Round 1 zero-teacher compiler TRAIN-selected edit incrementally improve the accepted experimental parent across 8x24 fresh cohorts without any paired solo loss?",
+  "retention": {
+    "maximum_paired_solo_losses": 0,
+    "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1,
+      "correction": 1,
+      "delayed_fact": 1,
+      "dependent": 1.5,
+      "no_comm": 1
+    },
+    "p_intervention": 0.5
+  }
+}

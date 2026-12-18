@@ -1,0 +1,24 @@
+# Controller for the example two-node deployment: `swarm demo controller --config ctl.toml`
+# drives the scenario on the running nodes (assign tasks, fire triggers, summarize).
+#   swarm keygen --out configs/two-node/keys/ctl.key   (also writes keys/ctl.id)
+secret_key_file = "keys/ctl.key"
+listen = "0.0.0.0:0"
+timeout_ms = 30000
+
+# Must match the nodes' [scenario].
+[scenario]
+source = "builtin:cooperative-dependent"
+agents = 4
+seed = 7
+
+[[nodes]]
+name = "n1"
+id_file = "keys/n1.id"
+addrs = ["127.0.0.1:7401"]
+agents = ["a0", "a2"]
+
+[[nodes]]
+name = "n2"
+id_file = "keys/n2.id"
+addrs = ["127.0.0.1:7402"]
+agents = ["a1", "a3"]

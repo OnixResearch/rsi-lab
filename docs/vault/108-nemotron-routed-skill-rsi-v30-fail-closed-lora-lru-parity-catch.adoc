@@ -1,0 +1,24 @@
+= Vault Note 108: `Nemotron-RoutedSkill-RSI-v30` — Fail-Closed `E_SAME_SERVER_PARITY_DRIFT` Catch on Cross-Arm LoRA Caching Under vLLM `--max-loras 8` LRU Eviction (`0` Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 63
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA `--max-loras 8 --max-cpu-loras 16`, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `f6f66170` (`STAGE0_APPROVE`, `22/22` unit+E2E tests `PASS`, `2,184` unique prior `v1–v29` EVALs excluded; high-mastery Stage-B `>= 2`-fix eligibility + `1:1` `active_cids` placebo alignment); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v30.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 45e8dd6`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`E_SAME_SERVER_PARITY_DRIFT` (fail-closed instrument abort during Node 9 `eval-stage-b`, `0` lockbox calls spent)** — `dev_secs = 6,511.46s <= 7,200s`, `val_secs = 0.0s` committed (aborted prior to receipt write; hot-LoRAs cleanly unloaded back to base-only via `finally`).
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. What Happened & Why the Fail-Closed Probe Paid Off
+
+1. **Clean Stage A & Stage B DEV Progression (`dev_secs = 6,511.46s <= 7,200s`):**
+   * `DEV_GUARD_64`: **`CONTINUE`** — `10W : 3L` (`+7` net, `+10.94 pp`, `p1 = 0.0461`), `CG1` admitted `[0, 1]` (`c1 = 5W:0L`, `c0 = 2W:1L`; `0` chat/coding losses).
+   * `search_stage_b` (`956.01s`): **`SAT_OK`** on all three `[0, 1, 3]` (`c0 = 4`, `c1 = 5`, `c3 = 4` fixes), `train_stage_b` (`1,493.68s`) trained `10` adapters, `gate_stage_b` (`264.58s`) upgraded `>= 2` clusters and entered `EVAL_CONFIRM_72`.
+2. **Fail-Closed Catch on Cross-Arm LoRA Cache (`E_SAME_SERVER_PARITY_DRIFT`):**
+   * On the 5th of 6 `EVAL_TIER2_40` arms (`placebo_shuffled`), the `probe_max = 2` live parity probe fired **`[E_SAME_SERVER_PARITY_DRIFT] Cached same-server B=1 parity flip on eval_t2:placebo_shuffled mid=g1_c0 idx=0`**.
+   * **Root Cause:** `gb10-node-1:8101` runs with `--max-loras 8 --max-cpu-loras 16`, while Stage-B evaluation mounts `10–12` LoRAs simultaneously. Between `G1` and `placebo_shuffled`, vLLM's CPU↔GPU LoRA LRU cache evicts `g1_c0` and reloads it into a different GPU Punica slot, introducing 1-ULP BF16 tie-break non-determinism on a borderline argmax token (`temperature = 0.0`). By contrast, unrouted `base_model` calls bypass Punica LoRA slots and have shown **`0` parity flips across `14+` consecutive waves**.
+3. **Permanent Fix + Regression Test (Landed for `v31`):**
+   * Restricted `_eval_split_routed_dedup_b1` and `cmd_blind_lockbox` in `tools/nemotron-rsi/routed_skill_v4_stage.py` to cache **strictly unrouted `base_model_id` calls** (never LoRA adapters `mid != base_model_id`), so every LoRA-routed forward pass in every arm executes live on GPU while keeping the fail-closed `base_model_id` parity probes intact.
+   * Updated `test_eval_split_routed_dedup_b1_caches_base_only_and_fails_closed_on_drift` in `tests/test_vllm_hot_lora.py` (`22/22` tests `PASS`).
+   * Next wave (`v31`): fresh disjoint seed `2027012200` (`2,256` unique prior `v1–v30` EVAL fingerprints excluded, strictly excluding `v30` even though aborted!) with `base_model`-only dedup (`VAL + 32-task python-algo-t2 lockbox ~ 6,000–6,400s <= 7,200s` at `3/4` `G1`).

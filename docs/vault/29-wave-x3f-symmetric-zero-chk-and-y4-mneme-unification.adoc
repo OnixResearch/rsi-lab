@@ -1,0 +1,49 @@
+= Wave X3-f & Wave Y4 — Symmetric Zero-Check `Rust-DSL ↔ Python-Subset` Recall Recovery (`32/32`, `0` False Consensus) & `research-lab` Live `mneme` CLI Unification
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-x3f, wave-y4, zero-check, differential-repair, inkling-2-mini, mneme, research-lab, egglog, cairn
+:updated: 2026-11-28
+
+This note records two independently audited (`WAVE_X3F_APPROVE` `#96`, `WAVE_Y4_APPROVE` `#88`), default-off (`0.0` existing-campaign `α`, `teacher_calls = 0`, `optimizer_updates = 0`) milestones:
+
+1. **Wave X3-f (`SYMMETRIC_ZERO_CHK_RESULTS.json`, archived strictly as an over-budget standalone diagnostic):** Replacing asymmetric S-expr Lisp with a sandboxed pure-integer Python-subset AST interpreter on live `Inkling-2-Mini` (`gb10-node-3`), closing `100%` of Wave X3-e's Lisp syntax-bottleneck recall loss (`20/32 -> 32/32`) with `0/48` false consensus.
+2. **Wave Y4 (`OnixResearch/research-lab @ d245598`):** Unifying `OnixResearch/research-lab` directly onto the live read-only `mneme` CLI (`mneme-core`/`mneme-datalog`/`mneme-consolidation`) across all `29` `rsi-lab` vault notes (`00..28*.adoc`) while expanding Egglog e-graph rules with Vault Notes 26–28 empirical laws.
+
+== 1. Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Active campaigns (unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125`: `ACTIVE`, `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `self-repair-20261125`: `ACTIVE`, `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `epistemic-foraging-20261124`: `ACTIVE`, `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `beyond-rules-20261122`: `ACTIVE`, `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `served-parent-20261121`: `CLOSED`, `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`.
+
+== 2. Wave X3-f — Symmetric `Rust-DSL ↔ Sandboxed Python-Subset AST` Zero-Check Verification
+
+* **Artifact:** `runs/wave-x3/20261128-symmetric-rust-py-diff-repair/SYMMETRIC_ZERO_CHK_RESULTS.json` (`sha256 = e5dce374996f00c1ebc2e0041b6c58c94725baabe7c68bd4eeb9ee02219a1cbe`, `26,011` B, `0` host-local paths, `0` tracked repo edits on `linux-host-b`, `public_checks_per_prompt = 0`, `ground_truth_peeking = false`, `cross_arm_llm_memoization = false`).
+* **Mandatory Audit Qualifications (`WAVE_X3F_APPROVE` `#96`):**
+  * **Dev GPU Cap Overage (`AGENTS.md` §1):** `total_wall_sec = 2,015.70s` (`+215.70s` / `+12.0%` over the `1,800s` dev cap; recorded transparently as `within_dev_gpu_cap = false` without re-running or trimming). Archived strictly as a non-advancing standalone diagnostic receipt (`0.0` `α`).
+  * **Token-Budget / Batching Disclosures:** `arm_sym_zero_chk_raw_256` used `max_new_tokens = 256` (matching Wave X3-e) while code-synthesis arms used `448` (`ultra_16` required `>256` tokens); under `-np 2`, `raw_256` on `x3e_hard_32` shifted `9/32 -> 8/32` (`cascade 6/8 -> 5/8`).
+* **Pre-GPU Security & Expressibility Verification:** Sandboxed `ast.parse` pure-integer Python-subset AST evaluator (`0` `eval`/`exec`/imports/attrs/floats, loop `<= 512`, fuel `<= 4096`) passed all negative security tests and achieved **`48/48` (`384/384` probes)** bit-exact parity against the unmodified Wave V Rust-DSL VM.
+
+[cols="3,1,1,1,1,1",options="header"]
+|===
+| Arm (`Inkling-2-Mini`, `0` public checks) | `x3e_hard_32` (`32`) | `x3f_ultra_16` (`16`) | Combined (`48`) | Calls | Wall (`s`)
+| `arm_sym_zero_chk_raw_256` (`max_tok=256`) | `8/32` (`25.0%`) | `0/16` (`0.0%`) | `8/48` (`16.7%`) | `48` | `340.0`
+| `arm_sym_zero_chk_single_rust_unverified` (`448`) | **`32/32` (`100.0%`)** | `0/16` (`cerr=8`) | `32/48` (`66.7%`) | `48` | `408.5`
+| `arm_sym_zero_chk_single_py_unverified` (`448`) | **`32/32` (`100.0%`)** | **`8/16` (`50.0%`)** | **`40/48` (`83.3%`)** | `48` | `379.5`
+| **`arm_sym_zero_chk_dual_rust_py_diff_repair`** (`K<=2`) | **`32/32` (`100.0%`)** | `0/16` (`16` abstained) | **`32/48` (`66.7%`)** | `128` | `887.6`
+|===
+
+=== Key Takeaways
+1. **`100%` Recall Recovery on Wave X3-e's Exact Hard Stateful Suite (`N = 32`):** Swapping nested S-expr Lisp for Sandboxed Python-Subset AST lifted strict dual-language zero-check consensus from **`20/32` (`62.5%`, Wave X3-e) -> `32/32` (`100.0%`, Wave X3-f, `+12/32`, `+37.5 pp`)** with **`0/32` false consensus across `256/256` synthetic probes** (`+24/-0` vs `raw_256`, exact 1-sided McNemar `p_1 = 5.96e-8`).
+2. **Asymmetry Reversal & Validation of Strict Fail-Closed Abstention (`N = 16` Ultra-Hard):** On `ultra_coupled_3reg_pipeline` (`15` params), `single_py` scored **`8/8` (`100%`)** vs `0/8` for Wave V's stripped Rust-DSL (`p_2 = 0.00781`) solely because the stripped Rust-DSL lexer lacks `&&`/`||` boolean operators. Meanwhile, `1` post-hoc compile-fallback invocation on `ultra_dual_queue_scheduler` emitted a wrong Rust answer, empirically validating strict fail-closed abstention (`0/48` false consensus, `100.0%` precision on all `32` accepted tasks).
+
+== 3. Wave Y4 — `OnixResearch/research-lab` Unified onto Live `mneme` CLI (`d245598`)
+
+* **Repo, Commit & Audit:** `OnixResearch/research-lab @ d2455980110a3d9966884f4720a422f5375e0e41` (pushed to `origin/main`, `WAVE_Y4_APPROVE` `#88`, `0` external crates, `#![forbid(unsafe_code)]`, `cairn status: valid = true` [`6` changes, `1` spec], `17/17` tests + `0` clippy warnings on `gb10-node-1`).
+* **Live `MnemeCliBridge` (`src/mneme_bridge.rs`):** Invokes the real read-only `mneme` CLI (`workspace status`, `workspace snapshot`, `memory beliefs`, `memory conflicts`, `memory corroboration`, `document extract`) via `--mneme-vault` (with clean `--offline` fallback) and explicitly separates `mneme_native_cli` provenance from `research_lab_cross_repo_datalog` and `research_lab_egglog_egraph`.
+* **Live Reconciliation Receipts (`evidence/reconcile-20261128/`, bit-identical across 2 runs):**
+  * `RECONCILIATION_AND_HYPOTHESES.json` (`130,452` B, `sha256 = b913eabb…`), `HYPOTHESES.md` (`28d55cb5…`), `datalog_facts.dl` (`52cd3e74…`), `egglog_rules.egg` (`8dece237…`).
+  * Ingested live `rsi-lab-mneme` (`revision = 5690aa51…`, `58` records, `247` extraction candidates across all `29` vault notes `00..28*.adoc`) + `88` sibling records -> `548` Datalog facts (`46` active claims, `2` contradictions, `8` transitive retractions, `4` stale beliefs, `53` hypotheses) and **`70` Egglog e-classes -> `12` extracted hybrid blueprints** (adding `arch-09..12` verified laws from Vault Notes 26–28: zero-drift `24L->26L` growth, nullspace-routed sleep consolidation, discrete-over-frozen-latent comms, and symmetric dual-DSL zero-check repair).

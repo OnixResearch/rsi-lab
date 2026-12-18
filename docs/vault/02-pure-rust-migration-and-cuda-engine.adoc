@@ -1,0 +1,30 @@
+= Pure-Rust `rsi-lab` Migration & Native CUDA Engine (`ddb6c1d3`, `f707f124`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, rust, cuda, migration, parity, spark-offload
+:updated: 2026-11-24
+
+== 1. Motivation & Migration Strategy
+
+`rsi-lab` previously combined Rust inference crates (`83,642` LOC) with `702` Python files (`205,228` LOC) for simulation, closed-form compilation, statistics, and GPU orchestration. We executed a strict 3-stage parity-gated migration in an isolated git worktree (`feat/pure-rust-rsi-lab`) before touching `main` or deleting `python/`, adding **zero** new external crates to `Cargo.lock`.
+
+== 2. Stage-by-Stage Architecture & Verified Parity
+
+=== Stage 1 (`df8842af` -> `6a06f158`) — Governance, Simulator & Compiler
+* **`crates/rsi-governance` + `crates/rsi-tools`:** Exact paired McNemar, arbitrary-precision stratified exact convolution, CMH, O'Brien-Fleming, `plan_val_power` (`max_abs_diff <= 3.32e-13` vs Python), hash-chained `CampaignEventRecorder` with enforced `STOP`/`CLOSED` refusal, non-mutating `CandidateBundle` (`1 <= rank <= 64`), and pure-Rust `rsi-tools ratchet check --quick` & `registry status`/`verify`.
+* **`crates/rsi-sim`:** Bit-exact Python 3.12 `PyRandom` (MT19937), `45/45` exact `scenario_hash` & `normalized_parent` parity across all 9 categories, `nontrivial_local_vs_remote` (`rules = 50%`, `always_prefer_request = 50%`, `solo = 100%`), `harbor_shape` (`100%`), and pure-binary `binary_self_rollout` / `binary_mc` (`0` `rules_choice`).
+* **`crates/rsi-compiler`:** Pure-Rust `f64` Cholesky ridge + jitter fallback, `orth_dw_k = 1`, lossless additive-rank Golub-Kahan-Reinsch SVD (`sum_truncation_err = 2.54e-15`), 3-pass IRLS, `solo_drift == 0.0`, dependency-free `.safetensors` emission, plus opt-in default-off `#163` FP32 delta-rule associative residual. Verified live on real 512-d `served-r7` fixtures: `max_W_diff = 5.89e-7` (`rank=12`), `0/126` action flips.
+
+=== Stage 2 (`da2e962d` -> `34b2d00c`) — Execution Engine (`crates/rsi-runner` + `rsi-run`)
+* Replaced `weight_compiler_round11.py`, `spark_fleet_replication.py`, `paired_rules_val.py`, `run_envlab_lockbox.py`, `sealed_runtime_eval.py`, `repro.py`, and `trace_ordering.py`.
+* Audit (`#564` -> `#565`) caught and fixed 4 critical defects before merge: silent zero-delta compilation on missing `view`/`packet` fields, `#150` SQLite `served_head_verifications` schema parity, read-only nested `outcome.all_correct` VAL shard merge (verified `0.000e+00` stratified-p diff on real `20261123-beyond-rules-r3b-val` with `0` VAL trajectory reads), and `ResidualHead.forward` parity (`< 1e-5`, `0` flips).
+
+=== Stage 3 (`66d37a3e` -> `ddb6c1d3`) — Live GPU Parity & Complete `python/` Deletion
+* Built real safetensors GPU loaders (`crates/swarm-cuda`, runtime `libnvrtc.so` PTX fallback) and ran live `NVIDIA GB10` (`gb10-node-2`) GPU parity on real `served_bundle` + `binary_child_2` (`5584fa80`, `rank=12`) over `64` TRAIN decisions (`48` `multi_root` + `16` `solo`): `max_abs_diff_z0 = 2.98e-7`, `max_abs_diff_z_final = 1.97e-6`, **`0/64` action flips**, **`0.0` solo drift**.
+* Relocated all `235` frozen JSON/JSONL configs & ledgers verbatim (`git mv python/configs configs`, 100% byte-identical SHA-256), deleted all `702` files in `python/` (`-205,228` LOC), converted parity tests to pure-Rust golden fixtures (`561/561` tests passing, `0` Python invocations), and passed `rsi-tools ratchet check --quick` (`RESULT: OK`).
+
+== 3. Wave H Stage 1 (`f707f124`) — Full-Depth 24L RWKV7 + 36L Qwen3 Pure-CUDA Kernels
+* Added 14 pure-CUDA kernels (`kernels/swarm_kernels.cu`, `src/g1j_gpu.rs`, zero-dep `src/qwen3_tokenizer.rs`) covering all 24 layers of FLA `RWKV7-G1j-1.5B` and all 36 layers of `Qwen3-8B` (`sgemm_nt_row_major`, BF16 resident weights, two-phase Qwen3->RWKV7 memory release).
+* Verified live on `gb10-node-2` against full 176-episode `20261123-beyond-rules-r3b` TRAIN: Qwen3 `min_cosine = 0.999869` (`2,007` texts in `118.92s`), `candidate-0` `153/176` multi (`97.7%` episode agreement vs saved `155/176`), exact `131 == 131` (`0` solo drift).
+* Audit (`#593` -> `#595`) eliminated an `~18–27 GB` branch-state RAM leak (`clear_episode_state()`), enabled single-load backend reuse in `Val`, hardened `assert_not_val_path` / `assert_not_val_decision`, and ensured SQLite WAL/SHM cleanup.
+* **Operational Best Practice (3-Spark Offload):** Keep `linux-host-b` strictly for lightweight `git`, `rsync` (never `--delete`), JSON checks, and prebuilt `rsi-tools`; offload ALL `cargo build/clippy/test`, `nix flake check`, and GPU runs onto `gb10-node-2`, `gb10-node-1`, and `gb10-node-3` inside `systemd-run --user --scope -p MemoryMax=48G -p MemorySwapMax=0`.

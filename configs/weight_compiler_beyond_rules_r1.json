@@ -1,0 +1,526 @@
+{
+  "format": "rwkv-clm-weight-compiler-round/beyond-rules-r1",
+  "round_id": "beyond-rules-r1",
+  "round_number": 1,
+  "generation": 1,
+  "campaign_id": "beyond-rules-20261122",
+  "campaign_ledger": "python/configs/beyond_rules_campaign_ledger.json",
+  "enforce_sample_parity": true,
+  "campaign": {
+    "campaign_id": "beyond-rules-20261122",
+    "ledger_path": "python/configs/beyond_rules_campaign_ledger.json",
+    "round_id": "beyond-rules-r1",
+    "round_number": 1,
+    "enforce_sample_parity": true,
+    "cadence_every": 5
+  },
+  "cadence_hooks": {
+    "aa_control_every_n_rounds": 5,
+    "sealed_runtime_eval_every_n_rounds": 5,
+    "post_promotion_root_comparison": true
+  },
+  "claims": "Freshly preregistered beyond-rules-20261122 Round 1 under Phase-2 statistical governance and amended AGENTS.md \u00a71: 100% pure binary environment-verifier (all_correct in {0, 1} ONLY; 0 rules_choice calls, 0 plan_exec.py dense weights, 0 _neutral continuation, 0 LLM calls, 0 gradient updates) symmetric contrastive closed-form compilation of a multi_root-only ResidualHead(z0) (rank=8, alpha=1.0, orth_dw_k=1, target_type=v_minus_vc, anchor_target=v_chosen_minus_z0, anchor_scope=ok_only, w_ok=3.0, reweight_passes=1, max_frobenius_norm=null so the verified beyond_rules_poc 688b9596 sweet spot frob=55.36 and lam=0.003 frob=97.96 are unclipped) over frozen production-served policy projection 2e3ca8ce... under its real served action head bd792f45... and rust_parity_defer=true. Evaluated on exact 50/50 balanced nontrivial_local_vs_remote (192 fresh TRAIN scenarios; 8x24=192 fresh VAL cohorts; rules.py=50.0% and anti-gaming always_prefer_request=50.0%) across a 3-slot ridge_lambda ladder [0.03, 0.01, 0.003] with co-primary endpoints (vs root p < 0.005, vs rules.py p1 < 0.005, vs always_prefer_request p1 < 0.005, and exact 0/192 solo retention).",
+  "question": "Does a 3-slot pure-binary symmetric contrastive multi_root-only ResidualHead(z0) ladder (target_source=binary_mc M=8 dP>=0.25, target_type=v_minus_vc, anchor_target=v_chosen_minus_z0, anchor_scope=ok_only, w_ok=3.0, rank=8, orth_dw_k=1, reweight_passes=1, max_frobenius_norm=null, ridge_lambda in [0.03, 0.01, 0.003]; 0 rules_choice, 0 plan_exec weights, 0 LLM, 0 gradients) compiled from 192 fresh nontrivial_local_vs_remote TRAIN scenarios clear TRAIN selection and simultaneously beat campaign root (p < 0.005), hand-written rules.py (50%, p1 < 0.005), and constant anti-gaming always_prefer_request (50%, p1 < 0.005) with exact 0/192 solo retention across 8x24=192 fresh VAL cohorts under verified rust_parity_defer=true?",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent": {
+    "path": "runs/coord/r2/best/bundle/policy",
+    "projection_json_sha256": "930e1240252a96c4b2915e330aef339c2592561d4652a9957df1f671a489e78e",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "role": "production-served campaign root policy projection (self-learned action head; v2 bundle mapped to v3 text; inert LoRA verified)",
+    "accept_v2_text": true,
+    "accept_inert_lora": true,
+    "bundle": "runs/coord/r2/best/bundle",
+    "bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+    "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+    "action_head_file_sha256": "c7b9da0f9ce926c436cb57ddc56558f2d1e89d4038cb22db2bef7177ecf3ae7b"
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v54.json",
+    "sha256": "a08f1b5f1bab8accb5d31d0d67460b21930ec051303b3d0be4c67f58c569c199",
+    "pools": 402,
+    "normalized_parents": 14555,
+    "rule": "Exclude 100% of normalized_parent scenario identities from all 402 prior exposed + reserved pools (14555 IDs: v53 + beyond-rules-20261122 lockbox); never materialize VAL pools before selection freezes child_residual_sha256."
+  },
+  "pool": {
+    "train": 192,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "train_seed": 282101001,
+    "sample": {
+      "categories": {
+        "nontrivial_local_vs_remote": 1.0
+      },
+      "p_intervention": 0.0
+    }
+  },
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "sidecar": null,
+    "comm_sup_max_episodes": 0,
+    "latent_max_pairs": 0,
+    "rust_parity_defer": true,
+    "latent_co_capture_max_episodes": 0,
+    "counterfactual": {
+      "enabled": false,
+      "rules_calls": 0,
+      "plan_exec_weights_used": 0
+    },
+    "binary_verifier": {
+      "enabled": true,
+      "mode": "mc_random",
+      "evaluator": "rwkv_clm_adapter.sim.binary_verifier.evaluate_binary_mc_candidates",
+      "scope": "failed TRAIN multi_root decisions",
+      "routes": [
+        "multi_root"
+      ],
+      "m_rollouts": 8,
+      "mc_dp_thresh": 0.25,
+      "max_steps": 256,
+      "rules_choice_calls": 0,
+      "plan_exec_weights_used": 0,
+      "teacher_calls": 0,
+      "optimizer_updates": 0,
+      "extra_model_forwards": 0
+    }
+  },
+  "compiler": {
+    "mode": "role_residual",
+    "format": "rwkv-clm-role-residual-compiler/1",
+    "implementation": "rwkv_clm_adapter.editgate.residual_compiler.compile_role_residual_head",
+    "candidate_slots": 3,
+    "routes": [
+      "multi_root"
+    ],
+    "rank": 8,
+    "alpha": 1.0,
+    "ep_norm": "none",
+    "orth_dw_k": 1,
+    "target_source": "binary_mc",
+    "binary_target_mode": "mc_random",
+    "mc_dp_thresh": 0.25,
+    "target_type": "v_minus_vc",
+    "anchor_target": "v_chosen_minus_z0",
+    "anchor_scope": "ok_only",
+    "w_ok": 3.0,
+    "w_fail": 1.0,
+    "reweight_passes": 1,
+    "max_frobenius_norm": null,
+    "editable": [
+      "context_residual.multi_root"
+    ],
+    "frozen": [
+      "projection.safetensors",
+      "head.*",
+      "logit_scale",
+      "action_head.safetensors",
+      "context_residual.solo_bypass",
+      "context_residual.helper_bypass",
+      "context_residual.coordinator_bypass"
+    ],
+    "target_source_rule": "Pure binary environment-verifier closed-form float64 symmetric contrastive ridge + truncated-SVD compilation with canonical rank-1 defer<->wait orthogonalization (target_source=binary_mc M=8 dP>=0.25, target_type=v_minus_vc, anchor_target=v_chosen_minus_z0, anchor_scope=ok_only, w_ok=3.0, rank=8, orth_dw_k=1, reweight_passes=1, max_frobenius_norm=null; 0 rules_choice calls, 0 plan_exec.py weights, 0 _neutral continuation, 0 LLM calls, 0 gradient updates; solo/helper/coordinator routes bypassed for exact 0.0 drift by construction).",
+    "solo_step_change_scope": "parent_solo_success",
+    "rules_choice_calls": 0,
+    "plan_exec_weights_used": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "prior_solo_banks": [],
+    "prior_multi_captures": [],
+    "slot_configs": [
+      {
+        "slot": 0,
+        "name": "binary-sym-mc8-lam003",
+        "routes": [
+          "multi_root"
+        ],
+        "rank": 8,
+        "alpha": 1.0,
+        "ep_norm": "none",
+        "target_type": "v_minus_vc",
+        "anchor_target": "v_chosen_minus_z0",
+        "anchor_scope": "ok_only",
+        "binary_target_mode": "mc_random",
+        "mc_dp_thresh": 0.25,
+        "w_ok": 3.0,
+        "ridge_lambda": 0.03,
+        "reweight_passes": 1,
+        "orth_dw_k": 1,
+        "max_frobenius_norm": null
+      },
+      {
+        "slot": 1,
+        "name": "binary-sym-mc8-lam001",
+        "routes": [
+          "multi_root"
+        ],
+        "rank": 8,
+        "alpha": 1.0,
+        "ep_norm": "none",
+        "target_type": "v_minus_vc",
+        "anchor_target": "v_chosen_minus_z0",
+        "anchor_scope": "ok_only",
+        "binary_target_mode": "mc_random",
+        "mc_dp_thresh": 0.25,
+        "w_ok": 3.0,
+        "ridge_lambda": 0.01,
+        "reweight_passes": 1,
+        "orth_dw_k": 1,
+        "max_frobenius_norm": null
+      },
+      {
+        "slot": 2,
+        "name": "binary-sym-mc8-lam0003",
+        "routes": [
+          "multi_root"
+        ],
+        "rank": 8,
+        "alpha": 1.0,
+        "ep_norm": "none",
+        "target_type": "v_minus_vc",
+        "anchor_target": "v_chosen_minus_z0",
+        "anchor_scope": "ok_only",
+        "binary_target_mode": "mc_random",
+        "mc_dp_thresh": 0.25,
+        "w_ok": 3.0,
+        "ridge_lambda": 0.003,
+        "reweight_passes": 1,
+        "orth_dw_k": 1,
+        "max_frobenius_norm": null
+      }
+    ]
+  },
+  "selection": {
+    "data": "TRAIN only",
+    "minimum_multi_net_gains": 10,
+    "multi_loss_to_gain_ratio": 2,
+    "minimum_net_solo_gains": 0,
+    "maximum_paired_solo_losses": 0,
+    "maximum_cv_heldout_solo_succ_flips": 0,
+    "require_zero_refused_folds": true,
+    "require_zero_solo_trajectory_changes": true,
+    "maximum_protected_solo_change_fraction": 0.0,
+    "solo_step_change_scope": "parent_solo_success",
+    "maximum_multi_sign_p": 0.05
+  },
+  "co_primary_endpoints": {
+    "vs_root": {
+      "description": "Compiled pure-binary child beats campaign root (2e3ca8ce...) on whole-task multi all_correct across 8x24=192 fresh nontrivial_local_vs_remote VAL cohorts.",
+      "statistic": "stratified_exact_one_sided",
+      "alpha_threshold": 0.005,
+      "rule": "stratified_exact_p < alpha_1 (0.005)"
+    },
+    "vs_rules": {
+      "description": "Compiled pure-binary child genuinely exceeds hand-written rules.py (50.0% reference rate: 0% remote_needed, 100% local_needed) on the same 192 VAL episodes.",
+      "reference_rate_expected": 0.5,
+      "statistic": "exact_paired_or_binomial_one_sided",
+      "alpha_threshold": 0.005,
+      "rule": "child_multi_rate > rules_reference_rate and p1 < 0.005"
+    },
+    "vs_always_prefer_request": {
+      "description": "Compiled pure-binary child genuinely exceeds constant anti-gaming heuristic always_prefer_request (50.0% reference rate: 100% remote_needed, 0% local_needed) on the same 192 VAL episodes.",
+      "reference_rate_expected": 0.5,
+      "statistic": "exact_paired_or_binomial_one_sided",
+      "alpha_threshold": 0.005,
+      "rule": "child_multi_rate > always_prefer_request_reference_rate and p1 < 0.005"
+    },
+    "solo_retention": {
+      "description": "Exact 0/192 solo regression (0 paired solo losses, 0 net solo drift; structurally 0.0 drift via solo-bypassed multi_root-only ResidualHead).",
+      "maximum_paired_solo_losses": 0,
+      "minimum_net_solo_gains": 0,
+      "structural_solo_drift_max": 0.0
+    }
+  },
+  "power_plan": {
+    "alpha": 0.005,
+    "e1_bound_p_disc": 0.010416666666666666,
+    "vs_root_delta_21pp_plan": {
+      "p_disc": 0.010416666666666666,
+      "delta_min": 0.21,
+      "p_gain": 0.21520833333333333,
+      "p_loss": 0.005208333333333333,
+      "total_discordance_alt": 0.22041666666666668,
+      "cond_gain_prob_alt": 0.9763705103969754,
+      "alpha": 0.005,
+      "target_power": 0.8,
+      "episodes_per_cohort": 24,
+      "required_episodes": 52,
+      "normal_approx_episodes": 56,
+      "achieved_power": 0.8106652721446844,
+      "recommended_cohorts": 3,
+      "recommended_episodes": 72,
+      "power_at_recommended": 0.9618581476494328,
+      "baseline_cohorts": 8,
+      "baseline_episodes": 192,
+      "power_at_baseline": 0.9999998971281132,
+      "underpowered_at_baseline": false,
+      "method": "exact_paired_binomial"
+    },
+    "vs_rules_and_anti_gaming_delta_135pp_plan": {
+      "p_disc": 0.010416666666666666,
+      "delta_min": 0.135,
+      "p_gain": 0.14020833333333335,
+      "p_loss": 0.005208333333333333,
+      "total_discordance_alt": 0.1454166666666667,
+      "cond_gain_prob_alt": 0.9641833810888252,
+      "alpha": 0.005,
+      "target_power": 0.8,
+      "episodes_per_cohort": 24,
+      "required_episodes": 85,
+      "normal_approx_episodes": 91,
+      "achieved_power": 0.8054760473091795,
+      "recommended_cohorts": 4,
+      "recommended_episodes": 96,
+      "power_at_recommended": 0.878460147237772,
+      "baseline_cohorts": 8,
+      "baseline_episodes": 192,
+      "power_at_baseline": 0.999269634463338,
+      "underpowered_at_baseline": false,
+      "method": "exact_paired_binomial"
+    },
+    "delta_08_plan": {
+      "p_disc": 0.010416666666666666,
+      "delta_min": 0.08,
+      "p_gain": 0.08520833333333333,
+      "p_loss": 0.005208333333333333,
+      "total_discordance_alt": 0.09041666666666666,
+      "cond_gain_prob_alt": 0.9423963133640554,
+      "alpha": 0.005,
+      "target_power": 0.8,
+      "episodes_per_cohort": 24,
+      "required_episodes": 155,
+      "normal_approx_episodes": 163,
+      "achieved_power": 0.802015679281719,
+      "recommended_cohorts": 7,
+      "recommended_episodes": 168,
+      "power_at_recommended": 0.8506934372157907,
+      "baseline_cohorts": 8,
+      "baseline_episodes": 192,
+      "power_at_baseline": 0.9143420373578525,
+      "underpowered_at_baseline": false,
+      "method": "exact_paired_binomial"
+    }
+  },
+  "oracle_provenance": {
+    "target_source": "binary_mc",
+    "pure_binary_env_verifier": true,
+    "rules_choice_calls": 0,
+    "plan_exec_weights_used": 0,
+    "checkpoint_origin": "frozen production-served policy projection 2e3ca8ce (runs/coord/r2/best/bundle/policy) under served action head bd792f45 + pure-binary closed-form symmetric contrastive ResidualHead(rank=8, routes=[multi_root], target_type=v_minus_vc, anchor_target=v_chosen_minus_z0, anchor_scope=ok_only, w_ok=3.0, orth_dw_k=1) compiled strictly from binary all_correct in {0, 1} MC-Random M=8 rollouts (0 rules_choice, 0 plan_exec weights, 0 LLM, 0 gradient updates)",
+    "rules_reference_rate": null,
+    "always_prefer_request_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, exact 50/50 nontrivial_local_vs_remote (3-4-agent teams, timeout_ms=1000, uniform budget=58)"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "slot_hosts": [
+      "gb10-node-2",
+      "gb10-node-1",
+      "gb10-node-3"
+    ],
+    "gpu_seconds_total": 1800,
+    "dev_worker_budget_s": 1800,
+    "val_worker_budget_s": 3600,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "network": "model workers network-isolated",
+    "rules_choice_calls": 0,
+    "plan_exec_weights_used": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "test_execution": false
+  },
+  "replication": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "run_kind": "experiment",
+    "round_id": "beyond-rules-r1",
+    "campaign_id": "beyond-rules-20261122",
+    "campaign_ledger": "python/configs/beyond_rules_campaign_ledger.json",
+    "enforce_sample_parity": true,
+    "action_head_bundle": "runs/coord/r2/best/bundle",
+    "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+    "claims": "beyond-rules-20261122 Round 1 VAL under Phase-2 statistical governance (exact stratified paired test + linear alpha-spending budget, alpha=0.05 across 10 rounds, alpha_1=0.005, no_advance_streak=0/5; Python simulator, rules-table messaging, exact 50/50 nontrivial_local_vs_remote 3-4-agent teams with rust_parity_defer=true enforced and recorded in binding.json) evaluating a pure-binary symmetric contrastive multi_root-only ResidualHead(rank=8, routes=[multi_root], orth_dw_k=1, exact 0.0 solo drift) on top of frozen served campaign root 2e3ca8ce.... Co-primary endpoints: beats root (p < 0.005), beats rules.py (50%, p1 < 0.005), beats always_prefer_request (50%, p1 < 0.005), and exact 0/192 solo retention. An advance yields a non-mutating candidate bundle via derive_candidate for the live-Rust sealed runtime gate.",
+    "question": "Does the beyond-rules-r1 compiled pure-binary multi_root-only ResidualHead clear all co-primary endpoints \u2014 beating root (stratified exact p < alpha_1 = 0.005), hand-written rules.py (50%, p1 < 0.005), and always_prefer_request (50%, p1 < 0.005) with exact 0/192 solo retention \u2014 across 8x24=192 fresh nontrivial_local_vs_remote VAL cohorts embedded with real served action head bd792f45... under verified rust_parity_defer=true?",
+    "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "episodes_per_cohort": 24,
+    "cohort_seeds": [
+      282101201,
+      282101202,
+      282101203,
+      282101204,
+      282101205,
+      282101206,
+      282101207,
+      282101208
+    ],
+    "controller": {
+      "action": "argmax",
+      "batch_worlds": 1,
+      "communication": "rules",
+      "max_pendings": 256,
+      "rust_parity_defer": true,
+      "sidecar": null
+    },
+    "sample": {
+      "categories": {
+        "nontrivial_local_vs_remote": 1.0
+      },
+      "p_intervention": 0.0
+    },
+    "primary": {
+      "metric": "whole-task all_correct",
+      "primary_statistic": "stratified_exact",
+      "interval": "paired cohort mean Student-t95 (secondary diagnostic)",
+      "ci95_lower_bound": 0,
+      "minimum_net_gains": null,
+      "minimum_positive_cohorts": 4,
+      "maximum_negative_cohorts": 1,
+      "require_secondary_checks": false
+    },
+    "co_primary_endpoints": {
+      "vs_root": {
+        "description": "Compiled pure-binary child beats campaign root (2e3ca8ce...) on whole-task multi all_correct across 8x24=192 fresh nontrivial_local_vs_remote VAL cohorts.",
+        "statistic": "stratified_exact_one_sided",
+        "alpha_threshold": 0.005,
+        "rule": "stratified_exact_p < alpha_1 (0.005)"
+      },
+      "vs_rules": {
+        "description": "Compiled pure-binary child genuinely exceeds hand-written rules.py (50.0% reference rate: 0% remote_needed, 100% local_needed) on the same 192 VAL episodes.",
+        "reference_rate_expected": 0.5,
+        "statistic": "exact_paired_or_binomial_one_sided",
+        "alpha_threshold": 0.005,
+        "rule": "child_multi_rate > rules_reference_rate and p1 < 0.005"
+      },
+      "vs_always_prefer_request": {
+        "description": "Compiled pure-binary child genuinely exceeds constant anti-gaming heuristic always_prefer_request (50.0% reference rate: 100% remote_needed, 0% local_needed) on the same 192 VAL episodes.",
+        "reference_rate_expected": 0.5,
+        "statistic": "exact_paired_or_binomial_one_sided",
+        "alpha_threshold": 0.005,
+        "rule": "child_multi_rate > always_prefer_request_reference_rate and p1 < 0.005"
+      },
+      "solo_retention": {
+        "description": "Exact 0/192 solo regression (0 paired solo losses, 0 net solo drift; structurally 0.0 drift via solo-bypassed multi_root-only ResidualHead).",
+        "maximum_paired_solo_losses": 0,
+        "minimum_net_solo_gains": 0,
+        "structural_solo_drift_max": 0.0
+      }
+    },
+    "power_plan": {
+      "alpha": 0.005,
+      "e1_bound_p_disc": 0.010416666666666666,
+      "vs_root_delta_21pp_plan": {
+        "p_disc": 0.010416666666666666,
+        "delta_min": 0.21,
+        "p_gain": 0.21520833333333333,
+        "p_loss": 0.005208333333333333,
+        "total_discordance_alt": 0.22041666666666668,
+        "cond_gain_prob_alt": 0.9763705103969754,
+        "alpha": 0.005,
+        "target_power": 0.8,
+        "episodes_per_cohort": 24,
+        "required_episodes": 52,
+        "normal_approx_episodes": 56,
+        "achieved_power": 0.8106652721446844,
+        "recommended_cohorts": 3,
+        "recommended_episodes": 72,
+        "power_at_recommended": 0.9618581476494328,
+        "baseline_cohorts": 8,
+        "baseline_episodes": 192,
+        "power_at_baseline": 0.9999998971281132,
+        "underpowered_at_baseline": false,
+        "method": "exact_paired_binomial"
+      },
+      "vs_rules_and_anti_gaming_delta_135pp_plan": {
+        "p_disc": 0.010416666666666666,
+        "delta_min": 0.135,
+        "p_gain": 0.14020833333333335,
+        "p_loss": 0.005208333333333333,
+        "total_discordance_alt": 0.1454166666666667,
+        "cond_gain_prob_alt": 0.9641833810888252,
+        "alpha": 0.005,
+        "target_power": 0.8,
+        "episodes_per_cohort": 24,
+        "required_episodes": 85,
+        "normal_approx_episodes": 91,
+        "achieved_power": 0.8054760473091795,
+        "recommended_cohorts": 4,
+        "recommended_episodes": 96,
+        "power_at_recommended": 0.878460147237772,
+        "baseline_cohorts": 8,
+        "baseline_episodes": 192,
+        "power_at_baseline": 0.999269634463338,
+        "underpowered_at_baseline": false,
+        "method": "exact_paired_binomial"
+      },
+      "delta_08_plan": {
+        "p_disc": 0.010416666666666666,
+        "delta_min": 0.08,
+        "p_gain": 0.08520833333333333,
+        "p_loss": 0.005208333333333333,
+        "total_discordance_alt": 0.09041666666666666,
+        "cond_gain_prob_alt": 0.9423963133640554,
+        "alpha": 0.005,
+        "target_power": 0.8,
+        "episodes_per_cohort": 24,
+        "required_episodes": 155,
+        "normal_approx_episodes": 163,
+        "achieved_power": 0.802015679281719,
+        "recommended_cohorts": 7,
+        "recommended_episodes": 168,
+        "power_at_recommended": 0.8506934372157907,
+        "baseline_cohorts": 8,
+        "baseline_episodes": 192,
+        "power_at_baseline": 0.9143420373578525,
+        "underpowered_at_baseline": false,
+        "method": "exact_paired_binomial"
+      }
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 0,
+      "minimum_net_solo_gains": 0,
+      "rule": "Exact 0/192 solo regression (0 paired solo losses, solo_child >= solo_parent; structurally 0/0 under solo-bypassed multi_root-only ResidualHead)."
+    },
+    "oracle_provenance": {
+      "target_source": "binary_mc",
+      "pure_binary_env_verifier": true,
+      "rules_choice_calls": 0,
+      "plan_exec_weights_used": 0,
+      "checkpoint_origin": "frozen production-served policy projection 2e3ca8ce (runs/coord/r2/best/bundle/policy) under served action head bd792f45 + pure-binary closed-form symmetric contrastive ResidualHead(rank=8, routes=[multi_root], target_type=v_minus_vc, anchor_target=v_chosen_minus_z0, anchor_scope=ok_only, w_ok=3.0, orth_dw_k=1) compiled strictly from binary all_correct in {0, 1} MC-Random M=8 rollouts (0 rules_choice, 0 plan_exec weights, 0 LLM, 0 gradient updates)",
+      "rules_reference_rate": null,
+      "always_prefer_request_reference_rate": null,
+      "scope": "Python simulator, rules-table messaging, exact 50/50 nontrivial_local_vs_remote (3-4-agent teams, timeout_ms=1000, uniform budget=58)"
+    },
+    "cadence_hooks": {
+      "aa_control_every_n_rounds": 5,
+      "sealed_runtime_eval_every_n_rounds": 5,
+      "post_promotion_root_comparison": true
+    },
+    "execution": {
+      "host": "gb10-node-2",
+      "memory_max_gib": 48,
+      "model_worker_seconds_total": 3600,
+      "network": "model workers network-isolated",
+      "rules_choice_calls": 0,
+      "plan_exec_weights_used": 0,
+      "optimizer_updates": 0,
+      "production_promotion": false,
+      "retries": 0,
+      "services": "require idle GPU; never change serving services",
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "teacher_calls": 0,
+      "test_execution": false,
+      "threads": 2
+    },
+    "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+    "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, residual heads, raw outcomes and resource receipts in at least two digest-verified copies",
+    "failure": "Any missing cohort, source/checkpoint/residual mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching."
+  }
+}

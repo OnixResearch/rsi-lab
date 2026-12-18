@@ -1,0 +1,73 @@
+{
+  "format": "rwkv-clm-recursive-curriculum/1",
+  "name": "accepted-child-curriculum-20261112-budget2",
+  "resource_revision": "User-authorized fresh-cohort retry after attempt 01 stopped INVALID/resource before a child; source-bound startup calibration measured 268.275 seconds, including 256.124 seconds in tensor to() calls. Original quality, retention and succession rules unchanged.",
+  "scope": "Bounded simulator learning productivity, not Harbor capability or production promotion",
+  "seeds": [120120, 120121, 120122],
+  "max_generations": 3,
+  "binary": "target/release/swarm",
+  "headroom_max_success": 0.9,
+  "initial_policy": "runs/issue49/closed-loop/procedural/run/warm/policy/best",
+  "prepared": "runs/issue49/gen-prepared-eq/hybrid",
+  "initial_choice": "Fixed from the historical procedural warm arm; historical test outcomes are exposed, and none of its cohorts are reused for this experiment",
+  "families": {
+    "train": ["delayed_fact", "correction"],
+    "check": ["delayed_fact", "correction"],
+    "selection": ["delayed_fact", "correction"],
+    "retention": ["dependent", "changed_question", "no_comm"],
+    "final": ["delayed_fact", "correction"],
+    "transfer": ["runtime_random"]
+  },
+  "cohorts": {"train_per_round": 16, "check": 8, "selection_per_round": 32, "retention": 16, "final": 32, "transfer": 16},
+  "curriculum": {
+    "bounds": [[0.0, 0.4], [0.0, 500.0], [0.0, 100.0], [0.0, 2000.0], [100.0, 1200.0], [2000.0, 5000.0]],
+    "warmup_proposals": 24,
+    "deployment_proposals": 16,
+    "top": 12,
+    "min_retained": 4,
+    "diffusion_steps": 50,
+    "hidden": 64,
+    "fit_steps": 200,
+    "target": "Current learner fails a TRAIN disturbance which the fixed rules feasibility policy solves; measured successor gain, not this proxy, is the acceptance outcome"
+  },
+  "budgets": {
+    "development_s_per_seed_arm": 1800,
+    "finalize_reserve_s": 30,
+    "evaluation_s_per_seed_arm": 1800,
+    "worker_timeout_s": 1800,
+    "equal_updates": 2,
+    "max_updates": 64,
+    "total_wall_s": 72000,
+    "resource_matching": "Identical recipient and equal-update diagnostic; primary controls may spend saved proposal time on additional useful updates under the same development wall cap. All actual phases and unused budget are reported, not replaced by episode-count proxies"
+  },
+  "rules": {
+    "alpha": 0.05,
+    "seeds": [120120, 120121, 120122],
+    "selection_per_seed": 32,
+    "retention_per_seed_condition": 16,
+    "max_generations": 3,
+    "min_gain": 0.0625,
+    "positive_seeds": 2,
+    "max_seed_drop": 0.0,
+    "max_retention_regression_risk": 0.10,
+    "development_budget_s": 5400,
+    "evaluation_budget_s": 5400,
+    "decision": "Adaptive must beat parent and procedural with minimum pooled gain and at least two seeds reaching min_gain, no negative seed mean, and one-sided exact paired evidence corrected for rounds and comparisons; from generation 2 it must also beat frozen feedback. Frozen feedback retains its own proposer but always scores weaknesses with G0. Retention uses exact upper bounds on paired regression risk, not nonsignificance of a decline. Rejection stops succession; initial, accepted and terminal candidates are frozen before one final evaluation. Instrument/control failures are INVALID, not quality NO-GO"
+  },
+  "stage_d": {
+    "device": "cuda",
+    "model": {"ctx_dim": 256, "key_dim": 128},
+    "rollout": {"batch_worlds": 8, "max_pendings": 5000},
+    "reward": {"c_msg": 0.01, "c_byte": 0.00001, "c_compute": 0.002, "c_delay": 0.00002, "mode": "team"},
+    "rl": {"iterations": 64, "episodes_per_iter": 4, "ppo_epochs": 1, "minibatches": 1, "clip": 0.2, "lr": 0.0001, "weight_decay": 0.0, "entropy": 0.01, "max_grad_norm": 1.0, "adv_norm": true, "lambda_replay": 0.5, "replay_batch": 128, "critic": true, "critic_lr": 0.001, "critic_hidden": 256, "critic_epochs": 4, "priv_dim": 512, "val_every": 64, "val_episodes": 0},
+    "eval": {"episodes": null, "baselines": [], "interventions": {}},
+    "note": "Frozen unfused Stage D actor, argmax action and communication at evaluation; no sidecar, no live teacher, inherited supervision disclosed in initial-policy manifests"
+  },
+  "model_args": {
+    "device": "cuda", "memory": "fla", "rwkv_path": "models/hf/fla-hub/RWKV7-G1j-1.5B-20260831",
+    "rwkv_id": "fla-hub/RWKV7-G1j-1.5B-20260831", "rwkv_revision": "1045beb21e5be5cad784a9f47531850586e74015", "rwkv_dtype": "bf16",
+    "reference": "clm", "encoder_path": "models/hf/Qwen/Qwen3-8B", "encoder_id": "Qwen/Qwen3-8B", "encoder_revision": "b968826d9c46dd6066d109eabc6255188de91218", "encoder_dtype": "bf16",
+    "head_path": "models/hf/Contrastive-LM/CLM-v0.1-8B/CLM_v0.1-8B.pt", "head_id": "Contrastive-LM/CLM-v0.1-8B", "head_revision": "e939398d4556fcd9400c76fa8c5a513202f42b0a",
+    "max_tokens": 2048, "encode_batch": 16, "cache_dir": "runs/cache"
+  }
+}

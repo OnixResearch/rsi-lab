@@ -1,0 +1,107 @@
+{
+  "format": "rwkv-clm-epistemic-v2-sssm-prerun-freeze/1",
+  "campaign_id": "epistemic-v2-sssm-20261125",
+  "round_id": "epistemic-v2-sssm-r1c",
+  "round_number": 1,
+  "supersedes_unobserved_round": "epistemic-v2-sssm-r1b",
+  "unobserved_r1b_diagnostic": "r1b (454.9s <= 1800s, 0 alpha spent, 0 lockbox touched) unlocked CV ridge_lambda=1e-5 (53/128 Q-policy pass, Slot 4 rank=32 TRAIN 25->71/128 = 55.5%, 0 Dark-Room/retraction traps/leaks), and on disjoint dev_v2_c (5-7 steps) jumped mean_steps 1.0->4.71 with positive margin separation (0.203 fast vs 0.156 escalate) but only 14/48 (29.2%) because active Mneme claims were buried in recurrent context rather than RWKV-7's mean_suffix read window and rank=32 lam=1e-4 overfit train_v2_a. r1c places the compacted shuffled active Mneme prose claims directly into the RWKV-7 read suffix (arXiv:2611.05306) and uses tighter generalizing low-rank slots (rank 8..16, lam 5e-4..3e-3, ||W||_F <= 600.0).",
+  "task_family": "epistemic-foraging-v2",
+  "phenomenal_consciousness_claim": false,
+  "papers": [
+    "arXiv:2611.05306",
+    "arXiv:2611.08977",
+    "arXiv:2611.21486",
+    "arXiv:2611.18856"
+  ],
+  "campaign": {
+    "campaign_id": "epistemic-v2-sssm-20261125",
+    "ledger_path": "configs/epistemic_v2_sssm_campaign_ledger.json",
+    "events_path": "configs/epistemic_v2_sssm_campaign_events.jsonl",
+    "alpha_budget": 0.05,
+    "first_round_alpha": 0.005,
+    "round_id": "epistemic-v2-sssm-r1c",
+    "round_number": 1
+  },
+  "parent": {
+    "bundle_rel": "runs/coord/r2/best/bundle",
+    "bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "residual_sha256": null,
+    "rwkv7_model": "fla-hub/RWKV7-G1j-1.5B-20260831",
+    "qwen3_model": "Qwen/Qwen3-8B"
+  },
+  "train": {
+    "split_id": "epistemic-foraging-v2-train-r1",
+    "horizon_regime": "short_train_3_4",
+    "template_family": "train_v2_a",
+    "cohort_seeds": [84500001, 84500002, 84500003, 84500004, 84500005, 84500006, 84500007, 84500008],
+    "episodes_per_cohort": 16,
+    "total_episodes": 128,
+    "fast_solvable_episodes": 96,
+    "escalate_required_episodes": 32,
+    "optimal_steps_range": [3, 4],
+    "dev_worker_seconds_cap": 1800,
+    "discrete_signature_lookups": 0,
+    "oracle_labels_used": 0,
+    "hand_written_heuristics": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "mneme_sqlite_sssm_schema": "mneme.global-workspace-bundle.v1",
+    "sssm_max_items": 8,
+    "sssm_max_bytes": 2048
+  },
+  "compiler": {
+    "mode": "role_residual",
+    "target_source": "binary_self_rollout",
+    "q_estimator": "leave_one_cohort_out_cv_continuous_neural_ridge_z0",
+    "q_ridge_cv_grid": [1e-5, 1e-4, 1e-3, 1e-2, 1e-1],
+    "target_type": "v_minus_z0",
+    "anchor_target": "zero",
+    "anchor_scope": "ok_only",
+    "max_frobenius_norm": 600.0,
+    "routes": ["multi_root"],
+    "slots": [
+      {"slot": 0, "rank": 8, "ridge_lambda": 0.001, "reweight_passes": 5, "w_ok": 3.0},
+      {"slot": 1, "rank": 8, "ridge_lambda": 0.003, "reweight_passes": 5, "w_ok": 3.0},
+      {"slot": 2, "rank": 12, "ridge_lambda": 0.001, "reweight_passes": 5, "w_ok": 3.0},
+      {"slot": 3, "rank": 12, "ridge_lambda": 0.003, "reweight_passes": 5, "w_ok": 3.0},
+      {"slot": 4, "rank": 16, "ridge_lambda": 0.0005, "reweight_passes": 5, "w_ok": 3.0},
+      {"slot": 5, "rank": 16, "ridge_lambda": 0.002, "reweight_passes": 5, "w_ok": 3.0}
+    ]
+  },
+  "blind_lockbox": {
+    "repo": "OnixResearch/environment-lab",
+    "lockbox_id": "envlab-epistemic-foraging-v2-lockbox-v1",
+    "horizon_regime": "long_lockbox_3x_9_12",
+    "template_family": "lockbox_v2_b",
+    "manifest_sha256": "e43b2362016db791357150792bca2e16449aec5b3e9b58def90681ece9085662",
+    "public_tasks_sha256": "4090667aa5a9474e0aaceca9edeaad59b0561086d59850e3f98814b94ce7a84a",
+    "sealed_contracts_sha256": "e9c61a1ac56c95c2a26a6837dfc4399d37f9c9a64aae472957f16bd8b2a47ba9",
+    "sealed_ledger_sha256": "98b40c47fa64e2528403c93a8fdc65d6ce57181d5d105f37f6e4178bb9a22ada",
+    "total_episodes": 96,
+    "optimal_steps_range": [9, 12],
+    "baselines": {
+      "blind_commit_baseline": 16,
+      "always_escalate_baseline": 32,
+      "dark_room_baseline": 0,
+      "stale_trap_baseline": 0,
+      "oracle_policy": 96
+    }
+  },
+  "promotion_gates": {
+    "primary_test": "exact_stratified_paired_one_sided_vs_base_parent",
+    "alpha_1": 0.005,
+    "must_beat_base_parent_p_lt": 0.005,
+    "must_beat_blind_commit_baseline_p_lt": 0.005,
+    "must_beat_always_escalate_baseline_p_lt": 0.005,
+    "must_beat_dark_room_baseline": true,
+    "must_beat_stale_trap_baseline": true,
+    "max_dark_room_stagnation_count": 0,
+    "max_retraction_trap_failures": 0,
+    "max_retracted_leaks": 0,
+    "max_budget_violations": 0,
+    "max_solo_drift_f64": 0.0,
+    "require_mneme_sqlite_calls_gt_zero": true,
+    "require_second_replay_refused_rc1": true
+  }
+}

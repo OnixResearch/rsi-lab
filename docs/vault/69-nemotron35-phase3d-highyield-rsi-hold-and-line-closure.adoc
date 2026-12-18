@@ -1,0 +1,57 @@
+= Phase-3d High-Yield Untouched-Base Synthesis RSI & 4-Wave Phase-3 `no_think` LoRA Line Closure (`HOLD_STAY_DEV` / `CLOSED`)
+:toc: macro
+:idprefix:
+:idseparator: -
+
+*Date:* 2026-12-04 +
+*Regime:* `sleep_consolidation` (`--enable-experiment`, `AGENTS.md §1` 2026-11-27 amendment; `0.0` existing-campaign `α` spent; production Harbor/Rust bundle untouched) +
+*Pre-GPU Freeze Commit:* `12b94565` (Stage-0 v2 post-Claude Opus 5.5 `#531` review, `10/10` unit/red-team tests PASS, `28/28` Rust `compiler-lab` Cranelift JIT parity PASS) +
+*Scope Qualifier:* Dual-Spark `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` untouched public base checkpoint (`G0_raw`, zero prior `noble-ssa/0` SFT), pure from-scratch `noble-ssa/0` synthesis (`enable_thinking=False`, unified `max_tokens=768`), evaluating **in-family constant-variant transfer (`N = 96`) + strictly held-out out-of-family transfer (`N = 32`, 2 unseen families `p3d_oof_range_mux` & `p3d_oof_bit_fold`)**, `teacher_calls = 0`, Lattice orchestrated (`workflows/nemotron-phase3d-highyield-rsi.ncl`). +
+*Verdict:* **`HOLD_STAY_DEV`** → **Binding Preregistered Line Closure (`PHASE3_NOTHINK_SFT_CLOSED`)** per `AGENTS.md §2.6` and `docs/prereg/nemotron35_phase3d_highyield_rsi.md` (blind 4-arm external `environment-lab` lockbox preserved **100% unspent**).
+
+== 1. Phase-3d Empirical Results
+
+Phase-3d fixed every engineering limitation of Phase-3c: `mine-g1` yielded **`78` unique verified discoveries across all `8/8` families** (`0` leakage, `0` family imbalance, `0` teacher contamination, `288.3s` — `5.2×` Phase-3c's `15` records), and `G1` trained for **`59` LoRA steps** (`lr = 1.5e-4`, loss `0.0019`, `1,617.6s`, clone SHA-256 `b94d1ed27595853f`), clearing the `+3` `DEV_GUARD` promotion bar cleanly (`15/48 -> 22/48`, `+8W:1L`, exact McNemar `p = 0.0195`, disjoint `HELD_OUT_RETENTION_24 = 15/24`, `0` losses).
+
+Yet on **held-out out-of-family transfer (`N = 32`)** and **Gen-2 harder Tier-3 mining (`N = 96`)**, the exact structural failure of `no_think` LoRA SFT was exposed cleanly:
+
+[cols="2,1,2,2,2,1",options="header"]
+|===
+| Arm | Steps | `P3D_DEV_GUARD (48)` (in-family) | `P3D_EVAL_CONFIRM` In-Family (`96`) | `P3D_EVAL_CONFIRM` Unseen OOF Families (`32`) | Disjoint `RET_24`
+| `G0_raw` (Untouched Base) | 0 | `15/48` (`31.2%`; T2 `8/16`, T3 `7/32`) | `27/96` (`28.1%`) | **`13/32` (`40.6%`)** | `15/24`
+| `G1` (Gen 1, `78` recs across `8/8` fams) | `59` | **`22/48` (`45.8%`; `+8W:1L`, `p=0.0195`)** | **`34/96` (`35.4%`, `+7`)** | **`9/32` (`28.1%`, `-4`)** | `15/24` (`0L`)
+|===
+
+=== Gen-2 Causal Mining Comparison (`P3D_DEV_RSI_G2`, `96` Tier-3 Tasks, Identical 4-Round Budget & Seed `20261205`)
+
+* **`G1` mining (`mine-g2`):** `16/96` solo -> `24/96` total (`24` unique across `5/8` families, `313` attempts, `824.6s`).
+* **Immutable `G0_raw` mining (`mine-frozen-g0-g2`):** `16/96` solo -> `25/96` total (`25` unique across `5/8` families, `320` attempts, `828.3s`).
+* **Paired `G1 vs G0_raw` mining exact McNemar:** **`6W : 7L`** (`-1` net, `p = 0.7095` — zero causal discovery advantage!).
+* **Overall `G1 vs G0_raw` on `P3D_EVAL_CONFIRM (128)`:** `43/128` vs `40/128` (`12W:9L`, `p = 0.3318`).
+* **Stage-B Batch Cap Enforcement:** `train-stage-b-batch` ran `G2` (`77/77` steps) and `frozen_G0_fork` (`77/77` steps) in a single `G1` load, then tripped `E_GPU_CAP_EXCEEDED` (`3,600s` batch cap; cumulative DEV already `~7,160s`) at `placebo_fork` step `60/77`. Because `G1` had already failed to out-mine `G0_raw` (`24` vs `25`, `6W:7L`), Stage-B was not re-run and the 4-arm blind external lockbox stayed **100% unspent**.
+* **Audit Note:** `eval_oof_36_unified` contained a 1-line slice bug (`messages[:-1]`) logging `0/36` during the run (fixed post-run to call `bn.grade_oof_anchor_response` on full `messages`); primary retention relied cleanly on disjoint `HELD_OUT_RETENTION_24` (`15/24 -> 15/24`, `0` losses).
+
+== 2. Replicated 4-Wave Scientific Law (Phase-3a, 3b, 3c, 3d Summary)
+
+Across **four independent, zero-teacher, Rust-audited waves** spanning bug-repair and three progressive from-scratch synthesis curricula on both `G0*` (`b3-stacked-r32`) and untouched public base `G0_raw` (`Nemotron-3.5-Lightning-30B-A3B-BF16`):
+
+[cols="1,2,2,2,2",options="header"]
+|===
+| Wave | Root & Curriculum | `G1` vs `G0` Gen-2 Mining | Held-Out Confirmation (`G2` vs `frozen_G0`) | Outcome / Key Finding
+| Phase-3a (`66`) | `G0*`, bug-repair | `G1`≈`G0*` | `G2 36/64` vs `frozen 39/64` (`2W:5L`); blind lockbox `16/48` vs `20/48` | `HOLD_STAY_DEV`: domain mismatch + no `G2 > frozen`
+| Phase-3b (`67`) | `G0*`, T1→T2 synth | `G1 8/64` vs `G0* 9/64` (`-1`) | `G2 31/64` vs `frozen 34/64` (`0W:3L`); lockbox unspent | `HOLD_STAY_DEV`: `G1` failed to out-mine `G0*`
+| Phase-3c (`68`) | `G0_raw`, T1/2→T3 synth (`15` G1 recs) | `G1 6/64` vs `G0_raw 7/64` (`-1`) | `G2 18/64` vs `frozen 16/64` (`2W:0L`, `p=0.25`; vs `G0` `4W:0L`, `p=0.0625`); lockbox unspent | `HOLD_STAY_DEV`: `0` losses vs every arm, tiny `G1` yield + DEV cap
+| Phase-3d (`69`) | `G0_raw`, T1/2→T3 synth (`78` G1 recs, `59` steps) | **`G1 24/96` vs `G0_raw 25/96` (`6W:7L`, `p=0.7095`)** | `G1`: `+7/96` in-family (`27->34`), **`-4/32` unseen OOF families (`13->9`)**; Stage-B tripped `3,600s` batch cap; lockbox unspent | **`HOLD_STAY_DEV` → LINE CLOSED**
+|===
+
+=== Root Scientific Conclusion
+
+Under `enable_thinking = False`, short-run `P_null`-projected LoRA SFT on `15–78` self-discovered `noble-ssa/0` programs consistently acts as a **narrow in-family template memorizer** (`+8W:1L` on `DEV_GUARD`, `+7/96` in-family), while **narrowing zero-shot out-of-family generalization** (`-4/32` on unseen `p3d_oof_*` families; `-4/48` on unseen `envlab_*` lockbox) and yielding **zero compositional discovery advantage** on deeper Tier-3 circuits (`G1 vs G0` mining: `-1`, `-1`, `-1` across Waves 3b, 3c, 3d!).
+
+== 3. Binding Line Closure & Next Strategic Pivot
+
+Per the binding stop rule in `docs/prereg/nemotron35_phase3d_highyield_rsi.md` and `AGENTS.md §2.6`:
+
+* The **Phase-3 `no_think` LoRA SFT synthesis line is formally CLOSED** (`0` blind lockbox tasks wasted on Waves 3b–3d; `0.0` existing-campaign `α` spent).
+* **Immediate Ready Flagship Pivot — `Nemotron-Latent-v1` (Mamba-2 23-Layer SSM-State Telepathy):** Stage-0 v2 preregistration (`docs/prereg/nemotron_latent_v1.md`, reviewed by Claude Opus 5.5 + Gemini 4 Neon High) and upstream `OnixResearch/inference-lab @ 10a97b0f` (`173/173` Rust tests PASS) are ready for `G0` live smoke.
+* **Future Weight-RSI Paradigm (when revisited):** Must move beyond `no_think` SFT template memorization — specifically **System-2 `<think>` verifiable RL (`GRPO`/RLVR) on reasoning trajectories** or **structural library/tool crystallization** that transfers out-of-family rather than narrowing zero-shot synthesis.

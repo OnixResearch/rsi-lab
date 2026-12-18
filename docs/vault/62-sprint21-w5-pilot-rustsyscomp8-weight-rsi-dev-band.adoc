@@ -1,0 +1,63 @@
+= Sprint 21 — Wave `W5-Pilot` (`Qwen3-8B` Weight-Level Acquisition Infrastructure, `RustSysComp-8`, Stage-0 Adversarial Redesign & Honest `VOID_DEV_BAND` Stop)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, sprint21, wave-w5-pilot, weight-rsi, qwen3-8b, rustsyscomp-8, pure-rust, cuda, stage0-review, void-dev-band, fresh-process-reload, oof-200
+:updated: 2026-12-01
+
+== 1. Overview & Governance Custody
+
+Sprint 21 executed **Wave `W5-Pilot`** under `AGENTS.md §7` (Stage-0 pre-GPU adversarial design review by `underclass/claude-fable-5-2` + `underclass/gpt-6.2-astra` before code, Stage 1a CPU QA, Stage 1b live `G0` smoke + fresh-process BF16 reload parity, and Stage 2 DEV-only pilot on `gb10-node-3`, `<= 1,750s < 1,800s` binding DEV cap, `teacher_calls = 0`, `canonical_fallback_count = 0`, `campaign_alpha_spent = 0.0`, `0` external lockboxes spent, `VAL` and production bundle `runs/coord/r2/best/bundle` `5c2461cf…` untouched).
+
+Sprint 21 also closed out Sprint 20 Diagnostics A & B at zero GPU cost prior to Wave `W5-Pilot`:
+
+* **Sprint 20 Diagnostic B (`K_enum_recursive` kill-test):** Pure CPU enumeration (`253` unique 2-op RHS templates, `3.2 ms` CPU) + `8` pinned Lean 4.35 `bv_decide` calls (`242–1,114 ms` each) recovered **`8/8` planted Sprint 20 rules** verbatim → permanently retired the 4-family planted `K2-SSA` curriculum as **`VOID_RULE_SOLVABLE`**.
+* **Sprint 20 Diagnostic A (`k2_smoke_f2_c0_t0` vs `t1` PCC-ELF bisect):** Both compiled to `8` instructions (`39 B`) and passed `128/128` native execution vectors. `t0` hit Lean 4.35's default 10 s `bv_decide` SAT timeout (`10,825 ms`) due to LLVM `addq` commutation across `-(x ^ k) = (x ^ ~k) + 1` emitted by `noble-lang @ 692e78b3` `tools/noble-gpu-lower/src/pcc_elf.rs:2895` (`all_goals bv_decide`); proved live on `t0` with `timeout := 30` (`14,625 ms`) and in **`250.0 ms`** (zero native axioms) via `-(x ^^^ k) = (x ^^^ ~~~k) + 1#64` + `grind`. (`noble_repo_writes = 0` maintained.)
+
+== 2. Stage-0 Pre-GPU Redesign (`Fable 5.2` + `Astra 6.2`)
+
+Independent Stage-0 reviews of Rev 1 (`fc88afc4`) both returned **`REDESIGN`** before any runner code or GPU time was spent, catching five critical flaws:
+1. Pooling 3 seeds on the same 64 EVAL tasks inflated McNemar pseudo-replication (`3` repeated task wins looked like `9-0, p = 0.0039`).
+2. `deep_qwen3_engine.rs` had never yet produced a first-order `G1 > G0` pass-rate lift on `Qwen3-8B` (`A1: 43->41/88`, `A2: 40->40/88`).
+3. Multi-seed 8-arm `G0 -> G1 -> G2` recursion exceeded single-Spark GPU caps (`2,000–3,700s`/seed).
+4. `G_flat_from_G0` and cyclic-shifted placebo confounded rank, schedules, and destructive mismatches; `W4`'s `generic_chat_72` contained authored assistant text; `initial_train_nll` in `deep_qwen3_engine.rs` reported only `step_losses.first()`; `max_train_seq_len = 512` truncated completions.
+5. `AGENTS.md §1` sleep-consolidation requires a blind external `environment-lab` lockbox for any RSI claim.
+
+Rev 2/Rev 3 (`d59a6a13`, `3cdd145e`, `43362b60`, `2bad32e6`) narrowed Sprint 21 cleanly to a **DEV-only single-realization first-order `G0 -> G1` pilot (`NO WEIGHT_RSI_CONFIRMED` verdict available)**, task as sole sampling unit (`N = 64`), `8` non-isomorphic Rust systems families (`RustSysComp-8`, `144` tasks), `184` dual half-pipeline mutants, `9`-case red-team verifier, `3` `$0`-GPU kill-controls, disjoint `PCA_ANCHOR_36` vs `G0` self-distilled `REPLAY_SELF_36`, verdict-blind `arm_3_G1_verifier_ablated`, and an 11-level total mutually exclusive verdict map.
+
+== 3. Built Infrastructure & Stage 1a / 1b / 2 Receipts
+
+* **Engine & Runner Artifacts (`43362b60`, `2bad32e6`):**
+  * `crates/swarm-cuda/src/g1j_gpu.rs`: 8-thread parallel `generate_sampled_batch` (`T`, `top_p`, SplitMix64, bit-exact `T=0` greedy parity, fast backtick/newline fence stop-check), `prefill_last_logits_batch`, and self-verifying BF16 blob `Qwen3UpperWeightsSnapshot::{sha256_hex, save_binary_file, load_binary_file}`.
+  * `crates/swarm-cuda/src/deep_qwen3_engine.rs`: index-aligned `train_qwen3_deep_lora_scheduled_rust_cuda` reporting exact full-buffer completion-only NLL.
+  * `crates/rsi-runner/src/w5_tasks/{mod,tier1_a,tier1_b,tier2}.rs` & `crates/rsi-runner/src/weight_pilot_w5.rs`: `144`-task `RustSysComp-8` benchmark + trusted 128-bit cryptographic-nonce-attested isolated `rustc` verifier (`4/4` unit tests PASS, `0` warnings).
+* **Stage 1a CPU QA (`data/evidence/wave_w5_stage1a_cpu_qa.json`, `sha256 = d381042534250a269fb16b127293be42c898f40e6132eb8164bdb19e2a127819` — `STAGE1A_PASS`, `54.2s` CPU, `0.0s` GPU):**
+  * `144/144` fenced reference solutions passed nonce-attested `PUB=3/3:HID=25/25` (`4,032/4,032` assertions); `max_ref_tokens = 439 <= 460` (`60%` of `768`), `max_prompt_plus_768 = 1,254 <= 1,280`.
+  * `184/184` mutants (`104` Tier-1 + `80` dual half-pipeline Tier-2 mutants) passed public tests and failed with exact `E_RUST_HIDDEN_TEST_FAILED`.
+  * `9/9` red-team cases matched exact `E_RUST_*` error codes; `max_train_to_shadow_4gram_jaccard = 0.1327 << 0.55`; `0` `OOF_200`/chat twins; all `3` kill-controls (`arm_0a`, `arm_0b`, `arm_0c`) scored **`0/64`, `0/32`, `0/32` (`0.0%`)**.
+* **Stage 1b `G0` Live Smoke (`data/evidence/wave_w5_stage1b_g0_smoke.json`, `sha256 = 03cfeeccf1af8d61efc3dcd9fc088f7157152907aa796bffadc02d7a407d4a25` — `STAGE1B_PASS`):**
+  * First smoke pass caught a real `E0252` duplicate-import collision from `mod candidate` pre-importing `HashMap`/`HashSet` (fixed via `use std::collections::*;`).
+  * Clean smoke receipt: `DEV_SMOKE` `T1 = 1/8`, `T2 = 1/8`, `OOF_200 = 179/200 (89.5% >= 150/200)` in `4.89s`, `100%` raw & normalized distinctness (`T = 0.85, top_p = 0.95`), `0` `<think>` tags, `1/16` length-stopped, `Search@2 + Repair@1` discovered `2/8` failed smoke tasks (`sampled_pass_nll = 0.1438` nats/tok), `s/step (seq=640) = 7.19s`, and **fresh-OS-process BF16 reload verified `parity_max_abs_logit_diff = 0.0` & `parity_decode_exact = true`** (`base_restore_exact = true`).
+* **Stage 2 DEV Pilot (`data/evidence/wave_w5_pilot_weight_acquisition.json`, `sha256 = 9728f1e323ce97bd821e7b73543ef35162bc1275799e752d783a10f61bf81c49` — `VERDICT = VOID_DEV_BAND`, `cum_gpu_secs = 1,116.4s <= 1,750.0s < 1,800.0s`):**
+  * Instrument hygiene passed cleanly: `g0_aa_discordant = 0/16`, `g0_oof_200_solved = 179/200 (89.5%)`, `length_stopped = 2/64 (3.125% <= 5.0%)`, `think_tag_count = 0`, `min_raw_distinct_ratio = 1.00`, `min_norm_distinct_ratio = 1.00`, `dropped_samples = 0`, `base_restore_exact = true`, live `arm_0c` on discovery buffer = `0/64`, `0/32`, `0/32`.
+  * **Honest Difficulty-Floor Stop (`VOID_DEV_BAND`):** Direct-code (`think_mode = disabled_direct_code`) `Qwen3-8B` scored below the pre-registered `[15%, 70%]` floor on `RustSysComp-8`:
+    * `DEV_TRAIN (64)`: **`7/64 (10.9%)`** (required `[10, 44]/64`)
+    * `SHADOW_DEV (64)`: **`3/64 (4.7%)`** (`SHADOW_DEV_T1 = 2/32`, `SHADOW_DEV_T2 = 1/32`; required `[3, 27]/32` per stratum)
+    * Failure breakdown on `SHADOW_DEV (64)`: **`28/64 (43.8%)` `E_RUST_COMPILE_FAILED`** (mostly 1-line `i128`/`i64`/`u128`/`u64` type-cast typos), **`16/64 (25.0%)` `E_RUST_HIDDEN_TEST_FAILED`**, `14/64 (21.9%)` `E_RUST_PUBLIC_TEST_FAILED`, `2/64` `NO_CODE_BLOCK`, `1/64` `TIMEOUT`.
+    * `Search@2 + Repair@1` on `32` `DEV_TRAIN` failures recovered **`5/32 (15.6%)`** across `3/8` families (below `>= 10` / `>= 5` families), so LoRA training was cleanly skipped (`0` wasted post-void GPU).
+
+== 4. Implications for Sprint 22
+
+The Pure-Rust/CUDA `Qwen3-8B` weight-acquisition, parallel top-p sampling, `PCA_ANCHOR_36` + `REPLAY_SELF_36`, `OOF_200` (`179/200` in `4.9s`), and `0.0`-diff fresh-child BF16 reload infrastructure is now fully verified end-to-end. Direct-code (`think = false`) `Qwen3-8B` hits a `4.7%–10.9%` floor on strict-typing `RustSysComp-8` primarily due to `43.8%` Rust type-cast compile failures and `25.0%` hidden-edge misses. Two clean Sprint 22 paths directly resolve the floor while preserving `0%` kill-controls:
+1. **System-2 (`<think>`) → System-1 (Fast Weights) Same-Model Distillation on `RustSysComp-8`:** Use `Qwen3-8B` WITH `<think>` (`teacher_calls = 0`, same model!) as the self-discovering search policy on `RustSysComp-8` (and evaluate `G0` vs `G1` in thinking or direct mode once live smoke confirms the `15%–70%` band).
+2. **`PythonSysComp-8` (Exact 8 Non-Enumerable Systems Families in Sandboxed Python):** Removes the `43.8%` `i128/i64` static type-cast noise so `Qwen3-8B` `Pass@1` lands cleanly in `30%–55%` and `Search@K` yields `25–35` verified discoveries across all `8/8` families.
+
+== 5. Mandatory Campaign Ledger Status (`AGENTS.md` §2.8)
+
+Wave `W5-Pilot` ran strictly as a default-off DEV-only experimental pilot (`--enable-experiment`, `regime = "sleep_consolidation"`, `campaign_alpha_spent = 0.0`, `teacher_calls = 0`, `0` external lockboxes spent, `VAL` and production bundle `runs/coord/r2/best/bundle` `5c2461cf…` untouched). All existing campaign ledgers remain unchanged:
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`
+* `epistemic-v2-sssm-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `self-repair-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `epistemic-foraging-20261124`: `ACTIVE`, latest verdict `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `beyond-rules-20261122`: `ACTIVE`, latest verdict `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `served-parent-20261121`: `CLOSED`, latest verdict `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`

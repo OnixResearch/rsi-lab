@@ -1,0 +1,40 @@
+= Vault Note 117: Sprint 71 `Qwen4-RoutedSkill-RSI-v11` (`--ladder t3_to_t4` + 4-Turn Search + Stabilized Arm-C `kl=0.035`) — Record `G2 = 18/24 (75.0%)` (`+45.8 pp` vs `G0`/`G1`, `+20.8 pp` vs `frozen_G0` [`+7W:2L, p=0.0898`]), `4/5` IUT PASS at `p <= 0.0017`, `instrument_ok = true`, `VAL = 4,357s <= 4,700s`
+:revdate: 2026-12-15
+:scope: project:rsi-lab
+:wave: Qwen4-RoutedSkill-RSI-v11
+:verdict: HOLD
+
+== Summary
+
+* **Wave / Commit:** `Qwen4-RoutedSkill-RSI-v11` (Pre-VAL freeze `bd44e389`, `STAGE0_APPROVE`, native 16-node `lattice @ e25965be` DAG `workflows/qwen4-routed-skill-rsi-v11.ncl`, `data-lab @ 2cb1f15` `0` violations across `3,296` excluded prior EVAL fingerprints).
+* **Model & Fleet:** `Qwen/Qwen4-35B-A3B-FP8` (`model_arch = "qwen4_moe_fp8"`, 68 locked BF16 PEFT modules) across the 3-Spark DGX GB10 parallel fleet (`gb10-node-1` + `gb10-node-3` serving, `gb10-node-2` offline trainer; incumbent `vllm_dsv41` paused with user authorization and restored cleanly after completion); `regime = "sleep_consolidation"`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched.
+* **Verdict:** Clean **`HOLD`** (`0` blind `python-algo-t4` lockbox calls spent) — **1 single task shy of full `5/5` Berger IUT `PROMOTE`!**
+  * **`instrument_ok = true`**, **`retention_ok = true`**, **`ood_ok = true`**, **`tier1_16_retention_check = PASS`**, **`DEV = 6,599.44s <= 7,200.0s`**, **`VAL = 4,357.12s <= 4,700.0s`** (`343s` clear of the blind lockbox reserve cliff!).
+  * **`G2 = 18/24 (75.0%)` crushed every single control on fresh `B = 1` `EVAL_TIER4_24`** (`+45.8 pp` over `G0_raw` & `G1`, `+41.7 pp` over `placebo_shuffled`, `+50.0 pp` over `placebo_wrong_route`, and **`+20.8 pp` over `frozen_G0` [`18/24` vs `13/24`, `+7W:2L, p1 = 0.0898`]**!).
+* **Upstream Friction:** `none` (`OnixResearch/environment-lab @ ac82e7a`, `lattice @ e25965be`, `data-lab @ 2cb1f15`, `mneme @ 15eb7283` all clean on `main`).
+
+== Measured Receipts
+
+* **Stage A (`G0 -> G1`, Tier-3 `RS33_TIER3_FAMILIES`):**
+  * `search_g1` (`n = 48`): `18/48` Turn-0 + `20` recovered = `38/48 (79.2%)`, `trunc = 2.59%`, `think = 0`.
+  * `DEV_GUARD_32`: `13/32 (40.6%) -> 20/32 (62.5%)` (`+9W:2L, +21.9 pp, p1 = 0.0327`), admitting `3/3` non-saturated Tier-3 clusters `[1, 2, 3]`, `trunc = 0.0%`, `0` chat/coding losses.
+* **Stage B (`G1 -> G2` vs `frozen_G0`, Tier-4 `RS69_TIER4_FAMILIES`, 4-Turn Symmetric Search + Stabilized Arm-C `16` steps / `lr=2.6e-4` / `kl=0.035`):**
+  * `DEV_SEARCH_G2` (`n = 40`): **`G1` solved `32/40 (80.0%)`** (`16` Turn-0 + `16` recovered, `564.2s`, `trunc = 0.90%`) vs **`frozen_G0`'s `25/40 (62.5%)`** (`13` Turn-0 + `12` recovered, `835.6s`, `trunc = 2.46%`) — **`+7` tasks, `32%` faster, `2.7x` lower truncation!**
+  * On Tier-4 Sliding Cluster 3 (`C3`), **`G1` solved `10/10 (100%)`** (`5` Turn-0 + `5` recovered -> `g2_c3` trained `16` steps, `2.0` ep, `loss = 0.0292`) vs **`frozen_G0`'s `3/10 (30%)`** (`0` Turn-0 + `3` recovered -> `frozen_c3` trained `6` steps, `loss = 0.1482`, `5x` higher loss!).
+  * `DEV_CG2_16`: `g2_c2` upgraded `+3W:0L vs G0, +4W:0L vs G1`; `g2_c3` upgraded `+4W:0L vs G0, +2W:0L vs G1`; `frozen_G0` admitted all `4/4` clusters `[0, 1, 2, 3]`.
+  * Stabilized `kl_beta = 0.035` + `lr = 2.6e-4` completely fixed `v10c`'s `placebo_shuffled` truncation (`6.25% -> 4.17% <= 5.0%`, `instrument_ok = true`!).
+* **Fresh Held-Out `B = 1` `EVAL_CONFIRM_56` (`EVAL_TIER4_24 + EVAL_TIER3_16 + EVAL_OOD_16`):**
+  * `EVAL_TIER4_24`: `placebo_wrong_route = 6/24 (25.0%)`, `G0_raw = 7/24 (29.2%)`, `G1 = 7/24 (29.2%)`, `placebo_shuffled = 8/24 (33.3%)`, `frozen_G0 = 13/24 (54.2%)`, **`G2 = 18/24 (75.0%)`**.
+  * **5 Berger IUT Contrasts (`4/5 PASS` at `p <= 0.0017` + `+20.8 pp` over `frozen_G0`):**
+    ** `G2 > G0_raw`: **`+12W:1L` (`+45.8 pp`, `p1 = 0.001709`)** — **PASS**
+    ** `G2 > G1`: **`+11W:0L` (`+45.8 pp`, `p1 = 0.000488`)** — **PASS**
+    ** `G2 > placebo_shuffled`: **`+10W:0L` (`+41.7 pp`, `p1 = 0.000977`)** — **PASS**
+    ** `G2 > placebo_wrong_route`: **`+12W:0L` (`+50.0 pp`, `p1 = 0.000244`)** — **PASS**
+    ** `G2 > frozen_G0`: **`+7W:2L` (`+20.8 pp`, `p1 = 0.089844`)** — **1 single task shy of `p <= 0.05` (`7W:1L -> 0.0352`)!**
+  * **Continual Retention & Safety (`ALL PASS`):** `EVAL_TIER3_16` = **`6/16 (37.5%) -> 10/16 (62.5%) -> 14/16 (87.5%)`** (`+8W:0L vs G0 [p1 = 0.0039]`, `+4W:0L vs G1`, **zero losses!**), `EVAL_OOD_16` = `0` net loss (`ood_ok = true`), `OOF_CHAT_64 = 64/64 (100%)` (`0` losses), `RET_CODING_48 = 36/48` (`0` losses), `raw_think_hits = 0`, `instrument_ok = true`!
+
+== Multi-Sprint `G2 − frozen_G0` Convergence & Exact Final Step (`v12`)
+
+* **Monotonic Convergence Across 5 Consecutive Qwen4 Sprints:** `v7 (-12.5 pp) -> v8 (-7.5 pp) -> v9 (0.0 pp) -> v10c (+9.4 pp, +5W:2L) -> v11 (+20.8 pp, +7W:2L, p = 0.0898)`!
+* **Why `v11` missed `p <= 0.05` by 1 task:** `n = 24` only had `12` tasks in the `2` upgraded clusters (`C2, C3`), AND `G1` missed qualifying `C1` (`dp_mod_skip_quad`) by **1 single recovery** (`1` Turn-0 + `2` fixes vs `3` threshold, while `frozen_G0` got `0 + 3` fixes and trained `frozen_c1`!).
+* **Exact `v12` Path to `5/5` + Blind `python-algo-t4` `WEIGHT_RSI_CONFIRMED`:** Keep `v11`'s exact winning recipe (`instrument_ok = true`, `75.0%` Tier-4, `87.5%` Tier-3, `100%` Chat, `0` OOD/coding losses, `VAL = 4,357s <= 4,700s`) and simply run `--g2-per-family 12` (`48` Tier-4 DEV tasks so `C1` gets `>= 3` fixes for `G1`, OR `n = 28` `EVAL_TIER4_28` with `C1` unlocked once `eval_stage_b` stays `<= 4,700s` via parallelizing `oof_chat_64`/`ret_coding_48` across both Sparks!).

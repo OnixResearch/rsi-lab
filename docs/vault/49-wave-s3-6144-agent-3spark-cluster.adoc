@@ -1,0 +1,33 @@
+= Vault Note 49: Wave S3 — `6,144` Simultaneous Live `RWKV7-G1j-1.5B` Agents Across All 3 DGX Spark GB10s (`7,360 tok/s`, `99.03%` 3-Way Overlap, `3,072` Disjoint Tasks & `1,536`-Pair `256 B` Latent Telepathy)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-s3, rwkv7, mega-swarm, cluster, 3-spark, 6144-agents, o1-state, latent-telepathy, sprint-9
+
+This note records Wave S3 (`auditor8` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), executing Track C of frozen Wave S2 (`crates/rsi-runner/src/rwkv_mega_swarm.rs`, **`0` code edits**) simultaneously across all three DGX Spark GB10 hosts (`gb10-node-2`, `gb10-node-1`, `gb10-node-3`) under `systemd-run --user --scope -p MemoryMax=48G -p MemorySwapMax=0`.
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent**, `optimizer_updates = 0`, `teacher_calls = 0`, `ground_truth_peeking = false`, production bundle untouched, cumulative active GPU across all 3 Sparks **`1,015.785s << 1,800s`** binding dev cap (`784.2s` headroom).
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`0.035`, `0/5`), `self-repair-20261125` (`0.045`, `0/5`), `epistemic-foraging-20261124` (`0.045`, `0/5`), `beyond-rules-20261122` (`0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `0.015`, `5/5`).
+
+== 2. Commits, Custody & Synchronized Execution Proof
+
+* **Commits & Artifacts:** `OnixResearch/rsi-lab @ de2f1c44` (pre-GPU freeze `ae062347`, evidence-only `f250ac8c`, `0` code edits):
+  * `runs/wave-s3/20261129-cluster-6144/WAVE_S3_CLUSTER_6144_RESULTS.json` (`sha256 = 807a85a5e16e0828922f9b299bbeedf2da51a9acc42b2f1727b5f46de3b2c046`)
+  * `runs/wave-s3/20261129-cluster-6144/cluster_sync_receipt.json` (`sha256 = 8e7327686b8826ca8af5e1def0602937b360d500abc53e7d00a7155748f286c9`)
+  * Verbatim `shard_{0,1,2}.json` (`da74a936…`, `2450648c…`, `b458050e…`), frozen binary SHA-256 `23e7395a…` identical on all 3 hosts, `RWKV7-G1j-1.5B-20260831/model.safetensors` SHA-256 `40b0d5b8…` identical on all 3 hosts (synced to `gb10-node-3`).
+* **Synchronized Wall-Clock Overlap:** Launch `2026-11-29T09:31:39.402Z` → Finish `09:37:20.621Z`, **`94–96 ms` launch skew**, **`99.033%` 3-way simultaneous overlap (`337.475s / 340.770s`)**, mid-run probe confirming **`92% / 92% / 92%` simultaneous GPU utilization**; cumulative active GPU **`340.429s + 338.159s + 337.196s = 1,015.785s`**.
+
+== 3. Live 3-Spark `6,144`-Agent Cluster Results
+
+[cols="2,1,1,1,1"]
+|===
+| Metric | `gb10-node-2` (Shard 0) | `gb10-node-1` (Shard 1) | `gb10-node-3` (Shard 2) | **3-Spark Cluster Aggregate**
+| Peak Simultaneous Live Agents | `2,048` | `2,048` | `2,048` | **`6,144` live `RWKV-7` agents**
+| Peak Aggregate Decode `tok/s` | `2,406.35` | `2,435.63` | `2,518.13` | **`7,360.11 tok/s`**
+| `B = 2,048` Decode `tok/s` & `B = 1` Parity | `2,332.33` (`96/96`, `cos >= 0.999974`) | `2,372.52` (`96/96`, `cos >= 0.999990`) | `2,406.76` (`96/96`, `cos >= 0.999979`) | **`7,111.61 tok/s` (`288/288 = 100%`)**
+| Track A2 `O(1)` Context Invariance (`64 -> 2,048`) | `1.000×` bytes, `1.0114×` speed | `1.000×` bytes, `0.9989×` speed | `1.000×` bytes, `0.9969×` speed | **`O(1)` verified on `3/3` Sparks**
+| Track B Disjoint Synthesis (`N = 1,024`/host) | `256/1,024` (`[0..1024)`) | `256/1,024` (`[1024..2048)`) | `256/1,024` (`[2048..3072)`) | **`768/3,072` (`25.0%`), `0%` overlap**
+| Track B `256 B` INT8 Telepathy Pairs / Wire | `512` (`128 KiB`), `100%` shift | `512` (`128 KiB`), `100%` shift | `512` (`128 KiB`), `100%` shift | **`1,536` pairs (`384 KiB`), `100%` causal shifts**
+|===

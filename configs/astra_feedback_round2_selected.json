@@ -1,0 +1,42 @@
+{
+  "format": "rwkv-clm-astra-feedback-selection/1",
+  "development": "runs/astra-feedback/20261115-02",
+  "development_plan_sha256": "7d5ba6ad371c05fbdc293bd9be5dafeb9d23af8574df68e5d68361a335cfc2e6",
+  "choices": {
+    "basis": "TRAIN only",
+    "choices": {
+      "child_feedback": {
+        "path": "arm-a/candidate-2",
+        "projection_sha256": "69a086f2e1f9da212cb65c3c978fb224c21bcf684dff9152bb0cd790c7d5b08d",
+        "selection_sha256": "2caea9c1fdab8e5b0b39b68a75cca39f108107b4bee74a632980ee3a648a7f22",
+        "unchanged": false
+      },
+      "frozen_feedback": {
+        "path": "arm-b/candidate-2",
+        "projection_sha256": "22c9050af17f6a737967a0a506406fc7e1432bbba5716a65de162a376144d2b3",
+        "selection_sha256": "c1a2fbdad5a0c011b4d2840464edca0308018e6ec755de0bd174a2b0d79afabc",
+        "unchanged": false
+      }
+    },
+    "feedback_binding_sha256": "1c7c40aea48712c3a4d2284510e5ba981bdc6dd5d862e56a1190e0bcd708a8c6",
+    "manipulation_sha256": "3ab3c360eff52cc63633cbe5a158362f6e7753324cbac9ff3592a9fcf0feba29",
+    "plan_sha256": "7d5ba6ad371c05fbdc293bd9be5dafeb9d23af8574df68e5d68361a335cfc2e6",
+    "production_promotion": false,
+    "recipient_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "teacher_attempts": {
+      "child_feedback": {
+        "model": "openai-codex/gpt-6-astra",
+        "time": 1794717276.930031
+      },
+      "frozen_feedback": {
+        "model": "openai-codex/gpt-6-astra",
+        "time": 1794717184.0873039
+      }
+    },
+    "teacher_context_sha256": "7082b64384eec55a2c8c98e720e7dbbd3dc64c718a04d0b4938d962ab90a2dc3",
+    "teacher_requests": {
+      "child_feedback": "07f19ca76a6fa4ff5209cedf96eea2f48644e956ca464890e69a0ac0a4a33593",
+      "frozen_feedback": "8cedbee417b569de86806efa92301aebb44aeb3ed715bc5e37f010a91a5dcab1"
+    }
+  }
+}

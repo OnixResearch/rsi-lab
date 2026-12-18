@@ -1,0 +1,183 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 169.56it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+/workspace/git/rwkv-clm/python/.venv/lib/python3.12/site-packages/fla/layers/rwkv7.py:148: UserWarning: According to Bo, you are using a potentially buggy FLA implementation of RWKV. If you plan to report any numbers based on this implementation, we strongly recommend cross-checking with the official repo: https://github.com/BlinkDL/RWKV-LM. Bo may disagree with results reported from this version.
+  warnings.warn(
+[stage-d] memory=fla action_space=clm device=cuda pool=32 episodes
+[gpu] peak reserved 17.55 GiB (recorded in /workspace/rsi-spark-20261117/scale-probe-r10/shard-gb10-node-3/gpu_peak.json)
+[embed] 1931 texts (1931 discovered), 1931 to encode
+[embed] 16/1931 (2s)
+[embed] 32/1931 (2s)
+[embed] 48/1931 (3s)
+[embed] 64/1931 (3s)
+[embed] 80/1931 (3s)
+[embed] 96/1931 (3s)
+[embed] 112/1931 (3s)
+[embed] 128/1931 (4s)
+[embed] 144/1931 (4s)
+[embed] 160/1931 (4s)
+[embed] 176/1931 (4s)
+[embed] 192/1931 (4s)
+[embed] 208/1931 (4s)
+[embed] 224/1931 (4s)
+[embed] 240/1931 (5s)
+[embed] 256/1931 (5s)
+[embed] 272/1931 (5s)
+[embed] 288/1931 (5s)
+[embed] 304/1931 (5s)
+[embed] 320/1931 (5s)
+[embed] 336/1931 (6s)
+[embed] 352/1931 (6s)
+[embed] 368/1931 (6s)
+[embed] 384/1931 (6s)
+[embed] 400/1931 (6s)
+[embed] 416/1931 (6s)
+[embed] 432/1931 (7s)
+[embed] 448/1931 (7s)
+[embed] 464/1931 (7s)
+[embed] 480/1931 (7s)
+[embed] 496/1931 (7s)
+[embed] 512/1931 (7s)
+[embed] 528/1931 (8s)
+[embed] 544/1931 (8s)
+[embed] 560/1931 (8s)
+[embed] 576/1931 (8s)
+[embed] 592/1931 (8s)
+[embed] 608/1931 (8s)
+[embed] 624/1931 (9s)
+[embed] 640/1931 (9s)
+[embed] 656/1931 (9s)
+[embed] 672/1931 (9s)
+[embed] 688/1931 (9s)
+[embed] 704/1931 (10s)
+[embed] 720/1931 (10s)
+[embed] 736/1931 (10s)
+[embed] 752/1931 (10s)
+[embed] 768/1931 (10s)
+[embed] 784/1931 (10s)
+[embed] 800/1931 (11s)
+[embed] 816/1931 (11s)
+[embed] 832/1931 (11s)
+[embed] 848/1931 (11s)
+[embed] 864/1931 (11s)
+[embed] 880/1931 (12s)
+[embed] 896/1931 (12s)
+[embed] 912/1931 (12s)
+[embed] 928/1931 (12s)
+[embed] 944/1931 (12s)
+[embed] 960/1931 (12s)
+[embed] 976/1931 (13s)
+[embed] 992/1931 (13s)
+[embed] 1008/1931 (13s)
+[embed] 1024/1931 (13s)
+[embed] 1040/1931 (13s)
+[embed] 1056/1931 (14s)
+[embed] 1072/1931 (14s)
+[embed] 1088/1931 (14s)
+[embed] 1104/1931 (14s)
+[embed] 1120/1931 (14s)
+[embed] 1136/1931 (15s)
+[embed] 1152/1931 (15s)
+[embed] 1168/1931 (15s)
+[embed] 1184/1931 (15s)
+[embed] 1200/1931 (15s)
+[embed] 1216/1931 (16s)
+[embed] 1232/1931 (16s)
+[embed] 1248/1931 (16s)
+[embed] 1264/1931 (16s)
+[embed] 1280/1931 (16s)
+[embed] 1296/1931 (17s)
+[embed] 1312/1931 (17s)
+[embed] 1328/1931 (17s)
+[embed] 1344/1931 (17s)
+[embed] 1360/1931 (17s)
+[embed] 1376/1931 (18s)
+[embed] 1392/1931 (18s)
+[embed] 1408/1931 (18s)
+[embed] 1424/1931 (18s)
+[embed] 1440/1931 (18s)
+[embed] 1456/1931 (18s)
+[embed] 1472/1931 (19s)
+[embed] 1488/1931 (19s)
+[embed] 1504/1931 (19s)
+[embed] 1520/1931 (19s)
+[embed] 1536/1931 (19s)
+[embed] 1552/1931 (20s)
+[embed] 1568/1931 (20s)
+[embed] 1584/1931 (20s)
+[embed] 1600/1931 (20s)
+[embed] 1616/1931 (20s)
+[embed] 1632/1931 (21s)
+[embed] 1648/1931 (21s)
+[embed] 1664/1931 (21s)
+[embed] 1680/1931 (21s)
+[embed] 1696/1931 (21s)
+[embed] 1712/1931 (22s)
+[embed] 1728/1931 (22s)
+[embed] 1744/1931 (22s)
+[embed] 1760/1931 (22s)
+[embed] 1776/1931 (23s)
+[embed] 1792/1931 (23s)
+[embed] 1808/1931 (23s)
+[embed] 1824/1931 (23s)
+[embed] 1840/1931 (23s)
+[embed] 1856/1931 (24s)
+[embed] 1872/1931 (24s)
+[embed] 1888/1931 (24s)
+[embed] 1904/1931 (24s)
+[embed] 1920/1931 (25s)
+[embed] 1931/1931 (25s)
+{
+  "aggregates": {
+    "n12": {
+      "episodes": 16,
+      "multi_ancestor": 3,
+      "multi_child3": 4,
+      "multi_dec_ancestor": 328,
+      "multi_dec_child3": 334,
+      "multi_event_caps": 0,
+      "multi_gains": 1,
+      "multi_losses": 0,
+      "multi_wall_ancestor": 30.68,
+      "multi_wall_child3": 31.47,
+      "n_agents_set": [
+        12
+      ],
+      "solo_ancestor": 6,
+      "solo_child3": 6,
+      "solo_event_caps": 0,
+      "solo_gains": 0,
+      "solo_losses": 0
+    },
+    "n8": {
+      "episodes": 16,
+      "multi_ancestor": 4,
+      "multi_child3": 9,
+      "multi_dec_ancestor": 360,
+      "multi_dec_child3": 382,
+      "multi_event_caps": 0,
+      "multi_gains": 5,
+      "multi_losses": 0,
+      "multi_wall_ancestor": 36.02,
+      "multi_wall_child3": 36.14,
+      "n_agents_set": [
+        8
+      ],
+      "solo_ancestor": 6,
+      "solo_child3": 6,
+      "solo_event_caps": 0,
+      "solo_gains": 0,
+      "solo_losses": 0
+    }
+  },
+  "peak_stats": {
+    "ancestor_multi_peak_gib": 17.551,
+    "ancestor_multi_wall_s": 66.7,
+    "ancestor_solo_peak_gib": 17.551,
+    "ancestor_solo_wall_s": 30.64,
+    "child3_multi_peak_gib": 17.551,
+    "child3_multi_wall_s": 67.61,
+    "child3_solo_peak_gib": 17.551,
+    "child3_solo_wall_s": 30.57
+  }
+}

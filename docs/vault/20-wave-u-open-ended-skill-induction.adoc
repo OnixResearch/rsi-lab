@@ -1,0 +1,71 @@
+= Wave U: Default-Off Open-Ended Pure-Rust Bytecode Skill Induction (`Gen-3 -> Gen-4`) & Fast `RWKV7-G1j-1.5B` -> Slow `Qwen3-8B` Tiered Escalation
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-11-27
+* **Scope:** `project:rsi-lab` — Strictly default-off pure-Rust experiment (`crates/rsi-runner/src/skill_induction.rs`, `rsi-run skill-induction [--enable-experiment]`, `0.0` existing-campaign `α` spent, `optimizer_updates = 0`, `teacher_calls = 0`, `0` campaign ledger / `VAL` / `lockbox` / production-bundle mutations).
+* **Target Provenance:** Pure binary environment verifier (`all_correct ∈ {0, 1}` across `DEV_NOVEL` clusters + `DEV` negative-probe false-hit gate + base-skill zero-regression gate) pruned by live Mneme SQLite `WITH RECURSIVE` transitive-retraction memory (`MnemeNegativeMemory`); `0` `rules_choice` calls, `0` `plan_exec.py` weights, `0` LLM proposer/teacher calls, `0` gradient updates.
+* **Primary Artifact:** `runs/skill-induction/20261127-wave-u-induction/SKILL_INDUCTION_RESULTS.json` (`sha256 = 1eb5a53b77e5aefed559cbb1eb14465e84224ff0432fb30fcd43ccea408de2db`).
+* **Verdict:** **`GO_GEN4_OPEN_ENDED_SKILL_INDUCTION_VERIFIED`** (with an honest negative sub-finding on raw greedy `RWKV-7 -> Qwen3-8B` escalation on the strictly unseen 4th family).
+
+== 1. Problem & Hypothesis
+
+Across Waves Q, S, and T, once Walls 1–4 + Growing Behavior Tree were stacked, **every remaining failure** came from genuinely out-of-schema novel problem families (`0/10` in Waves Q/S, `5/8` misses in Wave T) because the `Gen-3` skill cache was closed at its `5` seed families.
+
+Wave U tests two mechanisms side-by-side on live `NVIDIA GB10` (`gb10-node-2`, `0` cross-arm LLM memoization, `708.28s <= 1,800s` budget):
+
+1. **Open-Ended Skill Induction (`Gen-3 -> Gen-4`, `5 -> 8` skills):** Autonomously synthesize, precondition-guard, oracle-verify, and Mneme-prune **brand-new** sandboxed pure-Rust `SkillBytecodeProgram` skills from failing `DEV_NOVEL` clusters (`3` discoverable families × `6` dev tasks = `18`, plus `6` `DEV` negative-guard probes) without regressing any of the `5` base `Gen-3` skills.
+2. **Tiered Fast `RWKV7-G1j-1.5B` -> Slow `Qwen3-8B` Escalation:** On a strictly unseen 4th adversarial family (`unseen_piecewise_tax_bracket`, `12` tasks **never** exposed in `DEV_NOVEL`), test whether escalating CPU-skill misses from `1.5B` `RWKV7-G1j-1.5B` to `5.3×` larger `Qwen3-8B` improves zero-shot novel pass rate without oracle peeking.
+
+== 2. Autonomous `Gen-3 -> Gen-4` Induction Audit
+
+* **Oracle-Gated + Mneme-Pruned Search (`induce_gen4_skills`, `guarded = true`):**
+  - Promoted **`3`** brand-new guarded pure-Rust bytecode skills (`5 -> 8` total `Gen-4` skills): `ind_tiered_exact_guarded`, `ind_quadmod_exact_guarded`, `ind_decay_exact_guarded`.
+  - Rejected **`4`** unsafe/buggy candidates: `ind_tiered_unguarded_v1` (`6/6` false hits on `DEV` negative probes -> recorded as retracted root in SQLite), `ind_tiered_buggy_v1` (`0/6`), `ind_quadmod_buggy_v1` (`1/6`), `ind_decay_buggy_v1` (`0/6`).
+  - **Mneme SQLite `WITH RECURSIVE` Pruning:** Blocked **`1`** retracted descendant (`ind_tiered_unguarded_v2_descendant`) before evaluation (`7` vs `8` candidates evaluated).
+  - **Base-Skill Zero-Regression Check:** **`0`** regressions across all `5` `Gen-3` base skills.
+* **Ungated Ablation (`guarded = false`, no DEV negative-guard or Mneme check):**
+  - Blindly installed `ind_tiered_unguarded_v1` alongside the other two skills (`0` rejections, `0` pruned), which subsequently fired falsely on **`12/12` (`100%`)** of the unseen 4th-family tasks.
+
+== 3. Live `NVIDIA GB10` 5-Arm Held-Out Results (`HIDDEN_INDUCED_TEST`, `N = 48`)
+
+Evaluation pool: `36` unseen rephrased/renumbered instances across the `3` newly induced families (`12` each, distractor-laden alternate wording on odd indices) + `12` strictly unseen 4th-family `unseen_piecewise_tax_bracket` tasks. Both frozen 24-layer `RWKV7-G1j-1.5B` (`swarm-cuda`) and 36-layer `Qwen3-8B` (`swarm-cuda`) ran live in BF16 CUDA (`max_new_tokens = 128`, `0` cross-arm memoization).
+
+[cols="3,1,1,1,1,1,1,1,1"]
+|===
+| Arm | Total (`N=48`) | Pass Rate | Discoverable (`N=36`) | Unseen 4th (`N=12`) | CPU Hits | False Hits | GPU Calls (`RWKV7/Qwen3`) | Wall Time (`s`)
+
+| `arm_gen3_rwkv7_only` (Static Gen-3 + RWKV-7)
+| `8/48` | `16.67%` | `8/36` | `0/12` | `0` | `0` | `48 / 0` | `87.72s`
+
+| `arm_gen3_qwen3_only` (Static Gen-3 + Qwen3-8B)
+| `11/48` | `22.92%` | `11/36` | `0/12` | `0` | `0` | `0 / 48` | `461.67s`
+
+| `arm_gen4_induced_no_guard_ablation` (Ungated Gen-4)
+| `30/48` | `62.50%` | `30/36` | `0/12` | `48` | **`12`** | `0 / 0` | `0.0002s`
+
+| **`arm_gen4_induced_rwkv7_fallback`** (Gated Gen-4 + RWKV-7)
+| **`36/48`** | **`75.00%`** | **`36/36`** | `0/12` | `36` | **`0`** | `12 / 0` | **`26.78s`**
+
+| `arm_gen4_induced_tiered_rwkv7_qwen3` (Gated Gen-4 + Tiered)
+| `36/48` | `75.00%` | `36/36` | `0/12` | `36` | **`0`** | `12 / 12` | `132.09s`
+|===
+
+=== Paired Exact McNemar Tests (`N = 48`)
+
+* **`gen4_rwkv7_vs_gen3_rwkv7`:** **`+28/-0` (`+58.33 pp`, exact 1-sided `p = 3.73e-9`)**, **`3.28×`** faster (`26.78s` vs `87.72s`), `4.00×` fewer GPU calls (`12` vs `48`).
+* **`gen4_rwkv7_vs_gen3_qwen3`:** **`+25/-0` (`+52.08 pp`, exact 1-sided `p = 2.98e-8`)** — **1.5B `RWKV7-G1j-1.5B` + oracle-gated `Gen-4` induced skills outperforms `5.3×` larger frozen `Qwen3-8B` by `+52.08 pp` while running `17.24×` faster (`26.78s` vs `461.67s`)!**
+* **`gen4_tiered_vs_gen3_qwen3`:** **`+25/-0` (`+52.08 pp`, `p = 2.98e-8`)**, `3.50×` faster (`132.09s` vs `461.67s`).
+* **`gen4_tiered_vs_gen4_ungated`:** **`+6/-0` (`+12.50 pp`, `p = 0.0156`)**, eliminating `12/12` silent false CPU hits (`100% -> 0%`).
+* **`gen4_tiered_vs_gen4_rwkv7` (Honest Negative Sub-Finding):** **`+0/-0` (`0.0 pp`, `p = 1.0`)**, costing **`4.93×`** more wall time (`132.09s` vs `26.78s`).
+
+== 4. Root-Cause Diagnosis & Research Implication
+
+* **What Worked:** Open-ended oracle-gated skill induction (`Gen-3 -> Gen-4`) shattered the `Gen-3` novel-family ceiling (`8/36 -> 36/36`, `100%` on all `3` unseen newly induced families in **`0.13 ms`** total CPU wall with `0` false hits and `0` regressions on the `5` base skills), while Mneme SQLite transitive retraction and `DEV` negative probes caught the permissive extractor bug that otherwise caused `12/12` silent wrong hits.
+* **Honest Negative Finding (Why Tiered 1.5B -> 8B Escalation Hit `0/12`):** On the strictly unseen 4th adversarial family (`unseen_piecewise_tax_bracket`, multi-step piecewise integer arithmetic under `128`-token greedy decode), **neither** frozen `1.5B` `RWKV7-G1j-1.5B` (`0/12`) **nor** `5.3×` larger frozen `Qwen3-8B` (`0/12`) solved a single instance zero-shot. Merely routing uncached multi-step algorithmic tasks to a larger frozen greedy decoder does **not** break the zero-shot novel ceiling; breaking the 4th-family ceiling requires **test-time program synthesis + sandboxed execution** (or longer verified chain-of-thought/code-execution loops), not larger raw greedy decoding.
+
+== 5. Build, Verification & Active Campaign Status
+
+* **Pre-Flight (`gb10-node-2`, `systemd-run --user --scope -p MemoryMax=48G -p MemorySwapMax=0`):** `cargo test --release -p rsi-runner skill_induction` (`2/2` passed in `0.01s`), `cargo clippy -p rsi-runner --features cuda -- -D warnings` (clean), `cargo build --release -p rsi-runner --features cuda` (clean), default-off CLI (`status = "disabled_default_off"`, `0` skills, `0` LLM calls, `0.0` `α`).
+* **Compile-Time Audit Fix:** Replaced `Precondition::IntRange` with `Precondition::ParamGe` + `Precondition::ParamLe`, removed unused `bail` import under `--features cuda`, and switched `idx % 2 == 0` to `idx.is_multiple_of(2)`.
+* **Active Campaign Ledger Status (`AGENTS.md` §2.8 — unchanged, `0.0` `α` spent):** `continual-multitask-20261125` active `ADVANCE` (`f5d0ef27`, `α = 0.04`, streak `0`); `epistemic-v2-sssm-20261125` active `ADVANCE` (`af95950c`, `α = 0.035`, streak `0`); `self-repair-20261125` active `ADVANCE` (`ef30bf74`, `α = 0.045`, streak `0`); `epistemic-foraging-20261124` active `ADVANCE` (`46c04db5`, `α = 0.045`, streak `0`); `beyond-rules-20261122` active `ADVANCE` (`5584fa80`, `α = 0.035`, streak `0`); `served-parent-20261121` closed `NO_ADVANCE` (`α = 0.025`, streak `1`).

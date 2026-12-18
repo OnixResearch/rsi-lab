@@ -1,0 +1,13 @@
+{
+  "format": "rwkv-clm-astra-weight-program-pilot/1",
+  "question": "Can Astra write a bounded direct tensor-edit program that improves the existing learner, without optimizer updates or teacher assistance at execution?",
+  "teacher": {"model": "openai-codex/gpt-6-astra", "thinking": "high", "calls": 1, "candidates": 3, "timeout_seconds": 300, "fallback": null, "adjudicator": null},
+  "parent": {"path": "runs/issue49/closed-loop/procedural/run/warm/policy/best", "projection_sha256": "0aecb3b45b30ca7a726632484cc7f25791ea683c7636b5e41574e4854e6c252d"},
+  "pool": {"seed": 281514701, "train": 6, "val": 12, "test": 0, "runtime_random_test": 0, "sample": {"categories": {"delayed_fact": 1, "correction": 1, "changed_question": 1, "no_comm": 1, "dependent": 1.5}, "p_intervention": 0.5}},
+  "program": {"format": "rwkv-clm-output-weight-program/1", "editable": ["head.out.weight", "head.out.bias"], "max_edits": 8, "max_preserve": 16, "max_relative_norm": 0.02, "probe_points_per_episode": 8, "probe_selection": "evenly spaced indices across the parent TRAIN multi-agent decision trajectory"},
+  "controller": {"action": "argmax", "communication": "rules", "sidecar": null, "batch_worlds": 1, "max_pendings": 128},
+  "selection": {"data": "TRAIN only", "order": ["multi_all_correct", "multi_root_success", "negative_delta_norm", "proposal_order"], "admissible": "no loss of a parent-successful TRAIN solo episode; candidate must change weights; no source or interface changes", "all_rejected": "retain parent; do not invent or retry a proposal"},
+  "confirmation": {"data": "fresh VAL, unavailable to Astra; selected program frozen before first evaluation", "rule": "screen_positive only if >=2 net multi-agent whole-task gains out of12 and zero losses of parent-successful solo episodes; otherwise screen_negative", "claim": "Small one-seed screening result only, not established generalization, teacher superiority or RSI"},
+  "execution": {"gpu_seconds_total": 1800, "memory_max_gib": 48, "tasks_max": 256, "threads": 2, "host": "gb10-node-2", "services": "require idle GPU; never change serving services", "network": "model workers network-isolated", "retries": 0, "production_promotion": false, "test_execution": false, "optimizer_updates": 0},
+  "custody": "retain every raw proposal, checkpoint and failed attempt in at least two digest-verified copies"
+}

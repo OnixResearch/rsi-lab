@@ -1,0 +1,116 @@
+{
+  "format": "rwkv-clm-self-repair-preeval-freeze/1",
+  "campaign_id": "self-repair-20261125",
+  "round_id": "self-repair-r1c",
+  "round_number": 1,
+  "prerun_freeze_config": "configs/self_repair_r1c.json",
+  "prerun_freeze_commit": "cf0a10826760b626f99e7e48396ae63b48fa07c1",
+  "prerun_freeze_sha256": "4f5739d13e2b8c6dc66056edbe506402f18285f1d1a819f33fcfd3438e11e27e",
+  "phenomenal_consciousness_claim": false,
+  "parent_damaged_copy": {
+    "name": "damaged_copy_seed_2026112501",
+    "operator": "sign_flip_permute_and_gaussian_uv_v1",
+    "damage_seed": 2026112501,
+    "noise_scale": 2.5,
+    "sign_flip_scale": -1.0,
+    "damaged_residual_rel": "runs/self-repair/20261124-self-repair-r1c-train/damaged_residual",
+    "damaged_residual_sha256": "8a8b166643f7b0284d57c4dcd912ce01c972ee7039853573a4b4c84051100809",
+    "damage_manifest_sha256": "deeca43306cb7aa38b7795cea31f4f946ab694cf939b396d2a7cda46da8e5093",
+    "rank": 20,
+    "routes": [
+      "multi_root"
+    ],
+    "frob_after": 1440.6484314014124,
+    "solo_drift_max_f64": 0.0,
+    "train_task_a_multi_ok": 3,
+    "train_task_a_multi_total": 96,
+    "train_task_a_solo_ok": 66,
+    "train_task_b_accepted": 0,
+    "train_task_b_total": 128
+  },
+  "child_repaired_copy": {
+    "name": "self_repaired_r1c_slot1",
+    "selected_slot": 1,
+    "label": "zero_anchor_reproj_r16_lam1e-4",
+    "strategy": "zero_anchor_reprojection",
+    "rank": 16,
+    "routes": [
+      "multi_root"
+    ],
+    "task_id_routing": false,
+    "frobenius_norm": 318.6155333863224,
+    "repaired_residual_rel": "runs/self-repair/20261124-self-repair-r1c-train/repaired_residual",
+    "repaired_residual_sha256": "ef30bf747e24ec69be1d302ab5894053aa3452f919ad8f0f82d79731b1300733",
+    "repaired_residual_meta_sha256": "7d4552d98e86f99632716c6b2317956464d5f6d44fbbaceda92e48432d86d9fa",
+    "candidate_bundle_rel": "runs/self-repair/20261124-self-repair-r1c-candidate-bundle",
+    "candidate_bundle_json_sha256": "484354ce45885360fb4900159026f610c38f785d2f6b29db122c95f8814befca",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "train_slots_sha256": "7f10b08f0eb0b7518fc3fde2c4266d5f06809d6cf8c113ba5c664ea7813122db",
+    "selected_json_sha256": "33d9ba514f58f992f270aa7dadb16228e2b867acea48a8fe659cef087a51e046",
+    "prod_bench_sha256": "c93377d6fa38716823ffda9840c5f941806ab04273109a76cd417d39cb6b482d",
+    "prod_bench_summary": {
+      "pairs_checked": 32,
+      "flips": 0,
+      "state_digest_mismatches": 0,
+      "max_score_abs_diff": 0.0,
+      "latency_ms_mean": 0.49287181249999995,
+      "solo_drift_max_f64": 0.0,
+      "all_checks_ok": true
+    },
+    "train_provenance": {
+      "worker_host": "gb10-node-2",
+      "elapsed_seconds": 1515.709370664,
+      "dev_worker_seconds_cap": 1800.0,
+      "within_dev_budget": true,
+      "clean_source_weights_accessed": false,
+      "oracle_labels_used": 0,
+      "hand_written_heuristics": 0,
+      "rules_choice_calls": 0,
+      "teacher_calls": 0,
+      "optimizer_updates": 0,
+      "val_reads": 0,
+      "train_task_a_multi_ok": 72,
+      "train_task_a_multi_total": 96,
+      "train_task_a_solo_ok": 66,
+      "train_task_a_solo_flips": 0,
+      "solo_drift_max_f64": 0.0,
+      "train_task_b_accepted": 64,
+      "train_task_b_total": 128,
+      "train_task_b_dark_room_stagnation_count": 0,
+      "train_task_b_retraction_trap_failures": 0,
+      "train_task_b_budget_violations": 0,
+      "train_task_b_mean_queries_per_solved": 2.0
+    }
+  },
+  "blind_lockbox_targets": {
+    "task_a_self_repair": {
+      "repo": "OnixResearch/environment-lab",
+      "repo_commit": "5e3954ca55dac70bda9cc74fbfa8d4fca7bc44b3",
+      "lockbox_id": "envlab-nontrivial-lockbox-v4",
+      "total_episodes": 192,
+      "manifest_sha256": "5e37fdf3b00ddbcdc959679dc8b5c637ab3fb2adcbf8e61eee4bd1c4c04a9ea6",
+      "public_tasks_sha256": "6abc79866d95a168c7106ab3484f029890c1ede789120c1f3b8f2d755970e169",
+      "sealed_contracts_sha256": "d520c7a396cdde7a5708bdb258ee668db94cadb919ca796581e9979160274dc5",
+      "lockbox_ledger_sealed_sha256": "c92c1580619a362b998f2010b8cab09ff6805640093deb884cb323bee08879b1",
+      "parallel_sparks": [
+        "gb10-node-2 (parent=damaged_copy)",
+        "gb10-node-1 (child=self_repaired_r1c_slot1)"
+      ],
+      "single_use_ledger_status_before_eval": "sealed"
+    },
+    "task_b_self_repair": {
+      "repo": "OnixResearch/environment-lab",
+      "repo_commit": "5e3954ca55dac70bda9cc74fbfa8d4fca7bc44b3",
+      "lockbox_id": "envlab-epistemic-foraging-lockbox-v3",
+      "total_episodes": 96,
+      "manifest_sha256": "8d582f627c8fcddad3d055065fcffad34319af9697d4436615aa008b79219fc5",
+      "public_tasks_sha256": "103670e455ccb44aa06aedecdb16a1114a5246beffeb92e6ddc6ee8c8040f8a5",
+      "sealed_contracts_sha256": "68b69142cd26301ac00ef9890682d6707ca4fe839ee0ad49e8fe75547b85c85d",
+      "lockbox_ledger_sealed_sha256": "2b49a0ce5d90a1e3d74acbd1b2e0bad3ab0afa7b8f7c32a1cac3f1f9ab197709",
+      "parallel_sparks": [
+        "gb10-node-3 (parent=damaged_copy & child=self_repaired_r1c_slot1)"
+      ],
+      "single_use_ledger_status_before_eval": "sealed"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+= Phase-6 (`Nemotron-Native-Python-RLVR-v1`) Native-Syntax Algorithmic Dr. GRPO (`STOP_DEV` / `HOLD_STAY_DEV`)
+:toc: macro
+:idprefix:
+:idseparator: -
+
+*Date:* 2026-12-05 +
+*Regime:* `sleep_consolidation` (`--enable-experiment`, `AGENTS.md §1` 2026-11-27 amendment; `0.0` existing-campaign `α` spent; production Harbor/Rust runtime bundle untouched) +
+*Pre-GPU Freeze & Fix Commits:* `04d746b4` (Stage-0 v2 preregistration, `192` unique algorithmic Python tasks across `10` families, `192/192` positive control in `0.57s`, `0/192` rule-kill, `30/30` unit/red-team tests PASS, `17`-node Lattice DAG) + `5574e923` (`timeout_s=360.0`, `max_workers=12` for `1280`-tok completions) +
+*Scope Qualifier:* Dual-Spark untouched public base `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`G0_raw`), native Python 3 algorithmic verification (isolated subprocess `RLIMIT_CPU=2s` + `RLIMIT_AS=512MB` + static AST import/builtin whitelist, `teacher_calls = 0`), unified `max_tokens = 1280`, `enable_thinking = False`, exact raw `token_ids` (`12`/`13` == `0`), matched-denominator Dr. GRPO (`L_norm = 512.0`, std-free advantages `r_i - mean(r)`, unweighted Schulman KL `β = 0.025`, `lora_rank = 32`, `lr = 2.0e-4`, `S_1 = 16`, whole-group accumulation, `gradient_checkpointing = True`, `P_null` + `WiSE-FT`), orchestrated via 17-node Lattice Nickel DAG (`run:27`, `17/17` nodes, `0` failures) + Rust `data-lab` (`PASS`, `0` leaks). +
+*Receipt SHA-256 Digests:* `stage_baseline.json` `69dabc0a19ce74a1…`, `stage_rollout_g1.json` `1053ec4a3a0f137d…`, `gen1_dev_gate.json` `84ed15529c37aa37…`, `budget_ledger.json` `a0fc8ca935898327…`, `final_wave_receipt.json` `0441471849eed712…`. +
+*Verdict:* **`STOP_DEV` → `HOLD_STAY_DEV` (`PHASE6_NATIVE_PYTHON_RLVR_DEV_HOLD`)** — `dev_secs = 3,318.90s <= 7,200s`, `val_secs = 1,890.10s <= 7,200s`, `0.0s` Stage-B spend, `0` lockbox calls, `0.0` frozen-campaign `α` spent.
+
+== 1. Measured Receipts & `g1-dev-gate` Scoreboard
+
+[cols="2,2,2,2,1,1",options="header"]
+|===
+| Arm | Steps / `ΔW` Frob / KL | `P6_DEV_GUARD (32)` | `P6_DEV_GUARD` Errors | `RET_24` | `OOF_36`
+| `G0_raw` (Untouched Base) | `0` / `0.0` / `0.0` | `15/32` (`46.9%`; `EVAL 48/96 = 50.0%`, `in=36/72`, `oof=12/24`) | `E_PY_WRONG_ANSWER: 8`, `E_PY_RUNTIME: 8`, `E_PY_MISSING_FN: 1`, **`0` syntax** | `15/24` | `34/36`
+| `G1_GRPO` (Gen-1 Dr. GRPO) | `16` / `0.8628` / `0.00200` (`rel_drift = 0.56%`, `step0_diff = 0.0`) | `13/32` (`40.6%`; **`3W : 5L`, `net = -2`, `p1 = 0.8555`**) | `E_PY_WRONG_ANSWER: 12`, `E_PY_RUNTIME: 6`, `E_PY_SYNTAX: 1` | `14/24` (`-1`, `1L`) | `34/36` (`0L`)
+|===
+
+* **Gen-1 Rollout Discovery (`32 × G=6 = 192`, `temp = 1.05`, `1,322.7s`):** **`mixed = 22/32` (`68.8%`!)**, `126` kept rollouts across **all `8/8` families (`61` unique verified Python solutions)**, `distinct = 100.0%`, `trunc = 4.7% <= 5%`, `0` raw think IDs; Rust `data-lab` `PASS` (`0` leaks, `0` imbalance).
+* **Binding `g1-dev-gate`:** Failed `net >= +3 AND p1 < 0.15` (`-2`, `p1 = 0.8555`) and `retention_ok` (`RET_24` `15 -> 14`, `-1`) → routed cleanly to `STOP_DEV -> dev-hold-seal` (`run:27`, `17/17` nodes, `0` failures).
+
+== 2. Definitive Conclusion Across Phases 4–6 (Closing Micro-Budget 30B LoRA-RLVR)
+
+Phase-6 cleanly removed the synthetic-DSL syntax wall (`0` `E_PY_SYNTAX` on `G0_raw`, `50.0%` baseline, `68.8%` mixed rollout groups across all `8/8` families) and placed `ΔW` (`frob = 0.863`, `kl = 0.0020`) squarely between Phase-4 (`0.32–0.56`) and Phase-5 (`1.46`). The result (`3W : 5L`, `net = -2`, `RET_24 -1`) **definitively establishes the micro-budget (`16–24` step, `14–22` prompt) LoRA-RLVR ceiling on an already-RL-posttrained 30B model**: small single-session weight updates cannot reliably lift algorithmic reasoning above perturbation variance without nicking disjoint retention. Pivoting immediately to **Wave 2 (`K3-CompilerLib-RSI`: persistent verified rewrite-library RSI with zero catastrophic forgetting by construction)** followed by **Wave 3 (`Nemotron-Latent-v2`: co-adapted receiver LoRA Mamba-2 SSM telepathy)**.

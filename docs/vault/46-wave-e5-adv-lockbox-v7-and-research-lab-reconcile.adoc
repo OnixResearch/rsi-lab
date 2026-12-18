@@ -1,0 +1,34 @@
+= Vault Note 46: Wave E5 — Hard 4-Register Adversarial Blind Lockbox `v7` (Honest `NO_ADVANCE` Isolating `448`-Token Code-Length Cliff, `0` False Consensus) & Live `research-lab` Reconciliation Across All 45 Vault Notes (`00..44`)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-e5, egglog, blind-lockbox, negative-result, fail-closed, research-lab, mneme, datalog, sprint-7
+
+This note records Wave E5 (`auditor7` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), spanning two tracks: (1) a genuinely hard 4-register adversarial blind zero-check lockbox (`envlab-zero-chk-sym-lockbox-v7`) on `gb10-node-3`, and (2) live `OnixResearch/research-lab` Mneme + Datalog + Egglog reconciliation across all `45` Vault Notes (`00..44`).
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent**, `teacher_calls = 0`, `optimizer_updates = 0`, `ground_truth_peeking = false`, `cross_arm_memoization = false`, `prompt_caching_disabled = true`, production bundle untouched.
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`0.035`, `0/5`), `self-repair-20261125` (`0.045`, `0/5`), `epistemic-foraging-20261124` (`0.045`, `0/5`), `beyond-rules-20261122` (`0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `0.015`, `5/5`).
+
+== 2. Track 1 — Blind Single-Use Lockbox `v7` (`NO_ADVANCE`, `0` False Consensus, `448`-Token Code-Length Cliff Isolated)
+
+* **Commits & Artifacts:**
+  * `OnixResearch/rsi-lab @ 2bf7a4da` (pre-GPU freeze `3855c5fa`, evidence-only `3bb9495f`): `crates/rsi-runner/src/egglog_equiv_v4.rs`, `runs/wave-e5/20261128-adv-egglog-v7/WAVE_E5_ADV_EGGLOG_V7_RESULTS.json` (`sha256 = a2c6dc5022c0ade653924310d43468e13922cc431cf28f672c24a0219e062b54`).
+  * `OnixResearch/environment-lab @ 168b9cf` (`envlab-zero-chk-sym-lockbox-v7`, pre-GPU freeze `b7bd469e`, archive `e3767156`): `4 × 8 = 32` 4-register coupled stateful stripped tasks (`expected == {}`, `0` public checks, `32/32` `prompt_lint` clean, `aggregate_verdict_sha256 = 0fb61fec…`, `receipt_sha256 = 02a88cda…`, **`second_replay_exit_code = 1`**).
+* **Aggregate Results (`N = 32`, `0` Public Checks):**
+  * `arm_e5_raw_inkling_nothink` (`480` tok): `0/32` (`32` wrong accepts).
+  * `arm_e5_qwen3_single_py` (`480` tok): **`8/32` (`25.0%`, `8/8` on `optical_ring_scheduler`, `0/24` on the other 3 families due to `24` truncations)**, `p_1s = 0.00391` vs raw.
+  * `arm_e5_egglog_nothink_pair` (`480` tok) & `arm_e5_egglog_capped_think_bidir_pair` (`256 + 448` tok): **`0/32` passed, `32/32` safe fail-closed abstentions, `0` false consensus, `0` wrong accepts** (`precision_on_accepted = 1.0000`, `consensus_precision = 1.0000`).
+* **Root Cause Diagnosis (Aggregate-Only, Zero VAL Trajectory Inspection):**
+  1. **Sharp `448`/`480`-Token Code-Length Cliff:** `stage2_hit_code_cap = 64/64` (`empty_code_truncations = 0`) and `Qwen3-8B` averaged `479.7 tok/call`. While 3-register `v6` averaged `410` Stage-2 tokens (fitting under `448`), 4-register coupled `v7` exceeded `448`/`480` tokens across `64/64` Rust-DSL calls and `24/32` standard Python calls. Concise zero-comment idiomatic Python prompting in Arm 4 doubled `Qwen3-8B`'s compile rate (`32/64 = 50%` vs `16/64 = 25%` in Arm 3).
+  2. **100% Fail-Closed Safety:** Despite `100%` Stage-2 code truncation, Egglog + VM gating maintained `0` false consensus and `0` wrong accepts.
+  3. **Transparent GPU Cap Overrun Disclosure (`NON_COMPLIANT_WALL_CAP_DISCLOSED`):** Because all `32/32` tasks hit Round-0 compile truncation and triggered Round 1 in Arms 3–4, `total_gpu_wall_sec = 2,739.48s` exceeded both `1,450s` and `1,800s` (`within_dev_gpu_cap = false`), archived strictly as an honest negative result. Actionable fix for future 4-register waves: enforce a pre-GPU reference-AST token-headroom gate (`<= 0.70 × stage2_code_max_tokens`) and a hard per-round wall-clock deadline before Round 1.
+
+== 3. Track 2 — Live `OnixResearch/research-lab` Reconciliation Across All 45 Mneme Vault Notes (`00..44`)
+
+* **Commit & Digests:** `OnixResearch/research-lab @ 010b784` (code `7aae39f`, evidence `010b784`, pushed to `origin/main`): `RECONCILIATION_AND_HYPOTHESES.json` (`sha256 = afb6f8ff…`), `HYPOTHESES.md` (`sha256 = 32f75966…`), `cairn status --json` -> **`valid = true`**, `23/23` tests + `clippy --all-targets -- -D warnings` clean.
+* **Live Reconciliation Metrics:**
+  * Live Mneme CLI bridge (`live_cli_active = true`, revision `8b9791b2506912d8907b64a3c007aa31`, `90` committed records across `45` Vault Notes `00..44` + `101` sibling-lab evidence records).
+  * **Datalog Fixpoint:** `601` EDB -> `351` IDB (**`952` total facts**, `2` strata, `7` iters), `87` active claims, `2` cross-lab contradictions, **`8` resolved temporal supersessions** (newly resolving `E4 -> E4b`), `16` transitive retractions, `5` stale beliefs, `99` failure bridges / novel hypotheses.
+  * **Egglog Saturation:** `118` e-classes, `166` e-nodes, `4` iters (`clean_fixpoint = true`), **`23` minimal-cost extracted hybrids** (adding Sprint 6 laws `arch-21..23`).

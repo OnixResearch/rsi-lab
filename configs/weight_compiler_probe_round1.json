@@ -1,0 +1,66 @@
+{
+  "format": "rwkv-clm-weight-compiler-probe/1",
+  "question": "On frozen previously exposed TRAIN geometry only, does the deterministic subspace weight compiler (rwkv_clm_adapter.editgate.compiler) increase reachable pairwise flips and preferred argmaxes, preserve 100% of retention anchors, and limit adverse unedited failed-multi choice shifts relative to legacy, norm_matched, and protected_program executors, and do its four zero-teacher candidate slots compile cleanly across both the 6-block proposer cache and the 7-block fresh-20261115-01 TRAIN captures?",
+  "parent": {
+    "path": "runs/astra-weight-program/20261114-03/candidate-1",
+    "projection_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "projection_json_sha256": "4e646d48a8bc14594bc10b708e832f6eb82f13d251d13c5d1d149748509cd9e4",
+    "advanced_by_probe": false
+  },
+  "part_a": {
+    "description": "Matched 36 cached programs (18 Astra / 116 instructions + 18 Heuristic / 144 instructions) on runs/astra-proposer/20261115-01/block-{0..5}",
+    "input": "runs/astra-proposer/20261115-01",
+    "input_tree_sha256": "d63ed202828ca76e41b02546bdf5167d98a3677e40f1d39420910e13bf73f87d",
+    "blocks": [0, 1, 2, 3, 4, 5],
+    "methods": ["astra", "heuristic"],
+    "arms": ["legacy", "norm_matched", "protected", "compiler_program"],
+    "expected_instructions": {
+      "astra": 116,
+      "heuristic": 144
+    },
+    "expected_unedited_failed_multi_pairs": {
+      "astra": 2317,
+      "heuristic": 2289
+    },
+    "compiler_program": {
+      "alpha_solo": 15.0,
+      "alpha_multi": 1.0,
+      "target_margin": 0.005,
+      "pass_anchors_as_background": false
+    }
+  },
+  "part_b": {
+    "description": "Zero-teacher compile_candidates (4 deterministic slots) on cached probes.json + retention-anchors.json across both 6-block and 7-block exposed TRAIN captures",
+    "expected_slots": 4,
+    "datasets": [
+      {
+        "name": "proposer_6block",
+        "input": "runs/astra-proposer/20261115-01",
+        "input_tree_sha256": "d63ed202828ca76e41b02546bdf5167d98a3677e40f1d39420910e13bf73f87d",
+        "blocks": [0, 1, 2, 3, 4, 5],
+        "binding_kind": "measurement_binding"
+      },
+      {
+        "name": "protected_fit_7block",
+        "input": "runs/astra-protected-fit/fresh-20261115-01",
+        "input_tree_sha256": "b9f092964ddf7c203b73b9f15daf5871f564baf3fb4d3af38cabd66472e47aa4",
+        "blocks": [0, 1, 2, 3, 4, 5, 6],
+        "binding_kind": "anchor_binding"
+      }
+    ]
+  },
+  "numerics": {
+    "device": "cpu",
+    "threads": 2,
+    "anchor_output_rtol": 1e-6,
+    "anchor_rank_rtol": 1e-10
+  },
+  "execution": {
+    "output": "runs/weight-compiler-probe/20261116-01",
+    "fresh_model_rollouts": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "checkpoint_adoption": false
+  },
+  "claims": "Read-only CPU mechanism benchmark on previously exposed TRAIN captures only. No validation or test inputs opened, no fresh model rollouts, no teacher calls, and no checkpoint adoption or RSI claim."
+}

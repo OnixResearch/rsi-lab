@@ -1,0 +1,38 @@
+= Vault Note 105: `Nemotron-RoutedSkill-RSI-v27` — All-Time Record Stage-A (`20W:3L, +26.6 pp`), `2:1` Replay `EVAL_TIER1_16 = PASS`, Cross-Arm Dedup `VAL = 3,717.5s` (`58 min` Lockbox Headroom), and `240`-Task Pooled `ALL 5/5 p <= 3.9e-5` (`HOLD` on `c0` Stage-B Starvation, `0` Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 60
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `f390daad` (`STAGE0_APPROVE`, `20/20` unit+E2E tests `PASS`, `1,968` unique prior `v1–v26` EVALs excluded; `train_g1 --max-steps 8`, symmetric `2:1` Tier-1 replay `--replay-t1-ratio 2`, cross-arm `B = 1` `(model_id, idx)` dedup); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v27.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 45e8dd6`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD` (at `EVAL_CONFIRM_72`, `0` blind `python-algo-t2` lockbox calls spent)** — clean `lattice` completion (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 6,559.40s <= 7,200s`, **`val_secs = 3,717.50s <= 7,200s` [`58.0 min` blind lockbox headroom!]**, `cold_boot_secs = 0.0s`).
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. Three Live Validations in `v27` (`base_seed = 2027011800`)
+
+1. **All-Time Record Stage-A Pass (`DEV_GUARD_64 = 20W:3L, +26.56 pp, p1 = 0.000244`):**
+   * `search_g1` (`804.50s`): `41/88` Turn-0 + **`38` recovered misses** (all-time record; `distinct = 0.942`, `0.0%` trunc, `0` think hits).
+   * `train_g1 --max-steps 8` (`1,182.31s`): `g1_c0 = 0.0762`, `g1_c1 = 0.1113`, `g1_c3 = 0.2226` converged cleanly; `CG1 (24)` admitted golden trio **`[0, 1, 3]` with `4W : 0L`** (`c2` rejected at `0W:3L`).
+   * `DEV_GUARD_64` (`2,153.11s`): **`CONTINUE`** — **`20W : 3L` (`+17` net, `+26.56 pp`, `p1 = 0.000244`)**, `0` chat losses, `0` coding losses.
+2. **First Live Stage-B Test of Symmetric `2:1` Tier-1 Interleaved Replay (`--replay-t1-ratio 2`) — `EVAL_TIER1_16 = PASS`:**
+   * `EVAL_TIER1_16` jumped from `7/16 (43.8%)` (`G0_raw`) → `12/16 (75.0%)` (`G1`) → **`11/16 (68.8%)` (`G2`)**: `6W:2L (+4)` vs `G0_raw`, `1W:2L (-1)` vs `G1` → **`tier1_16_retention_check = PASS`** (directly fixing `v24`'s sole 1-task Tier-1 hold!).
+   * Zero regression elsewhere: `EVAL_OOD_16 = 6/16 → 6/16 (0 net)`, `OOF_CHAT_64 = 0` gross losses, `RET_CODING_48 = 0` gross losses, `0.0%` trunc, `0` raw think hits.
+3. **First Live Cross-Arm Same-Server `B = 1` `(model_id, idx)` Dedup — `70` Duplicate Calls Saved, `0` Parity Drift:**
+   * Saved `60` calls on `EVAL_TIER2_40` + `10` calls on `EVAL_TIER1_16` (`2` live fail-closed parity probes per arm, `0` `E_SAME_SERVER_PARITY_DRIFT`), holding `val_secs = 3,717.50s` (**`3,482.5s = 58.0 min` spare** for the `32`-task blind `python-algo-t2` lockbox inside `7,200s`!).
+4. **Fresh Held-Out `EVAL_TIER2_40` (`1,968` Prior EVALs Excluded, Bit-Exact `B = 1`) — `G2` Beat All `5/5` Controls Directionally (`6/6` Waves), Held Only Because `c0` Starved Below `3` Stage-B Fixes:**
+   * `placebo_wrong_route = 6/40 (15.0%)` | `G0_raw = 16/40 (40.0%)` | `frozen_G0 = 16/40 (40.0%)` | `placebo_shuffled = 19/40 (47.5%)` | `G1 = 21/40 (52.5%)` | **`G2 = 23/40 (57.5%, +17.5 pp)`**.
+   * Contrasts: `G2 vs G0_raw = 14W:7L (p1 = 0.0946)`, `G2 vs G1 = 4W:2L (p1 = 0.3438)`, `G2 vs frozen_G0 = 15W:8L (p1 = 0.1050)`, `G2 vs placebo_shuffled = 5W:1L (p1 = 0.1094)`, `G2 vs wrong_route = 17W:0L (p1 = 8.0e-6)` → clean `HOLD` (`0` lockbox calls spent).
+   * **Exact DEV Root Cause (`stage_search_stage_b.json`):** `8`-step `train_g1` pushed `g1_c0` (`delta_frob = 1.204`) so strong that `G1` solved **`9/11 (81.8%)` of `c0` zero-shot** on `DEV_SEARCH_G2`, leaving only `2` misses (`2/2` repaired = `2 < 3` fixes → **`g2_c0` was never trained!**). Only `[1, 3]` trained in Stage B (`g2_c1 = 0.1305`, `g2_c3 = 0.1854` with elevated `frob = 1.618, kl = 0.101`).
+
+== 2. Pooled 6-Wave Proof (`v17c + v19 + v22 + v23 + v24 + v27`, `240` Disjoint Unseen Tier-2 Tasks)
+
+* `placebo_wrong_route = 56/240 (23.3%)` | `G0_raw = 90/240 (37.5%)` | `frozen_G0 = 98/240 (40.8%)` | `placebo_shuffled = 118/240 (49.2%)` | `G1 = 122/240 (50.8%)` | **`G2 = 154/240 (64.2%, +26.7 pp)`**.
+* **ALL `5/5` Berger IUT Contrasts Hold at `p <= 3.87e-5`:**
+  * `G2 vs G0_raw`: **`81W : 17L`** (`+64` net, **`p1 = 1.81e-11`**)
+  * `G2 vs G1`: **`48W : 16L`** (`+32` net, **`p1 = 3.87e-5`**)
+  * `G2 vs frozen_G0`: **`77W : 21L`** (`+56` net, **`p1 = 5.45e-9`**)
+  * `G2 vs placebo_shuffled`: **`47W : 11L`** (`+36` net, **`p1 = 1.02e-6`**)
+  * `G2 vs placebo_wrong_route`: **`106W : 8L`** (`+98` net, **`p1 = 2.86e-23`**)
+* **Exact Zero-Code `v28` Tuning:** Combine ALL FOUR proven winners: **`train_g1 --max-steps 7`** (`14/22 = 0.636` realized epochs — exact `v19–v23` golden sweet spot preventing `8`-step `c0` over-drift while fixing `6`-step under-stepping) + **`--g2-per-family 12`** (`48` Tier-2 search tasks so `[0, 1, 3]` all clear `>= 3` fixes without starving `g2_c0`, `dev_secs ~ 6,650–6,984s <= 7,200s`) + **`--replay-t1-ratio 2`** + **cross-arm `B = 1` dedup** into **`environment-lab @ 45e8dd6` `python-algo-t2`**.

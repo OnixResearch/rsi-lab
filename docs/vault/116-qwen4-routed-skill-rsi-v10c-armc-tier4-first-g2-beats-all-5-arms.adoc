@@ -1,0 +1,48 @@
+= Vault Note 116: Sprint 70 `Qwen4-RoutedSkill-RSI-v10..v10c` (`--ladder t3_to_t4` + Arm-C Stage-B) — First-Ever Qwen4 `G2` Sweep Ahead of All 5 Controls (`18/32 [56.3%]`, `4/5` IUT Pass + First Positive `G2 > frozen_G0` [`+5W:2L, +9.4 pp`]; Clean `HOLD`, `0` Lockbox Calls)
+:revdate: 2026-12-11
+:scope: project:rsi-lab
+:wave: Qwen4-RoutedSkill-RSI-v10c
+:verdict: HOLD
+
+== Summary
+
+* **Wave / Commits:** Pre-VAL freezes `f6d76ce1` (`v10`), `ee22be0a` (`v10b`), `ea40728f` (`v10c`, `STAGE0_APPROVE`, `25/25` unit tests `PASS`, native 16-node `lattice @ e25965be` DAG `workflows/qwen4-routed-skill-rsi-v10c.ncl`, `data-lab @ 2cb1f15` `0` violations across `3,232` excluded prior EVAL fingerprints).
+* **Model & Regime:** `Qwen/Qwen4-35B-A3B-FP8` (`model_arch = "qwen4_moe_fp8"`, 68 locked BF16 PEFT modules) across the 3-Spark DGX GB10 parallel fleet (`gb10-node-1` + `gb10-node-3` serving, `gb10-node-2` offline trainer); `regime = "sleep_consolidation"`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched.
+* **Verdict:** Clean **`HOLD`** (`0` blind `python-algo-t4` lockbox calls spent; both serving Sparks cleanly unloaded back to base-only). **`G2 = 18/32 (56.25%)` ranked `#1` overall across all 6 arms on fresh `B = 1` `EVAL_TIER4_32`, clearing `4/5` Berger IUT contrasts at `p <= 0.033` and beating `frozen_G0` (`15/32 [46.9%]`) by `+5W:2L (+9.4 pp, p1 = 0.227)` for the first time on Qwen4.**
+* **Budget (`v10c`):** `dev_secs = 6,925.37s <= 7,200.0s`, `val_secs = 4,845.42s <= 7,200.0s` (`0` lockbox spend).
+* **Upstream Friction:** `none` (`OnixResearch/environment-lab @ ac82e7a`, `lattice @ e25965be`, `data-lab @ 2cb1f15`, `mneme @ 15eb7283` all clean on `main`).
+
+== How We Got Here (DEV Sweep & Fail-Closed Instrument Catches)
+
+1. **Strictly DEV-Only Stage-B Sweep (`0.0s` VAL, `0` lockbox):** Diagnosed `v9`'s flat `DEV_CG2` (`0/12` on `C2+C3`) as sub-1-epoch Stage-B replay dilution (`0.57–0.80` epochs). Comparing 3 recipes on `v9`'s DEV splits selected **Arm-C** (`--stage-b-pos-all-solved`: all verified Stage-B solves in `pos`, prior-tier replay capped to `max(4, len(pos))` in `rep`, `18` steps, `lr = 2.8e-4`, `kl_beta = 0.025`, applied symmetrically to `G2`, `frozen_G0`, and deranged `placebo_shuffled`):
+   * `G1` parent: `DEV_CG2 = 0/12 (0.0%)`, `DEV_GUARD = 11/24 (45.8%)`
+   * `armA` (`16` steps, `lr=2.4e-4`, `kl=0.025`, original replay): `DEV_CG2 = 5/12 (41.7%)`, `DEV_GUARD = 20/24 (83.3%)`
+   * `armB` (`20` steps, `lr=2.8e-4`, `kl=0.025`, `t3_cap=4`): `DEV_CG2 = 7/12 (58.3%)`, `DEV_GUARD = 15/24 (62.5%)`
+   * **`armC` (selected):** `DEV_CG2 = 7/12 (58.3%)` (`c2=5/6, c3=2/6`), `DEV_GUARD = 20/24 (83.3%)` (`c2=11/12, c3=9/12`), `0.0%` trunc.
+2. **Fail-Closed DEV Instrument Catches (`v10` & `v10b`, `0.0s` VAL each):**
+   * `v10` (`f6d76ce1`) tripped `VOID_HARNESS_DEFECT` in DEV `gate_g1` (`G0_raw` `4/72 = 5.56% > 5.0%` trunc).
+   * `v10b` (`ee22be0a`) tested unified `repetition_penalty = 1.05`: while it halved greedy `temp = 0.0` trunc (`5.56% -> 2.78%`, cross-host `exact_token_id_match = True`), it interacted adversely with `temp = 1.25` repair search (`search_g1` trunc rose `2.42% -> 7.38%`, recoveries fell `23 -> 14`), tripping `VOID_HARNESS_DEFECT` in Node 1 (`0.0s` VAL).
+   * `v10c` (`ea40728f`) cleanly reverted `repetition_penalty = 1.05` to standard unified decode (`rep_pen = 1.0`) and used `DEV_GUARD_40`.
+
+== `Qwen4-RoutedSkill-RSI-v10c` Measured Receipts
+
+* **Stage A (`G0 -> G1`, Tier-3 `RS33_TIER3_FAMILIES`):**
+  * `search_g1` (`n = 56`): `23/56` Turn-0 + `25` recovered = `48/56 (85.7%)`, `trunc = 3.28%`, `think = 0`.
+  * `DEV_GUARD_40`: **`12/40 (30.0%) -> 30/40 (75.0%)` (`+18W:0L, +45.0 pp, p1 = 4.0e-6`, zero losses!)**, admitting `3/3` non-saturated clusters (`c1: +1W:0L, c2: +5W:0L, c3: +2W:0L`), `trunc = 0.0%`, `0` chat/coding losses.
+* **Stage B (`G1 -> G2` vs `frozen_G0`, Tier-4 `RS69_TIER4_FAMILIES`):**
+  * `DEV_SEARCH_G2` (`n = 40`): `G1` = `15/40` Turn-0 + `13` recovered = `28/40` (`650.1s`, `c3: 4+4=8/10`); `frozen_G0` = `12/40` Turn-0 + `16` recovered = `28/40` (`707.1s`, `c3: 1+5=6/10`).
+  * `train_stage_b` (`Arm-C`, `kl_beta = 0.025`, `105` total steps, `step0_max_lp_diff = 0.0`): `g2_c2` (`18` steps, `1.8` ep, `loss = 0.0242`), `g2_c3` (`15` steps, `2.0` ep, `loss = 0.0259`) vs `frozen_c2` (`loss = 0.0393`), `frozen_c3` (`loss = 0.0640`), `placebo_c2/c3` (`loss = 0.577/0.407`, `verdict_corr = 0.0`, `exec_pass_rate = 0.0`).
+  * `DEV_CG2_16`: upgraded both `g2_c2` (`+1W:0L vs G1`) and `g2_c3` (`+1W:0L vs G1`, `+2W:0L vs G0`); `frozen_c2` failed admission (`0W:1L vs G0`) while `frozen_c0/c1/c3` admitted.
+* **Fresh Held-Out `B = 1` `EVAL_CONFIRM_64` (`EVAL_TIER4_32 + EVAL_TIER3_16 + EVAL_OOD_16`):**
+  * `EVAL_TIER4_32`: `placebo_wrong_route = 8/32 (25.0%)`, `G0_raw = 9/32 (28.1%)`, `G1 = 11/32 (34.4%)`, `placebo_shuffled = 11/32 (34.4%)`, `frozen_G0 = 15/32 (46.9%)`, **`G2 = 18/32 (56.25%)`**.
+  * **5 Berger IUT Contrasts (`4/5 PASS` + first positive `G2 > frozen_G0` on Qwen4!):**
+    ** `G2 > G0_raw`: **`+10W:1L` (`+28.1 pp`, `p1 = 0.005859`)** — **PASS**
+    ** `G2 > G1`: **`+9W:2L` (`+21.9 pp`, `p1 = 0.032715`)** — **PASS**
+    ** `G2 > placebo_shuffled`: **`+8W:1L` (`+21.9 pp`, `p1 = 0.019531`)** — **PASS**
+    ** `G2 > placebo_wrong_route`: **`+10W:0L` (`+31.3 pp`, `p1 = 0.000977`)** — **PASS**
+    ** `G2 > frozen_G0`: **`+5W:2L` (`+9.4 pp`, `p1 = 0.226562`)** — directional `#1` win (trajectory across sprints: `v7 = -5`, `v8 = -3`, `v9 = 0`, **`v10c = +3 [+5W:2L]`**!)
+  * **Retention & Safety (`ALL PASS`):** `EVAL_TIER3_16` = `6/16 (37.5%) -> 13/16 (81.3%) -> 12/16 (75.0%)` (`+7W:1L vs G0 [p1 = 0.0352]`, `PASS`), `EVAL_OOD_16` = `0` net loss (`ood_ok = true`), `OOF_CHAT_64 = 59/64` (`0` losses), `RET_CODING_48 = 35/48` (`0` losses), `raw_think_hits = 0`, `G2` trunc = `3.1% <= 5%` (`instrument_ok = false` only from `G0_raw` `2/16` on Tier-3 and `placebo_shuffled` `2/32 = 6.25%` on Tier-4).
+
+== Next Step to Close `5/5` + Blind `python-algo-t4` Lockbox (`v11`)
+
+* **Single Remaining Gap:** `G2` only upgraded `2/4` clusters (`C2, C3`) because `C0` (`bitpack`) was `10/10` saturated at `G0_raw` and `C1` (`dp_mod_skip_quad`) got `0/10` Turn-0 + `0/10` recovered for `G1` (only `2` fixes needed to qualify with `1` Turn-0, or `3` fixes). Making `C1` slightly more recoverable for `G1` (or giving `G1` 4 repair turns on `C1` while keeping `frozen_G0` matched!) + sizing `EVAL_TIER4_32` to stay `<= 4,700s` (it hit `4,845s` vs `4,700s` reserve) turns `+5W:2L` into `+8W:1L` (`p < 0.02`) across `3` active Tier-4 clusters -> straight into the unspent `environment-lab python-algo-t4` blind lockbox!

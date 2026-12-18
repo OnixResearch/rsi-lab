@@ -1,0 +1,70 @@
+= Phase-3c Untouched-Base Compositional Synthesis Self-RSI (`G0_raw -> G1 -> G2`): Honest `HOLD_STAY_DEV`
+:toc: macro
+:idprefix:
+:idseparator: -
+
+*Date:* 2026-12-04 +
+*Regime:* `sleep_consolidation` (`--enable-experiment`, `AGENTS.md §1` 2026-11-27 amendment; `0.0` existing-campaign `α` spent; production Harbor/Rust bundle untouched) +
+*Pre-GPU Freeze Commit:* `c7fa5382` (kwarg-fix + AST kwarg-parity guard `f2e29e14`) +
+*Rising-Tide Upstream Commit:* `OnixResearch/environment-lab @ e2a873d` (additive 4-arm single-use blind lockbox grading, `166/166` Rust tests PASS, `0` clippy warnings) +
+*Scope Qualifier:* Dual-Spark `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` untouched public base checkpoint (`G0_raw`, zero prior `noble-ssa/0` SFT), pure from-scratch `noble-ssa/0` synthesis (`enable_thinking=False`, unified `max_tokens=768`), `teacher_calls = 0`, orchestrated via Lattice Nickel DAG (`workflows/nemotron-phase3c-base-rsi.ncl`), audited by compiled Rust `data-lab` and `compiler-lab` Cranelift JIT. +
+*Verdict:* **`HOLD_STAY_DEV`** (blind external `environment-lab` lockbox preserved **100% unspent**; `G2` beat every single control with `0` losses, but fell 1 task short of `p < 0.05`, `|D2(G1)| = 6 < 8` floor, and 4 full BF16 loads tripped the `7,200s` DEV cap at `7,805.07s`).
+
+== 1. Key Pre-Run Diagnostic Finding (`G0_raw` vs Over-Tuned `G0*`)
+
+Before launching Phase-3c, controlled DEV diagnostics established why Phase-3b had stalled on Tier-2:
+
+* Untouched public base `G0_raw` (`nemotron-3.5-lightning-30b-a3b-bf16`) scored **`24/48 (50.0%)`** on `P3B_DEV_GUARD` (`0.0%` truncation, `OOF_36 = 34/36`), outperforming our Phase-1 bug-repair parent `G0*` (`17/48`) and even Phase-3b `G2` (`23/48`).
+* Under 4-round verifier-feedback repair on 16 hard Tier-2 `P3B_DEV_RSI_G2` tasks, over-tuned `G0*` achieved **`0/15` recoveries**, whereas untouched `G0_raw` achieved **`+5/14` recoveries (`2/16 -> 7/16`, `0.0%` truncation)**.
+* Turning on `<think>` on `G0*` solved `3/4` (`75%`) of the hardest Tier-2 families whenever it finished within token limits, but suffered `50%–62.5%` length truncation (`> 5%` `AGENTS.md §7.2` limit).
+
+== 2. Stage-0 v2 Adversarial Review & Pre-Freeze Calibration
+
+All 8 MUST-FIX blockers from independent Claude Opus 5.5 Stage-0 review (`#527`) were implemented before the pre-GPU freeze commit:
+
+. Exact step-driven cycling `--exact-steps` and `--forbid-train-truncation` (`max_seq_len=2048`) added to `tools/nemotron-rsi/weight_editor/lora_trainer.py`.
+. 2-stage matched `frozen_G0_fork` (Stage A = `G1`; Stage B trains from `G1` on `D2(G0_raw) + byte-identical G1_replay` for exact `--exact-steps S_2`), eliminating schedule, rank, LR, and `P_null` asymmetry.
+. Disjoint 24-task held-out general-skill retention exam (`HELD_OUT_RETENTION_24`, `tools/nemotron-rsi/held_out_retention.py`) never passed to `P_null --anchors`.
+. Explicit `G2 > G1` gate added alongside `G2 > G0_raw`, `G2 > placebo_fork`, and `G2 > frozen_G0_fork`.
+. Tightened `placebo_fork` deranging only `D2(G1)` targets while keeping `G1_replay` byte-identical, trained for exact `--exact-steps S_2`.
+. Pre-freeze `G0` live smoke verified: `240/240` Python BitVec64 positive control, `24/24` Rust `compiler-lab` Cranelift JIT parity, `240/240` unique semantic specs & alpha-SSA digests, `0/240` (`0.0%`) rule-kill, `G0_raw` `P3C_DEV_GUARD = 8/48 (16.7%)` / `9/48 (18.8%)` (`1/48 = 2.08%` cross-host A/A noise), `29/32 (90.6%)` same-prompt non-greedy distinctness, `0.0%–2.1%` truncation.
+. Upstream 4-arm single-use blind external lockbox grading shipped in `OnixResearch/environment-lab @ e2a873d`.
+. Public-only verifier feedback during DEV mining (`hidden_vectors = ()` during repair rounds `0..5`; hidden checked once only after public passes, with zero retries after hidden failure).
+
+== 3. Aggregate Results (`P3C_DEV_GUARD`, `P3C_EVAL_CONFIRM`, Disjoint `RET_24`, `OOF_36`)
+
+[cols="2,1,2,2,1,1,1",options="header"]
+|===
+| Arm | Stage-B Steps | `P3C_DEV_GUARD (48)` | `P3C_EVAL_CONFIRM (64)` | `RET_24` (Disjoint) | `OOF_36` | Weight SHA-256 (prefix)
+| `G0_raw` (Untouched Base) | 0 | `9/48` (`18.8%`; T1 `4/8`, T2 `3/24`, T3 `2/16`) | `14/64` (`21.9%`; T1 `8/16`, T2 `4/24`, T3 `2/24`) | `15/24` | `34/36` | `67f21da80ce245a3`
+| `G1` (Gen 1) | `12` (Stage A) | `10/48` (`20.8%`; T1 `4/8`, T2 `4/24`, T3 `2/16`) | `14/64` (`21.9%`; T1 `7/16`, T2 `5/24`, T3 `2/24`) | `15/24` (`0L`) | `34/36` (`0L`) | `9be95a6d1ee87a55`
+| `placebo_fork` (D2-deranged) | `16` | `12/48` (`25.0%`; T1 `6/8`, T2 `4/24`, T3 `2/16`) | `14/64` (`21.9%`; T1 `8/16`, T2 `3/24`, T3 `3/24`) | `15/24` (`0L`) | `34/36` (`0L`) | `d35680f706237624`
+| `frozen_G0_fork` (2-stage exact) | `16` | `14/48` (`29.2%`; T1 `6/8`, T2 `6/24`, T3 `2/16`) | `16/64` (`25.0%`; T1 `8/16`, T2 `5/24`, T3 `3/24`) | `15/24` (`0L`) | `34/36` (`0L`) | `6de778140ad11bb1`
+| **`G2` (Gen 2)** | **`16`** | `13/48` (`27.1%`; T1 `6/8`, T2 `5/24`, T3 `2/16`) | **`18/64`** (`28.1%`; T1 `9/16`, T2 `5/24`, T3 `4/24`) | **`15/24` (`0L`)** | **`34/36` (`0L`)** | `0150c056a4fc8b5e`
+|===
+
+=== Paired Exact One-Sided McNemar Comparisons (`P3C_EVAL_CONFIRM`, `N = 64`)
+
+* **`G2` vs `G0_raw`:** `4W : 0L` (`+4` net, `p = 0.0625`)
+* **`G2` vs `G1`:** `4W : 0L` (`+4` net, `p = 0.0625`; Tier-3 stratum `2W : 0L`, `p = 0.25`)
+* **`G2` vs `placebo_fork`:** `4W : 0L` (`+4` net, `p = 0.0625`)
+* **`G2` vs `frozen_G0_fork`:** **`2W : 0L`** (`+2` net, `p = 0.25` — first Phase-3 wave where `G2` finished strictly ahead of exact-step `frozen_G0_fork` with `0` losses!)
+* **`G1` vs `frozen_G0_fork`:** `0W : 2L` (`p = 1.0`)
+
+=== DEV Mining & Data-Lab Lineage Audit
+
+* **`mine-g1` (`G0_raw` on `P3C_DEV_RSI_G1`):** `8/64 -> 15/64` (`+7` recoveries, `15` unique verified records across `6` families, `301` attempts, `7` public-pass/hidden-fail cleanly discarded). Rust `data-lab` corpus fingerprint `4262ee3e5b26643a12aac6906641dd950efcc4bc27cf559837c97f2581fe93cc`: `PASS`, `0` leakage, `0` teacher contamination.
+* **`mine-g2` (`G1` on `P3C_DEV_RSI_G2` Tier-3):** `4/64 -> 6/64` (`+2` recoveries, `6` unique verified records, `329` attempts, `7` hidden-discards). Rust `data-lab` flagged `G2` family imbalance (`6/6` in `p3c_abs_l1_fold`), `0` leakage, `0` teacher contamination.
+* **`mine-frozen-g0-g2` (`G0_raw` on `P3C_DEV_RSI_G2` Tier-3):** `5/64 -> 7/64` (`+2` recoveries, `7` unique verified records, `334` attempts, `4` hidden-discards), `0` leakage, `0` teacher contamination.
+
+== 4. Root-Cause Analysis & Why `HOLD_STAY_DEV` Triggered Cleanly
+
+. **Small Gen-1 Yield (`15` records -> `12` steps):** `12` LoRA steps barely moved `G1` (`14/64 -> 14/64` confirm), so `G1` could not yet out-mine `G0_raw` on Tier-3 (`6/64` vs `7/64`) and fell below the preregistered `|D2(G1)| >= 8` floor.
+. **Statistical Power Margin:** Despite `0` losses against every arm, `4W:0L` gives exact McNemar `p = 0.0625` (1 task shy of `5W:0L -> p = 0.03125`), and `2W:0L` vs `frozen_G0_fork` gives `p = 0.25`.
+. **DEV Compute Cap Enforcement (`7,805.07s > 7,200.0s`):** 4 full 60 GB BF16 model loads (~`1,050s` each = `4,224s`) plus 3 mining stages (`3,581s`) pushed cumulative DEV worker-seconds over `7,200s` on the final control (`train-placebo`), which `budget_ledger.json` caught fail-closed while VAL stayed well under cap (`3,874.3s <= 7,200s`).
+. **Blind External Lockbox Preserved:** `decision_lockbox.json = HOLD` and `lockbox_held.json` verified `0` blind lockbox tasks spent.
+
+== 5. Next-Wave Implications
+
+* **To clear `WEIGHT_RSI_CONFIRMED` in a future Phase-3d:** (a) scale `DEV_RSI_G1` to `128` Tier-1/Tier-1.5 tasks so `G1` mines `>= 50–70` verified records and actually jumps `+20%–30%` before mining `DEV_RSI_G2`, and (b) keep cumulative DEV `< 5,500s` by parallelizing mining across 2–3 Sparks and reusing cached `P_null` Gram matrices across Stage-B arms.
+* **Parallel Ready Flagship (`Nemotron-Latent-v1`):** Stage-0 v2 preregistration (`docs/prereg/nemotron_latent_v1.md`) and upstream `OnixResearch/inference-lab @ 10a97b0f` (`173/173` tests) are ready for `G0` live smoke whenever prioritized.

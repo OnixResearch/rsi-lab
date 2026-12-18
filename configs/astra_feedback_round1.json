@@ -1,0 +1,147 @@
+{
+  "format": "rwkv-clm-astra-feedback-pilot/1",
+  "question": "Does accepted-child trajectory feedback produce a better successor than frozen-ancestor trajectory feedback when both edit the same accepted recipient under equal resource allowances?",
+  "teacher": {
+    "model": "openai-codex/gpt-6-astra",
+    "thinking": "high",
+    "calls": 1,
+    "candidates": 3,
+    "timeout_seconds": 300,
+    "fallback": null,
+    "adjudicator": null,
+    "transport": "retained UTF-8 prompt file via documented omp @file input; no truncation or extra call"
+  },
+  "parent": {
+    "path": "runs/astra-weight-program/20261114-03/candidate-1",
+    "projection_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "role": "Common accepted recipient in both proposal arms; no production promotion"
+  },
+  "pool": {
+    "seed": 281516001,
+    "train": 12,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    }
+  },
+  "program": {
+    "format": "rwkv-clm-output-weight-program/1",
+    "editable": [
+      "head.out.weight",
+      "head.out.bias"
+    ],
+    "max_edits": 8,
+    "max_preserve": 16,
+    "max_relative_norm": 0.02,
+    "probe_points_per_episode": 8,
+    "probe_selection": "up to eight evenly spaced decisions per TRAIN multi episode and parent-successful TRAIN solo episode; condition-qualified ids",
+    "solo_preservation": true,
+    "preservation_rule": "solo probes are preservation-only; every successful solo episode must have at least one selected anchor per program; soft ridge regularization, not guaranteed behavioral retention",
+    "no_solo_anchor": "stop before provider dispatch; no reseeding or retry"
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "selection": {
+    "data": "TRAIN only",
+    "order": [
+      "multi_all_correct",
+      "multi_root_success",
+      "negative_delta_norm",
+      "proposal_order"
+    ],
+    "admissible": "no loss of a parent-successful TRAIN solo episode; candidate must change weights; no source or interface changes",
+    "all_rejected": "retain parent; do not invent or retry a proposal"
+  },
+  "execution": {
+    "gpu_seconds_total": 1800,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "host": "gb10-node-2",
+    "services": "require idle GPU; never change serving services",
+    "network": "model workers network-isolated",
+    "retries": 0,
+    "production_promotion": false,
+    "test_execution": false,
+    "optimizer_updates": 0
+  },
+  "failure": "Any missing episode, event cap, changed source/checkpoint/pool, missing recipient-solo anchor, failed worker or resource-cap breach invalidates this attempt. No teacher/model retry, repair, reseeding or alternate choice after VAL. No admissible TRAIN edit is a quality result and uses the explicit unchanged-recipient arm.",
+  "custody": "Retain both raw donor reports/probes, common recipient bindings, both teacher calls, all candidates, rejected programs, frozen selections, per-policy timings and complete episode rows in at least two independently digest-verified copies. Exclude all 63 exposed pools; paired TRAIN reuse across arms is intentional, not a fresh independent sample.",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "feedback_comparison": {
+    "format": "rwkv-clm-paired-feedback-screen/1",
+    "frozen_parent": {
+      "path": "runs/astra-weight-program/20261114-01/candidate-2",
+      "projection_sha256": "4fd67bd6b79afa5bfec4d1da97f9cf98e17e12017af61f587a6d11b0d524090d"
+    },
+    "arms": {
+      "child_feedback": "Current accepted recipient supplies multi-agent diagnostic trajectories",
+      "frozen_feedback": "Frozen ancestor supplies multi-agent diagnostic trajectories"
+    },
+    "shared": "Same recipient checkpoint, normalized TRAIN population, recipient outcome summary, successful recipient-solo preservation anchors, teacher instructions, edit limits and TRAIN ranking. Teacher is not told which donor is current or better. Control donor solo outcomes are retained but not used as anchors.",
+    "teacher_order": [
+      "frozen_feedback",
+      "child_feedback"
+    ],
+    "development_order": [
+      "embed",
+      "probe-frozen_feedback",
+      "probe-child_feedback",
+      "candidates-child_feedback",
+      "candidates-frozen_feedback"
+    ],
+    "budgets": {
+      "development": {
+        "total_seconds": 1800,
+        "per_arm_seconds": 900
+      },
+      "validation": {
+        "total_seconds": 3600,
+        "per_arm_seconds": 1800
+      }
+    },
+    "cost_matching": "Equal hard worker-second allowances, one Astra call and three proposals per arm; report actual tokens, wall time and unused allowance. Shared embedding is charged half per arm. Donor and candidate workers are charged to their own arm. Validation charges actual own-policy time plus half of recipient evaluation and remaining process/setup overhead. This is not exact FLOP or realized-cost matching.",
+    "evaluation": {
+      "cohort_seeds": [
+        281516101,
+        281516102,
+        281516103,
+        281516104,
+        281516105,
+        281516106,
+        281516107,
+        281516108
+      ],
+      "episodes_per_cohort": 24,
+      "primary": {
+        "minimum_net_gains": null,
+        "minimum_positive_cohorts": 6,
+        "ci95_lower_bound": 0
+      },
+      "retention": {
+        "maximum_paired_solo_losses": 0
+      }
+    },
+    "order": "Cycle six policy-order permutations across eight cohorts; multi then solo within each policy; no intermediate outcome inspection.",
+    "advancement": "Only the TRAIN-selected child_feedback successor is eligible to replace the experimental recipient, iff it beats recipient by positive cohort-t95 lower bound and >=6 positive cohorts with zero paired solo losses. Rejection retains recipient. Control successor is not adopted after VAL.",
+    "feedback_screen": "Screen positive only if advancement passes AND child_feedback beats frozen_feedback by positive cohort-t95 lower bound and >=6 positive cohorts. A-versus-B solo losses are descriptive, not the recipient retention gate. Otherwise preserve the negative or ordinary-improvement-only result.",
+    "all_rejected": "For an arm with no admissible edited candidate, evaluate the unchanged recipient as an explicitly marked fallback; no extra proposal or retry.",
+    "claims": "One sampled Astra batch per donor: a conditional paired feedback screen, not general proposer superiority, an across-round error guarantee, sustained RSI, Harbor transfer, TEST execution or production promotion."
+  }
+}

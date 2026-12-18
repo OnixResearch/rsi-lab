@@ -1,0 +1,77 @@
+= Wave L-r3: Zero-Violation `3×` Long-Horizon `ADVANCE` (`73/96`, `p = 7.10e-14`) via Post-Exhaustion Upper-Margin Calibration
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, epistemic-foraging-v2, sssm, mneme, escalate-slow-model, length-generalization, post-exhaustion-calibration, wave-l3, advance
+:updated: 2026-11-26
+
+== 1. Campaign Trajectory & Wave L-r3 Root-Cause Diagnosis
+
+Across `epistemic-v2-sssm-20261125` (`0` discrete `obs_sig` lookups, `0` oracle labels, `0` task heuristics, `0` teacher LLMs, `0` gradients, `0` lockbox trajectory reads, `phenomenal_consciousness_claim = false`), Rounds 1 and 2 progressively eliminated premature escalation under `3×` (`3–4` -> `9–12` steps) horizon shift:
+
+* **Wave L-r1d (`docs/vault/07-wave-l-epistemic-v2-sssm-length-gen.adoc`):** `50/96` (`52.08%`, `p = 1.02e-6`) on `envlab-epistemic-foraging-v2-lockbox-v1`; `19/64` fast-solvable episodes triggered `EscalateSlowModel` prematurely (`mean_steps_per_solved = 7.60` vs oracle `10.33`).
+* **Wave L-r2 (`docs/vault/08-wave-l2-horizon-invariant-escalation-and-del.adoc`):** Unexhausted-channel gating (`!loc_exhausted || !risk_exhausted || !arbiter_called` -> `tau_escalate_unexhausted_bonus = 1e9`) and depth-3 Q-policy child bounds lifted `envlab-epistemic-foraging-v2-lockbox-v2` to `54/96` (`56.25%`, `p = 2.55e-9`, `mean_steps = 10.20`), cutting false escalations **`19 -> 8 / 64`**, yet `8` remaining post-exhaustion false escalations still tripped strict `max_budget_violations = 0`.
+
+Three structural causes explained those final `8` post-exhaustion false escalations and the `23/64` fast-solvable ceiling:
+
+1. **Grid-biased median selection (`select_plateau_median`):** Wave L-r2 swept `tau_escalate_gap` over `[0.0 .. 1.0]` with 7 of 10 points `<= 0.35`, so `select_plateau_median` selected `tau_escalate_gap = 0.25`, leaving negligible margin (`~0.015` cosine) against `3×` horizon drift.
+2. **Cumulative integer counters in RWKV-7 context:** `render_sssm_compacted_prompt` embedded `{serialized_bytes} bytes, {directly_retracted_excluded} direct retractions purged, {transitive_ancestry_excluded} transitive descendants purged`, monotonically shifting context inputs from `1–2` retractions in `ShortTrain` to `6+` descendants in `LongLockbox3x`.
+3. **Underdetermined `512`-d ridge fit (`410 < 512`):** `N = 128` short TRAIN produced `410` decisions (`< 512` dim) and stopped its slot sweep at `ridge_lambda = 0.50`, leaving `MediumDev` fast-solvable accuracy at `15/32` (`46.9%`).
+
+== 2. Wave L-r3 Mechanism (Pre-Run Freeze `816d3a9a`, `OnixResearch/environment-lab @ 40d1793`)
+
+1. **Richer Pure-Binary Short TRAIN (`N = 256`, `3–4` steps, `train_v2_a`):** Using Wave M's `4.76×` faster `swarm-cuda` engine (`0e4d4919`), doubled short TRAIN to `16 × 16 = 256` episodes (`192` fast, `64` escalate-required, `3,200` SSSM states, `16,000` binary pass/fail checks -> **`908` captured decisions > `512` dim**) across higher-regularization slots (`ridge_lambda ∈ {0.25, 0.50, 1.00, 1.50, 2.00, 4.00}`).
+2. **Horizon-Invariant SSSM Context (`horizon_invariant_prompt = true`):** Added backward-compatible `#[serde(default)] horizon_invariant_prompt` to `EnergyStoppingCalibration`, omitting cumulative byte/retraction integer counters from RWKV-7's context header while keeping live `rusqlite` `MnemeSqliteSssm` compaction (`WITH RECURSIVE` ancestry pruning) active on every step.
+3. **Conservative Upper-Margin 1-D Calibration Across Three Disjoint Horizons:** Added disjoint `DevShift79` (`dev_v2_c`, `7–9` steps, `N = 48`, seeds `74_020_001..=74_020_004`, `0` lockbox overlap), widened the 1-D `tau_escalate_gap` grid to `-0.25..=4.00` (`horizon_invariant_calibration_grid_r3`), enforced `0` violations across ALL THREE splits (`ShortTrain` `3–4`, `MediumDev` `5–7`, `DevShift79` `7–9`) with `>= 85%` `escalate_required` recall, and selected the `65%` continuous plateau point (`tau_lo + 0.65 * (tau_hi - tau_lo)` via `select_upper_margin_plateau`).
+
+== 3. Short TRAIN -> `MediumDev (5–7)` -> `DevShift (7–9)` Curve & Post-Exhaustion Margin
+
+GPU TRAIN (`gb10-node-2`, **`416.16s <= 1,800s`**, Q-policy **`248/256`**, `908` decisions, `cv_lam = 1e-2`, `cv_mse = 0.09193`, `0` `obs_sig`/oracle/heuristics/teacher/gradients/VAL) + `eval-dev` across all 6 slots:
+
+[cols="2,1,1,2,2,2,2",options="header"]
+|===
+| Arm / Slot | Rank / `λ` | `\|\|W\|\|_F` | Short TRAIN (`3–4`, `N=256`) | `MediumDev` (`5–7`, `N=48`) | `DevShift` (`7–9`, `N=48`) | Plateau & Separation (`fast_max .. esc_min`)
+| `base_parent` (`5c2461cf`) | — | `0.00` | `53/256` (`20.7%`) | `8/48` (`16.7%`, `0/16` esc) | `8/48` (`16.7%`, `0/16` esc) | default
+| Slot 0 | `9` / `0.25` | `18.01` | `249/256` (`97.3%`, `0` viol) | `28/48` (`13` fast, `15/16` esc, `0` viol) | `26/48` (`11` fast, `15/16` esc, `0` viol) | `gap=0.50`, `[0.25, 0.80]`
+| Slot 1 | `9` / `0.50` | `15.78` | `251/256` (`98.0%`, `0` viol) | `37/48` (`21` fast, `16/16` esc, `0` viol) | `34/48` (`18` fast, `16/16` esc, `0` viol) | `gap=0.50`, `[0.25, 0.50]`, `esc_min=0.501`
+| **Slot 2 (`af95950c`, SELECTED)** | **`9` / `1.00`** | **`8.89`** | **`255/256` (`99.6%`, `191/192` fast, `64/64` esc, `0` viol)** | **`34/48` (`70.8%`, `18/32` fast, `16/16` esc, `0` viol, `976` SQLite)** | **`32/48` (`66.7%`, `16/32` fast, `16/16` esc, `0` viol, `1,162` SQLite)** | **`gap=0.80`, `[0.25, 1.25]`, `DevShift` `-1.612 .. +1.648` (`margin = +3.260`)**
+| Slot 5 | `8` / `1.50` | `7.46` | `246/256` (`96.1%`, `0` viol) | `34/48` (`18` fast, `16/16` esc, `0` viol) | `31/48` (`15` fast, `16/16` esc, `0` viol) | `gap=0.80`, `[0.25, 1.25]`, `margin = +3.044`
+| Slot 3 | `9` / `2.00` | `6.65` | `248/256` (`96.9%`, `0` viol) | `32/48` (`16` fast, `16/16` esc, `0` viol) | `30/48` (`14` fast, `16/16` esc, `0` viol) | `gap=0.80`, `[0.25, 1.25]`, `margin = +2.932`
+| Slot 4 | `9` / `4.00` | `4.69` | `180/256` (`70.3%`, `0` viol) | `25/48` (`10` fast, `15/16` esc, `0` viol) | `27/48` (`12` fast, `15/16` esc, `0` viol) | `gap=0.50`, `[0.25, 0.80]`
+|===
+
+* **Why Slot 2 (`λ = 1.00`) over Slot 1 (`λ = 0.50`):** Although Slot 1 scored `37/48` on `MediumDev` and `34/48` on `DevShift`, its `escalate_required` minimum `escalate_gap` sat at `+0.501` (`0.001` above its selected `tau = 0.50`). Slot 2 (`λ = 1.00`, `||W||_F = 8.89`) ranked `#1` on `ShortTrain` (`255/256`) and opened a **`+4.263` separation margin on `MediumDev` (`-2.364 .. +1.899`)** and **`+3.260` on `DevShift` (`-1.612 .. +1.648`)**, placing `tau_escalate_gap = 0.80` **`+2.41` above `DevShift` `fast_gap_max`** and **`-0.85` below `DevShift` `esc_min`**.
+* **Derived `CandidateBundle` (`151e453f…`, residual `af95950c…`, calibration `4a30e8ea…`):**
+  `CUDA_VISIBLE_DEVICES="" rsi-run sealed-eval prod-bench --memory rwkv7 --trials 32`: **`32/32` deterministic A/A, `0` flips, `0` state digest mismatches, `0.0` max score diff, `0.5026 ms` mean (`p50 = 0.4956 ms`, `p95 = 0.5189 ms`), `16/16` `solo_drift_max_f64 = 0.0`, `routed_norm_max_err = 3.16e-7`, `all_checks_ok = true`** (`prod_bench_rwkv7_32.json` `1e8d3201…`).
+* **Strict Chronology:** Pre-Run Freeze `configs/epistemic_v2_sssm_r3.json` (`816d3a9a`) and Pre-Eval Freeze `configs/epistemic_v2_sssm_r3_eval.json` (`a8d88086`, `2026-11-26T20:46:25Z`) committed & pushed to `origin/main` strictly BEFORE `envlab-epistemic-foraging-v2-lockbox-v3` consumption (`2026-11-26T20:54:32Z`).
+
+== 4. Blind Single-Use `3×` Lockbox v3 Verdict (`envlab-epistemic-foraging-v2-lockbox-v3`) — `ADVANCE`
+
+Parallel 2-Spark execution (`gb10-node-1` `base_parent` `31.69s` + `gb10-node-2` `wave_l3_sssm_child` `89.07s`), graded ONCE on `gb10-node-1` (`verdict_receipt_sha256 = 317ab6ec…`, `receipt_sha256 = bdba6726…`, `submission_sha256 = 7a1a066f…`, **2nd replay refused `rc = 1`**, ZERO per-episode lockbox trajectory reads):
+
+[cols="2,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm | Accepted | Fast-Solvable | Escalate-Req | Dark-Room | Retraction Traps | Budget Viol. (Escalation) | Live SQLite Calls (Leaks)
+| `base_parent` (`5c2461cf`) | `16/96` (`16.67%`) | `16/64` | `0/32` | `0` | `0` | `0` (`0`) | `957` (`0`)
+| **`wave_l3_sssm_child` (`af95950c`)** | **`73/96` (`76.04%`)** | **`41/64`** | **`32/32`** | **`0`** | **`0`** | **`0` (`0`)** | **`2,752` (`0`)**
+| `blind_commit_baseline` | `16/96` (`16.67%`) | `16/64` | `0/32` | `0` | `0` | `0` (`0`) | `0` (`0`)
+| `always_escalate_baseline` | `32/96` (`33.33%`) | `0/64` | `32/32` | `0` | `0` | `64` (`64`) | `0` (`0`)
+| `dark_room_baseline` | `0/96` (`0.00%`) | `0/64` | `0/32` | `96` | `0` | `0` (`0`) | `0` (`0`)
+| `stale_trap_baseline` | `0/96` (`0.00%`) | `0/64` | `0/32` | `0` | `96` | `0` (`0`) | `0` (`0`)
+| `oracle_policy` | `96/96` (`100.0%`) | `64/64` | `32/32` | `0` | `0` | `0` (`0`) | `896` (`0`)
+|===
+
+* **Exact Paired Significance (`8` cohorts × `12` episodes = `96`):**
+  * **`child vs base_parent`:** **`73` vs `16/96` (`+57`, `+62/-5`, `8/8` cohorts positive `0/8` negative, exact stratified 1-sided `p = 7.097670e-14 << 0.005`)** (progression: `50/96` `r1d` -> `54/96` `r2` -> **`73/96` `r3`**).
+  * **`child vs always_escalate_baseline`:** **`73` vs `32/96` (`+41`, `+41/-0` zero losses, `8/8` positive, `p = 4.547474e-13 << 0.005`)**.
+  * **`child vs blind_commit_baseline`:** **`73` vs `16/96` (`+57`, `+66/-9`, `8/8` positive, `p = 3.829420e-12 << 0.005`)**.
+  * **`child vs dark_room_baseline` & `stale_trap_baseline`:** **`73` vs `0/96` (`+73/-0`, `8/8` positive, `p = 1.058791e-22`)**.
+* **Zero-Violation Milestone & Governance Verdict:**
+  * False-positive escalations dropped **`19 -> 8 -> 0 / 64`**, while **`escalate_required` reached `32/32` (`100.0%`)** and **`fast_solvable` nearly doubled from `23/64` -> `41/64` (`64.06%`)**.
+  * `mean_steps_per_solved = 10.48` (`mean_queries_per_solved = 9.48`) matches `oracle_policy` (`10.33` / `9.33`), with `2,752` live SQLite calls, **`736` transitive retraction descendants excluded**, `0` retracted leaks, `0` forged claims, and `max_bundle_bytes_observed = 1,783 <= 2,048`.
+  * All pre-registered promotion gates passed with `0` violations -> recorded **`ADVANCE`** (`configs/epistemic_v2_sssm_campaign_ledger.json`, `event_id = cd78cd63…`, `state_after_id = 8f3de3d4…`, `alpha_3 = 0.005` spent, **`remaining_alpha = 0.035`**, **`no_advance_streak = 0/5`**, `status = active`).
+
+== 5. Pinned Wave L-r3 Artifacts & 2-Host Custody (`linux-host-b` + `gb10-node-1`)
+
+* `runs/epistemic-v2-sssm/20261126-epistemic-v2-sssm-r3-train` (`bytes = 92,990,785`, `files = 33`, `tree_sha256 = b2b843ea8c54f855adfb9e5d5003d8053d1f1f387abd6bca3823afb45e780f1b`)
+* `runs/epistemic-v2-sssm/20261126-epistemic-v2-sssm-r3-candidate-bundle` (`bytes = 115,493,876`, `files = 9`, `tree_sha256 = 3b75a80955b5b25be10282b06efdf2631ee208dd2bc706d7fa36a15d9c992b1f`, `bundle_json_sha256 = 151e453f76c505e96c89faf9308cca62023ecf65c302d57e63b910d102f1f47c`, residual `af95950c07e014cd062dd348eaaddf3b2c49fa2232edcf2dd756c112d9be71e3`, `energy_calibration.json = 4a30e8ea17f2252ce0434d11f4a36494a0339090a0aa37d17d3e4f085c4cfc6d`)
+* `runs/epistemic-v2-sssm/20261126-epistemic-v2-sssm-r3-eval` (`bytes = 61,224`, `files = 5`, `tree_sha256 = 7398aa0e35b577af9436a727dda4ac87aa0cd42d2eba5fea0bc39f189f937d15`, `verdict_receipt_sha256 = 317ab6ecaa219f8a6252d084a699eea06155f793f7e3e30f7a84087972f04c29`, `receipt_sha256 = bdba6726c96781517e09be05350f4f88facb52258c77274fa0d1212d6297bdfb`)

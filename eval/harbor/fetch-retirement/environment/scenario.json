@@ -1,0 +1,95 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "fetch-retirement-audit",
+  "seed": 20261018,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "repository investigation lead",
+      "responsibilities": ["artifact-fetch", "fetch-ownership", "agent-fetch-code"]
+    },
+    {
+      "id": "a1",
+      "role": "agent implementation source holder",
+      "responsibilities": ["agent-fetch-code"],
+      "shard": "s-agent"
+    },
+    {
+      "id": "a2",
+      "role": "architecture documentation source holder",
+      "responsibilities": ["artifact-fetch", "fetch-ownership"],
+      "shard": "s-architecture"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-agent",
+      "owner": "a1",
+      "topics": ["agent-fetch-code"],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "current-job-comment",
+          "media_type": "text/plain",
+          "text": "    /// Only the current job for a fact may commit its fetched evidence."
+        }
+      ]
+    },
+    {
+      "id": "s-architecture",
+      "owner": "a2",
+      "topics": ["artifact-fetch", "fetch-ownership"],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "artifact-fetch-ownership",
+          "media_type": "text/plain",
+          "text": "- Artifact-fetch ownership: the agent tracks the current Tokio job for each `(task, fact)`.\nCancelling a task aborts its fetches; dropping a fact from a changed question or applying a Correction to its evidence aborts only that fact's obsolete fetch.\nKept facts and other tasks retain their live fetches.\nA job's Tokio id is checked before committing its completion, so even an already-finished obsolete job cannot populate replacement evidence or retire its current job (including a changed span of the same content hash)."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "fetch-retirement-audit",
+      "assignee": "a0",
+      "question": "Produce a repository-grounded lifecycle audit: identify the artifact-fetch ownership scope, which cancellations retire a fetch, what work remains live, and how the runtime handles completion racing with retirement.",
+      "facts": [
+        {
+          "key": "job_fact_guard",
+          "topic": "agent-fetch-code",
+          "query": "current job fact commit fetched evidence",
+          "max_sources": 1
+        },
+        {
+          "key": "ownership_key",
+          "topic": "artifact-fetch",
+          "query": "tracks current Tokio job",
+          "max_sources": 1
+        },
+        {
+          "key": "retirement_rule",
+          "topic": "artifact-fetch",
+          "query": "changed question Correction obsolete fetch",
+          "max_sources": 1
+        },
+        {
+          "key": "unrelated_live_fetches",
+          "topic": "artifact-fetch",
+          "query": "other tasks retain live",
+          "max_sources": 1
+        },
+        {
+          "key": "stale_completion",
+          "topic": "fetch-ownership",
+          "query": "finished obsolete replacement evidence current hash",
+          "max_sources": 1
+        }
+      ],
+      "answer_template": "{job_fact_guard}\n{ownership_key}\n{retirement_rule}\n{unrelated_live_fetches}\n{stale_completion}",
+      "communication_useful": true
+    }
+  ],
+  "timeout_ms": 120000
+}

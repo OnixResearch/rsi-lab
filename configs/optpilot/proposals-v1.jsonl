@@ -1,0 +1,6 @@
+{"id": "p1-lion", "program": "proposals/lion.py", "replayed": true, "tokens": 0, "cost_usd": 0.0}
+{"id": "p2-sgd-nesterov", "program": "proposals/sgd_nesterov.py", "replayed": true, "tokens": 0, "cost_usd": 0.0}
+{"id": "p3-adabelief", "program": "proposals/adabelief.py", "replayed": true, "tokens": 0, "cost_usd": 0.0}
+{"id": "p4-newton-diag", "program": "proposals/newton_diag.py", "replayed": true, "tokens": 0, "cost_usd": 0.0}
+{"id": "p5-fused-kernel", "program": "proposals/fused_kernel.py", "replayed": true, "tokens": 0, "cost_usd": 0.0}
+{"id": "p6-line-search", "program": "proposals/line_search.py", "replayed": true, "tokens": 0, "cost_usd": 0.0}

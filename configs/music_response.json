@@ -1,0 +1,11 @@
+{
+  "name": "music_response",
+  "revision": "639865fd3374018d6cb29b9fb82dd531406fcf5f",
+  "select": {"lang": "zh", "length": "short"},
+  "n": 4,
+  "bar_tolerance": 0.10,
+  "val_pct": 10,
+  "test_pct": 30,
+  "near_dup": {"shingle": 8, "perms": 64, "bands": 16, "threshold": 0.8},
+  "budget": {"counter": "hf", "tokenizer": null, "max_action_tokens": 2048}
+}

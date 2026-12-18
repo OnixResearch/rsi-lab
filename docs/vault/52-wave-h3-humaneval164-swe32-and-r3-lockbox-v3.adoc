@@ -1,0 +1,45 @@
+= Vault Note 52: Sprint 10 Frontier — Wave H3 Official `164`-Task `HumanEval+` (`143/164 = 87.20%`) & `32`-Crate Rust SWE v2 (`156/196`, Beating Both `Inkling` & `Qwen3`) + Wave R3 Blind Lockbox `v3` (`0` Forged Claims, `Gen-2 vs Gen-1` `+12/-0`)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-h3, wave-r3, humaneval-plus, rust-swe, cross-model-repair, egglog, blind-lockbox, sleep-consolidation, sprint-10
+
+This note records Waves H3 and R3 (`auditor9` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), both strictly default-off (`--enable-experiment`, `0.0` existing-campaign `α`, `teacher_calls = 0`, strictly `<= 1,800s` binding dev GPU cap, zero host-local paths/IPs).
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent**, `teacher_calls = 0`, `ground_truth_peeking = false`, production bundle untouched.
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`0.035`, `0/5`), `self-repair-20261125` (`0.045`, `0/5`), `epistemic-foraging-20261124` (`0.045`, `0/5`), `beyond-rules-20261122` (`0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `0.015`, `5/5`).
+
+== 2. Wave H3 — Official Full `164`-Task `HumanEval+` & `32`-Crate Multi-File Rust SWE v2 (`N = 196` Frontier)
+
+* **Commits & Artifact:** `OnixResearch/rsi-lab @ 97f2d177` (pre-GPU freeze `ff1354e1`, evidence-only `374f4dc1`): `crates/rsi-runner/src/{hard_frontier_v3,hard_frontier_v3_swe}.rs`, `runs/wave-h3/20261129-hard-frontier-v3/WAVE_H3_HARD_FRONTIER_V3_RESULTS.json` (`sha256 = 52fdfd937f8f4c55244368222a1c62fc2bccceb0e9b92135a34f70f807b21591`, `gb10-node-1` + `gb10-node-3`, **cumulative active GPU `1,629.11s <= 1,650.0s < 1,800.0s`** [`672.82s` Qwen3 + `956.28s` Inkling], `total_wall_secs = 1,185.92s`, `optimizer_updates = 0`, truthful `cross_arm_memoization = true` for composite arms reusing deterministic greedy Round-0 outputs).
+* **Pre-GPU Verification:** `164/164` official `EvalPlus v0.1.10` canonical PASS across **`124,253` tests** (`1,570` base + `122,683` plus); `32/32` Multi-File Rust SWE v2 buggy baselines compiled & FAILED (`0/32`) vs `32/32` golden patches PASSED (`32/32`) under real `rustc --edition=2021 --test -O` + `>= 64` randomized property tests each.
+* **Live Multi-Spark Results (`N = 196` Combined Hard Frontier, Zero Hidden Test Peeking):**
+
+[cols="2,1,1,1,1"]
+|===
+| Arm (`N = 196` Hard Frontier) | H3-A `HumanEval` Base (`164`) | H3-A `HumanEval+` (`164`, `124k` tests) | H3-B Multi-File Rust SWE v2 (`32`) | Combined (`196`)
+| `Qwen3-8B` BF16 (fresh Round-0) | `135/164` (`82.32%`) | `130/164` (`79.27%`) | `8/32` (`25.00%`) | **`138/196` (`70.41%`)**
+| `Inkling-2-Mini` Q4 no-think (fresh Round-0) | `144/164` (`87.80%`) | `138/164` (`84.15%`) | `8/32` (`25.00%`) | **`146/196` (`74.49%`)**
+| `Inkling-2-Mini` 2-stage capped-think (`256+512`) | — | — | `5/32` (`15.63%`*) | —
+| `Compile-Priority Ensemble` (zero-repair) | — | `141/164` (`85.98%`) | **`13/32` (`40.63%`)** | `154/196` (`78.57%`)
+| **`Live Cross-Model Diff Repair` (`Qwen3 <-> Inkling`)** | **`149/164` (`90.85%`)** | **`143/164` (`87.20%`)** | **`13/32` (`40.63%` — #1)** | **`156/196` (`79.59%`)**
+|===
+
+* **Verified Paired Statistics & Honest Disclosures:**
+  * **Combined `N = 196`:** `156/196` (`79.59%`) **statistically significantly beat BOTH `Inkling-2-Mini` (`146/196`, `+11/-1`, `p_1s = 0.00317`, `p_2s = 0.00635`) AND `Qwen3-8B` (`138/196`, `+24/-6`, `p_1s = 0.000715`, `p_2s = 0.001431`)**!
+  * **Full `164`-Task `HumanEval+`:** `143/164` (`87.20%`, **`149/164 = 90.85%` base**) with `52/52` live Round-1 repairs (`25` live consensuses, `3` monotonic safety guards) beat `Qwen3-8B` (`130/164`, `+19/-6`, `p_2s = 0.01463`) and lifted BOTH individual models (`Qwen3` **`130 -> 136/164`, `+7/-1 p_1s = 0.0352`**; `Inkling` **`138 -> 141/164`, `+4/-1`**).
+  * **Hard `32`-Crate Rust SWE v2:** `13/32` (`40.63%`, `100%` of Round-0 oracle union: `8/16` H1 + `5/16` new) beat `Inkling` (`8/32`, **`+5/-0 p_1s = 0.03125`**), `Qwen3` (`8/32`, **`+5/-0 p_1s = 0.03125`**), and `Inkling-capped-think` (`5/32`, `+8/-0 p_2s = 0.00781`).
+  * **Honest Caveats:** (1) Track H3-B Round-1 repair (`31` triggers) was cleanly skipped by the pre-committed `1,650s` cap guard (`1,629.11s`), making `13/32` pure Round-0 compile/API-gated arbitration; (2) 2-stage capped thinking (`256+512`) under-provisioned multi-file Rust modules (`26/32` hit `512`-tok Stage-2 cap vs `640` no-think); (3) one prior discarded `-np 8 / B = 8` run (`1,947.34s`) is transparently disclosed (`0` cherry-picking).
+
+== 3. Wave R3 — Blind Single-Use Lockbox `v3` (`0` Forged Claims, Zero Tier-1 Regression `Gen-2 vs Gen-1 +12/-0`, `M = 3` vs `1-Form` VM `p_1 = 6.56e-4`, Honest `NO_ADVANCE`)
+
+* **Commits & Artifacts:**
+  * `OnixResearch/rsi-lab @ 9ade969f` (pre-GPU freeze `f268129d`, evidence-only `7684ce7e`): `crates/rsi-runner/src/stacked_egglog_rsi_v3.rs`, `runs/wave-r3/20261129-stacked-egglog-rsi-v3/WAVE_R3_STACKED_EGGLOG_V3_RESULTS.json` (`sha256 = aa6c04dc…`, `gb10-node-2`, **`1,262.62s <= 1,450s`**, `0.0` birth drift all gens, `12/12` retention all 5 arms, `optimizer_updates = 12`).
+  * `OnixResearch/environment-lab @ a83d2a7` (`envlab-stacked-egglog-rsi-lockbox-v3`, pre-GPU freeze `43fe2e15`, archive `bf8e1694`): `4 × 12 = 48` pure-prose tasks (`0` inline formulas, `5` branch-covering public checks/task, `20/20` mutant-kill verified, `48/48` `lint-prompts` clean, `aggregate_verdict_sha256 = dfe8218b…`, **`second_replay_exit_code = 1`**).
+* **Three Verified R3 Fixes & Unified Single-Expert OOD Gate Finding:**
+  1. **`0` Forged Claims Across All 5 Arms (`0/0/0/0/0`):** `5` branch-covering public checks eliminated Wave R2's `2` `Gen-1` forged claims completely!
+  2. **Zero Tier-1 Regression & Highly Significant `Gen-2 vs Gen-1`:** Locked Expert 1 + prompt-end contrastive LOFO routing (`sep = 11.07 / 11.68`, `cos = -0.8652`) preserved **`11/11` Tier-1 (`+0/-0` flips)** and lifted **`Gen-2` (`23/48`, `134/240` VM) vs `Gen-1` (`11/48`, `86/240` VM) by `+12/-0` (`4/4` pos cohorts, `p_1 = 2.441e-4`, `p_2 = 4.883e-4`; VM `+48/-0`, `p_mc_1 = 3.553e-15`)**!
+  3. **`M = 3` Egglog Diversity Significantly Beat `1-Form` on Hidden VM:** `134/240` vs `120/240` (**`+16/-2`, `p_mc_1 = 6.561e-4`, `p_mc_2 = 1.312e-3`**) and `0` vs `4` `DEV_T1` regressions.
+  4. **Honest Root Cause of Formal `NO_ADVANCE`:** On Tier-1 alone `Gen-0 -> Gen-1` surged `0/24 -> 11/24` (`+11/-0`, `p_1 = 4.883e-4`), yet unpartitioned `Gen-1` (`E = 1`, `g1 = 1.0` on all coding prompts) fired on Tier-2 loops and suppressed `Gen-0`'s pre-existing `17/24` Tier-2 prior to `0/24` (`Gen-0 17/48`, `Gen-1 11/48`, `Gen-2 23/48`, `Quad-Hybrid 36/48` `p_1 = 2.73e-4` vs `Gen-0`) — independently corroborating Wave H2-B's single-expert interference law: **every newly grown specialist (`E = 1` included) requires an in-domain OOD gate (`g = 0` on unvisited coding domains)**.

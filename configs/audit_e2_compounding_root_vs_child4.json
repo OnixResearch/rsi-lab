@@ -1,0 +1,92 @@
+{
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "experiment_id": "E2",
+  "run_kind": "root_comparison",
+  "claims": "Audit experiment E2: head-to-head root comparison of child_4 against root d9adc16f on one fresh 8x24 VAL pool (Python simulator, rules-table messaging, 2-4-agent VAL teams) to test end-to-end compounding.",
+  "question": "Do the four promotions (Rounds 6, 8, 9, and 13) compound end to end when child_4 is compared directly against root d9adc16f on shared scenarios?",
+  "decision_rule": "Compounding is supported if child_4 wins with a one-sided stratified exact p <= 0.01 and its gain is not smaller than child_3's (measured in E2b if needed; a third arm in one run would exceed the 3,600s cap).",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent_dir": "runs/weight-compiler/20261116-01/parent",
+  "child_dir": "runs/weight-compiler/20261119-13/candidate-0",
+  "parent_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+  "child_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+  "child_policy_mode": {
+    "comm": "rules",
+    "latent_k": 0
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v34.json",
+    "sha256": "c5f65da5309ee71b6d71ac01698b9d2c9d7e6badb6d939308de784480f8b40a5",
+    "pools": 292,
+    "normalized_parents": 11326
+  },
+  "episodes_per_cohort": 24,
+  "cohort_seeds": [
+    281562201,
+    281562202,
+    281562203,
+    281562204,
+    281562205,
+    281562206,
+    281562207,
+    281562208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "rust_parity_defer": true,
+    "sidecar": null
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1.0,
+      "correction": 1.0,
+      "delayed_fact": 1.0,
+      "dependent": 1.5,
+      "no_comm": 1.0
+    },
+    "p_intervention": 0.5
+  },
+  "primary": {
+    "metric": "whole-task all_correct",
+    "primary_statistic": "stratified_exact",
+    "max_stratified_exact_p": 0.01,
+    "interval": "paired cohort mean Student-t95 (secondary check)",
+    "ci95_lower_bound": 0,
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4,
+    "maximum_negative_cohorts": 1,
+    "require_secondary_checks": false
+  },
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes"
+  },
+  "oracle_provenance": {
+    "target_source": "lineage_rules_r1_11_and_counterfactual_r13",
+    "checkpoint_origin": "root d9adc16f -> child_1 (R6 rules) -> child_2 (R8 rules) -> child_3 (R9 rules) -> child_4 (R13 counterfactual)",
+    "rules_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, 2-4-agent VAL teams"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "custody": "retain all inputs, raw outcomes and resource receipts in at least two digest-verified copies",
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning or retries."
+}

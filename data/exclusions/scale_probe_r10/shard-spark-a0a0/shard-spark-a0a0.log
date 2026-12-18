@@ -1,0 +1,141 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 162.67it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+/workspace/git/rwkv-clm/python/.venv/lib/python3.12/site-packages/fla/layers/rwkv7.py:148: UserWarning: According to Bo, you are using a potentially buggy FLA implementation of RWKV. If you plan to report any numbers based on this implementation, we strongly recommend cross-checking with the official repo: https://github.com/BlinkDL/RWKV-LM. Bo may disagree with results reported from this version.
+  warnings.warn(
+[stage-d] memory=fla action_space=clm device=cuda pool=24 episodes
+[gpu] peak reserved 17.79 GiB (recorded in /workspace/rsi-spark-20261117/scale-probe-r10/shard-gb10-node-2/gpu_peak.json)
+[embed] 1572 texts (1572 discovered), 1572 to encode
+[embed] 16/1572 (2s)
+[embed] 32/1572 (2s)
+[embed] 48/1572 (3s)
+[embed] 64/1572 (3s)
+[embed] 80/1572 (3s)
+[embed] 96/1572 (3s)
+[embed] 112/1572 (3s)
+[embed] 128/1572 (4s)
+[embed] 144/1572 (4s)
+[embed] 160/1572 (4s)
+[embed] 176/1572 (4s)
+[embed] 192/1572 (4s)
+[embed] 208/1572 (4s)
+[embed] 224/1572 (4s)
+[embed] 240/1572 (5s)
+[embed] 256/1572 (5s)
+[embed] 272/1572 (5s)
+[embed] 288/1572 (5s)
+[embed] 304/1572 (5s)
+[embed] 320/1572 (5s)
+[embed] 336/1572 (5s)
+[embed] 352/1572 (6s)
+[embed] 368/1572 (6s)
+[embed] 384/1572 (6s)
+[embed] 400/1572 (6s)
+[embed] 416/1572 (6s)
+[embed] 432/1572 (6s)
+[embed] 448/1572 (7s)
+[embed] 464/1572 (7s)
+[embed] 480/1572 (7s)
+[embed] 496/1572 (7s)
+[embed] 512/1572 (7s)
+[embed] 528/1572 (8s)
+[embed] 544/1572 (8s)
+[embed] 560/1572 (8s)
+[embed] 576/1572 (8s)
+[embed] 592/1572 (8s)
+[embed] 608/1572 (8s)
+[embed] 624/1572 (9s)
+[embed] 640/1572 (9s)
+[embed] 656/1572 (9s)
+[embed] 672/1572 (9s)
+[embed] 688/1572 (9s)
+[embed] 704/1572 (9s)
+[embed] 720/1572 (10s)
+[embed] 736/1572 (10s)
+[embed] 752/1572 (10s)
+[embed] 768/1572 (10s)
+[embed] 784/1572 (10s)
+[embed] 800/1572 (11s)
+[embed] 816/1572 (11s)
+[embed] 832/1572 (11s)
+[embed] 848/1572 (11s)
+[embed] 864/1572 (11s)
+[embed] 880/1572 (12s)
+[embed] 896/1572 (12s)
+[embed] 912/1572 (12s)
+[embed] 928/1572 (12s)
+[embed] 944/1572 (12s)
+[embed] 960/1572 (12s)
+[embed] 976/1572 (13s)
+[embed] 992/1572 (13s)
+[embed] 1008/1572 (13s)
+[embed] 1024/1572 (13s)
+[embed] 1040/1572 (13s)
+[embed] 1056/1572 (14s)
+[embed] 1072/1572 (14s)
+[embed] 1088/1572 (14s)
+[embed] 1104/1572 (14s)
+[embed] 1120/1572 (14s)
+[embed] 1136/1572 (15s)
+[embed] 1152/1572 (15s)
+[embed] 1168/1572 (15s)
+[embed] 1184/1572 (15s)
+[embed] 1200/1572 (15s)
+[embed] 1216/1572 (15s)
+[embed] 1232/1572 (16s)
+[embed] 1248/1572 (16s)
+[embed] 1264/1572 (16s)
+[embed] 1280/1572 (16s)
+[embed] 1296/1572 (16s)
+[embed] 1312/1572 (17s)
+[embed] 1328/1572 (17s)
+[embed] 1344/1572 (17s)
+[embed] 1360/1572 (17s)
+[embed] 1376/1572 (17s)
+[embed] 1392/1572 (18s)
+[embed] 1408/1572 (18s)
+[embed] 1424/1572 (18s)
+[embed] 1440/1572 (18s)
+[embed] 1456/1572 (18s)
+[embed] 1472/1572 (19s)
+[embed] 1488/1572 (19s)
+[embed] 1504/1572 (19s)
+[embed] 1520/1572 (19s)
+[embed] 1536/1572 (20s)
+[embed] 1552/1572 (20s)
+[embed] 1568/1572 (20s)
+[embed] 1572/1572 (20s)
+{
+  "aggregates": {
+    "n5": {
+      "episodes": 24,
+      "multi_ancestor": 8,
+      "multi_child3": 11,
+      "multi_dec_ancestor": 551,
+      "multi_dec_child3": 534,
+      "multi_event_caps": 0,
+      "multi_gains": 3,
+      "multi_losses": 0,
+      "multi_wall_ancestor": 54.83,
+      "multi_wall_child3": 55.31,
+      "n_agents_set": [
+        5
+      ],
+      "solo_ancestor": 2,
+      "solo_child3": 2,
+      "solo_event_caps": 0,
+      "solo_gains": 0,
+      "solo_losses": 0
+    }
+  },
+  "peak_stats": {
+    "ancestor_multi_peak_gib": 17.539,
+    "ancestor_multi_wall_s": 54.83,
+    "ancestor_solo_peak_gib": 17.539,
+    "ancestor_solo_wall_s": 32.07,
+    "child3_multi_peak_gib": 17.789,
+    "child3_multi_wall_s": 55.31,
+    "child3_solo_peak_gib": 17.789,
+    "child3_solo_wall_s": 32.25
+  }
+}

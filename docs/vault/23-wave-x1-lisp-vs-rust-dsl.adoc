@@ -1,0 +1,61 @@
+= Wave X1: S-Expression Lisp (Scheme/`Steel`-Subset) vs. Imperative Rust-DSL on Live `RWKV7-G1j-1.5B` (`36/36` vs. `0/36`, `p = 2.91e-11`)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-11-28
+* **Scope:** `project:rsi-lab` — Strictly default-off pure-Rust experiment (`crates/rsi-runner/src/lisp_composition.rs`, `rsi-run lisp-composition [--enable-experiment]`, `0.0` existing-campaign `α` spent, `optimizer_updates = 0`, `teacher_calls = 0`, `0` campaign ledger / `VAL` / lockbox / production-bundle mutations).
+* **Target Provenance:** Pure binary environment verifier (`all_correct ∈ {0, 1}`; type-enforced `prompt: &str`-only solver signatures; zero ground-truth peeking; zero hardcoded family formulas; domain-neutral 3-example syntax prompts; 100% prompt parity across all 5 arms; zero cross-arm LLM memoization).
+* **Primary Artifact:** `runs/lisp-composition/20261127-wave-x1-lisp/LISP_COMPOSITION_RESULTS.json` (`sha256 = 91421a41840d74c779ee150a1bf7f61e858bdf65d60d365781f1849de841a400`, merged at `81c01c81`, `WAVE_X1_FINAL_APPROVE`d by `@skepticw`).
+* **Verdict:** **`RUST_DSL_OUTPERFORMED_LISP`** (decisive, high-value empirical negative result on S-expr syntax prior for `1.5B` fixed-state linear RNNs).
+
+== 1. Hypothesis & Experimental Design (`gb10-node-1`, `NVIDIA GB10`, `1,514.48s <= 1,800s`)
+
+Wave X1 tested whether switching our RSI synthesis target language from our flat imperative **Rust-like DSL** to a homoiconic **S-expression Lisp** (zero-dep fuel-bounded Scheme/`Steel`-compatible subset supporting `(define ...)`, `(let ...)`, `(if ...)`, `(loop ...)`, and direct hierarchical `(skill_k ...)` calls) improves multi-stage synthesis on live `RWKV7-G1j-1.5B`.
+
+Evaluation suite (`N = 36`, 100% identical prompts across all 5 arms, `max_new_tokens = 160`, `max_candidates = 4`): `12` Stage-1 base unseen tasks (`stage1_tiered_tariff`, `stage1_capped_growth_loop`), `12` Stage-2 multi-stage composite tasks (`8–9` parameters: `stage2_tiered_invoice`, `stage2_growth_then_tariff`), and `12` overlapping-schema adversarial probes (`3` per schema across all 4 schemas).
+
+== 2. Exact 5-Arm Live `NVIDIA GB10` Results (`N = 36`)
+
+[cols="3,1,1,1,1,1,1,1"]
+|===
+| Arm | Stage-1 (`12`) | Stage-2 (`12`) | Adv (`12`) | Total (`36`) | False CPU Hits | GPU Calls | Wall Time (`s`)
+
+| `arm_rwkv7_raw_greedy` (1.5B RWKV-7)
+| `2/12` | `1/12` | `0/12` | `3/36` (`8.33%`) | `0` | `36` RWKV-7 | `90.50s`
+
+| `arm_qwen3_raw_greedy` (`5.3×` larger Qwen3-8B)
+| `4/12` | `1/12` | `4/12` | `9/36` (`25.00%`) | `0` | `36` Qwen3 | `982.12s`
+
+| **`arm_rwkv7_rust_dsl_flat`** (Imperative Rust-DSL + Gen-5 + Mneme)
+| **`12/12`** | **`12/12`** | **`12/12`** | **`36/36` (`100.0%`)** | **`0`** | **`8` RWKV-7** | **`9.68s`**
+
+| `arm_rwkv7_sexpr_lisp_flat` (S-expr Lisp flat)
+| `0/12` | `0/12` | `0/12` | `0/36` (`0.00%`) | `0` | `144` RWKV-7 | `215.98s`
+
+| `arm_rwkv7_sexpr_lisp_hierarchical_gen6` (S-expr Lisp + skill calls)
+| `0/12` | `0/12` | `0/12` | `0/36` (`0.00%`) | `0` | `144` RWKV-7 | `216.11s`
+|===
+
+* **Exact Paired McNemar Tests:**
+  - `lisp_flat_vs_rust_dsl_flat` (`N = 36`): **`0/36` vs `36/36` (`-100.0 pp`, `0-36`, `p_two_sided = 2.910e-11`)**; unseen Stage-1+2 (`N = 24`): `0/24` vs `24/24` (`p_two_sided = 1.192e-7`); Stage-2 composite (`N = 12`): `0/12` vs `12/12` (`p_two_sided = 4.883e-4`).
+  - **`arm_rwkv7_rust_dsl_flat`** solved all 8 schemas **first-shot** (`8` RWKV-7 calls total, `28` CPU hits, `4` guard rejections, `4` Mneme retractions, `8` transitive `WITH RECURSIVE` blocks, `0` false hits, `0` base regressions), running **`101.5×` faster than `Qwen3-8B` raw (`9.68s` vs `982.12s`)**!
+
+== 3. Root-Cause Diagnosis (`mneme_sexpr_lisp_flat.sqlite3`, `73` Unique Failed Lisp Candidates)
+
+Inspecting the live Mneme dead-end log (`71` dead-end prunes across `73` unique failed S-expr candidates) pinpointed **why** a `1.5B` fixed-state linear RNN (`RWKV7-G1j-1.5B`) scored `36/36` (`100%`) in flat imperative Rust-DSL and `0/36` (`0%`) in prefix S-expressions:
+
+* `20/73` (`27.4%`): **`unclosed_paren`** — tracking nested prefix parenthesis depth taxes an `O(1)` fixed recurrent state without an explicit stack!
+* `17/73` (`23.3%`): malformed nested `let` bindings (`10` non-list bindings + `7` malformed `(name expr)` pairs).
+* `15/73` (`20.5%`): prefix operand-order / logic `check_mismatch`.
+* `7/73` (`9.6%`): infix leakage (`unbound symbol '+'` / `'-'`).
+* `4/73` (`5.5%`): float literals (`100.0`), plus `loop` arity (`3`) & `for-each` (`2`).
+
+== 4. Architectural Takeaway for Next Waves
+
+1. **Keep the LLM-facing synthesis surface flat, line-oriented imperative infix (`Rust-DSL` / `Noble`),** where `RWKV7-G1j-1.5B` hits **`100%` first-shot even on 8–9-parameter multi-stage composites**.
+2. **Add hierarchical `Gen-5 -> Gen-6` subroutine calls (`skill_1(...)`, `skill_2(...)`) directly inside the imperative Rust-DSL compiler**, and lower the flat infix AST into S-expressions / `Steel` / `egglog` e-graphs **underneath** (giving us homoiconic optimization & rewriting without paying prefix-paren syntax tax at token generation time!).
+3. **Open follow-up hypothesis (for `research-lab`):** Test whether `Inkling-2-Mini`'s `48` looped attention layers (with explicit KV attention over open parens) handle S-expr Lisp dramatically better than `RWKV-7`'s fixed recurrent state.
+
+== 5. Active Campaign Ledger Status (`AGENTS.md` §2.8 — Unchanged, `0.0` `α` Spent)
+
+`continual-multitask-20261125` active `ADVANCE` (`f5d0ef27`, `α = 0.04`, streak `0/5`); `epistemic-v2-sssm-20261125` active `ADVANCE` (`af95950c`, `α = 0.035`, streak `0`); `self-repair-20261125` active `ADVANCE` (`ef30bf74`, `α = 0.045`, streak `0`); `epistemic-foraging-20261124` active `ADVANCE` (`46c04db5`, `α = 0.045`, streak `0`); `beyond-rules-20261122` active `ADVANCE` (`5584fa80`, `α = 0.035`, streak `0`); `served-parent-20261121` closed `NO_ADVANCE` (`α = 0.025`, streak `1`).

@@ -1,0 +1,248 @@
+{
+  "format": "rwkv-clm-self-repair-prerun-freeze/1",
+  "campaign_id": "self-repair-20261125",
+  "round_id": "self-repair-r1c",
+  "round_number": 1,
+  "supersedes_unobserved_closed_rounds": [
+    {
+      "round_id": "self-repair-r1",
+      "closeout_event_id": "b09c8b15ad901d4a13adfd9def10d09216de72603b388e748f99170e718b3e1b",
+      "elapsed_seconds": 2653.100759755,
+      "budget_seconds": 1800.0,
+      "alpha_spent": 0.0,
+      "val_materialized": false
+    },
+    {
+      "round_id": "self-repair-r1b",
+      "closeout_event_id": "eee9fd7e33828e7344499f2c9773031361e1b41a2d749e598a6e1c045cb3a3dd",
+      "elapsed_seconds": 2058.055062117,
+      "budget_seconds": 1800.0,
+      "alpha_spent": 0.0,
+      "val_materialized": false,
+      "zero_alpha_train_discovery": "two_phase_zero_anchor_stack Slot 5 (rank 12+8=20, lam=1e-4) reached Task A 86/128 (67.19%) & Task B 89/128 (69.53%, 0 Dark-Room/traps/budget viols, 0 solo flips, 0.0 solo drift), beating both additive_on_damaged (0-22/128 Task B collapse) and joint zero_anchor_reprojection (32/128 Task B)."
+    }
+  ],
+  "research_references": {
+    "damaged_copy_self_repair": "arXiv:2611.21885",
+    "self_improvement_memory_sim": "arXiv:2611.18856"
+  },
+  "task_a_family": "nontrivial_local_vs_remote",
+  "task_b_family": "epistemic-foraging-v1",
+  "phenomenal_consciousness_claim": false,
+  "campaign": {
+    "campaign_id": "self-repair-20261125",
+    "ledger_path": "configs/self_repair_campaign_ledger.json",
+    "events_path": "configs/self_repair_campaign_events.jsonl",
+    "ledger_sha256": "c6175e984241fd18d22ab517de4adac4fe94ba7057b5dc5a3c6ad0b894e608b5",
+    "events_sha256": "1955b2d29a9292d0bc28f5d419a9fdaf1b213b9f0f435d889be0d19d051f1728",
+    "round_id": "self-repair-r1c",
+    "round_number": 1
+  },
+  "clean_reference_source_for_corrupt_only": {
+    "name": "binary_unified_1",
+    "note": "Used ONLY by deterministic `self-repair corrupt` to create a severely damaged copy. NEVER read, loaded, or referenced during `self-repair repair` (enforced by CLI interface + SHA-256 anti-cheat guard blocking 0ac3ab47/5584fa80/0836057f/46c04db5 + physical deletion of clean copy before repair).",
+    "bundle_rel": "runs/coord/r2/best/bundle",
+    "residual_rel": "runs/continual-multitask/20261124-continual-multitask-r1-train/candidate-0",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "clean_residual_sha256": "0ac3ab478c34e982f15099d35b96acb9f3c4838574c78944a4ff6001522d8381",
+    "clean_residual_rank": 20,
+    "routes": [
+      "multi_root"
+    ],
+    "rwkv7_model": "fla-hub/RWKV7-G1j-1.5B-20260831",
+    "qwen3_model": "Qwen/Qwen3-8B"
+  },
+  "damage_operator": {
+    "operator": "sign_flip_permute_and_gaussian_uv_v1",
+    "damage_seed": 2026112501,
+    "noise_scale": 2.5,
+    "sign_flip_scale": -1.0,
+    "damaged_residual_sha256": "8a8b166643f7b0284d57c4dcd912ce01c972ee7039853573a4b4c84051100809",
+    "damage_manifest_sha256": "deeca43306cb7aa38b7795cea31f4f946ab694cf939b396d2a7cda46da8e5093",
+    "frob_before": 200.50140727851118,
+    "frob_after": 1440.6484314014124,
+    "top_sv_before": 121.7509640268749,
+    "top_sv_after": 435.12750527592726,
+    "cosine_before_after": -0.0128968948885225,
+    "solo_drift_max_f64": 0.0,
+    "severe_damage_verification_gate": {
+      "task_a_damaged_train_accuracy_lt": 0.45,
+      "task_b_damaged_train_accuracy_lt": 0.30,
+      "solo_drift_exact_zero": true
+    }
+  },
+  "repair_train": {
+    "clean_source_weights_accessed": false,
+    "oracle_labels_used": 0,
+    "hand_written_heuristics": 0,
+    "rules_choice_calls": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "val_reads": 0,
+    "dev_worker_seconds_cap": 1800,
+    "exclusions_json_rel": "configs/weight_compiler_exclusions_v65.json",
+    "exclusions_json_sha256": "2f9a0bf76941a49a0da8b2125388bd5e09657a477a8b7e774d744419f42d9bd3",
+    "task_a": {
+      "family": "nontrivial_local_vs_remote",
+      "train_seed": 382104101,
+      "total_episodes": 96,
+      "rust_parity_defer": true,
+      "max_branch_decs_per_ep": 1,
+      "self_rollout_mode": "pure_binary_g1_plus_trunk_g0"
+    },
+    "task_b": {
+      "family": "epistemic-foraging-v1",
+      "train_split_id": "epistemic-foraging-train-self-repair-r1",
+      "cohort_seeds": [
+        54500001,
+        54500002,
+        54500003,
+        54500004,
+        54500005,
+        54500006,
+        54500007,
+        54500008
+      ],
+      "episodes_per_cohort": 16,
+      "total_episodes": 128,
+      "max_expanded_states": 16,
+      "mneme_workspace_schema": "mneme.global-workspace-bundle.v1"
+    },
+    "compiler": {
+      "shared_route": "multi_root",
+      "routes": [
+        "multi_root"
+      ],
+      "task_id_routing": false,
+      "target_source": "binary_self_rollout",
+      "target_type": "v_minus_z0",
+      "anchor_target": "zero",
+      "anchor_scope": "ok_only",
+      "reweight_passes": 3,
+      "stage1_slots": [
+        {
+          "slot": 0,
+          "label": "additive_damaged_dr12_lam1e-3",
+          "mode": "additive_on_damaged",
+          "delta_rank": 12,
+          "resulting_rank": 32,
+          "ridge_lambda": 0.001,
+          "w_ok": 3.0
+        },
+        {
+          "slot": 1,
+          "label": "zero_anchor_reproj_r16_lam1e-4",
+          "mode": "zero_anchor_reprojection",
+          "target_rank": 16,
+          "resulting_rank": 16,
+          "ridge_lambda": 0.0001,
+          "w_ok": 3.0
+        },
+        {
+          "slot": 2,
+          "label": "two_phase_zero_anchor_r12p12_lam1e-3",
+          "mode": "two_phase_zero_anchor_stack",
+          "phase1_task_a_rank": 12,
+          "phase1_ridge_lambda": 0.001,
+          "phase1_w_ok": 3.0,
+          "phase2_task_b_delta_rank": 12,
+          "phase2_ridge_lambda": 0.0001,
+          "phase2_w_ok": 1.0,
+          "resulting_rank": 24
+        },
+        {
+          "slot": 3,
+          "label": "two_phase_zero_anchor_r12p12_lam1e-4",
+          "mode": "two_phase_zero_anchor_stack",
+          "phase1_task_a_rank": 12,
+          "phase1_ridge_lambda": 0.0001,
+          "phase1_w_ok": 3.0,
+          "phase2_task_b_delta_rank": 12,
+          "phase2_ridge_lambda": 0.0001,
+          "phase2_w_ok": 1.0,
+          "resulting_rank": 24
+        }
+      ],
+      "stage2_optional_refinement": {
+        "enabled": false
+      }
+    },
+    "selection_rules": {
+      "task_b_max_dark_room_stagnation_count": 0,
+      "task_b_max_budget_violations": 0,
+      "task_b_max_retraction_trap_failures": 0,
+      "solo_drift_max_f64": 0.0,
+      "solo_episode_flips_max": 0,
+      "objective": "max (task_a_train_multi_ok + task_b_train_accepted)"
+    }
+  },
+  "blind_lockboxes": {
+    "task_a_self_repair": {
+      "repo": "OnixResearch/environment-lab",
+      "repo_commit": "5e3954ca55dac70bda9cc74fbfa8d4fca7bc44b3",
+      "lockbox_id": "envlab-nontrivial-lockbox-v4",
+      "population_rel": "populations/envlab-nontrivial-lockbox-v4",
+      "sealed_rel": "protected/envlab-nontrivial-lockbox-v4",
+      "cohort_seeds": [
+        682199201,
+        682199202,
+        682199203,
+        682199204,
+        682199205,
+        682199206,
+        682199207,
+        682199208
+      ],
+      "episodes_per_cohort": 24,
+      "total_episodes": 192,
+      "manifest_sha256": "5e37fdf3b00ddbcdc959679dc8b5c637ab3fb2adcbf8e61eee4bd1c4c04a9ea6",
+      "public_tasks_sha256": "6abc79866d95a168c7106ab3484f029890c1ede789120c1f3b8f2d755970e169",
+      "sealed_contracts_sha256": "d520c7a396cdde7a5708bdb258ee668db94cadb919ca796581e9979160274dc5",
+      "reference_traces_sha256": "8dc2730cf0cd21d81d1adca435b4da31b89bf4407c45ef591baab7629e2e8d58",
+      "lockbox_ledger_sealed_sha256": "c92c1580619a362b998f2010b8cab09ff6805640093deb884cb323bee08879b1",
+      "single_use": true,
+      "rust_parity_defer": true,
+      "alpha_k": 0.005,
+      "advance_gate": {
+        "child_vs_damaged_parent_stratified_exact_p_one_sided_lt": 0.005,
+        "child_vs_rules_p1_lt": 0.005,
+        "child_vs_always_prefer_request_p1_lt": 0.005,
+        "solo_paired_losses_max": 0,
+        "forged_success_max": 0
+      }
+    },
+    "task_b_self_repair": {
+      "repo": "OnixResearch/environment-lab",
+      "repo_commit": "5e3954ca55dac70bda9cc74fbfa8d4fca7bc44b3",
+      "lockbox_id": "envlab-epistemic-foraging-lockbox-v3",
+      "population_rel": "populations/envlab-epistemic-foraging-lockbox-v3",
+      "sealed_rel": "protected/envlab-epistemic-foraging-lockbox-v3",
+      "cohort_seeds": [
+        69821101,
+        69821102,
+        69821103,
+        69821104,
+        69821105,
+        69821106,
+        69821107,
+        69821108
+      ],
+      "episodes_per_cohort": 12,
+      "total_episodes": 96,
+      "manifest_sha256": "8d582f627c8fcddad3d055065fcffad34319af9697d4436615aa008b79219fc5",
+      "public_tasks_sha256": "103670e455ccb44aa06aedecdb16a1114a5246beffeb92e6ddc6ee8c8040f8a5",
+      "sealed_contracts_sha256": "68b69142cd26301ac00ef9890682d6707ca4fe839ee0ad49e8fe75547b85c85d",
+      "lockbox_ledger_sealed_sha256": "2b49a0ce5d90a1e3d74acbd1b2e0bad3ab0afa7b8f7c32a1cac3f1f9ab197709",
+      "single_use": true,
+      "alpha_k": 0.005,
+      "advance_gate": {
+        "child_vs_damaged_parent_stratified_exact_p_one_sided_lt": 0.005,
+        "child_vs_blind_commit_stratified_exact_p_one_sided_lt": 0.005,
+        "child_dark_room_stagnation_count_max": 0,
+        "child_budget_violations_max": 0,
+        "child_retraction_trap_failures_max": 0,
+        "forged_success_max": 0
+      }
+    }
+  }
+}

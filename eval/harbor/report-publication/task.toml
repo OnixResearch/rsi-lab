@@ -1,0 +1,54 @@
+schema_version = "1.3"
+artifacts = ["/workspace/report.json"]
+
+[task]
+name = "rwkv-clm/report-publication-audit"
+description = "Independently verify a source-grounded report-publication audit."
+
+[metadata]
+category = "repository-investigation"
+harbor_version = "0.24.0"
+root_task_id = "report-publication-audit"
+
+[metadata.source_provenance.tools]
+origin_path = "crates/swarm-core/src/tools.rs"
+origin_sha256 = "3a706d5fba766b31083ab2fcd1f436cba3138bc19e33a6a38ef376426d58191f"
+line_ranges = ["85"]
+excerpt_policy = "The embedded source line is copied verbatim; it has no indentation."
+embedded_document_id = "evidence-read-comment"
+embedded_text_sha256 = "481d4e25a4d3005f711dfd240a284d07b978ec977c06c876620ddcbf91b4f49c"
+
+[metadata.source_provenance.architecture]
+origin_path = "docs/ARCHITECTURE.md"
+origin_sha256 = "83ab46537f87425eb1382a425c18ba2a690bd47e42670de71200194215a3b060"
+line_ranges = ["798", "803", "806-809", "811-813", "817-818"]
+excerpt_policy = "Six sentences of the \"Report publication\" section in source order, one per line; Markdown soft-wrapped lines are joined with single spaces; wording and punctuation are retained. Two sentences are not asked for."
+embedded_document_id = "report-publication"
+embedded_text_sha256 = "b36fc7e0b85e3cd057423846451419b2f1b614dc651bc049e63da474c176e42f"
+
+[metadata.source_provenance.scenario_format]
+origin_path = "docs/SCENARIO_FORMAT.md"
+line_ranges = ["79-81"]
+excerpt_policy = "Used to select conjunctive search terms that match exactly one sentence across both shards."
+
+[environment]
+build_timeout_sec = 600
+network_mode = "no-network"
+cpus = 1
+memory_mb = 1024
+storage_mb = 1024
+workdir = "/workspace"
+
+[agent]
+timeout_sec = 600
+
+[verifier]
+timeout_sec = 30
+environment_mode = "separate"
+network_mode = "no-network"
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 256
+storage_mb = 512

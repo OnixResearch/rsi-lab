@@ -1,0 +1,84 @@
+{
+  "format": "rwkv-clm-astra-retention-pilot/1",
+  "question": "Can one Astra-authored output edit, projected away from every successful fresh TRAIN decision activation, improve fresh multi-agent tasks without losing parent-successful solo tasks?",
+  "teacher": {
+    "model": "openai-codex/gpt-6-astra",
+    "thinking": "high",
+    "calls": 1,
+    "candidates": 3,
+    "timeout_seconds": 300,
+    "fallback": null,
+    "adjudicator": null
+  },
+  "parent": {
+    "path": "runs/astra-weight-program/20261114-03/candidate-1",
+    "projection_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "role": "Accepted experimental parent; no production promotion"
+  },
+  "pool": {
+    "seed": 281517001,
+    "train": 24,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "sample": {
+      "categories": {"delayed_fact": 1, "correction": 1, "changed_question": 1, "no_comm": 1, "dependent": 1.5},
+      "p_intervention": 0.5
+    }
+  },
+  "program": {
+    "format": "rwkv-clm-output-weight-program/1",
+    "editable": ["head.out.weight", "head.out.bias"],
+    "max_edits": 8,
+    "max_preserve": 16,
+    "max_relative_norm": 0.02,
+    "probe_points_per_episode": 8,
+    "solo_preservation": true,
+    "successful_train_projection": true,
+    "retention_anchors": "Every recorded decision, not just sampled branch points, from every parent-successful fresh TRAIN multi and solo episode",
+    "projection": "Float64 thin SVD of row-normalized augmented activations; retain singular directions above largest*1e-10; project raw delta orthogonal to that rowspace; no renormalization",
+    "numerical_refusal": "Refuse full-rank anchors, remaining delta <=raw_norm*1e-12, unchanged serialized tensors, increased norm, nonfinite values, relative anchor output drift >1e-6 or any post-cast anchor argmax change. Parent-choice mismatch invalidates capture before teacher dispatch.",
+    "no_solo_anchor": "Stop before teacher if successful solo groups are absent or exceed sixteen; no reseeding or retries"
+  },
+  "controller": {"action": "argmax", "communication": "rules", "sidecar": null, "batch_worlds": 1, "max_pendings": 128},
+  "selection": {
+    "data": "TRAIN only",
+    "admissible": "Changed weights, complete anchor coverage, all frozen tensors unchanged, zero paired successful TRAIN episode losses in both multi and solo",
+    "order": ["multi_all_correct", "multi_root_success", "negative_final_delta_norm", "proposal_order"],
+    "all_rejected": "Valid no-admissible-program outcome; retain parent and stop without generating VAL or making another call. Capture, provider, source and worker failures are invalid-instrument outcomes, not negative learning evidence."
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "model_worker_seconds_total": 1800,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "services": "require idle GPU; never change serving services",
+    "network": "model workers network-isolated",
+    "retries": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "test_execution": false,
+    "development_order": ["embed", "probe", "candidates"]
+  },
+  "validation": {
+    "cohort_seeds": [281517201, 281517202, 281517203, 281517204, 281517205, 281517206, 281517207, 281517208],
+    "episodes_per_cohort": 24,
+    "primary": {"minimum_net_gains": null, "minimum_positive_cohorts": 6, "ci95_lower_bound": 0},
+    "retention": {"maximum_paired_solo_losses": 0},
+    "model_worker_seconds_total": 3600,
+    "order": "Parent first on even cohorts, child first on odd; multi then solo; no intermediate outcome inspection",
+    "freeze": "Publish TRAIN-selected checkpoint identity and validation config before generating any VAL scenario"
+  },
+  "exclusions_from": {
+    "path": "runs/astra-feedback/validation-20261115-02",
+    "plan_sha256": "a47f4fb551e3b580edc2dd665eae40aef5976c2f6a786043f04e5bce211b816f",
+    "count": 73
+  },
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "failure": "Any incomplete population, event cap, missing anchor, changed source/checkpoint/pool, provider failure, worker failure or cap breach invalidates the attempt. No repair, retry, reseeding or alternate candidate after VAL.",
+  "claims": "One retention-focused pipeline attempt, not a causal ablation of projection versus shrinkage or increased TRAIN coverage, not sustained RSI, general retention, Harbor transfer or production promotion. Zero observed losses is not zero population risk. Repeated nominal confidence intervals do not provide an across-round false-positive guarantee.",
+  "custody": "Retain proposals, rejected candidates, complete successful-TRAIN anchor geometry, all native episode rows and source/resource receipts in at least two digest-verified copies. Prior VAL is exclusion-only, not replayed or used for training."
+}

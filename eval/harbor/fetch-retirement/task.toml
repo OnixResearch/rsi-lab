@@ -1,0 +1,55 @@
+schema_version = "1.3"
+artifacts = ["/workspace/report.json"]
+
+[task]
+name = "rwkv-clm/fetch-retirement-audit"
+description = "Independently verify a source-grounded artifact-fetch lifecycle report."
+
+[metadata]
+category = "repository-investigation"
+harbor_version = "0.24.0"
+root_task_id = "fetch-retirement-audit"
+
+[metadata.source_provenance.agent]
+origin_path = "crates/swarm-core/src/agent.rs"
+origin_sha256 = "d8c73ec1ab6d169023f0439c32cbfcd2f8adb298fd03ed407ecb2aaba70b469c"
+line_ranges = ["614"]
+excerpt_policy = "The embedded source line is copied verbatim with source indentation; SearchShard trims indentation in returned spans."
+embedded_document_id = "current-job-comment"
+embedded_text_sha256 = "bbdcae09d4be7192b46e22b9013d503a1327e55aba81e4c26c31c67147752cb9"
+
+[metadata.source_provenance.architecture]
+origin_path = "docs/ARCHITECTURE.md"
+origin_sha256 = "827ae2f03db9c00aa372339a37df810b1dbbf511092ad834a2f6ee0e9df217a2"
+line_ranges = ["402-408"]
+excerpt_policy = "Markdown soft-wrapped lines are joined at source sentence boundaries; wording and punctuation are retained."
+embedded_document_id = "artifact-fetch-ownership"
+embedded_text_sha256 = "682ca2b65c91ce470f6ba280e485ae025231ebad5f8b3898c1bdba16ae684bcc"
+
+[metadata.source_provenance.scenario_format]
+origin_path = "docs/SCENARIO_FORMAT.md"
+origin_sha256 = "048b4114a2a09db1ba2d14ea818731987c71c823bdc9951c3f925156c8c70962"
+line_ranges = ["79-81"]
+excerpt_policy = "Used to select conjunctive, sentence-unique search terms."
+
+[environment]
+build_timeout_sec = 600
+network_mode = "no-network"
+cpus = 1
+memory_mb = 1024
+storage_mb = 1024
+workdir = "/workspace"
+
+[agent]
+timeout_sec = 600
+
+[verifier]
+timeout_sec = 30
+environment_mode = "separate"
+network_mode = "no-network"
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 256
+storage_mb = 512

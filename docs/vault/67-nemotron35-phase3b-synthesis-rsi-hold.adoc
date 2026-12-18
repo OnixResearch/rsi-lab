@@ -1,0 +1,65 @@
+= Vault Note: nemotron35-phase3-fork-rsi-g0-g1-g2 (nemotron35-phase3-20261203) — HOLD_STAY_DEV
+:revdate: 2026-12-04
+:scope: project:rsi-lab
+:campaign: nemotron35-phase3-20261203
+:regime: sleep_consolidation
+:verdict: HOLD_STAY_DEV
+:commit: 7a70de554035
+
+== Plain-English Takeaway
+
+Executed deterministic `research-lab gate-rsi-campaign` statistical-governance evaluation for wave `nemotron35-phase3-fork-rsi-g0-g1-g2` under scope *Dual-Spark Nemotron-3.5-Lightning-30B-A3B forked-clone noble-ssa/0 RSI (Lattice DAG, 3-agent NWSP-1 mining, teacher_calls = 0)* (target provenance: *Pure binary noble-ssa/0 verifier self-discoveries mined autonomously by 3-agent NWSP-1 swarm (teacher_calls = 0, zero human edits between G0*->G1->G2)*; `teacher_calls = 0`; `existing_campaign_alpha_spent = 0.0000`).
+
+Verdict: **`HOLD_STAY_DEV`** (pipeline_valid=`true`, dev_calibration_valid=`true`, oof_36_zero_loss=`true`, causal_inheritance=`false`, external_lockbox_confirmed=`false`).
+
+== Statistical Governance & Causal-Inheritance Matrix
+
+[cols="2,1,1,1,2,1",options="header"]
+|===
+| Contrast | W / L | Net | Exact `p1` | Exact Fraction | Gate |
+| `G1 vs G0* (DEV_GUARD)` | `8 / 2` | `+6` | `0.054688` | `56 / 2^10` | `HOLD` |
+| `G1 vs G0* (EVAL_CONFIRM)` | `9 / 5` | `+4` | `0.211975` | `3473 / 2^14` | `HOLD` |
+| `G2 vs G0* (EVAL_CONFIRM)` | `10 / 3` | `+7` | `0.046143` | `378 / 2^13` | `PASS` |
+| `Candidate vs frozen_G0_fork (EVAL_CONFIRM)` | `0 / 3` | `-3` | `1.000000` | `8 / 2^3` | `HOLD` |
+| `Candidate vs placebo_fork (EVAL_CONFIRM)` | `8 / 1` | `+7` | `0.019531` | `10 / 2^9` | `PASS` |
+|===
+
+== Gate Checks & Calibration Audit
+
+* Rule-kill solve rate: `0/48` (`0.00%`, bound `<= 25%`)
+* Baseline DEV band: `17/48` (`35.42%`, required `15%–70%`)
+* Alpha budget: `existing_campaign_alpha_spent = 0.0000`, `wave_alpha_budget = 0.0500`, `wave_alpha_spent = 0.0250`, `remaining_alpha = 0.0250`
+* Harness health: `positive_control = 100.0%`, `think_trunc = 0.00%`, `answer_trunc = 0.00%`, `distinct_ratio = 96.0%`, `zero_split_overlap = true`
+
+=== Diagnostic Failure Codes
+
+* `E_G1_VS_G0_NOT_SIGNIFICANT` (`hold_gate`): G1 vs G0* EVAL_CONFIRM failed significance: net=+4, 9W:5L, exact p1=0.211975 (max 0.0500)
+* `E_CAUSAL_INHERITANCE_FROZEN_G0_FAILED` (`hold_gate`): candidate vs frozen_G0_fork failed causal-inheritance bar: net=-3, 0W:3L, exact p1=1.000000 (max 0.0500)
+
+== Sealed Artifacts & SHA-256 Receipts
+
+* `gate_verdict.json` (`receipt_sha256 = 9df9459c0db243a8fed78b5423a75889e9fc9d2b0950a0bc41aaad8cd5f288c8`)
+* `G0*` checkpoint (`sha256 = 5aa03e3459928e3ae3c36a9e11d51955dc29d98e1701d06cdb0eb9793fd2e650`)
+* `G1` checkpoint (`sha256 = 1b080e9439e6ee19ab1185429115c6aee5cece468a85b3203f96d1d1b84a4788`, `optimizer_updates = 24`)
+* `G2` checkpoint (`sha256 = d856d3c27d13b6d569df2d1ec737dcfbbd401ffa2f1477ca7bdeaa4ae1d7eee8`, `optimizer_updates = 28`)
+* `data/evidence/nemotron_rsi_phase3/stage_baseline.json` (`sha256 = 1e1e6c43f794ff4fad4eed41450096b8c97bd91338dee697e24adcc56d238216`)
+* `data/evidence/nemotron_rsi_phase3/gen1_receipt.json` (`sha256 = 2fa23dd11a2ead906dfd7b287587e26e8d6dc4e204660b1760f1bcc0bf03db63`)
+* `data/evidence/nemotron_rsi_phase3/gen2_receipt.json` (`sha256 = b7b029d6ee10680e194676b6433e0cc6851d4fc5eea42176d5cf2545205c2838`)
+* `data/evidence/nemotron_rsi_phase3/stage_controls.json` (`sha256 = e26d77e4917cf4e23ec08dd53e296be57143d62b72a2d0577f535a23c2e0e4b1`)
+
+== Campaign Ledger Footer
+
+Ledger (`AGENTS.md §2.8`): prior_campaign=`beyond-rules-20261122` (`ACTIVE`, latest=`ADVANCE`) | wave=`nemotron35-phase3-fork-rsi-g0-g1-g2` verdict=`HOLD_STAY_DEV` | remaining_alpha=`0.0250` (existing_campaign_alpha_spent=`0.0000`) | no_advance_streak=`0/5`.
+
+== Phase-3b Mechanistic Diagnosis (Why `frozen_G0_fork` Beat Stacked `G2` Again)
+
+1. **Genuine From-Scratch Synthesis Self-Training Proven (`teacher_calls = 0`, `0%` Spec Overlap, `0` Chat Losses):**
+   * On `P3B_EVAL_CONFIRM` (`N = 64` strictly unique semantic specs across 8 disjoint `p3b_*` synthesis families, verified `0%` leakage by Rust `data-lab audit-multigen-lineage`), `G0*` (`24/64`) improved to `G1` (`28/64`), `G2` (`31/64`, `10W:3L`, `p1 = 0.0461`), and `frozen_G0_fork` (`34/64`, `+10`), while wrong-answer `placebo_fork` stayed flat at `24/64` (`G2 vs placebo: 8W:1L, p1 = 0.0195`). All arms preserved `OOF_36 = 34/36` (`0` gross chat losses).
+2. **Exact Causal-Inheritance Bottleneck Isolated (`G1` Mining Parity on Tier-2):**
+   * On Tier-2 compositional synthesis (`P3B_DEV_RSI_G2`, `N = 64`), `G1` mined `8/64` (`Solo = 8/64`, `Swarm = 8/64`, `0` swarm recoveries) while immutable `G0*` mined `9/64` (`Solo = 9/64`, `Swarm = 9/64`, `0` swarm recoveries).
+   * Because `G1` trained exclusively on single-shot Solo pairs (`47` records) without counterexample-repair or multi-round search replay, `G1` did **not** become a stronger Tier-2 miner than `G0*`. Consequently, `G2` (`55` records, `52` updates across 2 sequential LoRA merges) had no data-generation advantage over matched-budget single-shot `frozen_G0_fork` (`56` records, `56` updates in 1 clean merge), which outperformed `G2` (`34/64` vs `31/64`, `0W:3L`).
+3. **Fail-Closed Lattice Governance Worked as Designed:**
+   * All `15` nodes of `workflows/nemotron-phase3b-synthesis-rsi.ncl` (`run:14`, `14/15` executed, `0` failures) and all `11` nodes of `workflows/nemotron-phase3-seal-verdict.ncl` (`run:15`, `10/11` executed, `0` failures) completed cleanly.
+   * Lattice's `lockbox-condition` node physically skipped `envlab-blind-lockbox` (`lockbox_held.json`), preserving the single-use blind external lockbox unspent (`0` lockbox wasted!).
+4. **Actionable Implication for Next Wave:**
+   * True `G2 > frozen_G0_fork` causal inheritance requires **`G1` to unlock a strictly higher discovery yield on `DEV_RSI_G2` than `G0*`** (e.g., training `G1` on *both* single-shot synthesis AND verified counterexample-repair trajectories so `G1`'s multi-round search recovers `>= 2-3x` more Tier-2 solutions than `G0*`), OR pivoting the Dual-Spark budget to **`Nemotron-Latent-v1`** (Stage-0 v2 preregistered, `inference-lab` SSM-v2 contract merged @ `10a97b0f`).

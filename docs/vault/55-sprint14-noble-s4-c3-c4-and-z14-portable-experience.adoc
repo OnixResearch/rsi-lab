@@ -1,0 +1,55 @@
+= Sprint 14 — Live `noble-lang @ f6b609b7` Self-Hosting & Native ARM64 (`Wave S4`, `Wave C3`, `Wave C4`) + Cross-Architecture Working-Memory Belief Revision, Commutativity & Portable Experience (`Wave Z14`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, sprint14, wave-s4, wave-c3, wave-c4, wave-z14, pure-rust, cuda, noble-lang, arm64, nvptx, tensor-core, latent-telepathy, pact-check, belief-revision, commutativity, xbridge
+:updated: 2026-11-30
+
+== 1. Overview & Strict Governance Custody
+
+Sprint 14 executed **four independent 100% Pure-Rust + CUDA GPU waves** (zero Python/PyTorch in inference or training) across the 3-Spark DGX GB10 cluster (`gb10-node-2`, `gb10-node-1`, `gb10-node-3`), integrating the latest advances in `OnixResearch/noble-lang @ f6b609b7` strictly read-only (`git archive`, `noble_repo_writes = 0`) alongside the next frontier of cross-architecture `Qwen3-8B -> 256 B INT8 -> Frozen RWKV-7-1.5B` latent communication. Every single wave passed independent read-only adversarial `FINAL_APPROVE` from `auditor11`, finished strictly `<= 1,650s < 1,800s` cumulative GPU, spent `0.0` existing-campaign `α`, preserved `12/12` (`0`-regression) Retention Anchor across all checkpoints, and left active campaign ledgers, `VAL`, `data/registry.jsonl`, `ratchet.json`, and `runs/coord/r2/best/bundle` untouched.
+
+== 2. Wave S4 — Live GB10 Certified Self-Hosted Noble RWKV-7 NVPTX Parity & Split-Plane Control (`gb10-node-2`)
+
+* **Artifacts & Custody:** Merge commit `16139c2c` (pre-GPU freeze `2c8c462a`, evidence `4390d256`, `crates/rsi-runner/src/noble_rwkv_selfhost_s4.rs`, `data/evidence/wave_s4_noble_rwkv_selfhost.json` `sha256 = 49921fb29df61e813470f02dc47d6e6b87e1211857bb9a54903b46a7e018e546`, `46.45s` GPU / `47.03s` wall, `optimizer_updates = 0`, `teacher_calls = 0`, `Ret = 12/12`, `0` warnings, `5/5` tests PASS).
+* **Part 1 — `rwkv_plane.rs` Split-Plane Linear Control:**
+  * Static layout verifier caught the historical `B >= 683` `u32`/`i32` state-offset overflow (`i32` byte overflow starting at `B = 512`, `i32` element overflow at `B = 683`, `u32` element overflow at `B = 2,048`) and certified `B = 1..6,144` under `I64` (`24L` & `26L`).
+  * Fail-closed linear-resource ownership rejected **`12/12` (`100%`)** `LinearResource { CudaHandle }` double-use, leak, and missing async-fence attacks; verified **`8/8`** `24L -> 26L` zero-drift layer-graft invariants.
+* **Part 2 — Live GB10 NVPTX Kernel Parity vs. `f64` & `swarm-cuda`:**
+  * `lower_wkv7_scan`: **`8,388,608/8,388,608` (`100%`)** lanes strictly within `NGRAPH-ERR-01` (`max_y_diff = 1.47e-10`), **bit-exact `0.0` diff (`cos = 1.0`) vs. `swarm-cuda`** (`swarm-cuda` `5.64×` faster).
+  * `lower_gemm_tiled`: **`9,568,256/9,568,256` (`100%`)** lanes within `NGRAPH-ERR-01`; Noble `tc_tf32` Tensor Core MMA reached **`7.20 TFLOPS` (`45.7%` cuBLAS)** and `regtile64` reached **`6.11 TFLOPS` (`38.1%` cuBLAS)**.
+  * `lower_rwkv7_layer`: Certified `q64`/`q256` profiles achieved **bit-exact `0.0` diff vs. cuBLAS** (`3.0×` slower than `swarm-cuda`); raw unscaled Layer-0 weights (`max_abs_w = 20.66`) honestly triggered `NGRAPH-ERR-01`'s fail-closed `L_inf` static refusal while executing empirically at `max_diff = 7.05e-6` (`min_cos = 0.9999999999983`).
+  * Live `RWKV7-G1j-1.5B` split-plane `I64` decode ran `B = 1..2,048` (`2,455 tok/s` at `B = 512`, `2,380 tok/s` at `B = 2,048`, `0` overflows) alongside live `24L -> 26L` graft (`0.0` max abs logit diff, `12/12` retention).
+
+== 3. Wave C3 — Live `noble-lang @ f6b609b7` Native ARM64 (`6,393.8×`) & Unconfounded Noble Wake-Sleep (`gb10-node-1`)
+
+* **Artifacts & Custody:** Merge commit `d9182b75` (pre-GPU freeze `393aeb82`, evidence `5ee6af19`, `crates/rsi-runner/src/noble_wake_sleep_c3.rs`, `data/evidence/wave_c3_noble_native_wake_sleep.json` `sha256 = 0a942863927f6ae64a811eaea77765f70afc495574dcfd07b4d0ddcd010714fa`, `1,161.60s` GPU [`~1,642s <= 1,650s` session], `teacher_calls = 0`, `used_canonical_fallback = false`, `reference_solutions_injected = 0`, `Ret = 12/12` across ALL `6` checkpoints).
+* **Part 1 — Live `noble-lang @ f6b609b7` Integration & ARM64 Native Codegen:**
+  * Wired `crates/rsi-governance/src/godel_corpus.rs` traits live to `noble-lang @ f6b609b7`: `STP-MASK-01` `72/72` (`0` underflows, **`1.65M` agent masks/sec**), `eval_pool` `1,024/1,024` (`0` leaked arenas), `TcbManifest` (`65d14b34…`), `L14` `reflect_escapes` `8/8` refused (`true`) & `8/8` accepted (`false`), `16/16` Tier-0 `ngraph-cert/3` agreement, `4/4` adversarial tamper refused.
+  * `lower_noble_native` ARM64 (`32` kernels × `128` vectors): **`4,096/4,096` (`100%`)** exact 64-bit parity (`0` mismatches), **`6,393.8×` measured speedup (`11,127.7 ns -> 1.740 ns/eval`)** over Wave N1's bytecode VM.
+* **Part 2 — Unconfounded `B = 128` Stepping-Stone Wake-Sleep:**
+  * Lifted `Gen-0 DevEval` **`0/64 -> 49/64` (`76.56%`, exact McNemar `p_2 = 3.55e-15`)** with `0` canonical fallback, discovered `8/64` certified solutions on `Wake Forge-B` (`0` false positives, `3` live `ngraph-cert/3` library idioms), and honestly logged **`0/64` Blind Lockbox (`verdict = "NO_ADVANCE_INVESTIGATE"`)**, isolating two exact root causes: (1) an operator distribution mismatch (`] dip -` absent from Bootstrap) and (2) low-temperature Wake collapse (`56.5%–76.0%` duplicate `#t` memo hits).
+
+== 4. Wave C4 — Matched-Operator `64/64` (`100.0%`) Constrained & Raw Unconstrained Noble DevEval + High-T Diagnosis (`gb10-node-1`)
+
+* **Artifacts & Custody:** Merge commit `22a74118` (pre-GPU freeze `50371dac`, evidence `e3325a5e`, `crates/rsi-runner/src/noble_wake_sleep_c4.rs`, `data/evidence/wave_c4_noble_wake_sleep_matched.json` `sha256 = 5f477791ca99c70f40eb8a682e186a188a2482ac2aabfae8b65fea00457d18f7`, `847.04s` GPU [`~1,502s <= 1,650s` session], `teacher_calls = 0`, `used_canonical_fallback = false`, `reference_solutions_injected = 0`, `112 == 112` exact compute parity, `Ret = 12/12` across ALL `6` checkpoints, zero rollbacks, `6/6` tests PASS).
+* **Part 1 — Verified Live `noble-lang @ f6b609b7` Parity:** `STP-MASK-01` `72/72` (`0` underflows), `bench2048` (`B = 128`) **`3.07M` masks/sec**, `eval_pool` `1,024/1,024`, `L14` `8/8` refused & `8/8` accepted, `16/16` Tier-0 `ngraph-cert/3`, `4/4` tamper refused, and ARM64 native **`4,096/4,096` exact parity at `6,274.1×` speedup (`11,083.4 ns -> 1.767 ns`)**.
+* **Part 2 — Matched `50/50` `] dip +` / `] dip -` Corpus & `100.0%` DevEval Breakthrough:**
+  * Across `5,376` tasks (`688,128` BV64 checks, `0%` 5-way overlap across all `10` pairwise checks), resolving Wave C3's operator hole drove `Gen-0 DevEval` from `0/64` to **`64/64 (100.0%)` constrained (`STP-MASK-01`) AND `64/64 (100.0%)` raw unconstrained (`+64/-0`, exact McNemar `p_2 = 1.084e-19`, `32/32` `] dip +` & `32/32` `] dip -`, `max_f64_nullspace_leakage = 7.59e-16`)**.
+  * **Honest Wake & Blind Lockbox Diagnosis (`verdict = "NO_ADVANCE_INVESTIGATE"`):** High-T Wake (`B = 128`, `T = 0.95..1.65`, `top_k = 4`, `top_p = 0.92`) cut duplicate `#t` memo hits nearly in half (`37.1%–38.5%` vs C3's `56.5%–76.0%`) and cleanly rejected `1` public-only FP via 128-vec certification, yet discovered `0/64` on Forge-A/B and scored `0/64` across all 5 Blind Lockbox arms (`22–24/64` unconstrained compile pass vs `Base 0/64`, `p_2 = 1.0`). Mechanistic diagnosis for Wave C5: `Gen-0` over-peaked to `val_nll = 0.007` across 10 Bootstrap families with `0%` word-0 `dup *` exposure, so `top_k = 4` truncated `dup` out of word-0 sampling on `Forge-A` (`6/8` families start with `dup *`).
+
+== 5. Wave Z14 — Cross-Architecture Portable Experience, Working-Memory Belief Revision & Section 7 Commutativity (`gb10-node-3`)
+
+* **Artifacts & Custody:** Merge commit `a43e97a6` (pre-GPU freeze `3e295dc9`, evidence `aa15b6d5`, `crates/rsi-runner/src/latent_experience_z14.rs`, `data/evidence/wave_z14_portable_experience.json` `sha256 = 86e7342965506ae0c5587779b2ea660ac0bc9325565c69146c6f524358d60c4b`, `694.1s <= 1,650s` GPU, `100%` frozen `Qwen3-8B` + `100%` frozen `RWKV-7-1.5B` on Tracks A & B [`optimizer_updates = 0`], `126/126` McNemar `p_2` verified to `1.32e-14`, `0` per-example mismatches, `Ret = 12/12`, `0.0` birth drift).
+* **Track Z14-B (Breakthrough — Multi-Turn Working-Memory Belief Revision & Section 7 Commutativity, `N = 48`, `optimizer_updates = 0`):**
+  * **Path 3 (`two_packet_revision`: sequential `256 B` `B(s_1)` then slot-only `B(s_2)` into the SAME frozen `RWKV-7` state):**
+    * **Fact-1 revision:** **`48/48` (`100.0%`, `0/48` stale, `p_2 = 7.11e-15` vs `pkt1_only` & `cf_swap_pkt2`, `p_2 = 1.14e-13` vs `placebo_pkt2 4/48`)**.
+    * **Fact-2 unrelated preservation:** **`41/48` (`85.4%`, `p_2 = 3.73e-9` vs `none 12/48`)**.
+    * **Joint (revised Fact 1 AND preserved Fact 2):** **`41/48` (`85.4%`, `p_2 <= 7.28e-12` vs ALL controls)**.
+    * **Surgical `cf_swap_pkt2`:** **`48/48` (`100.0%`) exact `cf_target` redirection on Fact 1 while preserving unrelated Fact 2 at `40/48` (`83.3%`)**.
+  * **Path 2 (`U_RWKV(B(s), x)` — frozen `RWKV-7` self-updates from text `x` after `256 B` packet):** `revised_slot = 36/48` (`75.0%`), `preserved_mode = 40/48` (`83.3%`), **`joint = 32/48` (`66.7%` vs `none 2/48`, `p_2 = 1.86e-9`)**, and **zero-leak `cf_swap`: `cf_target = 36/48` vs `orig = 0/48` (`p_2 = 2.91e-11`)**.
+  * **Section 7 Commutativity (`Path 1 B(U_Qwen(s,x))` `35/48` vs. `Path 2 U_RWKV(B(s),x)` `36/48`):** `slot_agreement = 24/48` (`50.0%`), `mode_agreement = 28/48` (`58.3%`), `joint_agreement = 12/48` (`25.0%`) — establishing genuine partial cross-architecture commutativity under `0`-update bridges.
+* **Track Z14-A (Invented Post-Training Noble Algebras, `N = 64`, `optimizer_updates = 0`):**
+  * `latent_post_f0 = 36/64` beat `none 1/64` (`p_2 = 5.82e-11`), `placebo 9/64` (`p_2 = 1.40e-6`), `pre_f0 8/64` (`+43.75 pp`, `p_2 = 7.45e-9`), and `live_qwen3_text 18/64` (`p_2 = 1.21e-4`), **while `PACT-Check` honestly caught `mean_packet`/`learned_constant = 30/64` (`p_2 = 0.146` n.s.) and the `1.5B` multi-query ceiling (`Q2`/`Q3` `ALL3 = 0/64` for both `latent` & `oracle`)**.
+* **Track Z14-C (`XBridge` Lexical Anchors + `P_null` Receiver Adaptation on `N = 32` Surgical Rust Crates):**
+  * **`XBridge` lexical anchor (`<= 27 B`, mean `15.5 B`) lifted unseen 8-way exact entity recovery from `8/64` (`12.5%` in Z13B) to `17/32` (`53.1%`, `+40.6 pp`)**.
+  * All `7` arms (including `pnull_adapted` [`16` updates, `Ret = 12/12`, `pnull_leak = 3.44e-16`, `birth_drift = 0.0`, `DEV NLL 0.0870 -> 0.0839`] and `frozen_plus_oracle`) scored **`0/32`** real-`rustc` compile, honestly bounding free-form multi-file Rust code patching on a `1.5B` receiver.

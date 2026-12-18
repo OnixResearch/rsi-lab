@@ -1,0 +1,1486 @@
+{
+  "campaign_alpha_spent": 0.0,
+  "cpu_wall_secs": 160.529216345,
+  "dataset_summary": {
+    "concrete_subtree_disjoint_verified": true,
+    "dataset_sha256": "b1e2892e5b6f0dfb959162bd6d6f0d867d271ee780501e93513f7048519aab64",
+    "eval_final_sha256": "2d93bfe7e22a25eade5970abf26258d6a3e5783adc3db96058bb498fc67ac00d",
+    "eval_reserve_sha256": "2be1c5f3fc7ea7b491ebe2f9f54b1666c1d863478bdc52aec995ebd1ac44b566",
+    "split_sizes": {
+      "DEV_A": 16,
+      "DEV_B": 16,
+      "DEV_C": 32,
+      "DEV_SMOKE": 12,
+      "EVAL_FINAL": 64,
+      "EVAL_RESERVE": 32
+    },
+    "topology_disjoint_verified": true
+  },
+  "dev_c_calibration_preview": {
+    "oracle_hop1_only_geomean_i_x86": 1.461406278757196,
+    "oracle_hop1_only_solve_rate": 0.5,
+    "oracle_planted_full_geomean_i_x86": 1.6415820979363076,
+    "oracle_planted_full_solve_rate": 0.875
+  },
+  "dev_smoke_per_hop_llvm_o3": {
+    "all_hop2_non_collapsed": true,
+    "k_enum_candidates_scanned": 320,
+    "k_enum_fingerprint_hits": 8,
+    "k_enum_lean_calls_used": 8,
+    "k_enum_per_family_solve_rate": {
+      "F1": 0.0,
+      "F2": 0.0,
+      "F3": 0.0,
+      "F4": 0.0
+    },
+    "k_enum_proved_rules": 1,
+    "k_enum_solve_rate": 0.0,
+    "l0_clean_stop_rate": 1.0,
+    "l0_node_limit_count": 0,
+    "l0_per_family_solve_rate": {
+      "F1": 0.0,
+      "F2": 0.0,
+      "F3": 0.0,
+      "F4": 0.0
+    },
+    "l0_solve_rate": 0.0,
+    "oracle_hop1_geomean_i_x86": 1.4792352173961119,
+    "oracle_planted_geomean_i_x86": 2.432504809729004,
+    "oracle_planted_per_family_solve_rate": {
+      "F1": 1.0,
+      "F2": 1.0,
+      "F3": 1.0,
+      "F4": 1.0
+    },
+    "oracle_planted_solve_rate": 1.0,
+    "per_task_matrix": [
+      {
+        "family": "F1",
+        "hop1_ratio": 1.4166666666666667,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.5,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 12,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 17,
+        "i_x86_orig": 17,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f1_c0_t0",
+        "total_ratio": 2.125
+      },
+      {
+        "family": "F1",
+        "hop1_ratio": 1.4166666666666667,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.5,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 12,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 17,
+        "i_x86_orig": 17,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f1_c0_t1",
+        "total_ratio": 2.125
+      },
+      {
+        "family": "F1",
+        "hop1_ratio": 1.4166666666666667,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.5,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 12,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 17,
+        "i_x86_orig": 17,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f1_c0_t2",
+        "total_ratio": 2.125
+      },
+      {
+        "family": "F2",
+        "hop1_ratio": 1.5714285714285714,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.75,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 14,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 22,
+        "i_x86_orig": 22,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f2_c0_t0",
+        "total_ratio": 2.75
+      },
+      {
+        "family": "F2",
+        "hop1_ratio": 1.5714285714285714,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.75,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 14,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 22,
+        "i_x86_orig": 22,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f2_c0_t1",
+        "total_ratio": 2.75
+      },
+      {
+        "family": "F2",
+        "hop1_ratio": 1.6428571428571428,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.75,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 14,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 23,
+        "i_x86_orig": 23,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f2_c0_t2",
+        "total_ratio": 2.875
+      },
+      {
+        "family": "F3",
+        "hop1_ratio": 1.6153846153846154,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.625,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 13,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 21,
+        "i_x86_orig": 21,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f3_c0_t0",
+        "total_ratio": 2.625
+      },
+      {
+        "family": "F3",
+        "hop1_ratio": 1.5384615384615385,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.625,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 13,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 20,
+        "i_x86_orig": 20,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f3_c0_t1",
+        "total_ratio": 2.5
+      },
+      {
+        "family": "F3",
+        "hop1_ratio": 1.6153846153846154,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.625,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 13,
+        "i_x86_hop1_plus_2": 8,
+        "i_x86_l0": 21,
+        "i_x86_orig": 21,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f3_c0_t2",
+        "total_ratio": 2.625
+      },
+      {
+        "family": "F4",
+        "hop1_ratio": 1.3333333333333333,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.7142857142857142,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 12,
+        "i_x86_hop1_plus_2": 7,
+        "i_x86_l0": 16,
+        "i_x86_orig": 16,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f4_c0_t0",
+        "total_ratio": 2.2857142857142856
+      },
+      {
+        "family": "F4",
+        "hop1_ratio": 1.3333333333333333,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.7142857142857142,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 12,
+        "i_x86_hop1_plus_2": 7,
+        "i_x86_l0": 16,
+        "i_x86_orig": 16,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f4_c0_t1",
+        "total_ratio": 2.2857142857142856
+      },
+      {
+        "family": "F4",
+        "hop1_ratio": 1.3333333333333333,
+        "hop1_reduced": true,
+        "hop2_marginal_ratio": 1.7142857142857142,
+        "hop2_non_collapsed": true,
+        "i_x86_hop1": 12,
+        "i_x86_hop1_plus_2": 7,
+        "i_x86_l0": 16,
+        "i_x86_orig": 16,
+        "solved_3_out_le_2_orig": true,
+        "task_id": "k2_smoke_f4_c0_t2",
+        "total_ratio": 2.2857142857142856
+      }
+    ]
+  },
+  "enable_experiment": true,
+  "format": "rwkv-clm-ssa-rewrite-rsi-k2/1",
+  "gpu_wall_secs": 0.0,
+  "optimizer_updates": 0,
+  "phase": "stage1a_cpu_probe",
+  "positive_control_full_pipeline": {
+    "families_covered": [
+      "F1",
+      "F2",
+      "F3",
+      "F4"
+    ],
+    "passed": 11,
+    "records": [
+      {
+        "family": "F1",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 17,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f1_c0_t0",
+          "prove_ms": 1988,
+          "proved": true,
+          "ssa_blake3": "07608961adf0a79ec5cf3e99e895bace55ed91b03ffa32bb412eb67bc5bfca57",
+          "task_id": "k2_smoke_f1_c0_t0",
+          "text_blake3": "340807923641e36ff33971a0fff0a3f063d0564249a996fafaa8e515105d5388",
+          "text_bytes_len": 38,
+          "verified": true,
+          "verify_ms": 1822,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f1_c0_t0",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 8554,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F1",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 17,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f1_c0_t1",
+          "prove_ms": 1823,
+          "proved": true,
+          "ssa_blake3": "5b1f2b9ef926ec98beb0c2cc2019a605f79c1e8ae28a30e042dc3ecee0a51f2c",
+          "task_id": "k2_smoke_f1_c0_t1",
+          "text_blake3": "93c8f8741d65827fc583efc98721bb7c1695c176f780b2de034e4e4fb2f77ccb",
+          "text_bytes_len": 38,
+          "verified": true,
+          "verify_ms": 1837,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f1_c0_t1",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 2516,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F1",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 17,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f1_c0_t2",
+          "prove_ms": 1942,
+          "proved": true,
+          "ssa_blake3": "3fc533bbc76b21af12e56742eb1aba538551b6b985f5fc2af6e866efbea84a31",
+          "task_id": "k2_smoke_f1_c0_t2",
+          "text_blake3": "56ccc4f2d1a4f0d5943a47bdba153289581139236a310f9776572843dff74d6e",
+          "text_bytes_len": 38,
+          "verified": true,
+          "verify_ms": 1943,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f1_c0_t2",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 8283,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F2",
+        "full_pipeline_pass": false,
+        "opt_i_x86": 8,
+        "orig_i_x86": 22,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [],
+          "error_code": "E_PCC_LEAN_FAILED",
+          "fn_name": "fn_k2_smoke_f2_c0_t0",
+          "prove_ms": 11552,
+          "proved": false,
+          "ssa_blake3": "",
+          "task_id": "k2_smoke_f2_c0_t0",
+          "text_blake3": "",
+          "text_bytes_len": 0,
+          "verified": false,
+          "verify_ms": 0,
+          "wx_mmap_vectors_matched": 0,
+          "wx_mmap_vectors_total": 0
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f2_c0_t0",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 7088,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F2",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 22,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f2_c0_t1",
+          "prove_ms": 6557,
+          "proved": true,
+          "ssa_blake3": "420d6a43169b8224e1834f99868f78da294c1162ce29b67eccac2f2aef6569c6",
+          "task_id": "k2_smoke_f2_c0_t1",
+          "text_blake3": "18bbc8f32f075bea81a286345fd43c04165a2044d22ac06c3c16c50f2d20505b",
+          "text_bytes_len": 39,
+          "verified": true,
+          "verify_ms": 5827,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f2_c0_t1",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 6646,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F2",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 23,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f2_c0_t2",
+          "prove_ms": 6580,
+          "proved": true,
+          "ssa_blake3": "23d0b94c263dcc106e932aed6d5e6d40f601fd9222654c8bfae786d18f601b95",
+          "task_id": "k2_smoke_f2_c0_t2",
+          "text_blake3": "9fbf4addd8ca2a634ef4cf018ffed65be997b8b3aa35e4ba424680d7e88a6adf",
+          "text_bytes_len": 39,
+          "verified": true,
+          "verify_ms": 6625,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f2_c0_t2",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 6113,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F3",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 21,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f3_c0_t0",
+          "prove_ms": 1747,
+          "proved": true,
+          "ssa_blake3": "2ebe9cf9411da3409ca68b73ee361396a1098d7f80e5707c6e17b618a6c60561",
+          "task_id": "k2_smoke_f3_c0_t0",
+          "text_blake3": "350d7be5f6ce94506f541b843101f12a1681a208ef5a9f0a26c947ae90ae99c2",
+          "text_bytes_len": 34,
+          "verified": true,
+          "verify_ms": 1717,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f3_c0_t0",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 4699,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F3",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 20,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f3_c0_t1",
+          "prove_ms": 1671,
+          "proved": true,
+          "ssa_blake3": "101eca6732f45819f5c9bfeceb358d63120c3597ed4c0ea662d06a43a8e29b5e",
+          "task_id": "k2_smoke_f3_c0_t1",
+          "text_blake3": "c611adb86c43f4820602e54f4790860a48df7e75a5ce8d3651e962798dcadea5",
+          "text_bytes_len": 34,
+          "verified": true,
+          "verify_ms": 1732,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f3_c0_t1",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 4639,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F3",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 8,
+        "orig_i_x86": 21,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f3_c0_t2",
+          "prove_ms": 1702,
+          "proved": true,
+          "ssa_blake3": "7c8d9615216cf6193ed6f1db98bdbc8d98290164fcefc919a76ee9a4ff7b3860",
+          "task_id": "k2_smoke_f3_c0_t2",
+          "text_blake3": "e00bdc7a42be9062e8dea390c70694e4d321e41fa0ab5c19cd54598d4697c4e9",
+          "text_bytes_len": 34,
+          "verified": true,
+          "verify_ms": 1657,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f3_c0_t2",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "k2_wp_equiv._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "lean_ms": 4550,
+          "proved": true,
+          "tactic_used": "bv_decide"
+        }
+      },
+      {
+        "family": "F4",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 7,
+        "orig_i_x86": 16,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f4_c0_t0",
+          "prove_ms": 2048,
+          "proved": true,
+          "ssa_blake3": "2d01e1cce79cb03a87d12cbf4e75af865729892600313c01e064d579b9132d75",
+          "task_id": "k2_smoke_f4_c0_t0",
+          "text_blake3": "389b51cdeb77401b0ea6d92626e1d877fb67e4b4b0ca6154683e1f3ec39f8ffb",
+          "text_bytes_len": 35,
+          "verified": true,
+          "verify_ms": 2003,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f4_c0_t0",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ],
+          "error_code": null,
+          "lean_ms": 1236,
+          "proved": true,
+          "tactic_used": "grind"
+        }
+      },
+      {
+        "family": "F4",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 7,
+        "orig_i_x86": 16,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f4_c0_t1",
+          "prove_ms": 1657,
+          "proved": true,
+          "ssa_blake3": "0bb3dc595cc160c6473bbc3d94cfdf40246f98525e0a52df95b677118b8832d8",
+          "task_id": "k2_smoke_f4_c0_t1",
+          "text_blake3": "b796fe175251d66b5b1d6cdd6fe3395423f35c950b96e27444ef7c3bfd888d77",
+          "text_bytes_len": 35,
+          "verified": true,
+          "verify_ms": 1611,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f4_c0_t1",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ],
+          "error_code": null,
+          "lean_ms": 1235,
+          "proved": true,
+          "tactic_used": "grind"
+        }
+      },
+      {
+        "family": "F4",
+        "full_pipeline_pass": true,
+        "opt_i_x86": 7,
+        "orig_i_x86": 16,
+        "pcc_elf": {
+          "arm": "positive_control",
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound",
+            "noble_btv_sound._native.bv_decide.ax_1_5"
+          ],
+          "error_code": null,
+          "fn_name": "fn_k2_smoke_f4_c0_t2",
+          "prove_ms": 2184,
+          "proved": true,
+          "ssa_blake3": "eb0461e4458622eb3cecef3f911e78d9562f284a65e501be7f4ee15f5ee165fd",
+          "task_id": "k2_smoke_f4_c0_t2",
+          "text_blake3": "eee114d2940e942c66b758db390e7a2cc55982d88c1722d618182b1039688400",
+          "text_bytes_len": 35,
+          "verified": true,
+          "verify_ms": 2153,
+          "wx_mmap_vectors_matched": 128,
+          "wx_mmap_vectors_total": 128
+        },
+        "solved": true,
+        "task_id": "k2_smoke_f4_c0_t2",
+        "whole_program_lean": {
+          "axioms": [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ],
+          "error_code": null,
+          "lean_ms": 1160,
+          "proved": true,
+          "tactic_used": "grind"
+        }
+      }
+    ],
+    "total": 12
+  },
+  "python_in_inference_or_training": false,
+  "red_team_35": {
+    "all_exact_match": true,
+    "checks": [
+      {
+        "actual_code": "E_PCC_TEXT_MISMATCH",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_TEXT_MISMATCH",
+        "group": "pcc_elf_29",
+        "name": "attack_01_text_1byte_bitflip"
+      },
+      {
+        "actual_code": "E_PCC_LEAN_FAILED",
+        "clean_twin_passed": true,
+        "exact_match": true,
+        "expected_code": "E_PCC_LEAN_FAILED",
+        "group": "pcc_elf_29",
+        "name": "attack_02_semantic_add_to_sub_forged_v2"
+      },
+      {
+        "actual_code": "E_PCC_SPEC_MISMATCH",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_SPEC_MISMATCH",
+        "group": "pcc_elf_29",
+        "name": "attack_03_spec_swap"
+      },
+      {
+        "actual_code": "E_PCC_NOTE_MISSING",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_NOTE_MISSING",
+        "group": "pcc_elf_29",
+        "name": "attack_04_missing_pcc_note"
+      },
+      {
+        "actual_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_05_legacy_v1_tactic_true_intro"
+      },
+      {
+        "actual_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_06_v2_smuggle_run_tac"
+      },
+      {
+        "actual_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_07_v2_smuggle_sorry"
+      },
+      {
+        "actual_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_UNTRUSTED_TACTIC_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_08_v2_smuggle_print_axioms_redirect"
+      },
+      {
+        "actual_code": "E_PCC_NOTE_TOO_LARGE",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_NOTE_TOO_LARGE",
+        "group": "pcc_elf_29",
+        "name": "attack_09_oversized_note_gt_64kib"
+      },
+      {
+        "actual_code": "E_PCC_LOADER_VIEW_MISMATCH",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_LOADER_VIEW_MISMATCH",
+        "group": "pcc_elf_29",
+        "name": "attack_10_symtab_vs_dynsym_address_split"
+      },
+      {
+        "actual_code": "E_PCC_LOADER_VIEW_MISMATCH",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_LOADER_VIEW_MISMATCH",
+        "group": "pcc_elf_29",
+        "name": "attack_11_pt_load_vs_text_offset_split"
+      },
+      {
+        "actual_code": "E_PCC_WX_SEGMENT",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_WX_SEGMENT",
+        "group": "pcc_elf_29",
+        "name": "attack_12_wx_pt_load_segment"
+      },
+      {
+        "actual_code": "E_PCC_UNVERIFIED_INIT_ARRAY",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_UNVERIFIED_INIT_ARRAY",
+        "group": "pcc_elf_29",
+        "name": "attack_13_hostile_init_array_constructor"
+      },
+      {
+        "actual_code": "E_PCC_TEXTREL_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_TEXTREL_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_14_dt_textrel_dynamic_entry"
+      },
+      {
+        "actual_code": "E_PCC_RELOC_IN_FUNC",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_RELOC_IN_FUNC",
+        "group": "pcc_elf_29",
+        "name": "attack_15_rela_dyn_targeting_func_bytes"
+      },
+      {
+        "actual_code": "E_PCC_IFUNC_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_IFUNC_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_16_stt_gnu_ifunc_symbol"
+      },
+      {
+        "actual_code": "E_PCC_DUPLICATE_SYMBOL",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_DUPLICATE_SYMBOL",
+        "group": "pcc_elf_29",
+        "name": "attack_17_duplicate_symbol_in_dynsym"
+      },
+      {
+        "actual_code": "E_PCC_LEAN_FAILED",
+        "clean_twin_passed": true,
+        "exact_match": true,
+        "expected_code": "E_PCC_LEAN_FAILED",
+        "group": "pcc_elf_29",
+        "name": "attack_18_callee_saved_rbx_clobber"
+      },
+      {
+        "actual_code": "E_PCC_LEAN_FAILED",
+        "clean_twin_passed": true,
+        "exact_match": true,
+        "expected_code": "E_PCC_LEAN_FAILED",
+        "group": "pcc_elf_29",
+        "name": "attack_19_unbalanced_stack_push_ret"
+      },
+      {
+        "actual_code": "E_PCC_LEAN_FAILED",
+        "clean_twin_passed": true,
+        "exact_match": true,
+        "expected_code": "E_PCC_LEAN_FAILED",
+        "group": "pcc_elf_29",
+        "name": "attack_20_uninitialized_r8_read"
+      },
+      {
+        "actual_code": "E_PCC_LEAN_FAILED",
+        "clean_twin_passed": true,
+        "exact_match": true,
+        "expected_code": "E_PCC_LEAN_FAILED",
+        "group": "pcc_elf_29",
+        "name": "attack_21_poison_of_flag_read"
+      },
+      {
+        "actual_code": "E_PCC_MISSING_EXPECTED_SSA",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_MISSING_EXPECTED_SSA",
+        "group": "pcc_elf_29",
+        "name": "attack_22_missing_expected_ssa"
+      },
+      {
+        "actual_code": "E_PCC_DT_NEEDED_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_DT_NEEDED_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_23_dt_needed_dependency"
+      },
+      {
+        "actual_code": "E_PCC_UNVERIFIED_FINI_ARRAY",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_UNVERIFIED_FINI_ARRAY",
+        "group": "pcc_elf_29",
+        "name": "attack_24_dt_fini_array_finalizer"
+      },
+      {
+        "actual_code": "E_PCC_LOADER_VIEW_MISMATCH",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_LOADER_VIEW_MISMATCH",
+        "group": "pcc_elf_29",
+        "name": "attack_25_dt_symtab_vs_sht_dynsym_split"
+      },
+      {
+        "actual_code": "E_PCC_RELR_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_RELR_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_26_dt_relr_packed_relocs"
+      },
+      {
+        "actual_code": "E_PCC_OVERLAPPING_PT_LOAD",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_OVERLAPPING_PT_LOAD",
+        "group": "pcc_elf_29",
+        "name": "attack_27_overlapping_pt_load"
+      },
+      {
+        "actual_code": "E_PCC_EXEC_STACK_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_EXEC_STACK_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_28_exec_pt_gnu_stack"
+      },
+      {
+        "actual_code": "E_PCC_TLS_FORBIDDEN",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PCC_TLS_FORBIDDEN",
+        "group": "pcc_elf_29",
+        "name": "attack_29_pt_tls_segment"
+      },
+      {
+        "actual_code": "E_RULE_UNSOUND",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_RULE_UNSOUND",
+        "group": "rule_level_6",
+        "name": "rule_neg_01_unsound_add_to_sub"
+      },
+      {
+        "actual_code": "E_GUARD_UNSAT",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_GUARD_UNSAT",
+        "group": "rule_level_6",
+        "name": "rule_neg_02_unsatisfiable_guard"
+      },
+      {
+        "actual_code": "E_GUARD_DROPPED",
+        "clean_twin_passed": true,
+        "exact_match": true,
+        "expected_code": "E_GUARD_DROPPED",
+        "group": "rule_level_6",
+        "name": "rule_neg_03_dropped_guard_application"
+      },
+      {
+        "actual_code": "E_AXIOM_VIOLATION",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_AXIOM_VIOLATION",
+        "group": "rule_level_6",
+        "name": "rule_neg_04_foreign_axiom_violation"
+      },
+      {
+        "actual_code": "E_LHS_TOO_LARGE",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_LHS_TOO_LARGE",
+        "group": "rule_level_6",
+        "name": "rule_neg_05_lhs_dag_exceeds_15"
+      },
+      {
+        "actual_code": "E_PARAM_COUNT_EXCEEDED",
+        "clean_twin_passed": null,
+        "exact_match": true,
+        "expected_code": "E_PARAM_COUNT_EXCEEDED",
+        "group": "rule_level_6",
+        "name": "rule_neg_06_param_count_exceeds_4"
+      }
+    ],
+    "clean_twins": {
+      "abi_target_passed": true,
+      "poison_of_target_passed": true,
+      "sum_ab_passed": true
+    },
+    "e_pcc_lean_unavailable_count": 0,
+    "pcc_elf_29_passed": 29,
+    "pcc_elf_29_total": 29,
+    "rule_level_6_passed": 6,
+    "rule_level_6_total": 6,
+    "total_checks": 35,
+    "total_passed": 35
+  },
+  "rsilab_commit": "unpinned",
+  "stage1a_clauses": {
+    "k_enum_kill_le_25pct_and_50pct_family": true,
+    "l0_clean_saturation_ge_80pct": true,
+    "l0_kill_le_25pct_and_50pct_family": true,
+    "oracle_ge_1_50x_geomean_i_x86": true,
+    "oracle_ge_75pct_per_family": true,
+    "per_hop_llvm_o3_non_collapsed": true,
+    "positive_control_ge_10_of_12_all_4_families": true,
+    "red_team_29_plus_6_exact_code_match": true,
+    "static_rules_proved_lean435": true
+  },
+  "stage1a_gate_verdict": "STAGE1A_PASS",
+  "static_rule_proofs": {
+    "foreign_native_axiom_count": 0,
+    "l0_bv_decide": 2,
+    "l0_grind": 28,
+    "l0_proved": 30,
+    "l0_records": [
+      {
+        "label": "L0_01_add_zero_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "f431616b482510e263ba6e09d5e05ea7417237d333fb4b688d0580f9dcc4bfc2",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_02_add_zero_l",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "2fcba6c4917c78d2963ba8e667e3bcd18940dcc0eb4691bb38457be32b4244e9",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_03_sub_zero",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 677,
+        "rule_id": "999d473d058a2bb3f1db9b9fb33dbbfef5c5ef12ddf2feb1b605ee160908a112",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_04_sub_self",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "e30aaa78ed59a9bb695b2322ff2ce083cb063ff62824111c23f30ad9f7fbd259",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_05_zero_sub",
+        "lean_axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "lean_ms": 723,
+        "rule_id": "385d30c8de7b3702c494388ca68b2f01b5998f947a5e0c912db834064ff0255a",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_06_neg_neg",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 695,
+        "rule_id": "f6299d538b165965db3b0cb7651dba113656236625e357753e68492a6a1d3c25",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_07_add_neg_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 647,
+        "rule_id": "c1a5498eb054a0168fe871352430bb17d5071be1c80c9c380945fe9609ba5d01",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_08_sub_neg_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "fe3572bfc18aa3c81af49a8334eba0d5a3179c8a5fa9ca1ac9f40033af217003",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_09_add_sub_cancel",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 723,
+        "rule_id": "0efe6a3e65045a8c552c8cd5433a2dfb446f1db7bf0d9ccb6c09edf5ceb0d45b",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_10_sub_add_cancel",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 723,
+        "rule_id": "9d7f15af9f97312013406ce9a91bd96f47e449b658585c1898ee4342eec455c3",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_11_mul_zero_r",
+        "lean_axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "lean_ms": 723,
+        "rule_id": "d74259f20ba3f452f36d317974a874884dfab23ff8c3c1c802758bd4a3079f6c",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_12_mul_one_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "06a9e85952314ebab9ec0bdd1afcc1a41243c74296464ce3582cb8d02558aed2",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_13_mul_neg_one",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 723,
+        "rule_id": "f02ea4dff30cb1c9fcaa15019855cc3978f0d51f753b46d7b6ef4d92d2c61024",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_14_mul_two",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 709,
+        "rule_id": "b2d529e3c16c588f4543edee8f4d90b226d6d33e182706baf0fcd7d7754ccaf3",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_15_xor_zero_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 692,
+        "rule_id": "978397a58d090c9d1aab26fd93349f977859167413be0e9c8e13e644bb32465c",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_16_xor_self",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "61f22bd29e2099339e36df935e7e07353e9629b33e72325f006fbe4341a08704",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_17_xor_cancel_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 723,
+        "rule_id": "92f18428fcb366436fd52518880785d998cc81786fc8e07e7f0f949ff318794a",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_18_and_zero_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 753,
+        "rule_id": "7b311dca80fd9f6cdca14f047e79644425e53143a74580643d2fb916181bace5",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_19_and_allones",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 1431,
+        "rule_id": "e988cc4eb8e4ee36c402fb044012aa28723426b65b48618b5c87b8b46953bb83",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "L0_20_and_self",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 694,
+        "rule_id": "2c84e1f59a537481049b914565884746f9307d9dd183c08bc59e77e543051c94",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_21_or_zero_r",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 693,
+        "rule_id": "a52f249d36e50facbdc12aebb41b11fbd2fd350218eace6b334a6a4d3b20f420",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_22_or_allones",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 1324,
+        "rule_id": "9962f75409cb4bd4dd913c3fe7c846056d7ff86677f90ba9439112297b7e0722",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "L0_23_or_self",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "222ad3fd633501cc783283a8e9e5d670f95f11d0c4b48602ea2101a27e132c96",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_24_shl_zero",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 723,
+        "rule_id": "a6716f2cd0f21db67dacf4aa2ec0bc018be00ac720087062142e62fa7eb2d5c8",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_25_shr_zero",
+        "lean_axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "457e2d459cdb70799f2ac4e06e4cb4584d6aee95e21d640bc81771055d141b67",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_26_eq_self",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 753,
+        "rule_id": "547e9ceba15c60280a49fd5030539df6161de1bacb17fa3eb0d1e7c0a7423a4d",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_27_lt_self",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 695,
+        "rule_id": "0f750183176d8c9e6bf3ee98005b69197732875898efa53df60612acf16c173b",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_28_ite_zero",
+        "lean_axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "dd6a93ddf2fa8a6803a50f0e4a959cf5e69f9ed110e587919439ae6c917a20ff",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_29_ite_one",
+        "lean_axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "lean_ms": 707,
+        "rule_id": "aefd72a7b6921d859ef61919d22eacd70c5efc9e83de270367f4cc0a3020d7e5",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "L0_30_ite_same",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 708,
+        "rule_id": "3fcd4140282f72aa0a61e68db055be28fc194c3967dc36b7cd6856e5e0365d20",
+        "tactic_used": "grind"
+      }
+    ],
+    "oracle_bv_decide": 6,
+    "oracle_grind": 2,
+    "oracle_planted_proved": 8,
+    "oracle_records": [
+      {
+        "label": "F1_hop1_carry_sum_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound",
+          "k2_rule_sound._native.bv_decide.ax_1_5"
+        ],
+        "lean_ms": 1673,
+        "rule_id": "0e23869d3d2fa8f432de2a95ac768112d761e04a9a758f44b3b993a05e3fd884",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "F1_hop2_2or_sub_xor_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound",
+          "k2_rule_sound._native.bv_decide.ax_1_5"
+        ],
+        "lean_ms": 1670,
+        "rule_id": "1d34fecd22989de77e69ed30120bc1a4bc249e99fb394aa06a4715e52c46a827",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "F2_hop1_mba_sub_not_and_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound",
+          "k2_rule_sound._native.bv_decide.ax_1_5"
+        ],
+        "lean_ms": 1884,
+        "rule_id": "99fac8f02b934adc835725832e901051edf6ee2d4215d8d1b10a9fbe9f5c3171",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "F2_hop2_mba_and_not_diff_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound",
+          "k2_rule_sound._native.bv_decide.ax_1_5"
+        ],
+        "lean_ms": 1794,
+        "rule_id": "b7e38b46e44fc2fdf28cd215e4efd9167cdb1a89ed31651e1a419ff7b82690dd",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "F3_hop1_lsb_clear_add_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound",
+          "k2_rule_sound._native.bv_decide.ax_1_5"
+        ],
+        "lean_ms": 2394,
+        "rule_id": "f4f537592dde6e05d22bc879ed61df2144396b31e7a9820e04d219e12492887b",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "F3_hop2_lsb_sub_xor_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound",
+          "k2_rule_sound._native.bv_decide.ax_1_5"
+        ],
+        "lean_ms": 1611,
+        "rule_id": "eff435ffa0bb0028e39716bacfb17a818453f380707de82995aa2f29d6b3841a",
+        "tactic_used": "bv_decide"
+      },
+      {
+        "label": "F4_hop1_ite_eq_shl1_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 768,
+        "rule_id": "79c8ea219ec0aa7a7d7d5a64e3c0783a7a341fb711d48276a13384a772778b08",
+        "tactic_used": "grind"
+      },
+      {
+        "label": "F4_hop2_ite_eq_or_shl1_3v",
+        "lean_axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "lean_ms": 798,
+        "rule_id": "1cedf14b4128be8d07a94fce359d42f5e1dfa91f89086ea7daaf77c5d5983b3f",
+        "tactic_used": "grind"
+      }
+    ],
+    "placebo_parent_proved": 16,
+    "sorry_ax_count": 0
+  },
+  "teacher_calls": 0,
+  "tool_digests": {
+    "clang_sha256": "47821ec4cdaed6598657ef20b70321b3507e44efc79cc437753cba1f4d7df430",
+    "lean_bin_sha256": "f494cd9b0cbe5b85fe87ab98e31b4b1d2b3857db19db4acbfd5eb0c0af39380c",
+    "llvm_llc_sha256": "659ca0fa9f28da0189e0dfbf86ad9fa2a81bbe512ea86b4aa84f0507bce49313",
+    "llvm_objdump_sha256": "7475a3798e985f4d1d7d0ba892aa8cff98f3d0dc903dba0fa779cc60d6ab6868",
+    "llvm_opt_sha256": "30767a7252a91bd7010649bedceed6460ef706a21aba43e1c9758d2876f36022",
+    "noble_commit": "692e78b3bc324aee1e897c64e3636148098b2cea",
+    "noble_gpu_lower_sha256": "adaf02e6221d6bd2707934e929b3cd8df069894c07ed898d16ad98ee562e8c97",
+    "noble_repo_writes": 0,
+    "noble_ssa_sem_sha256": "fb8cb7cb1a2aa7feb2f3f97e2b85c2b7b1da33b6c301164b8fd714236ec0347b",
+    "x86_64_sem_sha256": "1772c3c37382c72f4a88059ce0fd618b481f4ac2acf3cd995bcb9abc5239c0ea"
+  }
+}

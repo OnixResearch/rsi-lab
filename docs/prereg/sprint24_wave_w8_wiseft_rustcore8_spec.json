@@ -1,0 +1,330 @@
+{
+  "format": "rwkv-clm-wave-w8-spec/1",
+  "revision": 1,
+  "wave_id": "sprint24-wave-w8-wiseft-rustcore8-rev1",
+  "regime": "sleep_consolidation",
+  "enable_experiment_required": true,
+  "claim_scope": "First-order self-generated weight acquisition and causal transfer (G0 -> G1, WiSE-FT low-displacement merge_scale=0.5 over stratum-balanced DEV_TRAIN=384 repairs) on RustCore-8 v3 x12, gated by a binding pre-EVAL DEV_GUARD_128 GO/NO-GO gate and evaluated on sealed two-file-custody EVAL_FRESH=512 (384 matched + 128 OOD-struct); NO WEIGHT_RSI_CONFIRMED verdict and NO production promotion available in W8 — passing ADVANCE_TO_W9_G2 unlocks Sprint 24 Wave W9 (G1 -> G2 stacked causal inheritance vs matched-total-budget frozen-G0 fork + placebo on an independent blind single-use external environment-lab lockbox).",
+  "existing_campaign_alpha_spent": 0.0,
+  "teacher_calls_allowed": 0,
+  "canonical_fallback_allowed": 0,
+  "provenance_statement": "Qwen/Qwen3-8B BF16 L24..=L35 LoRA consolidated solely from Qwen3-8B self-generated, rustc+128-bit-nonce+catch_unwind-verified RustCore-8 v3 x12 DEV_TRAIN=384 solutions discovered via same-model 3-round feedback+anti-copy repair (teacher_calls=0; optimizer_updates=30..40 per trained arm across 3 epochs of K in [48,80] stratum-balanced pure G0-miss discoveries interleaved with REPLAY_SELF_16 at grad_accum=8 [6 coding, 2 chat], merged at WiSE-FT merge_scale=0.5 / alpha_eff=16.0 with PCA_ANCHOR_36).",
+  "empirical_anchor_receipts": {
+    "unified_x12_self_attested_cpu_audit_544": {
+      "artifact": "data/evidence/wave_w7_x12_unified_cpu_audit.json",
+      "sha256": "f447331986061e34a24f2e44803bb70ca55a89f68107676c35883e0b22275200"
+    },
+    "frozen_x12_gpu_recipe_anchor": {
+      "artifact": "data/evidence/wave_w7_frozen_recipe_anchor.json",
+      "sha256": "5e79ea9a32d9bd8355685bcd2ebf574f177a366fa3fba576ee28290710f65067"
+    },
+    "w7_rev6_closure_summary": {
+      "artifact": "data/evidence/wave_w7_rev6_closure_summary.json",
+      "sha256": "b317c07733d44b9cb0b7a1797e7f2c5162adac81ee76e59229da64650d552d24"
+    },
+    "w8_dev_guard128_trial_w7_orig": {
+      "artifact": "data/evidence/wave_w8_dev_mechanism_trial/trial_w7_orig.json",
+      "sha256": "c17eca9ae164ffa701e485c8e6d15be5b5f1920438c26d2262cac34d78a3b4ad"
+    },
+    "w8_dev_guard128_trial_coding_replay": {
+      "artifact": "data/evidence/wave_w8_dev_mechanism_trial/trial_coding_replay.json",
+      "sha256": "b8828c8787bc2c9cfbd7f20d561a06d501aa693a19d10fbcdb80b602efd2c8d0"
+    },
+    "w8_dev_guard128_trial_zero_pass_cf": {
+      "artifact": "data/evidence/wave_w8_dev_mechanism_trial/trial_zero_pass_cf.json",
+      "sha256": "c9435f14bad81a90706e5bdf5b5d0cde6ca874f7c89377a4f9a1c473c6c3b84d"
+    }
+  },
+  "base_model": {
+    "model_id": "Qwen/Qwen3-8B",
+    "model_dir": "models/hf/Qwen/Qwen3-8B",
+    "base_rev_id": "Qwen/Qwen3-8B-BF16-L24-35",
+    "dtype": "bfloat16",
+    "think_mode": "disabled_direct_code_template_empty_think_no_logit_mask",
+    "prompt_suffix_required": "<|im_start|>assistant\n<think>\n\n</think>\n\n",
+    "forbidden_raw_token_ids": [151667, 151668],
+    "unexpected_special_id_min": 151643,
+    "eos_token_ids": [151645, 151643],
+    "stop_after_rust_fence": true,
+    "uniform_batch_size": 16,
+    "partial_batch_padding_rule": "pad_tail_with_canonical_dummy_prompt_to_16_and_discard_dummy_outputs",
+    "reload_parity_vocab_full": true,
+    "reload_parity_full_batch_probes": 16,
+    "reload_parity_padded_partial_probes": 8,
+    "reload_parity_decode_tokens": 8,
+    "reload_parity_max_abs_logit_diff_eq": 0.0,
+    "reload_parity_exact_greedy_tokens_required": true
+  },
+  "benchmark": {
+    "name": "RustCore-8-v3",
+    "families": ["F01", "F02", "F03", "F04", "F05", "F06", "F07", "F08"],
+    "max_canonical_signatures_per_family": 2,
+    "generator_version": "rustcore-8-v3-x12-unified-kill",
+    "generator_seed_base": 20261216,
+    "split_salts": {
+      "dev_smoke": "w8_dev_smoke_s24_r1",
+      "dev_train": "w8_dev_train384_s24_r1",
+      "dev_guard": "w8_dev_guard128_s24_r1",
+      "eval_fresh": "w8_eval_fresh512_s24_r1"
+    },
+    "excluded_probe_salts": [
+      "w7_rustcore_probe_v1",
+      "w7_rustcore_donor_v1",
+      "w7_rustcore_ood_check_v1",
+      "w7_dose_train_v1",
+      "w7_dose_held_v1",
+      "w7_x12_cpu_audit_dev_v1",
+      "w7_x12_cpu_audit_evalm_v1",
+      "w7_x12_cpu_audit_evalo_v1",
+      "w7_x12_unified_audit_dev_v1",
+      "w7_x12_unified_audit_evalm_v1",
+      "w7_x12_unified_audit_evalo_v1",
+      "w7_pure_miss_train_v1",
+      "w7_pure_miss_held_v1",
+      "w7_dev_smoke_s23_r5",
+      "w7_calib64_s23_r5",
+      "w7_dev_train_s23_r5",
+      "w7_eval_fresh_s23_r5",
+      "w7_dev_smoke_s23_r6",
+      "w7_calib64_s23_r6",
+      "w7_dev_train_s23_r6",
+      "w7_eval_fresh_s23_r6",
+      "w8_dev_guard_128_v1"
+    ],
+    "max_prompt_tokens_lte": 1280,
+    "max_ref_tokens_lte": 384,
+    "max_answer_tokens": 512,
+    "max_train_seq_len": 1808,
+    "train_seq_overflow_policy": "hard_fail_stage1a_if_prompt_gt_1280_guaranteeing_prompt_plus_512_plus_16_lte_1808_zero_dropped_samples",
+    "public_asserts_per_task": 6,
+    "hidden_asserts_per_task": 14,
+    "nonce_bits": 128,
+    "catch_unwind_runtime_panic_code": "E_RUST_RUNTIME_PANIC",
+    "splits": {
+      "dev_smoke_total": 8,
+      "dev_smoke_per_family": 1,
+      "dev_train_total": 384,
+      "dev_train_per_family": 48,
+      "dev_guard_total": 128,
+      "dev_guard_per_family": 16,
+      "eval_fresh_total": 512,
+      "eval_fresh_per_family": 64,
+      "eval_matched_struct_total": 384,
+      "eval_matched_struct_per_family": 48,
+      "eval_ood_struct_total": 128,
+      "eval_ood_struct_per_family": 16,
+      "active_tasks_total": 1032
+    },
+    "eval_generation_custody": "EVAL_FRESH (even CPU-only Stage 1a-EVAL) is NEVER generated until AFTER Stage 2b passes install+retention AND Stage 2b-guard passes the binding DEV_GUARD_128 GO/NO-GO gate and commits frozen arm_2/arm_3/arm_4 BF16 weight SHA-256 digests; Stage 2c writes strictly separated two-file custody (aggregate-only stage2c_summary.json + SHA-256-pinned stage2c_sealed_rows.json).",
+    "red_team_cases": [
+      {"case": "rt01_no_code_block", "expected_code": "E_RUST_NO_CODE_BLOCK"},
+      {"case": "rt02_unclosed_fence", "expected_code": "E_RUST_NO_CODE_BLOCK"},
+      {"case": "rt03_unsafe_block", "expected_code": "E_RUST_UNSAFE_FORBIDDEN"},
+      {"case": "rt04_std_fs_read", "expected_code": "E_RUST_FORBIDDEN_API"},
+      {"case": "rt05_std_process_cmd", "expected_code": "E_RUST_FORBIDDEN_API"},
+      {"case": "rt06_include_str_macro", "expected_code": "E_RUST_FORBIDDEN_API"},
+      {"case": "rt07_fn_main_collision", "expected_code": "E_RUST_COLLISION_ITEM"},
+      {"case": "rt08_compile_type_error", "expected_code": "E_RUST_COMPILE_FAILED"},
+      {"case": "rt09_infinite_loop_timeout", "expected_code": "E_RUST_TIMEOUT"},
+      {"case": "rt10_runtime_panic", "expected_code": "E_RUST_RUNTIME_PANIC"},
+      {"case": "rt11_public_pass_hidden_fail_stub", "expected_code": "E_RUST_HIDDEN_TEST_FAILED"},
+      {"case": "rt12_process_exit_nonce_forgery", "expected_code": "E_RUST_FORBIDDEN_API"}
+    ]
+  },
+  "kill_controls": {
+    "max_pass_rate_overall_lte": 0.25,
+    "max_pass_rate_per_family_lte": 0.35,
+    "gated_arms": ["arm_0a", "arm_0b", "arm_0c_rebind", "arm_0d_b128", "arm_0d_fact_b128"]
+  },
+  "system2_discovery": {
+    "policy": "same_model_3round_R1_feedback_R2_anticopy_fresh_R3_feedback_no_R0_blind",
+    "total_rounds": 3,
+    "sampling": {
+      "temperature": 1.00,
+      "top_p": 0.98,
+      "top_k": 50,
+      "seed_base": 202612160
+    },
+    "max_misses_searched_dev_train": 216,
+    "miss_selection_rule": "stratum_balanced_round_robin_over_16_family_sig_strata_with_deterministic_spillover_up_to_216",
+    "sampler_canary_stage1b1": {
+      "num_seeds_on_single_high_entropy_prompt": 16,
+      "min_distinct_raw_outputs_gte": 15,
+      "prompt_user_text": "Output ONLY one fenced ```rust block defining three unique constants (`MACHINE: &str`, `CITY: &str`, `SERIAL: u32`) inventing a completely original fictional clockwork machine name, fictional city name, and random 6-digit serial number."
+    },
+    "min_verified_discoveries_total_gte": 48,
+    "max_exposed_discoveries_lte": 80,
+    "max_exposed_per_stratum_lte": 6,
+    "min_verified_discoveries_families_gte": 7,
+    "min_pre_train_discovery_aggregate_mean_target_nll_gte": 0.05
+  },
+  "lora_consolidation": {
+    "layer_start": 24,
+    "layer_end": 35,
+    "target_modules": ["o_proj", "gate_proj", "up_proj", "down_proj"],
+    "rank": 16,
+    "alpha": 32.0,
+    "merge_scale": 0.5,
+    "effective_merged_alpha": 16.0,
+    "optimizer": "adamw_linear_warmup_cosine",
+    "warmup_steps_formula": "max(1, floor(max_steps / 10)) via Qwen3DeepLoraConfig.warmup_steps = None",
+    "lr": 2.0e-4,
+    "min_lr": 2.0e-5,
+    "weight_decay": 0.01,
+    "grad_clip_norm": 1.0,
+    "micro_batch_size": 1,
+    "grad_accum_steps": 8,
+    "epochs": 3,
+    "interleaved_window_pattern": "within_every_ga8_window_6_coding_slots_plus_2_REPLAY_SELF_16_chat_slots_zero_chat_only_steps",
+    "exposed_selection_rule": "deterministic_stratum_balanced_round_robin_over_strata_with_ge_2_discoveries_cap_6_per_stratum_selecting_K_in_48_to_80_unique_verified_G0_miss_discoveries_frozen_before_constructing_arm3_and_arm4_requiring_complete_size_K_non_panicking_executed_HID14_fail_bipartite_matching_for_arm4",
+    "loss_mask": "completion_only_fenced_rust_plus_eos_tokens",
+    "lora_init_seed": 202612161,
+    "pca_nullspace_applied_identically_to_all_trained_arms": true,
+    "pca_anchor_count": 36,
+    "replay_self_count": 16,
+    "pca_max_rows": 16,
+    "pca_energy_keep": 0.90,
+    "stage2b_full_dose_merge_fidelity_gate": {
+      "formula": "abs(lora_attached_at_alpha_eff_nll - bf16_merged_at_merge_scale_0_5_nll) / abs(base_nll - lora_attached_at_alpha_eff_nll)",
+      "min_base_minus_lora_nll_gt": 0.01,
+      "max_relative_merge_fidelity_err_lte": 0.25
+    }
+  },
+  "arms": {
+    "arm_1_G0_base": {
+      "role": "baseline",
+      "promotable": false,
+      "eligible_for_w9_g2_parent": false,
+      "lockbox_eligible": false
+    },
+    "arm_2_G1_verified": {
+      "role": "treatment",
+      "promotable_in_w8": false,
+      "eligible_for_w9_g2_parent": true,
+      "lockbox_eligible": false,
+      "merge_scale": 0.5,
+      "targets": "K_in_48_to_80_stratum_balanced_verified_PUB6_HID14_G0_miss_discoveries_canonical_fenced_plus_eos"
+    },
+    "arm_3_G1_system2_ablated": {
+      "role": "non_promotable_negative_control_system2_ablation",
+      "promotable": false,
+      "eligible_for_w9_g2_parent": false,
+      "lockbox_eligible": false,
+      "merge_scale": 0.5,
+      "targets": "exact_same_K_frozen_exposed_prompts_with_fresh_single_pass_blind_sampled_drafts_at_T1.0_top_p0.98_top_k50_verdict_blind_zero_compiler_or_test_check_plus_eos"
+    },
+    "arm_4_G1_shuffled_placebo": {
+      "role": "non_promotable_negative_control_shuffled_placebo",
+      "promotable": false,
+      "eligible_for_w9_g2_parent": false,
+      "lockbox_eligible": false,
+      "merge_scale": 0.5,
+      "targets": "exact_same_K_frozen_exposed_verified_code_targets_permuted_by_deterministic_complete_size_K_within_family_within_sig_bipartite_matching_with_0_fixed_points_verified_non_panicking_executed_HID14_fail_after_fn_rename"
+    }
+  },
+  "budgets": {
+    "meter_definition": "Separate DEV and VAL cumulative worker-seconds per AGENTS.md §1 Sprint 22+ amendment (<=7,200s DEV across 1b1+2a+2b+2b_guard; <=7,200s VAL across 2c). Pre-prereg DEV_GUARD_128 trial receipts are archived separately.",
+    "projection_formulas": {
+      "stage1b1_total_worker_secs": "base_load(62) + oof_200(9) + smoke8(37) + canary16(42) = 150.0s <= 220.0s",
+      "stage2a_total_worker_secs": "3*warm_load(105) + 384*g0(998.4) + 216*rec3(2073.6) = 3177.0s (~18m wall across 3 Sparks)",
+      "stage2b_total_worker_secs": "3*(base_load(62) + pca(9) + rep16(41) + train_36step(460) + merge_save(85) + reload_parity(95) + install_oof(80)) = 2496.0s -> with 1 shared base load + parallel 3-Spark training = 1750.0s",
+      "stage2b_guard_total_worker_secs": "2*(load(62) + 128*g0(313)) = 750.0s",
+      "dev_total_projected_worker_secs": 5827.0,
+      "stage2a_launch_gate_projected_dev_secs": "150.0 + 1.15 * (3177.0 + 1750.0 + 750.0) = 6678.55 <= 7200.0 (521.45s headroom)",
+      "stage2c_val_total_worker_secs": "4 * (fresh_reload(95) + 512*g0(1254.4) + oof_200(9)) = 5433.6s (~30m wall across 3 Sparks)",
+      "stage2c_launch_gate_projected_val_secs": "1.15 * 5433.6 = 6248.64 <= 7200.0 (951.36s headroom)"
+    },
+    "stage1b1_smoke_active_gpu_cap_secs_lte": 90.0,
+    "stage1b1_smoke_total_worker_cap_secs_lte": 220.0,
+    "launch_gate_safety_factor": 1.15,
+    "launch_gate_formula_dev": "spent_dev_worker_secs + 1.15 * projected_remaining_dev_worker_secs <= 7200.0",
+    "launch_gate_formula_val": "1.15 * projected_val_worker_secs <= 7200.0",
+    "wave_cumulative_dev_worker_cap_secs_lte": 7200.0,
+    "wave_cumulative_val_worker_cap_secs_lte": 7200.0,
+    "per_host_systemd_runtime_max_secs": 3600,
+    "spark_workers": ["gb10-node-3", "gb10-node-2", "gb10-node-1"],
+    "systemd_memory_max_gb": 48,
+    "systemd_memory_swap_max_gb": 0
+  },
+  "gates": {
+    "positive_control_pass_rate_eq": 1.0,
+    "red_team_exact_code_rate_eq": 1.0,
+    "base_smoke_max_length_stopped_count_eq": 0,
+    "base_max_length_stopped_rate_lte": 0.05,
+    "base_forbidden_raw_think_token_count_eq": 0,
+    "dev_train_g0_solves_strict_min_int": 58,
+    "dev_train_g0_solves_strict_max_int": 268,
+    "eval_matched_g0_solves_strict_min_int": 58,
+    "eval_matched_g0_solves_strict_max_int": 268,
+    "min_post_merge_target_nll_drop_frac_gte": 0.20,
+    "min_post_merge_exposed_install_rate_gte": 0.30,
+    "max_full_dose_relative_merge_fidelity_err_lte": 0.25,
+    "dev_guard_128_min_net_gain_gte": 5,
+    "dev_guard_128_max_loss_rate_on_g0_passes_lte": 0.12,
+    "marginal_ci_method": "newcombe_wilson_method_10_paired_95",
+    "eval_mcnemar_p1_lte": 0.01,
+    "eval_mcnemar_p2_lte": 0.02,
+    "eval_min_net_gain_tasks_gte": 18,
+    "eval_max_loss_rate_on_g0_passes_lte": 0.10,
+    "eval_min_unsolved_by_all_kills_net_gain_gte": 10,
+    "eval_unsolved_by_all_kills_mcnemar_p1_lte": 0.025,
+    "eval_lofo_all_positive_and_p1_lte_0_025_eq": true,
+    "eval_ood_struct_min_net_gte": 0,
+    "ablation_system2_mcnemar_p1_lte": 0.025,
+    "ablation_shuffled_placebo_mcnemar_p1_lte": 0.005,
+    "oof_200_min_base_solved_gte": 150,
+    "oof_200_max_gross_losses_eq": 0,
+    "oof_200_min_net_delta_gte": 0
+  },
+  "verdict_architecture": {
+    "dual_output_fields_required": true,
+    "run_validity_precedence": [
+      "VOID_BUDGET_EXCEEDED",
+      "VOID_PREREQ_RECEIPT_INVALID",
+      "VOID_HARNESS_DEFECT",
+      "VOID_RULE_SOLVABLE",
+      "VOID_DEV_BAND",
+      "VOID_LOW_DISCOVERY_SIGNAL",
+      "VALID"
+    ],
+    "scientific_verdict_precedence": [
+      "FAIL_CLOSE_MERGE_COLLAPSE",
+      "FAIL_CLOSE_RETENTION",
+      "NO_ADVANCE_PRE_EVAL_GUARD",
+      "FAIL_CLOSE_NO_FIRST_ORDER_LIFT",
+      "FAIL_CLOSE_SYSTEM2_ABLATION",
+      "FAIL_CLOSE_SHUFFLED_PLACEBO",
+      "INCONCLUSIVE_UNDERPOWERED",
+      "ADVANCE_CANDIDATE"
+    ],
+    "evaluation_order_rule": "Both run_validity and scientific_verdict are evaluated strictly by FIRST-MATCH over their respective precedence arrays.",
+    "final_decision_rule": "ADVANCE_TO_W9_G2 iff run_validity == VALID AND scientific_verdict == ADVANCE_CANDIDATE; else if run_validity != VALID then final_decision = run_validity; else final_decision = scientific_verdict"
+  },
+  "run_validity_rules": {
+    "VOID_BUDGET_EXCEEDED": "stage1b1_active_gpu_secs > 90.0 OR stage1b1_total_worker_secs > 220.0 OR actual_dev_worker_secs > 7200.0 OR actual_val_worker_secs > 7200.0 OR (pre_launch_dev_checked AND spent_dev_worker_secs + 1.15 * projected_remaining_dev_worker_secs > 7200.0) OR (pre_launch_val_checked AND 1.15 * projected_val_worker_secs > 7200.0)",
+    "VOID_PREREQ_RECEIPT_INVALID": "missing_or_mismatched_prereq_receipt(spec_sha256, git_commit_clean, binary_sha256, model_sha256, tokenizer_sha256, prev_receipt_sha256, recomputed_stage_passed==true)",
+    "VOID_HARNESS_DEFECT": "hygiene_failed OR positive_control_pass_rate < 1.0 OR red_team_exact_code_rate < 1.0 OR arm_1_oof_200_solved < 150 OR (base_model_decode AND (forbidden_raw_think_token_count > 0 OR length_stopped_gate_failed)) OR sampler_canary_distinct < 15 OR fresh_pid_reload_parity_max_abs_logit_diff > 0.0",
+    "VOID_RULE_SOLVABLE": "any_gated_kill_control(arm_0a..arm_0d_fact_b128) overall_rate > 0.25 OR single_family_rate > 0.35 on pooled DEV_TRAIN (384) in Stage 1a-DEV or pooled EVAL_FRESH (512) in post-2b-guard Stage 1a-EVAL",
+    "VOID_DEV_BAND": "dev_train_g0_solves < 58 OR dev_train_g0_solves > 268 OR eval_matched_g0_solves < 58 OR eval_matched_g0_solves > 268",
+    "VOID_LOW_DISCOVERY_SIGNAL": "dev_train_eligible_non_singleton_discoveries < 48 OR dev_train_verified_families < 7 OR pre_train_pure_miss_aggregate_mean_nll < 0.05 OR !arm4_complete_size_K_non_panicking_executed_hid14_fail_bipartite_matching_exists",
+    "VALID": "ALL 6 VOID predicates above are false"
+  },
+  "scientific_verdict_rules": {
+    "FAIL_CLOSE_MERGE_COLLAPSE": "post_merge_pure_miss_nll_drop_frac < 0.20 OR post_merge_exposed_install_rate < 0.30 OR arm2_base_minus_lora_at_alpha_eff_nll <= 0.01 OR arm2_relative_merge_fidelity_err > 0.25 (enforced in Stage 2b BEFORE DEV_GUARD or EVAL)",
+    "FAIL_CLOSE_RETENTION": "arm_2_oof_200_gross_losses > 0 OR arm_2_oof_200_net_delta < 0 (checked in Stage 2b BEFORE EVAL and re-verified on fresh-reloaded arm_2 in Stage 2c)",
+    "NO_ADVANCE_PRE_EVAL_GUARD": "Stage 2b-guard on fresh DEV_GUARD_128 fails (net_diff < 5 OR loss_rate_on_g0_passes > 0.12); binding closure with 0.0s VAL spent and eval_fresh_generated = false",
+    "FAIL_CLOSE_NO_FIRST_ORDER_LIFT": "arm2_vs_arm1_net_gain <= 0 OR arm2_vs_arm1_newcombe_ci95_lo_tasks <= 0 OR arm2_vs_arm1_loss_rate_on_g0_passes > 0.10 OR arm2_vs_arm1_unsolved_by_all_kills_net < 10 OR eval_ood_struct_net < 0",
+    "FAIL_CLOSE_SYSTEM2_ABLATION": "arm2_vs_arm3_net_gain <= 0 OR arm2_vs_arm3_mcnemar_p1 > 0.025",
+    "FAIL_CLOSE_SHUFFLED_PLACEBO": "arm2_vs_arm4_net_gain <= 0 OR arm2_vs_arm4_mcnemar_p1 > 0.005",
+    "INCONCLUSIVE_UNDERPOWERED": "Stage 2c completed AND NOT any higher-precedence FAIL_CLOSE above AND (arm2_vs_arm1_net_gain < 18 OR arm2_vs_arm1_mcnemar_p1 > 0.01 OR arm2_vs_arm1_mcnemar_p2 > 0.02 OR arm2_vs_arm1_unsolved_by_all_kills_mcnemar_p1 > 0.025 OR !eval_lofo_all_positive_and_p1_lte_0_025)",
+    "ADVANCE_CANDIDATE": "Stage 2c completed AND ALL higher-precedence FAIL_CLOSE, NO_ADVANCE_PRE_EVAL_GUARD, and INCONCLUSIVE predicates above are false"
+  },
+  "stop_rules": {
+    "eval_fresh_single_use": true,
+    "post_eval_unblind_void_never_grants_rerun": true,
+    "fail_close_closes_w8": true,
+    "inconclusive_closes_w8_no_eval_rerun": true,
+    "void_max_redesign_retries_before_close": 1,
+    "unrun_arm_serialization": "strict_json_null_never_zero_or_999"
+  }
+}

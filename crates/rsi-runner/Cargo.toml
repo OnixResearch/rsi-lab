@@ -1,0 +1,39 @@
+[package]
+name = "rsi-runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Stage 2 pure-Rust RSI execution & orchestration crate (`rsi-run` CLI): native Rust embedding/scoring engine, round controller, 3-Spark fleet dispatch, paired-rules VAL, envlab lockbox, sealed runtime eval, repro audit, and trace ordering"
+
+[features]
+default = []
+cuda = ["dep:swarm-cuda"]
+
+[[bin]]
+name = "rsi-run"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+chrono.workspace = true
+clap.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+rsi-compiler.workspace = true
+rsi-governance.workspace = true
+rsi-sim.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
+swarm-core.workspace = true
+swarm-cuda = { workspace = true, optional = true }
+swarm-model.workspace = true
+swarm-server.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

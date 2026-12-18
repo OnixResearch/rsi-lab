@@ -1,0 +1,45 @@
+= Wave Z6 — Multi-Hop `A -> B -> C` Zero-Label Compressed Latent Telepathy Supremacy Over Live Agent-Generated English Text (`+81.25 pp`, `p = 1.49e-8`, `1.96×` Faster Compose)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z6, latent-telepathy, multi-hop, zero-label, multi-agent-rsi, program-synthesis, rwkv7
+:updated: 2026-11-28
+
+This note records **Wave Z6** (`OnixResearch/rsi-lab @ 433b119e`, merging `347bc364`, independently audited `PRE_GPU_APPROVE` `#127` and `WAVE_Z6_FINAL_APPROVE` `#133`), executing live on `gb10-node-1` (`NVIDIA GB10`) under `AGENTS.md` §1 (`regime = "latent_telepathy"`, `alpha_spent = 0.0`, `teacher_calls = 0`, **`total_wall_secs = 444.96s <= 1,050.0s`** `within_gpu_wall_cap = true`).
+
+== 1. Governance, Custody & Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Code & Artifact:** `crates/rsi-runner/src/latent_supremacy.rs`, `rsi-run latent-supremacy [--enable-experiment]`, `runs/wave-z6/20261128-latent-supremacy/LATENT_SUPREMACY_Z6_RESULTS.json` (`sha256 = f29a0650961ff3646a2bfc87fe7e650ca54f7586a303b96d35d870d3f1b69099`, `26,806` B, `0` host-local paths/IPs, `23,291` GPU calls, `hop1/hop2_stage_a_updates = 0/0`, `stage_b_optimizer_updates = 80`, `ground_truth_peeking = false`, `cross_arm_memoization = false`).
+* **Zero Receiver-Side Schema Labels (`zero_receiver_schema_labels = true`):** Strictly `0` field-name or schema-label tokens wrapped around Hop-1 (`128 B`, `k=2, r=62`) or Hop-2 (`256 B`, `k=4, r=63`) continuous Layer-0 soft thoughts; all `28` candidate value + schema-label tokens (`rate`, `fee`, `cap`, `div`, `=`, `:`) excluded from the neutral anchor basis.
+* **Split Integrity (`eval_suite_sha256 = c4827b90…`):** `96` DEV-train / `16` DEV-val / `32` held-out EVAL across 4 pure-Rust DSL families (`144/144` VM-verified reference DSLs, `160` hidden eval tests, `0%` 4-tuple / policy-ID / distractor overlap; byte-for-byte identical noisy `~65`-token operational memos seen by text and latent Agent A and Agent B).
+* **Active Campaign Ledger Status (`AGENTS.md` §2.8, unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125` (`α = 0.035`), `self-repair-20261125` (`α = 0.045`), `epistemic-foraging-20261124` (`α = 0.045`), `beyond-rules-20261122` (`α = 0.035`): all `ACTIVE`, streak `0/5`. `served-parent-20261121`: `CLOSED` (`5/5`).
+
+== 2. Live 8-Arm Multi-Hop `A -> B -> C` Results (`N_eval = 32`, `160` Hidden VM Tests, `0` Schema Labels)
+
+Agent A reads noisy private dossier A (`rate`, `fee`) and sends Hop 1 to Agent B; Agent B reads noisy private dossier B (`cap`, `div`), ingests Hop 1, and relays ONE fused Hop 2 message to Synthesizer Agent C, which autoregressively generates executable pure-Rust DSL bytecode (`tts_synthesis` VM):
+
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm (Live `RWKV7-G1j-1.5B` -> VM) | Exact (`32`) | Tests (`160`) | CF-A (`32`) | CF-B (`32`) | Comm Tok (`H1+H2`) | Compose (`ms`) | E2E (`ms`)
+| `arm_z6_solo_no_comm` | `0/32` (`0.0%`) | `2/160` | `0/32` | `0/32` | `0 + 0` | `0.0` | `990.1`
+| `arm_z6_placebo_anchors` (Stage B anchors) | `0/32` (`0.0%`) | `2/160` | `0/32` | `0/32` | `0 + 0` (`256 B`) | `0.8` | `1,020.3`
+| `arm_z6_text_16tok_per_hop` | `0/32` (`0.0%`) | `0/160` | `0/32` | `0/32` | `8.4 + 5.0` | `275.0` | `1,276.1`
+| `arm_z6_text_32tok_per_hop` | `0/32` (`0.0%`) | `0/160` | `0/32` | `0/32` | `8.8 + 5.0` | `279.0` | `1,279.9`
+| **`arm_z6_latent_relay_256b`** (`128 + 256 B`) | **`26/32` (`81.25%`)** | **`145/160` (`90.6%`)** | `0/32` | `0/32` | **`0 + 0`** | **`142.4`** | **`1,160.7`**
+| **`arm_z6_latent_cf_hop_a`** (swap ONLY A) | `0/32` (`0.0%`) | `24/160` | **`25/32` (`78.1%`)** | `0/32` | `0 + 0` | `142.1` | `1,157.3`
+| **`arm_z6_latent_cf_hop_b`** (swap ONLY B) | `0/32` (`0.0%`) | `34/160` | `0/32` | **`23/32` (`71.9%`)** | `0 + 0` | `142.2` | `1,160.2`
+| `arm_z6_oracle_full_text` (ceiling) | `32/32` (`100.0%`) | `160/160` | `0/32` | `0/32` | `0 + 16.0` | `0.0` | `986.1`
+|===
+
+== 3. Verified Statistical Supremacy, Causal Dual-Hop Proof & Honest Caveats
+
+1. **Beats Live Agent-Generated English Text on BOTH Accuracy AND Speed (Zero Schema Labels!):**
+   * `arm_z6_latent_relay_256b` beat `solo_no_comm`, `placebo_anchors`, `text_16tok_per_hop`, AND `text_32tok_per_hop` by **`+26/-0` (`+81.25 pp`, exact 1-sided McNemar `p_1 = 1.490e-8`)** on exact compiled programs and **`+145/-0` (`p_1 = 2.242e-44`)** on hidden VM tests (`iterative_decay_reserve 8/8`, `piecewise_tariff_clamp 7/8`, `looped_batch_ledger 6/8`, `tiered_dispatch_quota 5/8`).
+   * **Speedup:** **`1.93×` faster 2-hop composition vs `16`-tok text** (`142.4 ms` vs `275.0 ms`) and **`1.96×` faster vs `32`-tok text** (`279.0 ms`); **`1.10×` faster end-to-end** (`1,160.7 ms` vs `1,276.1 / 1,279.9 ms`).
+2. **Independent Causal Steering Proven Across BOTH Hops:**
+   * Swapping ONLY Agent A's noisy dossier flipped **`25/32` (`78.1%`, `p_1 = 2.980e-8`)** of Agent C's compiled programs to execute the Hop-A counterfactual (`0/32` cross-hop bleed).
+   * Swapping ONLY Agent B's noisy dossier flipped **`23/32` (`71.9%`, `p_1 = 1.192e-7`)** of Agent C's compiled programs to execute the Hop-B counterfactual (`0/32` cross-hop bleed).
+3. **Honest Scientific Caveats:**
+   * Frozen `1.5B` zero-shot English Agent B stopped early at `5.0` tokens (`10.0 B`) under distractor-laden multi-hop memos (`0/32`), so the `+81.25 pp` win combines frozen zero-shot text-fusion fragility with DEV-fitted multi-hop latent readouts (`W_hop1`, `W_hop2`) + 80-step Stage B zero-label adaptation.
+   * `6/32` latent tasks missed vs `32/32` oracle ceiling (Hop-2 `quant_rel_l2_err = 0.680` vs Hop-1 `0.0049`), and `384 B` (`128 + 256 B`) latent wire exceeds the `27.3–27.6 B` emitted by the failing text relay.

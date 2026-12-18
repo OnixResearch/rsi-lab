@@ -1,0 +1,49 @@
+= Wave Z3 — Trained Compact BF16 Continuous Latent-Packet `CommBridge` (`128 B/pkt`, `0` Text Tokens) on Live 24-Layer `RWKV7-G1j-1.5B`
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z3, latent-comms, comm-bridge, bilinear, rwkv7, negative-result
+:updated: 2026-11-28
+
+This note records **Wave Z3** (`OnixResearch/rsi-lab @ 54ec6635`, merging `e6ef4187`, independently audited `PRE_GPU_APPROVE` `#83` and `WAVE_Z3_FINAL_APPROVE` `#85`), completing the 3-wave empirical investigation (**Wave Z1 -> Wave Z2 -> Wave Z3**) of latent-space multi-agent communication over frozen 24-layer `RWKV7-G1j-1.5B`.
+
+== 1. Governance, Custody & Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Code & Artifact:** `crates/rsi-runner/src/latent_bridge.rs`, `rsi-run latent-bridge [--enable-experiment]`, `runs/latent-bridge/20261128-wave-z3-bridge/LATENT_BRIDGE_RESULTS.json` (`sha256 = d02c319ec70cb5c288c186a79aa5320ba49845a13676dedc30c99cca4394803b`, `19,014` B, `0` host-local paths, `gb10-node-1` `NVIDIA GB10`, `total_wall_sec = 173.43s <= 600s`, `optimizer_updates = 0`, `teacher_calls = 0`, `alpha_spent = 0.0`, `ground_truth_peeking = false`, `cross_arm_memoization = false`).
+* **Split Hygiene (`0%` Overlap + Exact Z1/Z2 Held-Out Parity):**
+  * `N_dev_train = 192` (`64` per regime, `576` entity IDs), `N_dev_val = 24` (`8` per regime, `72` entity IDs), and `N_eval = 48` (`16` per regime, `144` entity IDs, exact Wave Z1/Z2 parity `eval_suite_sha256 = 7574b896…`, exact `12/12/12/12` label balance; `0` signature or entity-ID overlap across all 3 pairs).
+* **Active Campaign Ledger Status (`AGENTS.md` §2.8, unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125`: `ACTIVE`, `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `self-repair-20261125`: `ACTIVE`, `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `epistemic-foraging-20261124`: `ACTIVE`, `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `beyond-rules-20261122`: `ACTIVE`, `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `served-parent-20261121`: `CLOSED`, `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`.
+
+== 2. Live 5-Arm Results on Wave Z1/Z2's Exact `N = 48` Suite (`gb10-node-1` `NVIDIA GB10`)
+
+* **Verdict:** `LATENT_BRIDGE_NO_SIGNIFICANT_TRANSFER_OVER_SOLO_BRIDGE`
+
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`RWKV7-G1j-1.5B`, `N = 48`, `0` unparsed) | Total (`48`) | R1 KV (`16`) | R2 Constr (`16`) | R3 3-Hop (`16`) | Mean Bytes/Task | Comm Tok | Speedup vs Text
+| `arm_no_comm_solo_bound` (frozen `RWKV-7`) | `12/48` (`25.0%`) | `2/16` | `5/16` | `5/16` | `0.0` | `0.0` | `21.19×` (`31.9 ms`)
+| `arm_z3_trained_solo_bridge_ablation` (`h_B` only) | `14/48` (`29.2%`) | `3/16` | `5/16` | `6/16` | `0.0` | `0.0` | `4.31×` (`157.0 ms`)
+| **`arm_text_comm_baseline`** (`<= 32` tok/hop) | **`19/48` (`39.6%`)** | **`9/16`** | `6/16` | `4/16` | `96.0` | `38.92` | `1.00×` (`676.8 ms`)
+| `arm_z3_latent_bridge_linear` (`d_pkt=64` BF16, PCA) | `14/48` (`29.2%`) | `0/16` | `8/16` | `6/16` | `170.7` (`128 B/pkt`) | **`0.0`** | **`3.22×`** (`210.3 ms`)
+| **`arm_z3_latent_bridge_bilinear`** (`d_pkt=64` BF16, `supervised_svd`, `r=32`) | **`18/48` (`37.5%`)** | `4/16` | **`8/16`** | **`6/16`** | **`170.7`** (`128 B/pkt`) | **`0.0`** | **`3.22×`** (`209.9 ms`)
+|===
+
+*(Exact BF16 wire round-trip accounting: `32 × 128 + 16 × 256 = 8,192 B` across `48` tasks = `170.67 B/task`, `mean_bf16_rel_l2_error = 0.00163`. `arm_text_comm_baseline` hit exact Z1/Z2 `19/48` parity; `arm_no_comm_solo_bound` scored `12/48` vs Z1/Z2 `13/48` due to 1 borderline R3 flip from single-chunk GPU-resident prefill vs 3 sequential chunks in Z1/Z2.)*
+
+=== Exact Paired McNemar Tests
+* `text_comm` vs `solo_bound`: `19` vs `12` (`+9/-2`, `p_1 = 0.0327`, `p_2 = 0.0654`).
+* `z3_latent_linear` vs `trained_solo_bridge`: `14` vs `14` (`+10/-10`, `p_1 = 0.5881`) — confirms theory that strictly linear additive `[h_B, z_A]` cannot perform option-permuted cross-agent matching.
+* **`z3_latent_bilinear` vs `solo_bound`**: `18` vs `12` (`+12/-6`, `p_1 = 0.1189`, `p_2 = 0.2379`).
+* **`z3_latent_bilinear` vs `trained_solo_bridge` (anti-gaming control)**: `18` vs `14` (`+12/-8`, `p_1 = 0.2517`, `p_2 = 0.5034`) — **not statistically significant**.
+* `z3_latent_bilinear` vs `text_comm`: `18` vs `19` (`+9/-10`, `p_2 = 1.000`; per-regime R2 `8/16` vs `6/16`, R3 `6/16` vs `4/16`, R1 `4/16` vs `9/16`).
+
+== 3. Complete Wave Z1 -> Z2 -> Z3 Synthesis & Engineering Conclusion
+
+1. **Huge Pareto Improvement Over Training-Free State Surgery (`Z1 -> Z2 -> Z3`):** Replacing `266 KB–12.6 MB` raw/orthogonal WKV state surgery (`14/48` Z1, `15/48` Z2) with a `dev_train`-fitted closed-form FP64 bilinear `CommBridge` (`128 B/pkt` BF16 = `170.7 B/task`, `0` text tokens) cut communication bandwidth **`2,340×–49,000×`**, ran **`3.22×` faster than English text**, and lifted latent accuracy to **`18/48` (`37.5%`)** — matching Wave Z1/Z2's single-agent `diagnostic_full_context_ceiling` (`18/48`).
+2. **Why Frozen-Backbone Post-Hoc Bridges Still Hit a Wall:** Even at maximum ridge penalty (`λ = 1000.0`), the `32 × 64` bilinear bridge overfit `dev_train` (`192/192 = 100.0% -> 11/24 = 45.8%` `dev_val -> 18/48 = 37.5%` `eval`), causing `+12/-8` discordant churn (`p_1 = 0.2517` vs `trained_solo_bridge`), and failed to carry novel out-of-distribution numeric entity IDs (`P-576..684`) in R1 KV routing (`4/16` vs `9/16` discrete text).
+3. **Definitive Engineering Rule:** Across `9` latent-comms mechanisms in Waves Z1–Z3 on frozen `RWKV7-G1j-1.5B`, **no post-hoc latent channel clears `p_1 < 0.05` over solo/solo-bridge controls**. Practical multi-agent `RWKV-7` swarms on frozen backbones should transmit compact discrete text/program tokens (`96 B`, `19/48`); beating discrete text via continuous latent packets will require **end-to-end gradient co-training of the sender/receiver bottleneck** inside the backbone itself.

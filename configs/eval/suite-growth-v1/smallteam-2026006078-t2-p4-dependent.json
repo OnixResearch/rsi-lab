@@ -1,0 +1,346 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "smallteam-2026006078-t2-p4-dependent",
+  "seed": 2026006078,
+  "agents": [
+    {
+      "id": "c0",
+      "role": "root coordinator",
+      "actor": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s-c0"
+    },
+    {
+      "id": "w0",
+      "role": "orbit worker (clone 0)",
+      "supervisor": "c0",
+      "responsibilities": [],
+      "shard": "s-w0"
+    },
+    {
+      "id": "w1",
+      "role": "fuel worker (clone 0)",
+      "supervisor": "c0",
+      "responsibilities": [],
+      "shard": "s-w1"
+    },
+    {
+      "id": "w2",
+      "role": "power pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w2"
+    },
+    {
+      "id": "w3",
+      "role": "thermal pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w3"
+    },
+    {
+      "id": "w4",
+      "role": "comms pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w4"
+    },
+    {
+      "id": "w5",
+      "role": "attitude pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w5"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-c0",
+      "owner": "c0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 15,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Heron is the codename for the weather probe.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s-w0",
+      "owner": "w0",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 20,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Heron is 4042 units.\nThe orbit lead of Heron is Dara Singh on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w1",
+      "owner": "w1",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 38,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Heron is 3520 units.\nThe fuel lead of Heron is Ana Ruiz on duty."
+        },
+        {
+          "id": "fuel-signoff",
+          "media_type": "text/plain",
+          "text": "Dara Singh gives the fuel signoff at 904 hours.\nAna Ruiz gives the fuel signoff at 911 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w2",
+      "owner": "w2",
+      "topics": [
+        "power"
+      ],
+      "latency_ms": 40,
+      "documents": [
+        {
+          "id": "power-log",
+          "media_type": "text/plain",
+          "text": "Status log for power.\nThe power reading of Heron is 4044 units.\nThe power lead of Heron is Dara Singh on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w3",
+      "owner": "w3",
+      "topics": [
+        "thermal"
+      ],
+      "latency_ms": 36,
+      "documents": [
+        {
+          "id": "thermal-log",
+          "media_type": "text/plain",
+          "text": "Status log for thermal.\nThe thermal reading of Heron is 5532 units.\nThe thermal lead of Heron is Gus Tanaka on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w4",
+      "owner": "w4",
+      "topics": [
+        "comms"
+      ],
+      "latency_ms": 24,
+      "documents": [
+        {
+          "id": "comms-log",
+          "media_type": "text/plain",
+          "text": "Status log for comms.\nThe comms reading of Heron is 4950 units.\nThe comms lead of Heron is Ben Okafor on duty."
+        },
+        {
+          "id": "comms-signoff",
+          "media_type": "text/plain",
+          "text": "Gus Tanaka gives the comms signoff at 668 hours.\nAna Ruiz gives the comms signoff at 675 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w5",
+      "owner": "w5",
+      "topics": [
+        "attitude"
+      ],
+      "latency_ms": 20,
+      "documents": [
+        {
+          "id": "attitude-log",
+          "media_type": "text/plain",
+          "text": "Status log for attitude.\nThe attitude reading of Heron is 8442 units.\nThe attitude lead of Heron is Gus Tanaka on duty."
+        },
+        {
+          "id": "attitude-signoff",
+          "media_type": "text/plain",
+          "text": "Dara Singh gives the attitude signoff at 1034 hours.\nAna Ruiz gives the attitude signoff at 1041 hours."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "c0",
+      "question": "Compile the status report for the weather probe: codename, readings, leads and sign-offs.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "codename weather probe",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "Mission ",
+            "before": " is"
+          }
+        },
+        {
+          "key": "orbit_reading",
+          "topic": "orbit",
+          "query": "{mission_codename} orbit reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "fuel_reading",
+          "topic": "fuel",
+          "query": "{mission_codename} fuel reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "power_reading",
+          "topic": "power",
+          "query": "{mission_codename} power reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "thermal_reading",
+          "topic": "thermal",
+          "query": "{mission_codename} thermal reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "comms_reading",
+          "topic": "comms",
+          "query": "{mission_codename} comms reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "attitude_reading",
+          "topic": "attitude",
+          "query": "{mission_codename} attitude reading",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "power_lead",
+          "topic": "power",
+          "query": "{mission_codename} power lead",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": {
+            "after": "lead of Heron is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "attitude_signoff",
+          "topic": "attitude",
+          "query": "{power_lead} attitude signoff",
+          "max_sources": 1,
+          "needs": [
+            "power_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "orbit_lead",
+          "topic": "orbit",
+          "query": "{mission_codename} orbit lead",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": {
+            "after": "lead of Heron is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "fuel_signoff",
+          "topic": "fuel",
+          "query": "{orbit_lead} fuel signoff",
+          "max_sources": 1,
+          "needs": [
+            "orbit_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "thermal_lead",
+          "topic": "thermal",
+          "query": "{mission_codename} thermal lead",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": {
+            "after": "lead of Heron is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "comms_signoff",
+          "topic": "comms",
+          "query": "{thermal_lead} comms signoff",
+          "max_sources": 1,
+          "needs": [
+            "thermal_lead"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Report: {mission_codename} | {orbit_reading} | {fuel_reading} | {power_reading} | {thermal_reading} | {comms_reading} | {attitude_reading} | {power_lead} | {attitude_signoff} | {orbit_lead} | {fuel_signoff} | {thermal_lead} | {comms_signoff}",
+      "expected": {
+        "attitude_reading": "8442 units",
+        "attitude_signoff": "at 1034 hours",
+        "comms_reading": "4950 units",
+        "comms_signoff": "at 668 hours",
+        "fuel_reading": "3520 units",
+        "fuel_signoff": "at 904 hours",
+        "mission_codename": "Heron",
+        "orbit_lead": "Dara Singh",
+        "orbit_reading": "4042 units",
+        "power_lead": "Dara Singh",
+        "power_reading": "4044 units",
+        "thermal_lead": "Gus Tanaka",
+        "thermal_reading": "5532 units"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    }
+  ],
+  "events": [],
+  "timeout_ms": 30000
+}

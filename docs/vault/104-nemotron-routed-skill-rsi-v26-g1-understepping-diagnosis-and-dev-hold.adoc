@@ -1,0 +1,39 @@
+= Vault Note 104: `Nemotron-RoutedSkill-RSI-v26` — `g1=22` Stage-A Under-Stepping Diagnosis (`0.55` Epochs) and Clean `HOLD_STAY_DEV` (`0` EVAL Peeks, `0` Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 59
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `c94a1295` (`STAGE0_APPROVE`, `20/20` unit+E2E tests `PASS`, `1,896` unique prior `v1–v25` EVALs excluded); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v26.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 45e8dd6`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD_STAY_DEV` (at `g1-dev-gate`, `0` EVAL peeks, `0` blind `python-algo-t2` lockbox calls spent)** — clean `lattice` completion (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 4,248.96s <= 7,200s`, `val_secs = 0.0s`, `cold_boot_secs = 0.0s`).
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. Measured Stage-A DEV Receipts (`v26`, `base_seed = 2027011700`)
+
+1. **Pre-GPU Corpus & Router Verification:**
+   * `1,896` unique prior `v1–v25` `EVAL_CONFIRM` semantic fingerprints excluded; `data-lab @ 2cb1f15` lineage audit `PASS`.
+   * Positive-control rate `1.000`, deterministic rule-kill rate `0.0500 <= 0.25`, `wrapper_parity_ok = true`, `DEV_GUARD_64` router purity `1.000` (`64/64` routed, `16/fam`), `router_g2_alignment_mean_cos = 0.9700`.
+2. **`search_g1` (`88` Tier-1 Tasks, `742.22s`):**
+   * `44/88` Turn-0 solved + **`34` recovered misses** (`teacher_calls = 0`, `total_calls = 155`, `distinct_ratio = 0.968`, `0.0%` trunc, `0` raw think hits).
+3. **`train_g1` (`1,066.33s`, `--max-steps 6`, `grad_accum = 2`, `lr = 2.6e-4`, `kl_beta = 0.08`):**
+   * `g1_c0`: `7` pos + `15` replay (`uniq = 22`), `final_loss = 0.0995` (`realized_epochs = 0.545`).
+   * `g1_c1`: `15` pos + `7` replay (`uniq = 22`), **`final_loss = 0.1835`** (highest in `v19–v26`; only `6/15 = 40%` of recovered fixes seen in `6` steps!).
+   * `g1_c2`: `6` pos + `12` replay (`uniq = 18`), `final_loss = 0.4567 > 0.25` (cleanly rejected by `train_loss_above_cap`).
+   * `g1_c3`: `6` pos + `10` replay (`uniq = 16`), **`final_loss = 0.2234`** (highest in `v19–v26`).
+4. **`gate_g1` (`2,440.41s`, `B = 1` Same-Server Parity, `1.56%` Trunc, `0` Think Hits):**
+   * `CG1 (24)` admitted golden trio **`[0, 1, 3]`** (`c0 = 2W:0L`, `c1 = 0W:0L`, `c3 = 1W:1L`; `c2 = 0W:4L` rejected).
+   * Difficulty bands passed cleanly (`g0_tier1_guard_rate = 0.5781`, `g0_tier2_gate_rate = 0.4375`, `difficulty_ok = true`), `0` chat gross losses, `0` coding gross losses, `reload_max_diff = 0.0`.
+   * **`DEV_GUARD_64`:** `G0 = 37/64 (57.8%)` → `G1 = 41/64 (64.1%)`: **`8W : 4L`** (`+4` net, `+6.25 pp`, `p1 = 0.1938 > 0.10` → `guard_ok = false`, `STOP_DEV`). Per-family breakdown (strictly DEV): `c0 = 14/16 → 14/16 (2W:2L)`, `c1 = 6/16 → 9/16 (5W:2L)`, `c2 = 9/16 → 9/16 (0W:0L, unrouted)`, `c3 = 8/16 → 9/16 (1W:0L)`.
+   * `dev-hold-seal` unloaded all LoRAs cleanly (`eval_confirm_peeked = false`, `lockbox_calls = 0`).
+
+== 2. Mechanistic DEV Diagnosis (`v19–v26`) & Exact `v27` Fix
+
+Comparing strictly DEV Stage-A receipts across `v19–v26` exposed an exact capacity-mismatch bug introduced when we raised `--g1-per-family` from `20 → 22` in `v24` without scaling `--max-steps`:
+
+* Under `g1 = 20` (`v19–v23`, **`5/5` Stage-A passes**): `g1_c1` converged to `loss = 0.101–0.156` (`ep = 0.60–0.63`) and delivered `+5` to `+10` net on `DEV_GUARD_64` (`8W:0L`, `7W:2L`, `9W:2L`, `8W:3L`, `10W:0L`).
+* Under `g1 = 22` with `--max-steps 6` (`v24–v26`, only `1/3` Stage-A passes): `max_steps = 6` × `grad_accum = 2` consumes strictly **`6` positives + `6` replays** (`12/22 = 0.545` realized epochs), discarding **`60%` (`9/15`) of recovered `g1_c1` fixes** and leaving `g1_c1` (`0.153–0.184`) and `g1_c3` (`0.138–0.223`) under-converged — causing `2W:2L` (`v25`) and `5W:2L` (`v26`) on `c1` when `G0` started at `56–58%`.
+* **Exact Zero-Code `v27` Fix (`--max-steps 6 → 8` on `train-and-gate-g1`):**
+  * Scales `train_g1` to `8` steps × `grad_accum = 2` = **`8` positives + `8` replays (`16/22 = 0.727` realized epochs)**, still strictly guarded by `compute_dynamic_step_cap(max_epochs = 2.0)`.
+  * Adds only **`~192s` (`+3.2 min`)** to DEV (`~6,600s` at `3/4` admitted, `~6,993s <= 7,200s` even at `4/4` admitted), restoring deeper Stage-A convergence (`loss < 0.12`) and stronger `G1` parents entering Stage B (`2:1` Tier-1 replay + cross-arm `B = 1` dedup + `environment-lab @ 45e8dd6` blind `python-algo-t2` lockbox).

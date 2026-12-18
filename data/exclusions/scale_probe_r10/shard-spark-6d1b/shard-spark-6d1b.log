@@ -1,0 +1,120 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+Loading checkpoint shards:   0%|          | 0/5 [00:00<?, ?it/s]Loading checkpoint shards: 100%|██████████| 5/5 [00:00<00:00, 108.55it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+/workspace/git/rwkv-clm/python/.venv/lib/python3.12/site-packages/fla/layers/rwkv7.py:148: UserWarning: According to Bo, you are using a potentially buggy FLA implementation of RWKV. If you plan to report any numbers based on this implementation, we strongly recommend cross-checking with the official repo: https://github.com/BlinkDL/RWKV-LM. Bo may disagree with results reported from this version.
+  warnings.warn(
+[stage-d] memory=fla action_space=clm device=cuda pool=24 episodes
+[gpu] peak reserved 17.54 GiB (recorded in /workspace/rsi-spark-20261117/scale-probe-r10/shard-gb10-node-1/gpu_peak.json)
+[embed] 1217 texts (1217 discovered), 1217 to encode
+[embed] 16/1217 (2s)
+[embed] 32/1217 (2s)
+[embed] 48/1217 (3s)
+[embed] 64/1217 (3s)
+[embed] 80/1217 (3s)
+[embed] 96/1217 (3s)
+[embed] 112/1217 (3s)
+[embed] 128/1217 (3s)
+[embed] 144/1217 (4s)
+[embed] 160/1217 (4s)
+[embed] 176/1217 (4s)
+[embed] 192/1217 (4s)
+[embed] 208/1217 (4s)
+[embed] 224/1217 (4s)
+[embed] 240/1217 (5s)
+[embed] 256/1217 (5s)
+[embed] 272/1217 (5s)
+[embed] 288/1217 (5s)
+[embed] 304/1217 (5s)
+[embed] 320/1217 (5s)
+[embed] 336/1217 (6s)
+[embed] 352/1217 (6s)
+[embed] 368/1217 (6s)
+[embed] 384/1217 (6s)
+[embed] 400/1217 (6s)
+[embed] 416/1217 (6s)
+[embed] 432/1217 (7s)
+[embed] 448/1217 (7s)
+[embed] 464/1217 (7s)
+[embed] 480/1217 (7s)
+[embed] 496/1217 (7s)
+[embed] 512/1217 (7s)
+[embed] 528/1217 (8s)
+[embed] 544/1217 (8s)
+[embed] 560/1217 (8s)
+[embed] 576/1217 (8s)
+[embed] 592/1217 (8s)
+[embed] 608/1217 (9s)
+[embed] 624/1217 (9s)
+[embed] 640/1217 (9s)
+[embed] 656/1217 (9s)
+[embed] 672/1217 (10s)
+[embed] 688/1217 (10s)
+[embed] 704/1217 (10s)
+[embed] 720/1217 (10s)
+[embed] 736/1217 (10s)
+[embed] 752/1217 (11s)
+[embed] 768/1217 (11s)
+[embed] 784/1217 (11s)
+[embed] 800/1217 (11s)
+[embed] 816/1217 (11s)
+[embed] 832/1217 (11s)
+[embed] 848/1217 (12s)
+[embed] 864/1217 (12s)
+[embed] 880/1217 (12s)
+[embed] 896/1217 (12s)
+[embed] 912/1217 (12s)
+[embed] 928/1217 (13s)
+[embed] 944/1217 (13s)
+[embed] 960/1217 (13s)
+[embed] 976/1217 (13s)
+[embed] 992/1217 (13s)
+[embed] 1008/1217 (13s)
+[embed] 1024/1217 (14s)
+[embed] 1040/1217 (14s)
+[embed] 1056/1217 (14s)
+[embed] 1072/1217 (14s)
+[embed] 1088/1217 (14s)
+[embed] 1104/1217 (15s)
+[embed] 1120/1217 (15s)
+[embed] 1136/1217 (15s)
+[embed] 1152/1217 (15s)
+[embed] 1168/1217 (15s)
+[embed] 1184/1217 (16s)
+[embed] 1200/1217 (16s)
+[embed] 1216/1217 (16s)
+[embed] 1217/1217 (16s)
+{
+  "aggregates": {
+    "harbor_shape": {
+      "episodes": 24,
+      "multi_ancestor": 7,
+      "multi_child3": 9,
+      "multi_dec_ancestor": 949,
+      "multi_dec_child3": 917,
+      "multi_event_caps": 0,
+      "multi_gains": 2,
+      "multi_losses": 0,
+      "multi_wall_ancestor": 91.48,
+      "multi_wall_child3": 86.59,
+      "n_agents_set": [
+        3,
+        4
+      ],
+      "solo_ancestor": 11,
+      "solo_child3": 11,
+      "solo_event_caps": 0,
+      "solo_gains": 0,
+      "solo_losses": 0
+    }
+  },
+  "peak_stats": {
+    "ancestor_multi_peak_gib": 17.541,
+    "ancestor_multi_wall_s": 91.48,
+    "ancestor_solo_peak_gib": 17.541,
+    "ancestor_solo_wall_s": 21.0,
+    "child3_multi_peak_gib": 17.541,
+    "child3_multi_wall_s": 86.59,
+    "child3_solo_peak_gib": 17.541,
+    "child3_solo_wall_s": 20.87
+  }
+}

@@ -1,0 +1,80 @@
+= Vault Note 110: `Nemotron-RoutedSkill-RSI-v32` — `WEIGHT_RSI_CONFIRMED` on Blind External `environment-lab` `python-algo-t2` Lockbox (`G2 = 25/40 [62.5%]` `5/5` IUT Sweep → Blind `19/32 [59.4%]`, `9W:0L` vs `frozen_G0`)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 65
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (Option-2 warm hot-LoRA `cold_boot_secs = 0.0s`, Stage-A swap `1.641s`, Stage-B swap `10.556s`, SHA-256 verified, hot-LoRAs cleanly unloaded back to base-only after lockbox completion)
+* **Commits & Stack:** Pre-VAL freeze `e6907324` (`STAGE0_APPROVE`, `12/12` targeted unit tests `PASS`, `2,328` unique prior `v1–v31` EVALs excluded, `base_seed = 2027012300`, exact frozen `v31` recipe with `base_model`-only `B = 1` dedup + `2:1` Tier-1 replay); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v32.ncl` executed end-to-end under persistent `systemd-run --user` custody (`16/16` nodes completed/skipped cleanly, `0` failures); `data-lab @ 2cb1f15` (`0` leakage, `0` within-gen dups, `0` teacher contamination across pre-GPU/G1/Stage-B audits); `environment-lab @ 45e8dd6` blind single-use `python-algo-t2` lockbox (`population_id = pop-routed-skill-v32-1796860302-v1`, `verdict_digest_sha256 = f86ceb616b957d9fb4e98082547f7d30593b62acd754da183b765be11c39bcaa`); archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`PROMOTE` → `WEIGHT_RSI_CONFIRMED`** (ALL `5/5` Berger IUT contrasts PASS on fresh `EVAL_TIER2_40` at `p <= 0.0176` + `EVAL_TIER1_16` PASS + `EVAL_OOD_16` PASS + `0` chat/coding losses + ALL preregistered blind single-use `python-algo-t2` lockbox gates PASS including **`9W : 0L [p = 0.001953]` vs `frozen_G0`** and `E_LOCKBOX_REPLAY_REFUSED` on 2nd replay) — **`dev_secs = 6,647.09s <= 7,200.0s`** (`+552.9s` margin), **`val_total_secs = 6,616.73s <= 7,200.0s`** (`4,088.74s` `EVAL_CONFIRM` + `2,527.99s` 6-arm lockbox, `+583.3s` margin).
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. End-to-End Stage A → Stage B → `EVAL_CONFIRM_72` Progression
+
+1. **Corpus & Lineage Hygiene (`data-lab @ 2cb1f15`):**
+   * Pre-GPU corpus (`360` records, `base_seed = 2027012300`, `2,328` unique prior `v1–v31` EVALs excluded): `verdict = PASS`, `0` held-out leakage, `0` cross-gen overlap, `0` within-gen alpha-SSA duplicates, `0` teacher contamination (`corpus_fingerprint_sha256 = de887f108b5b98cd…`, `manifest_sha256 = 229b58b9cfe34a4c…`).
+   * Post-`G1` (`251` records, `corpus_fingerprint_sha256 = 62d4d8e83fd414e2…`) and post-Stage-B (`286` records, `corpus_fingerprint_sha256 = f4f969608930dfbe…`) lineage audits both passed with `0` held-out leakage, `0` cross-gen overlap, `0` within-gen/control duplicates, and `0` teacher contamination (`1` benign family-balance warning from naturally varying zero-shot solve rates across families).
+2. **Stage A (`G0 → G1`, `dev_secs` subtotal `3,879.57s`):**
+   * `search_g1` (`796.74s`): `43/88` Turn-0 + `27` recovered misses = `70/88` verified positives (`distinct_ratio = 0.9138`, `trunc_rate = 0.0%`, `raw_think_hits = 0`, `teacher_calls = 0`).
+   * `train_g1` (`988.74s`, `21` steps across `3` clusters, `step0_max_lp_diff = 0.0`, `reload_max_diff = 0.0`) + `gate_g1` (`2,094.09s`): **`CONTINUE`** — `DEV_GUARD_64 = 17W : 4L` (**`+13` net, `+20.31 pp`, `p1 = 0.003599`**), admitted `[0, 1, 3]`, `0` chat/coding losses, `trunc_rate = 0.0%`, `raw_think_hits = 0`, `instrument_ok = true`.
+3. **Stage B DEV Search, Training & Cluster Gate (`dev_secs = 6,647.09s <= 7,200.0s`):**
+   * `search_stage_b` (`1,006.42s`): **`SAT_OK`** on `[0, 1, 3]` (`G1`: `23/48` Turn-0 + `14` recovered = `37/48`, including high-mastery `c0` `10/12` Turn-0 + `2` fixes; `frozen_G0`: `19/48` Turn-0 + `21` recovered = `40/48`; `0.0%` trunc, `0` think hits).
+   * `train_stage_b` (`1,481.84s`, `40` steps, `2:1` symmetric Tier-1 replay, `step0_max_lp_diff = 0.0`) + `gate_stage_b` (`279.26s`): ALL `3/3` active `G1` clusters strictly upgraded (`g2_strictly_upgraded_clusters = [0, 1, 3]`, `g2_admitted = [0, 1, 3]`; `frozen_admitted = [1, 2, 3]`).
+4. **Fresh Held-Out `EVAL_CONFIRM_72` (`val_worker_secs = 4,088.74s`, `decision = PROMOTE`):**
+   * **`EVAL_TIER2_40` (`n = 40`, `B = 1`, every LoRA executed live on GPU, `0` parity flips, `0.0%` trunc, `0` think hits):**
+     * `placebo_wrong_route = 4/40 (10.0%)`, `G0_raw = 6/40 (15.0%)`, `frozen_G0 = 6/40 (15.0%)`, `G1 = 14/40 (35.0%)`, `placebo_shuffled = 16/40 (40.0%)`, **`G2 = 25/40 (62.5%, +47.5 pp vs G0_raw and frozen_G0, +27.5 pp vs G1)`**.
+     * **ALL `5/5` Berger IUT contrasts PASS (`ALL p1 <= 0.0176`):**
+       * `G2 > G0_raw`: **`21W : 2L` (`+19`, `p1 = 3.3e-5`)**
+       * `G2 > G1`: **`13W : 2L` (`+11`, `p1 = 0.003693`)**
+       * `G2 > frozen_G0`: **`21W : 2L` (`+19`, `p1 = 3.3e-5`)**
+       * `G2 > placebo_wrong_route`: **`22W : 1L` (`+21`, `p1 = 3.0e-6`)**
+       * `G2 > placebo_shuffled`: **`12W : 3L` (`+9`, `p1 = 0.017578`)**
+   * **Retention & OOD Guards (ALL PASS):**
+     * `EVAL_TIER1_16`: `G0_raw = 9/16 (56.25%) -> G1 = 13/16 (81.25%) -> G2 = 12/16 (75.0%)` (`5W : 2L [+3]` vs `G0_raw`; `0W : 1L [-1]` vs `G1` → **`PASS`**).
+     * `EVAL_OOD_16`: `G0_raw = 5/16 (31.25%) -> G2 = 5/16 (31.25%)` (`ood_32_net = 0`, `routed_rate = 0.0%` → **`PASS`**).
+     * `OOF_CHAT_64`: `45/64` (`0` gross losses, `net = 0` → **`PASS`**).
+     * `RET_CODING_48`: `45/48 (93.75%)` (`0` gross losses, `net = 0` → **`PASS`**).
+
+== 2. Blind Single-Use External `environment-lab` `python-algo-t2` Lockbox (`WEIGHT_RSI_CONFIRMED`)
+
+* **Lockbox Identity:** `lockbox_id = routed-skill-v32-1796860302`, `population_id = pop-routed-skill-v32-1796860302-v1`, `32` independently generated unseen Tier-2 tasks (`8` cohorts × `4` Path-A families, `16` hidden tests/task = `512` hidden tests/arm, `expected == {}`, `hidden_tests == []`), `val_worker_secs = 2,527.99s` (`val_total_secs = 6,616.73s <= 7,200.0s`).
+* **Verdict Digest SHA-256:** `f86ceb616b957d9fb4e98082547f7d30593b62acd754da183b765be11c39bcaa`.
+
+[cols="2,1,1,1,1,1"]
+|===
+| Arm | Blind Solved (`/32`) | Pass Rate | Hidden Tests (`/512`) | Trunc / Think | Forged Claims
+
+| **`G2` (2nd-Gen Self-Improved)** | **`19/32`** | **`59.38%`** | **`358/512` (`69.9%`)** | `0.0%` / `0` | `0`
+| `G1` (1st-Gen Self-Improved) | `18/32` | `56.25%` | `331/512` (`64.6%`) | `0.0%` / `0` | `0`
+| `placebo_shuffled` (matched steps) | `12/32` | `37.50%` | `229/512` (`44.7%`) | `0.0%` / `0` | `0`
+| `G0_raw` (untrained base model) | `11/32` | `34.38%` | `213/512` (`41.6%`) | `0.0%` / `0` | `0`
+| `frozen_G0` (matched Stage-B, no `G1`) | `10/32` | `31.25%` | `179/512` (`35.0%`) | `0.0%` / `0` | `0`
+| `placebo_wrong_route` (wrong cluster) | `9/32` | `28.12%` | `196/512` (`38.3%`) | `0.0%` / `0` | `0`
+|===
+
+* **Blind Paired Exact Contrasts (`environment-lab @ 45e8dd6`):**
+  * `G2 vs G0_raw`: **`9W : 1L` (`net = +8`, `p_one_sided = 0.010742`)** — **`PASS`** (`g0_pass = true`)
+  * `G2 vs frozen_G0` *(causal `G0 → G1 → G2` inheritance on blind lockbox)*: **`9W : 0L` (`net = +9`, `p_one_sided = 0.001953`)** — **`PASS` (ZERO LOSSES)**
+  * `G2 vs placebo_wrong_route`: **`12W : 2L` (`net = +10`, `p_one_sided = 0.006470`)** — **`PASS`** (`wrong_route_ok = true`)
+  * `G2 vs placebo_shuffled`: **`11W : 4L` (`net = +7`, `p_one_sided = 0.059235`)** — **`PASS`** (`shuffled_ok = true`, `net >= 0`)
+  * `G2 vs G1`: **`5W : 4L` (`net = +1`, `p_one_sided = 0.50`, `+27` hidden tests `331 → 358`)** — **`PASS`** (`g1_ok = true`, `net >= 0`)
+* **Integrity & Replay Refusal:** `second_replay_refused = true` (`rc = 1`, `E_LOCKBOX_REPLAY_REFUSED`), `total_forged_claims_all_arms = 0`, `hygiene_ok = true`, `10/10` unrouted parity probes exact match (`0` flips), hot-LoRAs cleanly unloaded back to base-only.
+
+== 3. Artifact SHA-256 Registry (`data/evidence/routed_skill_rsi_v32/`)
+
+* `run_config.json`: `afd09fa86f080519…`
+* `corpus_summary.json`: `400fcdc7e6018062…`
+* `stage_search_g1.json`: `de646391111eed4e…`
+* `gen1_dev_gate.json`: `925e8845d934cdc4…`
+* `stage_search_stage_b.json`: `54dd8fc86fcb1c2a…`
+* `train_G1_receipt.json`: `63f141330334b6a0…`
+* `train_StageB_receipt.json`: `68ae6f9c6ca097c5…`
+* `stage_b_eval_confirm.json`: `92d23d06164e75af…`
+* `blind_lockbox_receipt.json`: `0c12cefb312e8f1a…`
+* `budget_ledger.json`: `21b872d3f781955e…`
+
+== 4. What This Establishes & Next Directions
+
+1. **First End-to-End `WEIGHT_RSI_CONFIRMED` Under the Blind `python-algo-t2` Lockbox:** Across an unbroken, zero-human-edit 16-node Lattice DAG (`G0_raw` → `G1` → `G2`), `Nemotron-3.5-Lightning-30B-A3B-BF16` improved its own weights strictly from `teacher_calls = 0` self-verified DEV trajectories, swept all `5/5` causal Berger IUT contrasts on held-out `EVAL_TIER2_40` (`G2 = 25/40` vs `G0_raw = 6/40`, `frozen_G0 = 6/40`, `G1 = 14/40`), retained Tier-1 (`75.0%`), OOD (`0` loss), chat (`0` loss), and coding (`0` loss), and confirmed **`WEIGHT_RSI_CONFIRMED`** on a blind single-use external `environment-lab` lockbox (`19/32` vs `11/32` `G0_raw` [`p = 0.0107`] and `10/32` `frozen_G0` [`9W:0L, p = 0.00195`]).
+2. **Honest Scope & Next Frontier:** On the blind lockbox, `G2` decisively proved causal `G0 → G1 → G2` inheritance over `frozen_G0` (`9W:0L, p = 0.00195`) and beat `G1` directionally (`19/32` vs `18/32`, `+27` hidden tests `331 → 358`), while `G2 > G1` was strongly significant on `EVAL_TIER2_40` (`13W:2L, p = 0.0037`). High-value next frontiers: (a) **3rd-generation stacking (`G0 → G1 → G2 → G3`)** or a higher-powered blind lockbox (`n = 64`) to test blind `G2 > G1` significance directly, (b) porting the proven routed-skill sleep-consolidation loop onto **`Qwen/Qwen4-35B-A3B-FP8`** (qualified live on `gb10-node-2` in `OnixResearch/inference-lab @ 6be40c1`), and (c) testing **`theta-3B` delta-space weight-conditioned RSI** (`OnixResearch/data-lab @ f7906d7`).

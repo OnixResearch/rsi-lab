@@ -1,0 +1,80 @@
+{
+  "campaign_id": "served-parent-20261121",
+  "claims": "Pre-committed Wave C Deterministic Live-Rust decision rule frozen strictly before executing standalone deterministic+triton_pin Live-Rust A/A (B2-det) and standalone deterministic+triton_pin Live-Rust Harbor-shaped + standard root-vs-child_1 sealed eval (B3-det), plus a companion production-mode (real wall-clock) eval alongside deterministic mode. Wave B's STOP_GEN2_ON_CHILD1_AND_DIAGNOSE_RUST_VS_SIM_DIVERGENCE verdict remains intact and is not retroactively overwritten; --deterministic-eval is a freshly preregistered measurement mode. Eliminates all four Wave B live-Rust variance sources (cross-agent ingest batch packing, intra-agent ingest coalescing, wall-clock actor/tool/timer scheduling skew, and rep-0 cold actions.sqlite latency skew) as well as the production-mode speculative stale-drop race during in-flight local tool calls. Zero campaign alpha spent; zero teacher calls; zero optimizer updates; production_promotion=false; test_execution=false.",
+  "exclusions": {
+    "normalized_parents": 14280,
+    "path": "python/configs/weight_compiler_exclusions_v52.json",
+    "pools": 391,
+    "sha256": "545ba0b255518f7d74a8b69306a35769d10e235c36bc00b35e8133321a59cdde"
+  },
+  "format": "rwkv-clm-wave-c-det-rust-protocol/1",
+  "invariants": {
+    "accept_v2_text_artifacts": true,
+    "comm_policy": "deterministic",
+    "deterministic_eval": true,
+    "deterministic_eval_preregistered_new_mode": true,
+    "deterministic_ingest": true,
+    "fusion": "disabled",
+    "liveness_calibration": "off",
+    "optimizer_updates": 0,
+    "prewarm_action_cache": true,
+    "production_companion_eval_required": true,
+    "production_promotion": false,
+    "standalone_runs_only": true,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "triton_pin_max_misses": 0,
+    "triton_pin_max_rewritten": 0,
+    "triton_pin_required": true,
+    "wave_b_verdict_preserved": "STOP_GEN2_ON_CHILD1_AND_DIAGNOSE_RUST_VS_SIM_DIVERGENCE"
+  },
+  "methodology_notes": {
+    "fresh_preregistered_measurement_mode": "--deterministic-eval (SimClock + quiescence barrier + --deterministic-ingest + prewarmed actions.sqlite) is preregistered as a new Wave C measurement mode rather than a retroactive re-grading of Wave B.",
+    "production_mode_companion_eval": "Wave C will run a companion production-mode (real wall-clock, --deterministic-eval off) sealed evaluation alongside deterministic mode so any candidate gains are confirmed under both real wall-clock timing and deterministic measurement.",
+    "wave_b_verdict_status": "Wave B's STOP_GEN2_ON_CHILD1_AND_DIAGNOSE_RUST_VS_SIM_DIVERGENCE verdict remains intact and recorded as historical evidence; it is not overwritten by Wave C."
+  },
+  "run_b2_det_aa_control": {
+    "arms": {
+      "baseline_bundle": "runs/coord/r2/best/bundle",
+      "baseline_bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+      "candidate_bundle": "runs/coord/r2/best/bundle",
+      "candidate_bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731"
+    },
+    "decision_rule": "PASS iff total discordant pairs across multi and solo <= 1 (target 0/120), with 0 triton_pin misses, 0 triton_pin rewrites, deterministic_eval=true, deterministic_ingest=true, prewarm_action_cache=true, and sealed_report_audit MATCH, confirming deterministic live-Rust execution makes the measurement surface trustworthy.",
+    "groups": [
+      "cooperative",
+      "loss",
+      "harbor-shape"
+    ],
+    "max_total_discordant_pairs": 1,
+    "repeats": 2,
+    "root": "runs/coord/sealed_aa_root_det_20261122",
+    "run_kind": "aa_control",
+    "target_discordant_pairs": 0
+  },
+  "run_b3_det_harbor_and_standard": {
+    "arms": {
+      "baseline_bundle": "runs/coord/r2/best/bundle",
+      "baseline_bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+      "candidate_bundle": "runs/weight-compiler-served/20261122-served-r6-candidate-bundle",
+      "candidate_bundle_json_sha256": "d7fe9251378dcfd942ad14604dd7ebf68e42bc8e438eb54a58dfee2a9847257e",
+      "candidate_context_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9"
+    },
+    "decision_rule": "CONTINUE building/serving on child_1 on live Rust ONLY IF (1) B2-det passes (<= 1 total discordant pair, target 0/120, under --deterministic-eval + --triton-pin), AND (2) child_1 achieves net positive multi (gains > losses) on Harbor-shaped live Rust tasks (harbor-shape/multi-comm), AND (3) child_1 achieves net positive multi overall (sum of all multi conditions gains > losses), AND (4) <= 1 paired solo loss across all single-agent conditions under --deterministic-eval + --triton-pin. Otherwise STOP building Gen-2 on child_1 and diagnose the Rust-vs-sim divergence first.",
+    "groups": [
+      "cooperative",
+      "loss",
+      "harbor-shape",
+      "harbor-tasks"
+    ],
+    "max_solo_losses": 1,
+    "on_fail": "STOP_GEN2_ON_CHILD1_AND_DIAGNOSE_RUST_VS_SIM_DIVERGENCE",
+    "on_pass": "CONTINUE_BUILDING_SERVING_ON_CHILD1",
+    "repeats": 2,
+    "require_b2_det_pass": true,
+    "require_harbor_shape_multi_net_positive": true,
+    "require_overall_multi_net_positive": true,
+    "root": "runs/coord/sealed_harbor_r6_det_20261122",
+    "run_kind": "runtime_bundle_eval"
+  }
+}

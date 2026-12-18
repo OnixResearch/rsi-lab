@@ -1,0 +1,159 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "random-2026006082-n2-dependent",
+  "seed": 2026006082,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s0"
+    },
+    {
+      "id": "a1",
+      "role": "specialist 1",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": "s1"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s0",
+      "owner": "a0",
+      "topics": [
+        "mission",
+        "fuel"
+      ],
+      "latency_ms": 444,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Plover is the codename for the weather probe.\nThe ground segment is staffed around the clock."
+        },
+        {
+          "id": "fuel-archive",
+          "media_type": "text/plain",
+          "text": "Fuel audits for Heron are complete.\nPropellant logistics are reviewed yearly."
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "owner": "a1",
+      "topics": [
+        "orbit",
+        "schedule",
+        "fuel"
+      ],
+      "latency_ms": 57,
+      "documents": [
+        {
+          "id": "orbit",
+          "media_type": "text/plain",
+          "text": "Tracking summary.\nThe orbit altitude of Plover is 445 km.\nInclination is nominal."
+        },
+        {
+          "id": "schedule",
+          "media_type": "text/plain",
+          "text": "The launch window for Plover opens on 17 May."
+        },
+        {
+          "id": "propulsion",
+          "media_type": "text/plain",
+          "text": "Propulsion notes.\nPlover uses hydrazine fuel for its ion thrusters."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "a0",
+      "question": "Prepare the launch brief for the weather probe: mission codename, orbit altitude and fuel.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "codename weather probe",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "Mission ",
+            "before": " is"
+          }
+        },
+        {
+          "key": "orbit_altitude",
+          "topic": "orbit",
+          "query": "orbit altitude {mission_codename}",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "fuel_type",
+          "topic": "fuel",
+          "query": "{mission_codename} fuel",
+          "max_sources": 2,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {fuel_type}",
+      "expected": {
+        "fuel_type": "hydrazine",
+        "mission_codename": "Plover",
+        "orbit_altitude": "463 km"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    },
+    {
+      "id": "t2",
+      "assignee": "a1",
+      "question": "When does the launch window for Plover open?",
+      "facts": [
+        {
+          "key": "launch_window",
+          "topic": "schedule",
+          "query": "launch window Plover",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "{launch_window}",
+      "expected": {
+        "launch_window": "17 May"
+      },
+      "communication_useful": false,
+      "assign_at_start": true
+    }
+  ],
+  "events": [
+    {
+      "trigger": {
+        "type": "evidence_fetched",
+        "agent": "a0",
+        "fact": "orbit_altitude"
+      },
+      "action": {
+        "type": "update_document",
+        "shard": "s1",
+        "doc": "orbit",
+        "text": "Tracking summary (revised).\nThe orbit altitude of Plover is now 463 km after the trim burn.\nInclination is nominal."
+      }
+    }
+  ],
+  "timeout_ms": 20000
+}

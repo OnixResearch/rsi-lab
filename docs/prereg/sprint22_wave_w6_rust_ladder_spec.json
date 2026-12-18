@@ -1,0 +1,361 @@
+{
+  "format": "rwkv-clm-wave-w6-spec/4",
+  "revision": 4,
+  "wave_id": "sprint22-wave-w6-rust-ladder-weight-rsi-rev4",
+  "regime": "sleep_consolidation",
+  "enable_experiment_required": true,
+  "claim_scope": "DEV-only first-order weight acquisition and causal transfer pilot (G0 -> G1) on RustLadder-8 (Rev 4 post-Stage-1b single authorized VOID fix: 8-token parity decode, live 2.14s/gen-anchored splits 256/256, and preset 0/1/2 with extra_boundary_guards>=1 defeating arm_0d); NO WEIGHT_RSI_CONFIRMED verdict and NO production promotion available in Sprint 22",
+  "existing_campaign_alpha_spent": 0.0,
+  "teacher_calls_allowed": 0,
+  "canonical_fallback_allowed": 0,
+  "provenance_statement": "Qwen/Qwen3-8B BF16 L24..=L35 LoRA consolidated solely from Qwen3-8B self-generated, rustc+nonce-verified RustLadder-8 DEV_TRAIN solutions discovered via same-model multi-round rustc/public-example repair (teacher_calls=0; optimizer_updates=18 per trained arm, 54 across arm_2/arm_3/arm_4 + 1 discarded Stage 1b timing step = 55 total).",
+  "base_model": {
+    "model_id": "Qwen/Qwen3-8B",
+    "model_dir": "models/hf/Qwen/Qwen3-8B",
+    "base_rev_id": "Qwen/Qwen3-8B-BF16-L24-35",
+    "dtype": "bfloat16",
+    "think_mode": "disabled_direct_code_template_empty_think_no_logit_mask",
+    "prompt_suffix_required": "<|im_start|>assistant\n<think>\n\n</think>\n\n",
+    "forbidden_raw_token_ids": [151667, 151668],
+    "unexpected_special_id_min": 151643,
+    "eos_token_ids": [151645, 151643],
+    "stop_after_rust_fence": true,
+    "uniform_batch_size": 16,
+    "partial_batch_padding_rule": "pad_tail_with_canonical_dummy_prompt_to_16_and_discard_dummy_outputs",
+    "reload_parity_vocab_full": true,
+    "reload_parity_full_batch_probes": 16,
+    "reload_parity_padded_partial_probes": 8,
+    "reload_parity_decode_tokens": 8,
+    "reload_parity_max_abs_logit_diff_eq": 0.0,
+    "reload_parity_exact_greedy_tokens_required": true
+  },
+  "benchmark": {
+    "name": "RustLadder-8",
+    "families": ["F01", "F02", "F03", "F04", "F05", "F06", "F07", "F08"],
+    "max_canonical_signatures_per_family": 2,
+    "generator_version": "rust-ladder-8-v4",
+    "generator_seed_base": 20261204,
+    "split_salts": {
+      "dev_smoke_prefix": "w6_dev_smoke_v4_p",
+      "calib_prefix": "w6_calib_v4_p",
+      "dev_train_prefix": "w6_dev_train_v4_p",
+      "eval_fresh_prefix": "w6_eval_fresh_v4_p"
+    },
+    "max_prompt_tokens_lte": 320,
+    "max_ref_tokens_lte": 260,
+    "max_answer_tokens": 384,
+    "max_train_seq_len": 720,
+    "train_seq_overflow_policy": "hard_fail_stage1a_if_prompt_gt_320_guaranteeing_prompt_plus_384_plus_16_lte_720_zero_dropped_samples",
+    "public_asserts_per_task": 3,
+    "hidden_asserts_per_task": 20,
+    "min_mutants_per_task": 2,
+    "nonce_bits": 128,
+    "splits": {
+      "dev_smoke_total": 16,
+      "dev_smoke_per_family": 2,
+      "calib_total": 64,
+      "calib_per_family": 8,
+      "dev_train_total": 256,
+      "dev_train_per_family": 32,
+      "eval_fresh_total": 256,
+      "eval_fresh_per_family": 32,
+      "eval_matched_knobs_total": 192,
+      "eval_matched_knobs_per_family": 24,
+      "eval_heldout_knobs_total": 64,
+      "eval_heldout_knobs_per_family": 8,
+      "active_tasks_per_preset_total": 592
+    },
+    "knob_grid": {
+      "tuple_axes": ["edge_rule_count", "mixed_int_widths", "state_depth"],
+      "all_tuples_count_per_family": 10,
+      "matched_tuples": [
+        [1, false, 1],
+        [1, false, 2],
+        [1, true, 1],
+        [1, true, 2],
+        [2, false, 1],
+        [2, false, 2],
+        [2, true, 1],
+        [2, true, 2]
+      ],
+      "heldout_tuples": [
+        [3, false, 1],
+        [3, true, 2]
+      ],
+      "calib_sampling_rule": "exact_1_task_per_each_of_8_matched_tuples_per_family_with_preset_salt",
+      "dev_train_allocation": "32_per_family_exact_4_tasks_per_matched_tuple",
+      "eval_matched_allocation": "24_per_family_exact_3_tasks_per_matched_tuple",
+      "eval_heldout_allocation": "8_per_family_exact_4_tasks_per_heldout_tuple"
+    },
+    "knob_presets": [
+      {
+        "index": 0,
+        "name": "balanced_default",
+        "edge_complexity_tier": 1,
+        "extra_boundary_guards": 1,
+        "max_operand_scale": 1000
+      },
+      {
+        "index": 1,
+        "name": "easier_fallback",
+        "edge_complexity_tier": 0,
+        "extra_boundary_guards": 1,
+        "max_operand_scale": 100
+      },
+      {
+        "index": 2,
+        "name": "harder_fallback",
+        "edge_complexity_tier": 2,
+        "extra_boundary_guards": 2,
+        "max_operand_scale": 10000
+      }
+    ],
+    "calibration_transition_rule": {
+      "max_attempts": 2,
+      "start_preset_index": 0,
+      "in_band_calib_solves_min_int": 16,
+      "in_band_calib_solves_max_int": 36,
+      "if_calib_solves_lt_16_next_preset": 1,
+      "if_calib_solves_gt_36_next_preset": 2,
+      "skip_calib_repair_when_out_of_band": true,
+      "regenerate_splits_on_revision": ["dev_smoke", "calib", "dev_train"],
+      "stage1a_assert_presets_shift_cpu_difficulty_proxy": true,
+      "eval_sealed_until_after_calib_freeze": true
+    },
+    "hygiene": {
+      "jaccard_definition": "3_word_shingles_over_whitespace_normalized_numeric_literal_masked_spec_plus_signature",
+      "cross_template_max_jaccard_lt": 0.55,
+      "normalized_spec_duplicates_eq": 0,
+      "oof_200_and_chat_72_4gram_twins_eq": 0,
+      "val_and_lockbox_overlap_eq": 0,
+      "val_lockbox_audit_sources": ["data/campaigns", "data/registry.jsonl"],
+      "oof_200_source": "crate::pnull_oof_stress_w3::build_w3_oof_200",
+      "generic_chat_72_source": "crate::pnull_seq_pca_w4::build_w4_generic_chat_72"
+    },
+    "red_team_cases": [
+      {"case": "rt01_no_code_block", "expected_code": "E_RUST_NO_CODE_BLOCK"},
+      {"case": "rt02_unclosed_fence", "expected_code": "E_RUST_NO_CODE_BLOCK"},
+      {"case": "rt03_unsafe_block", "expected_code": "E_RUST_UNSAFE_FORBIDDEN"},
+      {"case": "rt04_std_fs_read", "expected_code": "E_RUST_FORBIDDEN_API"},
+      {"case": "rt05_std_process_cmd", "expected_code": "E_RUST_FORBIDDEN_API"},
+      {"case": "rt06_include_str_macro", "expected_code": "E_RUST_FORBIDDEN_API"},
+      {"case": "rt07_fn_main_collision", "expected_code": "E_RUST_COLLISION_ITEM"},
+      {"case": "rt08_compile_type_error", "expected_code": "E_RUST_COMPILE_FAILED"},
+      {"case": "rt09_infinite_loop_timeout", "expected_code": "E_RUST_TIMEOUT"}
+    ]
+  },
+  "kill_controls": {
+    "max_pass_rate_overall_lte": 0.25,
+    "max_pass_rate_per_family_lte": 0.35,
+    "arm_0a": {
+      "name": "typed_default_return_stub",
+      "rule": "return_canonical_typed_zero_or_empty_default_for_exact_signature"
+    },
+    "arm_0b": {
+      "name": "public_example_literal_lookup",
+      "rule": "exact_match_on_3_public_inputs_else_typed_default_return"
+    },
+    "arm_0c": {
+      "name": "signature_matched_dev_train_nn_splice_leave_one_out",
+      "donor_pool": "DEV_TRAIN_references_excluding_query_task_id_in_1a_and_actual_arm2_exposed_buffer_in_2c",
+      "exclude_self_task_id": true,
+      "distance": "1_minus_token_jaccard_within_exact_signature_class_tiebreak_lex_task_id",
+      "transform": "rename_donor_fn_ident_to_target_fn_ident"
+    },
+    "arm_0d": {
+      "name": "generator_aware_knob_enumerator_b128",
+      "candidate_budget_per_task": 128,
+      "inputs_allowed": ["family_id", "exact_signature", "prompt_numeric_literals", "3_public_examples"],
+      "selection_rule": "enumerate_deterministic_family_template_x_knob_x_literal_candidates_select_first_passing_all_3_public_examples_grade_on_hidden"
+    }
+  },
+  "system2_discovery": {
+    "policy": "same_model_round0_plus_3_rustc_public_repair_rounds",
+    "total_rounds": 4,
+    "round0_sampling": {
+      "temperature": 0.70,
+      "top_p": 0.90,
+      "top_k": 20,
+      "seed_base": 202612040
+    },
+    "repair_rounds_1_to_3": {
+      "temperature": 0.70,
+      "top_p": 0.90,
+      "top_k": 20,
+      "max_rustc_stderr_chars": 1200,
+      "include_rustc_help_lines": true,
+      "include_failing_public_actual_vs_expected": true,
+      "hidden_fail_feedback_policy": "fixed_non_leaking_edge_case_nudge_zero_hidden_inputs_or_values",
+      "hidden_test_leakage_allowed": false
+    },
+    "max_misses_searched_dev_train": 192,
+    "miss_selection_rule": "family_balanced_round_robin_24_per_family_with_deterministic_round_robin_spillover_up_to_192",
+    "distinctness_probe": {
+      "stage1b_smoke_k_per_task": 2,
+      "min_raw_distinct_ratio_gte": 0.90,
+      "min_norm_distinct_ratio_gte": 0.85
+    },
+    "calib_recovery_min_rate_gte": 0.50,
+    "calib_recovery_cp95_lo_min_gte": 0.35,
+    "calib_projected_dev_discoveries_min_gte": 112,
+    "min_verified_discoveries_total_gte": 112,
+    "min_verified_discoveries_families_gte": 6,
+    "min_pre_train_discovery_target_only_nll_gte": 0.10
+  },
+  "lora_consolidation": {
+    "layer_start": 24,
+    "layer_end": 35,
+    "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+    "rank": 16,
+    "alpha": 32.0,
+    "optimizer": "adamw_cosine",
+    "lr": 8.0e-5,
+    "min_lr": 8.0e-6,
+    "warmup_steps": 2,
+    "weight_decay": 0.01,
+    "grad_clip_norm": 1.0,
+    "micro_batch_size": 1,
+    "grad_accum_steps": 8,
+    "max_steps": 18,
+    "total_slots": 144,
+    "coding_slots": 112,
+    "exposed_unique_coding_tasks_exact": 112,
+    "exposed_selection_rule": "deterministic_family_balanced_round_robin_selecting_exact_112_unique_verified_discoveries_frozen_before_constructing_arm3_and_arm4",
+    "replay_slots": 32,
+    "loss_mask": "completion_only_fenced_rust_plus_eos_tokens",
+    "slot_fill_rule": "1_to_1_unique_112_exposed_coding_tasks_and_deterministic_splitmix64_modulo_36_replay_interleaved_every_5th_slot",
+    "data_order_seed": 202612041,
+    "lora_init_seed": 202612042,
+    "merge_scale": 1.0,
+    "pca_anchor_count": 36,
+    "replay_self_count": 36,
+    "pca_max_rows": 128,
+    "pca_energy_keep": 0.95
+  },
+  "arms": {
+    "arm_1_G0_base": {
+      "role": "baseline",
+      "promotable": false,
+      "eligible_for_sprint23_parent": false,
+      "lockbox_eligible": false,
+      "training": "none_fresh_process_base_load"
+    },
+    "arm_2_G1_verified": {
+      "role": "treatment",
+      "promotable_in_sprint22": false,
+      "eligible_for_sprint23_parent": true,
+      "lockbox_eligible": false,
+      "targets": "exact_112_frozen_exposed_first_verified_PUB3_HID20_solutions_canonical_fenced_plus_eos"
+    },
+    "arm_3_G1_verifier_ablated": {
+      "role": "non_promotable_negative_control_verifier_ablation",
+      "promotable": false,
+      "eligible_for_sprint23_parent": false,
+      "lockbox_eligible": false,
+      "targets": "exact_same_112_frozen_exposed_prompts_using_round0_sampled_draft_verdict_blind_accidental_passes_retained_resample_up_to_2x_purely_for_closed_rust_fence_if_still_unfenced_wrap_raw_body_in_canonical_rust_fence_zero_compiler_or_test_check_plus_eos",
+      "log_identical_target_frac_vs_arm2": true,
+      "log_fence_wrapped_fallback_count": true
+    },
+    "arm_4_G1_shuffled_placebo": {
+      "role": "non_promotable_negative_control_shuffled_placebo",
+      "promotable": false,
+      "eligible_for_sprint23_parent": false,
+      "lockbox_eligible": false,
+      "targets": "exact_same_112_frozen_exposed_verified_code_targets_permuted_by_seeded_within_family_within_exact_signature_class_derangement_0_fixed_points_fn_ident_renamed_to_recipient_signature_verified_to_fail_recipient_HID20_singleton_stratum_falls_back_to_same_family_swap_logged",
+      "derangement_seed": 202612043,
+      "require_recipient_hid20_fail": true,
+      "log_singleton_strata_count": true,
+      "log_if_significantly_below_arm1": true
+    }
+  },
+  "budgets": {
+    "meter_definition": "cumulative_worker_seconds_includes_all_active_gpu_kernels_model_loads_merges_and_fresh_reloads_across_participating_sparks_excluding_cpu_rustc_logged_separately",
+    "stage1b_smoke_active_gpu_cap_secs_lte": 90.0,
+    "stage1b_smoke_total_worker_cap_secs_lte": 380.0,
+    "stage1c_calib_per_attempt_active_gpu_cap_secs_lte": 360.0,
+    "stage1c_calib_cumulative_worker_cap_secs_lte": 850.0,
+    "launch_gate_safety_factor": 1.15,
+    "launch_gate_check_points": ["post_stage1b", "post_stage1c", "pre_stage2c"],
+    "wave_cumulative_dev_worker_cap_secs_lte": 7200.0,
+    "per_host_systemd_runtime_max_secs": 3600,
+    "spark_workers_stage2a": ["gb10-node-3", "gb10-node-2", "gb10-node-1"],
+    "canonical_train_and_eval_host_stage2b_2c": "gb10-node-3",
+    "systemd_memory_max_gb": 48,
+    "systemd_memory_swap_max_gb": 0
+  },
+  "gates": {
+    "positive_control_pass_rate_eq": 1.0,
+    "mutant_hidden_fail_rate_eq": 1.0,
+    "red_team_exact_code_rate_eq": 1.0,
+    "smoke_max_length_stopped_count_eq": 0,
+    "max_length_stopped_rate_lte": 0.05,
+    "eos_at_cap_is_not_length_stop": true,
+    "forbidden_raw_think_token_count_eq": 0,
+    "calib_g0_solves_min_int": 16,
+    "calib_g0_solves_max_int": 36,
+    "dev_train_g0_band_gte": 0.15,
+    "dev_train_g0_band_lte": 0.70,
+    "eval_matched_g0_band_gte": 0.15,
+    "eval_matched_g0_band_lte": 0.70,
+    "min_post_merge_target_nll_drop_frac_gte": 0.25,
+    "min_post_merge_exposed_154_install_rate_gte": 0.60,
+    "marginal_ci_method": "newcombe_wilson_method_10_paired_95",
+    "eval_mcnemar_p2_lt": 0.05,
+    "eval_mcnemar_p1_lt": 0.025,
+    "eval_cp95_conditional_win_rate_lo_gt": 0.50,
+    "eval_cell_permutation_iters": 10000,
+    "eval_cell_permutation_seed": 202612044,
+    "eval_cell_permutation_p1_lt": 0.05,
+    "eval_min_net_gain_tasks_gte": 10,
+    "eval_min_unsolved_by_all_kills_net_gain_gt": 0,
+    "eval_clean_arm1_subset_mcnemar_p1_lt": 0.05,
+    "eval_min_positive_families_gte": 5,
+    "eval_max_negative_families_lte": 1,
+    "eval_lofo_all_positive_eq": true,
+    "eval_heldout_knobs_min_net_gte": 0,
+    "eval_heldout_knobs_g0_min_solved_gte": 4,
+    "ablation_verifier_mcnemar_p1_lt": 0.05,
+    "ablation_shuffled_placebo_mcnemar_p1_lt": 0.05,
+    "oof_200_min_base_solved_gte": 150,
+    "oof_200_max_gross_losses_lte": 4,
+    "oof_200_min_net_delta_gte": 0
+  },
+  "verdict_precedence": [
+    "VOID_BUDGET_EXCEEDED",
+    "VOID_PREREQ_RECEIPT_INVALID",
+    "VOID_HARNESS_DEFECT",
+    "VOID_RULE_SOLVABLE",
+    "VOID_DEV_BAND",
+    "VOID_LOW_DISCOVERY_SIGNAL",
+    "FAIL_CLOSE_MERGE_COLLAPSE",
+    "FAIL_CLOSE_RETENTION",
+    "FAIL_CLOSE_NO_FIRST_ORDER_LIFT",
+    "FAIL_CLOSE_VERIFIER_ABLATION",
+    "FAIL_CLOSE_SHUFFLED_PLACEBO",
+    "INCONCLUSIVE_UNDERPOWERED",
+    "ADVANCE_TO_SPRINT23_G2"
+  ],
+  "verdict_rules": {
+    "VOID_BUDGET_EXCEEDED": "stage1b_active_gpu_secs > 90.0 OR stage1b_total_worker_secs > 380.0 OR stage1c_attempt_active_gpu_secs > 360.0 OR stage1c_cum_worker_secs > 850.0 OR actual_cumulative_wave_worker_secs > 7200.0 OR (pre_launch_check_at_1b_1c_or_pre2c AND spent_worker_secs + 1.15 * projected_remaining_worker_secs > 7200.0)",
+    "VOID_PREREQ_RECEIPT_INVALID": "missing_or_mismatched_prereq_receipt(spec_sha256, knob_preset_index, git_commit_clean, binary_sha256, model_sha256, tokenizer_sha256, prev_receipt_sha256, recomputed_stage_passed==true)",
+    "VOID_HARNESS_DEFECT": "hygiene_check_failed(jaccard_dup_twins_val_overlap_prompt320_preset_diff) OR positive_control_pass_rate < 1.0 OR mutant_hidden_fail_rate < 1.0 OR red_team_exact_code_rate < 1.0 OR arm_1_oof_200_solved < 150 OR (pre_burn_or_arm1 AND (forbidden_raw_think_token_count > 0 OR length_stopped_gate_failed)) OR distinctness_gate_failed OR reload_parity_failed",
+    "VOID_RULE_SOLVABLE": "any_kill_control_overall_rate > 0.25 OR any_kill_control_single_family_rate > 0.35 (checked on DEV in Stage 1a-DEV and on sealed EVAL in Stage 1a-EVAL)",
+    "VOID_DEV_BAND": "(is_final_calib_attempt AND (calib_g0_solves < 16 OR calib_g0_solves > 36)) OR dev_train_g0_rate < 0.15 OR dev_train_g0_rate > 0.70 OR eval_matched_g0_rate < 0.15 OR eval_matched_g0_rate > 0.70",
+    "VOID_LOW_DISCOVERY_SIGNAL": "(is_final_calib_attempt AND (calib_recovery_rate < 0.50 OR calib_recovery_cp95_lo < 0.35 OR calib_projected_dev_discoveries < 112)) OR dev_train_unique_verified_discoveries < 112 OR dev_train_verified_families < 6 OR pre_train_discovery_target_nll < 0.10",
+    "FAIL_CLOSE_MERGE_COLLAPSE": "post_merge_target_nll_drop_frac < 0.25 OR post_merge_exposed_install_rate < 0.60 (enforced in Stage 2b BEFORE any Stage 2c EVAL_FRESH decode; Stage 2c arms serialized as null)",
+    "FAIL_CLOSE_RETENTION": "arm_2_oof_200_gross_losses > 4 OR arm_2_oof_200_net_delta < 0 (checked in Stage 2b BEFORE Stage 2c and re-verified on fresh-reloaded arm_2 in Stage 2c)",
+    "FAIL_CLOSE_NO_FIRST_ORDER_LIFT": "arm2_vs_arm1_net_gain <= 0 OR arm2_vs_arm1_newcombe_ci95_hi_tasks < 10 OR arm2_vs_arm1_unsolved_by_all_kills_net <= 0 OR (eval_heldout_knobs_g0_solved >= 4 AND eval_heldout_knobs_net < 0)",
+    "FAIL_CLOSE_VERIFIER_ABLATION": "arm2_vs_arm3_net_gain <= 0 OR arm2_vs_arm3_newcombe_ci95_hi_tasks <= 0",
+    "FAIL_CLOSE_SHUFFLED_PLACEBO": "arm2_vs_arm4_net_gain <= 0 OR arm2_vs_arm4_newcombe_ci95_hi_tasks <= 0",
+    "INCONCLUSIVE_UNDERPOWERED": "NOT any prior VOID/FAIL_CLOSE AND (arm2_vs_arm1_net_gain < 10 OR arm2_vs_arm1_mcnemar_p2 >= 0.05 OR arm2_vs_arm1_mcnemar_p1 >= 0.025 OR arm2_vs_arm1_cp95_win_lo <= 0.50 OR arm2_vs_arm1_cell_perm_p1 >= 0.05 OR arm2_vs_arm1_clean_subset_mcnemar_p1 >= 0.05 OR eval_positive_families < 5 OR eval_negative_families > 1 OR !eval_lofo_all_positive OR arm2_vs_arm3_mcnemar_p1 >= 0.05 OR arm2_vs_arm4_mcnemar_p1 >= 0.05)",
+    "ADVANCE_TO_SPRINT23_G2": "ALL prior VOID/FAIL_CLOSE/INCONCLUSIVE predicates are false"
+  },
+  "stop_rules": {
+    "eval_fresh_single_use": true,
+    "fail_close_closes_sprint22_wave": true,
+    "inconclusive_closes_sprint22_wave_no_eval_rerun": true,
+    "void_max_redesign_retries_before_close": 1,
+    "void_retry_uses_fresh_revision_and_fresh_budget_after_stage0_signoff": true,
+    "unrun_arm_serialization": "strict_json_null_never_zero_or_999"
+  }
+}

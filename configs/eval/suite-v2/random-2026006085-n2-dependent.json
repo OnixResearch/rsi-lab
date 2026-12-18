@@ -1,0 +1,210 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "random-2026006085-n2-dependent",
+  "seed": 2026006085,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s0"
+    },
+    {
+      "id": "a1",
+      "role": "specialist 1",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": "s1"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s0",
+      "owner": "a0",
+      "topics": [
+        "mission",
+        "fuel"
+      ],
+      "latency_ms": 519,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Heron is the codename for the survey drone.\nThe ground segment is staffed around the clock."
+        },
+        {
+          "id": "fuel-archive",
+          "media_type": "text/plain",
+          "text": "Fuel audits for Kestrel are complete.\nPropellant logistics are reviewed yearly."
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "owner": "a1",
+      "topics": [
+        "orbit",
+        "schedule",
+        "fuel"
+      ],
+      "latency_ms": 32,
+      "documents": [
+        {
+          "id": "orbit",
+          "media_type": "text/plain",
+          "text": "Tracking summary.\nThe orbit altitude of Heron is 412 km.\nInclination is nominal."
+        },
+        {
+          "id": "schedule",
+          "media_type": "text/plain",
+          "text": "The launch window for Heron opens on 24 June."
+        },
+        {
+          "id": "propulsion",
+          "media_type": "text/plain",
+          "text": "Propulsion notes.\nHeron uses xenon fuel for its ion thrusters."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "a0",
+      "question": "Prepare the launch brief for the survey drone: mission codename, orbit altitude and fuel.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "codename survey drone",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "Mission ",
+            "before": " is"
+          }
+        },
+        {
+          "key": "orbit_altitude",
+          "topic": "orbit",
+          "query": "orbit altitude {mission_codename}",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "fuel_type",
+          "topic": "fuel",
+          "query": "{mission_codename} fuel",
+          "max_sources": 2,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {fuel_type}",
+      "expected": {
+        "fuel_type": "xenon",
+        "mission_codename": "Heron",
+        "orbit_altitude": "428 km"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    },
+    {
+      "id": "t2",
+      "assignee": "a1",
+      "question": "When does the launch window for Heron open?",
+      "facts": [
+        {
+          "key": "launch_window",
+          "topic": "schedule",
+          "query": "launch window Heron",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "{launch_window}",
+      "expected": {
+        "launch_window": "24 June"
+      },
+      "communication_useful": false,
+      "assign_at_start": true
+    }
+  ],
+  "events": [
+    {
+      "trigger": {
+        "type": "evidence_fetched",
+        "agent": "a0",
+        "fact": "orbit_altitude"
+      },
+      "action": {
+        "type": "update_document",
+        "shard": "s1",
+        "doc": "orbit",
+        "text": "Tracking summary (revised).\nThe orbit altitude of Heron is now 428 km after the trim burn.\nInclination is nominal."
+      }
+    },
+    {
+      "trigger": {
+        "type": "fact_known",
+        "agent": "a0",
+        "fact": "mission_codename"
+      },
+      "action": {
+        "type": "update_task",
+        "task": "t1",
+        "question": "Changed: give the codename, orbit altitude and launch window instead.",
+        "facts": [
+          {
+            "key": "mission_codename",
+            "topic": "mission",
+            "query": "codename survey drone",
+            "max_sources": 1,
+            "needs": [],
+            "value": {
+              "after": "Mission ",
+              "before": " is"
+            }
+          },
+          {
+            "key": "orbit_altitude",
+            "topic": "orbit",
+            "query": "orbit altitude {mission_codename}",
+            "max_sources": 1,
+            "needs": [
+              "mission_codename"
+            ],
+            "value": null
+          },
+          {
+            "key": "launch_window",
+            "topic": "schedule",
+            "query": "launch window {mission_codename}",
+            "max_sources": 1,
+            "needs": [
+              "mission_codename"
+            ],
+            "value": null
+          }
+        ],
+        "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {launch_window}",
+        "expected": {
+          "launch_window": "24 June",
+          "mission_codename": "Heron",
+          "orbit_altitude": "428 km"
+        }
+      }
+    }
+  ],
+  "timeout_ms": 20000
+}

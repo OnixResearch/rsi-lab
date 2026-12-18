@@ -1,0 +1,182 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "random-2026006081-n4",
+  "seed": 2026006081,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s0"
+    },
+    {
+      "id": "a1",
+      "role": "specialist 1",
+      "responsibilities": [],
+      "shard": "s1"
+    },
+    {
+      "id": "a2",
+      "role": "specialist 2",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": "s2"
+    },
+    {
+      "id": "a3",
+      "role": "specialist 3",
+      "responsibilities": [],
+      "shard": "s3"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s0",
+      "owner": "a0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 16,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Heron is the codename for the relay satellite.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "owner": "a1",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 489,
+      "documents": [
+        {
+          "id": "fuel-archive",
+          "media_type": "text/plain",
+          "text": "Fuel audits for Kestrel are complete.\nPropellant logistics are reviewed yearly."
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "owner": "a2",
+      "topics": [
+        "orbit",
+        "schedule"
+      ],
+      "latency_ms": 15,
+      "documents": [
+        {
+          "id": "orbit",
+          "media_type": "text/plain",
+          "text": "Tracking summary.\nThe orbit altitude of Heron is 445 km.\nInclination is nominal."
+        },
+        {
+          "id": "schedule",
+          "media_type": "text/plain",
+          "text": "The launch window for Heron opens on 24 March."
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "owner": "a3",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 19,
+      "documents": [
+        {
+          "id": "propulsion",
+          "media_type": "text/plain",
+          "text": "Propulsion notes.\nHeron uses krypton fuel for its ion thrusters."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "a0",
+      "question": "Prepare the launch brief for mission Heron: codename, orbit altitude and fuel.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "Heron codename",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "orbit_altitude",
+          "topic": "orbit",
+          "query": "orbit altitude Heron",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_type",
+          "topic": "fuel",
+          "query": "Heron fuel",
+          "max_sources": 2,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {fuel_type}",
+      "expected": {
+        "fuel_type": "krypton",
+        "mission_codename": "relay satellite",
+        "orbit_altitude": "481 km"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    },
+    {
+      "id": "t2",
+      "assignee": "a2",
+      "question": "When does the launch window for Heron open?",
+      "facts": [
+        {
+          "key": "launch_window",
+          "topic": "schedule",
+          "query": "launch window Heron",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "{launch_window}",
+      "expected": {
+        "launch_window": "24 March"
+      },
+      "communication_useful": false,
+      "assign_at_start": true
+    }
+  ],
+  "events": [
+    {
+      "trigger": {
+        "type": "evidence_fetched",
+        "agent": "a0",
+        "fact": "orbit_altitude"
+      },
+      "action": {
+        "type": "update_document",
+        "shard": "s2",
+        "doc": "orbit",
+        "text": "Tracking summary (revised).\nThe orbit altitude of Heron is now 481 km after the trim burn.\nInclination is nominal."
+      }
+    }
+  ],
+  "timeout_ms": 20000
+}

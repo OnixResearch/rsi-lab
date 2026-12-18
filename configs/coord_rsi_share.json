@@ -1,0 +1,47 @@
+{
+  "note": "Train-pool root-outcome delegated share finding vs complete; projection-only low-LR correction with replay anchor",
+  "seed": 0,
+  "device": "cuda",
+  "variant": "hybrid",
+  "candidate_template": "prose_v1",
+  "data": {
+    "teacher": ["runs/teach/r2/episodes.jsonl"],
+    "sim_points": ["runs/teach/points.jsonl"],
+    "focus_sim_points": ["runs/coord/rsi_next/data_audit/share_train_conflicts.jsonl"],
+    "teacher_val_pct": 15,
+    "djev_caches": ["runs/teach/pilot/cache.sqlite", "runs/teach/bulk/cache.sqlite"],
+    "replay": {
+      "stage_c": "runs/stage_c/smoke_v5/episodes.jsonl",
+      "dagger_r1": "runs/dagger/smoke/round_01/episodes.jsonl",
+      "dagger_r2": "runs/dagger/smoke/round_02/episodes.jsonl",
+      "dagger_r3": "runs/dagger/smoke/round_03/episodes.jsonl"
+    },
+    "coord_data": "runs/teach/coord_v2/data.jsonl"
+  },
+  "heads": {"coord_name": "coord"},
+  "lora": {"last_n": 4, "rank": 8, "alpha": 16.0},
+  "train": {
+    "steps": 40,
+    "batch": 16,
+    "focus_batch": 16,
+    "replay_batch": 32,
+    "lambda_replay": 2.0,
+    "lr_projection": 0.000002,
+    "lr_coord_head": 0.0,
+    "warmup": 4,
+    "max_grad_norm": 1.0,
+    "eval_every": 10,
+    "save_checkpoints": true
+  },
+  "select": {
+    "w_teacher": 1.0,
+    "w_replay": 0.5,
+    "w_closed_loop": 1.0,
+    "max_drop_replay": 0.03,
+    "max_drop_closed_loop": 0.03,
+    "closed_loop_episodes": 32
+  },
+  "fusion": {"min_rows": 20, "fit_classes": ["agree", "oracle"], "l2": 0.01, "iters": 100},
+  "eval": {"closed_loop": false, "closed_loop_episodes": null, "single_agent": true},
+  "rollout": {"batch_worlds": 16, "max_pendings": 5000}
+}

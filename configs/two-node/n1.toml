@@ -1,0 +1,37 @@
+# Node n1 of the example two-node deployment (docs: configs/README.md).
+# Paths are relative to this file. Keys are generated, never committed:
+#   swarm keygen --out configs/two-node/keys/n1.key   (also writes keys/n1.id)
+name = "n1"
+secret_key_file = "keys/n1.key"
+# Bind address. For two hosts use this host's reachable address, e.g. "10.0.0.1:7401".
+listen = "127.0.0.1:7401"
+# Scenario agents hosted here (n2 hosts the others).
+agents = ["a0", "a2"]
+data_dir = "run/n1-data"
+trace_jsonl = "run/n1-trace.jsonl"
+durability = "os-buffered"
+checkpoint_every = 64
+# deterministic-test | reference | hybrid (the latter two need adapter_socket).
+backend = "deterministic-test"
+# adapter_socket = "/run/user/1000/rwkv-clm-adapter.sock"
+# adapter_timeout_s = 120
+comm_policy = "deterministic"
+# Raise (e.g. 60000) for real-model peers.
+request_timeout_ms = 5000
+# Measurement label: "loopback-network" on one host, "real-network" across hosts.
+transport = "loopback-network"
+# Endpoints allowed to send Control/Subscribe (the controller).
+controller_id_files = ["keys/ctl.id"]
+# Attach the `bench@n1` mailbox used by `swarm bench network`.
+bench_sink = true
+
+[scenario]
+source = "builtin:cooperative-dependent"
+agents = 4
+seed = 7
+
+[[peers]]
+name = "n2"
+id_file = "keys/n2.id"
+addrs = ["127.0.0.1:7402"]
+agents = ["a1", "a3", "bench@n2"]

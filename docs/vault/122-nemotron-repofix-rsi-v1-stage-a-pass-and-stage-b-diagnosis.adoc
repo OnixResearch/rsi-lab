@@ -1,0 +1,80 @@
+= Vault Note 122: `Nemotron-RepoFix-RSI-v1` — First Multi-File Stateful Python Repository `G0 -> G1` Pass (`+18.75 pp`, `p = 0.0352`) & Stage-B Diagnosis
+:toc: macro
+
+* **Date:** 2026-12-17
+* **Wave / Run ID:** `Nemotron-RepoFix-RSI-v1` (Sprint 75, Lattice Run `37`, commit `1b39484b`)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (served via warm Option-2 `hot_lora=1` `nemotron-parent`, trained offline `--network none` via checkpointed 256-token chunked `lm_head` CE `routed_skill_trainer.py`)
+* **Outcome:** **`PARTIAL_DEV_TIMEOUT`** — Stage A (`G0 -> G1`) **PASSED `CONTINUE`** (`+18.75 pp`, `p = 0.0352`, `4/4` clusters admitted, `0.0%` truncations, `0` raw think hits, `0` retention losses); Stage B Node 5 (`search-stage-b-and-datalab`) exceeded its `3,600s` shell timeout (`0.0s` VAL spent, `0` lockbox consumed).
+* **Upstream Friction:** `OnixResearch/environment-lab`: lacked native multi-file stateful Python repository blind lockbox -> fixed upstream at `c0808b8` + `e79a461` (`python-repo-t2`, pure-Rust reference oracles + isolated `python3 -I` multi-file patch grader + editable `mvcc_t2` behavioral constants, `46/46` lib tests, `0` clippy `-D warnings`).
+
+== 1. What We Found (Aggregate Receipts Only)
+
+=== Stage A (`G0 -> G1`) Multi-File Repository Results
+`Nemotron-RepoFix-RSI-v1` proved for the first time in `rsi-lab` that zero-teacher Sleep Consolidation RSI (`teacher_calls = 0`) improves a 30B-A3B MoE model on **real stateful multi-file Python software packages** (`ledger_pkg`, `dag_pkg`, `quota_pkg`, `mvcc_pkg`) using multi-file `<<<FILE: relpath>>>` patch synthesis and isolated `python3 -I` cross-module execution:
+
+[cols="2,1,1,1,1"]
+|===
+| Split / Metric | `G0_raw` | `G1` (`SkillBank`) | Delta | Gate Status
+
+| `DEV_SEARCH_G1` (`48` T1 repos)
+| `21/48` Turn-0 (`43.8%`)
+| `+13` recovered -> `34/48` (`70.8%`)
+| `distinct = 0.9070`, `trunc = 0.0%`
+| `PASS` (`0` leaks / `0` alpha dups)
+
+| `DEV_GUARD_32` (Tier-1 held-out DEV)
+| `18/32` (`56.25%`)
+| **`24/32` (`75.00%`)**
+| **`+18.75 pp` (`7W / 1L`, `p = 0.0352`)**
+| **`CONTINUE`**
+
+| `DEV_CGATE_G1` (`16` tasks, `4`/cluster)
+| `7/16` (`43.75%`)
+| `13/16` (`81.25%`)
+| **`4/4` clusters admitted** (`c0:+0, c1:+2, c2:0, c3:+4`)
+| **`PASS`**
+
+| `DEV_CGATE_G2` (`16` Tier-2 repos)
+| `3/16` (`18.75%`)
+| —
+| Hard cross-module T2 band (`[0.05, 0.70]`)
+| **`PASS`**
+
+| `OOF_CHAT_64` / `RET_CODING_48`
+| `0` false-routes
+| `0` chat losses / `0` coding losses
+| `step0_max_lp_diff = 0.0`, `reload_diff = 0.0`
+| **`PASS`**
+|===
+
+Per-package Tier-1 `DEV_GUARD_32` progression (`8` unseen repos/package, zero regressions):
+* `ledger_pkg`: `3/8 (37.5%)` -> `4/8 (50.0%)` (`+12.5 pp`)
+* `dag_pkg`: `7/8 (87.5%)` -> `7/8 (87.5%)` (`+0.0 pp`)
+* `quota_pkg`: `5/8 (62.5%)` -> `8/8 (100.0%)` (`+37.5 pp`)
+* `mvcc_pkg`: `3/8 (37.5%)` -> `5/8 (62.5%)` (`+25.0 pp`, plus `+4/4` on `DEV_CGATE_G1`)
+
+=== Artifacts & Provenance
+* `router_g1_sha256`: `8b74fb37f6568e0af129bd9ac4b587ae9f7255e0568d6691b02f6f3a4788738e`
+* `g1_c0` (`dag_pkg`) `weights_sha256`: `45c18e21b6237e0728c5621c8934b81dcc8b7ed769da5bac1795edb72d2a2417` (`final_loss = 0.0515`)
+* `g1_c1` (`quota_pkg`) `weights_sha256`: `de9b15e213a948039a28a31aabe3197c4e1fec68d5963b398eabd9f3c00f56b2` (`final_loss = 0.1117`)
+* `g1_c2` (`ledger_pkg`) `weights_sha256`: `61c817d50d1c6d861f9f95032f43831dfa150cca292281a21fbc2357c8cd3884` (`final_loss = 0.0317`)
+* `g1_c3` (`mvcc_pkg`) `weights_sha256`: `55c2f000473e03a64ebdc3830fe21a7d45993bc6e8cd85061e1390d08b8d05fe` (`final_loss = 0.0517`)
+* Cumulative GPU budget at abort: `DEV = 4,304.33s` (`search_g1 = 795.04s`, `train_g1 = 1,926.31s`, `gate_g1 = 1,582.98s`), `VAL = 0.0s`, `blind_lockbox = 0` consumed.
+
+== 2. How We Got Here & Root-Cause Diagnosis for `v2`
+
+Three concrete bottlenecks were diagnosed strictly from DEV receipts and DEV-only probes (zero VAL/EVAL/lockbox inspection):
+
+1. **Stage-A DEV Overhead (`4,304s` before Stage B):**
+   * `gate_g1` took `1,583s` because `--guard-max-workers 1` serialized `64` `DEV_GUARD_32` calls at `~19s/call`, whereas `CG1`/`CG2` batched at `w = 12` ran `3×` faster (`~6.2s/call`).
+   * `train_g1` took `1,926s` (`73.1s/step` × `20` steps + `425s` load) because embedding `2` full public scenario traces (`cases[:2]`) bloated prompts to `6.1k–9.9k` chars (`~12.5k` on Tier-2).
+2. **Stage-B Search Timeout & Repair Prompt Defect:**
+   * `format_repair_prompt` for `repo_spec` had stripped `Public Scenario 0` and omitted `helper_snippets` (verified self-solved repo patterns from Turn 0), while `sleep_scale_stage.py` discarded Turn-1 overlaid edits on even Turn 2 and ran hot `repair_temp = 0.90`.
+   * Three Tier-2 packages (`ledger_t2`, `quota_t2`, `mvcc_t2`) combined `5–7` simultaneous bugs across `2` files under `enable_thinking = False`, depressing Turn-0 and repair recovery to `0/4` (below `AGENTS.md §6.3`'s `15%–70%` learnable band), whereas `dag_t2` (~4 crisp cross-module bugs across 2 files) hit `3/4 -> 4/4`.
+3. **Measured `B = 1` VAL + Lockbox Budget Floor (`28.9 tok/s` on GB10):**
+   * Live `B = 1` measurement established `~24.2s/call` on ~680-token Tier-2 patches (`~16.0s/call` on Tier-1). Sizing `EVAL_TIER2_24` (`6`/fam) + `4`-cohort blind `environment-lab` `python-repo-t2` lockbox (`16` blind repos = `96` hidden stateful scenarios/arm) keeps total `VAL + Lockbox` at `~6,500s <= 7,200s`.
+
+== 3. Next Action (`Nemotron-RepoFix-RSI-v2`)
+
+Apply `cases[:1]` prompt compaction, parallel `guard_max_workers = 6` in `gate_g1`, restored `Scenario 0` + `helper_snippets` in `format_repair_prompt` (`repair_temp = 0.55`, `repair_turns = 2`), surgical cross-module bug calibration (`half0_ok = False`, `half1_ok = False`, `rule_kill = 0%`) mirrored upstream in `OnixResearch/environment-lab`, and launch `Nemotron-RepoFix-RSI-v2` after Stage-0 adversarial approval.

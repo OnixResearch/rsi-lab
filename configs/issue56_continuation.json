@@ -1,0 +1,136 @@
+{
+  "format": "rwkv-clm-issue56-continuation-protocol/2",
+  "study": {
+    "issue": 56,
+    "seeds": [56001, 56002, 56003],
+    "arms": ["rules", "learner"],
+    "baseline": "historical_procedural_warm_projection",
+    "rounds": 1,
+    "episodes_per_round": 40,
+    "chunk_episodes": 8,
+    "beta_p": 0.0,
+    "batch_worlds": 1,
+    "max_points_per_episode": 2,
+    "branch_cap": 8,
+    "trivial_keep": 0.35,
+    "hard_negative_prob": 0.6,
+    "branch_horizon_ms": 10000,
+    "branch_max_events": 20000,
+    "tau": 0.05,
+    "label_workers": 1,
+    "train_steps": 600,
+    "train_batch": 128,
+    "validation_split": "val",
+    "final_split": "test",
+    "forbid_test_for_selection": true,
+    "validation_decision": {
+      "primary_metric": "multi.all_correct",
+      "comparisons": ["learner_vs_rules", "learner_vs_parent"],
+      "minimum_mean_paired_seed_gain": 0.02,
+      "ci95_lower_bound_must_exceed": 0.0,
+      "single_agent_retention_metric": "single_agent.all_correct",
+      "maximum_mean_retention_loss": 0.02,
+      "maximum_per_seed_retention_loss": 0.05,
+      "pass_action": "go_to_final_diagnostic_only",
+      "fail_action": "no_go"
+    },
+    "final_status": "diagnostic_only_no_production_promotion",
+    "production_promotion": false
+  },
+  "dagger": {
+    "seed": 56001,
+    "device": "cuda",
+    "note": "issue 56 paired rules- versus verified learner-continuation DAgger from the historical procedural warm projection; report-only, no production promotion",
+    "reward": {
+      "c_msg": 0.01,
+      "c_byte": 1e-05,
+      "c_compute": 0.002,
+      "c_delay": 2e-05
+    },
+    "model": {
+      "ctx_dim": 256,
+      "key_dim": 128
+    },
+    "rollout": {
+      "batch_worlds": 1,
+      "max_pendings": 5000
+    },
+    "collect": {
+      "rounds": 1,
+      "episodes_per_round": 40,
+      "chunk_episodes": 8,
+      "beta_p": 0.0,
+      "comm": "rules",
+      "continuation": "rules",
+      "max_points_per_episode": 2,
+      "branch_cap": 8,
+      "trivial_keep": 0.35,
+      "hard_negative_prob": 0.6,
+      "branch_horizon_ms": 10000,
+      "branch_max_events": 20000,
+      "tau": 0.05,
+      "weights": {
+        "w_msg": 0.01,
+        "w_bytes": 1e-05,
+        "w_steps": 0.002,
+        "w_time": 2e-05,
+        "w_compute": 0.0
+      },
+      "label_workers": 1,
+      "capture_recurrent_states": true,
+      "persist_recurrent_states": true,
+      "verify_learner_replay": false
+    },
+    "train": {
+      "steps": 600,
+      "batch": 128,
+      "lr": 0.0005,
+      "weight_decay": 0.01,
+      "warmup": 50,
+      "width": 1536,
+      "depth": 3,
+      "lambda_kl": 0.0,
+      "lambda_align": 0.0,
+      "eval_every": 100,
+      "ckpt_every": 100
+    },
+    "select": "final",
+    "eval": {
+      "episodes": null,
+      "split": "val",
+      "single_agent": true,
+      "learned_comm": false,
+      "heldout_points_per_episode": 4,
+      "own_points_per_episode": 4,
+      "branch_cap": 400
+    },
+    "sidecar": null
+  },
+  "parent": {
+    "choice_scope": "Use the runnable historical procedural warm projection only as the experimental parent; it is not the protected production r2 controller and this study cannot alter production selection.",
+    "experiment_controller": {
+      "kind": "historical_procedural_warm_projection",
+      "projection_sha256": "0aecb3b45b30ca7a726632484cc7f25791ea683c7636b5e41574e4854e6c252d",
+      "projection_dir": "runs/issue49/closed-loop/procedural/run/warm/policy/best",
+      "prepared_sha256": "23106bd69573c485838e02808bd602d1cd9fcd224f370929e6e2ae7eb60b28a6",
+      "prepared_dir": "runs/issue49/gen-prepared-eq/hybrid"
+    },
+    "protected_production_bundle": {
+      "bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+      "bundle_json": "runs/coord/r2/best/bundle/bundle.json"
+    }
+  },
+  "wall_budget": {
+    "per_command_seconds": 3600,
+    "total_seconds": 28800,
+    "termination_grace_seconds": 10,
+    "scope": "All frozen validation and final-diagnostic GPU commands, including time between them, from first execution start through final command completion."
+  },
+  "cost_basis": {
+    "prior_measured_experiment": "runs/dagger/sidecar_gpu_1round_20261021",
+    "prior_episodes": 128,
+    "prior_labeled_decisions": 980,
+    "prior_candidate_branches": 3096,
+    "interpretation": "Each 40-episode run uses at most 80 labelled points (2 per episode) versus the prior measured 980 decisions/128 episodes; three seeds x two continuation arms are six fixed-update runs. Validation uses paired-seed gains against both rules and the historical warm parent, plus single-agent retention. The final test is diagnostic only and cannot promote or alter the protected production bundle."
+  }
+}

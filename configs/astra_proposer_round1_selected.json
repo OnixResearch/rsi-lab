@@ -1,0 +1,329 @@
+{
+  "basis": "TRAIN only",
+  "blocks": [
+    {
+      "index": 0,
+      "selections": {
+        "astra": {
+          "path": "block-0/astra/candidate-0",
+          "projection_sha256": "1cf9e81b4056a47a72435004545a92f323a0a0c41c64ae4aab781f614723d2fa",
+          "unchanged": false
+        },
+        "heuristic": {
+          "path": "block-0/heuristic/candidate-2",
+          "projection_sha256": "ff390dc39e610d56943231a3b1b24247e72297d04015b492e8fb706e871cf4fc",
+          "unchanged": false
+        }
+      }
+    },
+    {
+      "index": 1,
+      "selections": {
+        "astra": {
+          "path": "block-1/astra/candidate-0",
+          "projection_sha256": "66a292feb564765b78c3536d803ee0474b016e2dbbf673a0742577eb8a373c02",
+          "unchanged": false
+        },
+        "heuristic": {
+          "path": "block-1/heuristic/candidate-0",
+          "projection_sha256": "03a977330865100f3ca2f4e55da8e04cb8a626e7c320ce15081788525b266834",
+          "unchanged": false
+        }
+      }
+    },
+    {
+      "index": 2,
+      "selections": {
+        "astra": {
+          "path": "block-2/astra/candidate-0",
+          "projection_sha256": "5f74e579028c1639a7e54a0978ff709d9b9c890d40b1581f1cbbe712a69fde73",
+          "unchanged": false
+        },
+        "heuristic": {
+          "path": "block-2/heuristic/candidate-2",
+          "projection_sha256": "313757894f832bdc46e44b9687605af6046eda03d78ee8461dcbee8e85187005",
+          "unchanged": false
+        }
+      }
+    },
+    {
+      "index": 3,
+      "selections": {
+        "astra": {
+          "path": "block-3/astra/candidate-1",
+          "projection_sha256": "d808f48c97bf81187d29f335c8083e7f8fdf00a33d2d55fce7845babd971c04f",
+          "unchanged": false
+        },
+        "heuristic": {
+          "path": "block-3/heuristic/candidate-2",
+          "projection_sha256": "eb909a1db6a8f8d3cbe025db572ebe666b9efa4b131781386d257459837c00ba",
+          "unchanged": false
+        }
+      }
+    },
+    {
+      "index": 4,
+      "selections": {
+        "astra": {
+          "path": "block-4/astra/candidate-2",
+          "projection_sha256": "58514ab03487a47defbd28b28409a17650376feef58193a5db008340bcb95a13",
+          "unchanged": false
+        },
+        "heuristic": {
+          "path": "block-4/heuristic/candidate-0",
+          "projection_sha256": "485d0db631b0cd59aa6bf9ea109807edc61876f141056cd60822875984eefe5a",
+          "unchanged": false
+        }
+      }
+    },
+    {
+      "index": 5,
+      "selections": {
+        "astra": {
+          "path": "block-5/astra/candidate-2",
+          "projection_sha256": "1a0fc110ee6efc8932edf92dee67893d291d9a76f39ab01fdbf6c8dfee3bba0a",
+          "unchanged": false
+        },
+        "heuristic": {
+          "path": "block-5/heuristic/candidate-2",
+          "projection_sha256": "33333c0f5f3ca76af127973911af90fd544059a43becee028efaf3e4d9697a1e",
+          "unchanged": false
+        }
+      }
+    }
+  ],
+  "costs": {
+    "block_seconds": [
+      786.0435979029862,
+      586.1559376730002,
+      607.069345552969,
+      713.3174152110005,
+      652.2301020449668,
+      627.9729359430203
+    ],
+    "charged_seconds": [
+      {
+        "astra": 396.5281416039943,
+        "heuristic": 389.5154562989919
+      },
+      {
+        "astra": 292.5086497195007,
+        "heuristic": 293.6472879534995
+      },
+      {
+        "astra": 306.63979194247804,
+        "heuristic": 300.429553610491
+      },
+      {
+        "astra": 356.37992908050364,
+        "heuristic": 356.93748613049684
+      },
+      {
+        "astra": 328.6133331099991,
+        "heuristic": 323.6167689349677
+      },
+      {
+        "astra": 314.9836406565155,
+        "heuristic": 312.9892952865048
+      }
+    ],
+    "combined_model_worker_seconds": 3972.789334327943,
+    "completed_phases": 12,
+    "model_worker_seconds": 3972.789334327943,
+    "prior_development_seconds": 0.0,
+    "proposal_costs": [
+      {
+        "block": 0,
+        "proposal_inclusive_charged_seconds": {
+          "astra": 447.5601548819832,
+          "heuristic": 392.08643495808064
+        },
+        "proposal_seconds": {
+          "astra": 51.03201327798888,
+          "heuristic": 2.5709786590887234
+        },
+        "teacher_model": "openai-codex/gpt-6-astra",
+        "teacher_usage": {
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 1.3516700000000001,
+            "output": 0.09145,
+            "total": 1.4431200000000002
+          },
+          "input": 135167,
+          "output": 1829,
+          "premiumRequests": 0,
+          "reasoningTokens": 421,
+          "totalTokens": 136996
+        }
+      },
+      {
+        "block": 1,
+        "proposal_inclusive_charged_seconds": {
+          "astra": 365.53505829148344,
+          "heuristic": 296.1671750305395
+        },
+        "proposal_seconds": {
+          "astra": 73.02640857198276,
+          "heuristic": 2.519887077040039
+        },
+        "teacher_model": "openai-codex/gpt-6-astra",
+        "teacher_usage": {
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 1.18662,
+            "output": 0.1336,
+            "total": 1.32022
+          },
+          "input": 118662,
+          "output": 2672,
+          "premiumRequests": 0,
+          "reasoningTokens": 908,
+          "totalTokens": 121334
+        }
+      },
+      {
+        "block": 2,
+        "proposal_inclusive_charged_seconds": {
+          "astra": 375.1547561214975,
+          "heuristic": 302.8494837514445
+        },
+        "proposal_seconds": {
+          "astra": 68.51496417901944,
+          "heuristic": 2.419930140953511
+        },
+        "teacher_model": "openai-codex/gpt-6-astra",
+        "teacher_usage": {
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 1.17801,
+            "output": 0.12875,
+            "total": 1.30676
+          },
+          "input": 117801,
+          "output": 2575,
+          "premiumRequests": 0,
+          "reasoningTokens": 790,
+          "totalTokens": 120376
+        }
+      },
+      {
+        "block": 3,
+        "proposal_inclusive_charged_seconds": {
+          "astra": 410.05924340455385,
+          "heuristic": 359.40705219654774
+        },
+        "proposal_seconds": {
+          "astra": 53.67931432405021,
+          "heuristic": 2.469566066050902
+        },
+        "teacher_model": "openai-codex/gpt-6-astra",
+        "teacher_usage": {
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 1.22103,
+            "output": 0.11485000000000001,
+            "total": 1.33588
+          },
+          "input": 122103,
+          "output": 2297,
+          "premiumRequests": 0,
+          "reasoningTokens": 504,
+          "totalTokens": 124400
+        }
+      },
+      {
+        "block": 4,
+        "proposal_inclusive_charged_seconds": {
+          "astra": 387.71682542492636,
+          "heuristic": 326.5893083358824
+        },
+        "proposal_seconds": {
+          "astra": 59.10349231492728,
+          "heuristic": 2.972539400914684
+        },
+        "teacher_model": "openai-codex/gpt-6-astra",
+        "teacher_usage": {
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 1.5107100000000002,
+            "output": 0.11315,
+            "total": 1.6238600000000003
+          },
+          "input": 151071,
+          "output": 2263,
+          "premiumRequests": 0,
+          "reasoningTokens": 436,
+          "totalTokens": 153334
+        }
+      },
+      {
+        "block": 5,
+        "proposal_inclusive_charged_seconds": {
+          "astra": 372.6636622445076,
+          "heuristic": 315.60922587048844
+        },
+        "proposal_seconds": {
+          "astra": 57.68002158799209,
+          "heuristic": 2.6199305839836597
+        },
+        "teacher_model": "openai-codex/gpt-6-astra",
+        "teacher_usage": {
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 1.2718200000000002,
+            "output": 0.11655,
+            "total": 1.38837
+          },
+          "input": 127182,
+          "output": 2331,
+          "premiumRequests": 0,
+          "reasoningTokens": 516,
+          "totalTokens": 129513
+        }
+      }
+    ],
+    "receipt_sha256": {
+      "candidates-0": "a7ec08f7321abcd8e8e5ef944477e65214631c367b668ea75bb56e310d8e7b44",
+      "candidates-1": "6de16550ceff495f6945d2a30e16fa00b84bb072f8745c7cd73de3653c878661",
+      "candidates-2": "cebc14f981fb36e02df088e9a022cf6a34e714f4e40ee4a7aa5050bd6f89f673",
+      "candidates-3": "dd6c901361f1130c00a3e61d2a2a20097d53f8ac282e4dd5828384f1bd14d23d",
+      "candidates-4": "783e92cb0625081c672866d33d2edc085418fbaa0d0de0329633a535ecd2584a",
+      "candidates-5": "811c8af046a1f1e6962804c5e176c56293c89385b8d90985a0f2b1c1447aa925",
+      "pre-0": "2afa98bc814a2f5c3d72cd5b98de7a5b386eb13bb958f7e55d21fd966db3c9dd",
+      "pre-1": "86aca97e896812fec91afbb2bfbbfdb2f26b12669b3c1d831fbf5e22b2e1520e",
+      "pre-2": "7955682466ac39d16a915887533096df7a212fa30c808718f93a29f3bbf8552e",
+      "pre-3": "a0135236e98d240ed97295d6a126b0034971ba55a9abde91cd74c0dc383487fc",
+      "pre-4": "58740e53da3e45252443031af01a509a7f466c8084cfbd29b99add6fb368c8b1",
+      "pre-5": "1d50ad6c5893a6d046b2e3fbaec16aa1319586fadbb24c5af703e80049b56708"
+    }
+  },
+  "development_plan_sha256": "abec2b8a377a722906c00a730bde889ba6ea86b89d1e0dc8c4950fed02bd5e9a",
+  "measurement_bindings": {
+    "0": "8424b9b6d3870433720e09ff3a98a3a17d94409c37c9755081a587f98feb9ede",
+    "1": "b653a9eb9eaf6a8f3feba8205e957cf042f88b147c595cc20713adf3bf26e75f",
+    "2": "0c1e7d9242e7fc3a180fbae9e97b13b4cc93e1f86ab19c0515b341e203829d6a",
+    "3": "2f915910280bca163263cda526448e9c5c546ede75145010cfba14dcf6373fe6",
+    "4": "af4640c28a435635feea3afdedb8a74fbafb3ff3024408a2116b9f4a4301bd54",
+    "5": "dc5ecb9ece97154fe5875c669472291cc0dc7b58a38c16a1aa2fc7d8c709b50b"
+  },
+  "production_promotion": false
+}

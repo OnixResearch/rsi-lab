@@ -1,0 +1,63 @@
+schema_version = "1.3"
+artifacts = ["/workspace/report.json"]
+
+[task]
+name = "rwkv-clm/message-delivery-audit"
+description = "Independently verify a source-grounded message-delivery audit."
+
+[metadata]
+category = "repository-investigation"
+harbor_version = "0.24.0"
+root_task_id = "message-delivery-audit"
+
+[metadata.source_provenance.architecture]
+origin_path = "docs/ARCHITECTURE.md"
+origin_sha256 = "da0d2804163c37dd8b807317d99d3b055e8be88a134f63e383b03d3e0a414f94"
+line_ranges = ["392-404"]
+excerpt_policy = "The eight sentences of the \"Reconnect\" bullet in source order, one per line; Markdown soft-wrapped lines are joined with single spaces; wording and punctuation are retained. Six sentences are not asked for."
+embedded_document_id = "reconnect-and-withdrawal"
+embedded_text_sha256 = "78dd1233f51af69e040209f3f7ec1a925f55b90f57bf21c422f01170f657aeca"
+
+[metadata.source_provenance.node]
+origin_path = "crates/swarm-core/src/node.rs"
+origin_sha256 = "b6fe9dcec238fd3e2f7ecf8e2a57b748cfeb415b5e235362b927b71b8a5976b0"
+line_ranges = ["390", "1736", "1802", "1890", "1902"]
+excerpt_policy = "Five comment lines copied verbatim with source indentation, in source order; SearchShard trims indentation in returned spans. Three lines are not asked for."
+embedded_document_id = "delivery-comments"
+embedded_text_sha256 = "4340c9dc97949177d396614bb957095299cfbde28fc5e652c56c4fcdc4eec592"
+
+[metadata.source_provenance.trace_format]
+origin_path = "docs/TRACE_FORMAT.md"
+origin_sha256 = "669d88ce838493fbd73f3ad5befc4a8beff44d2bbe36b51d0b1df9df9825ac48"
+line_ranges = ["96-97", "99", "103"]
+excerpt_policy = "Four rows of the event table copied verbatim, in source order. Two rows are not asked for."
+embedded_document_id = "message-events"
+embedded_text_sha256 = "f124cdbd2460c7aa64f66db843ec369e7c22545159f1a8af6a93241c5d190ee8"
+
+[metadata.source_provenance.scenario_format]
+origin_path = "docs/SCENARIO_FORMAT.md"
+origin_sha256 = "d8463e8f9eefac68699d15934bb0d33340ad5d23e9c16c82352e5efcbc3b1560"
+line_ranges = ["79-81"]
+excerpt_policy = "Used to select conjunctive search terms that match exactly one sentence across all shards."
+
+[environment]
+build_timeout_sec = 600
+network_mode = "no-network"
+cpus = 1
+memory_mb = 1024
+storage_mb = 1024
+workdir = "/workspace"
+
+[agent]
+timeout_sec = 600
+
+[verifier]
+timeout_sec = 30
+environment_mode = "separate"
+network_mode = "no-network"
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 256
+storage_mb = 512

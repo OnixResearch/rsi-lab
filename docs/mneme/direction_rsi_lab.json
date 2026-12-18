@@ -1,0 +1,55 @@
+{
+  "format": "rsi-lab.mneme-direction/v1",
+  "scope": "project:rsi-lab",
+  "actor": "local-operator",
+  "id": "c6d7e4a107865a3f4be56462a42f65bb",
+  "operation_key": "rsi-lab-direction-v1",
+  "reference_specs": [
+    {
+      "role": "evidence",
+      "kind": "document",
+      "logical_path_suffix": "64-sprint23-w7-rustcore8-rev6-inconclusive-close.adoc",
+      "source_digest": "d980ee1258aa448d6dcc8bfede2549ba3ba894f4f86ef4cd4ff090bee5e3a653"
+    },
+    {
+      "role": "investigation",
+      "kind": "research-investigation",
+      "record_id": "28fbcacb13252b5bb4a80b1e4aa5190d"
+    }
+  ],
+  "profile_template": {
+    "version": 1,
+    "objective": "Achieve provable, auditor-proof, blind-external-lockbox-confirmed Weight-Level RSI (G0 -> G1 -> G2 -> WEIGHT_RSI_CONFIRMED) on Qwen/Qwen3-8B BF16 (think=false, teacher_calls=0, canonical_fallback_count=0, Pure-Rust + CUDA on the free local 3-Spark DGX GB10 cluster), with zero net base-skill regression and strict isolation from the production Harbor/Rust runtime bundle (runs/coord/r2/best/bundle).",
+    "interpretation": "CORE TARGET: Default-off (--enable-experiment) regime=\"sleep_consolidation\" on Qwen/Qwen3-8B BF16 L24..=L35 (think=false, teacher_calls=0, canonical_fallback_count=0, Pure-Rust + CUDA across the 3-Spark DGX GB10 cluster; cumulative caps <=7,200s DEV and <=7,200s VAL/lockbox worker-seconds).\n\nHARD GOVERNANCE BOUNDARIES (AGENTS.md §1-§7): (1) Stage-0 adversarial preregistration dual review (underclass/claude-fable-5-2 + underclass/gpt-6.2-astra) before GPU spend; (2) G0 live smoke <=90s active GPU (>=80% positive controls, <=5% length-stop on BOTH think and answer measured from raw token IDs, >=90% distinct sampled outputs, exact E_* red-team error codes); (3) DEV difficulty band 15%-70% and deterministic rule-kill <=25% before touching EVAL; (4) unified single-cap decode/eval path across all stages; (5) two-file EVAL custody + independent scripts/audit-wave.py and auditor18+ instrument audit; (6) zero VAL/EVAL trajectory inspection (aggregate outcome.json only); (7) 0.0 existing-campaign alpha spent and production bundle runs/coord/r2/best/bundle untouched; (8) causal multi-generation inheritance G0 -> G1 -> G2 vs matched-budget frozen-G0 fork + shuffled placebo, confirmed once on a blind single-use external environment-lab lockbox (expected == {}, 2nd replay refused).\n\nACTIVE CAMPAIGN LEDGER SUMMARY: (a) Flagship BF16 consolidation Wave W7 Rev 6 (RustCore-8 v3 x12, G0 -> G1) closed VALID -> INCONCLUSIVE_UNDERPOWERED (auditor18 AUDIT_PASS, 0/557 mismatches; arm_2 110/256 vs arm_1 108/256, +25W/-23L, p1=0.4427; unsolved_by_all_kills +7; arm_2 vs shuffled placebo arm_4 +31, p1=0.00032; +8.59 pp compile/panic gain 66.41% -> 75.00% offset by -6.24 pp pass|compile / -7 net semantic drift due to 0 in-domain G0 coding-pass replay and narrow 40-task stratum imbalance; OOF_200=179/200 with 0 gross losses; zero EVAL_FRESH rerun; NO WEIGHT_RSI_CONFIRMED); (b) All 5 active frozen optimizer_updates=0 weight-compiler ledgers sit at ADVANCE 0/5; prior served-parent-20261121 line is formally CLOSED (remaining_alpha=0.025 unspent, production_promotion=false).\n\nACTIVE SPRINT 23/24 WORKSTREAM: Run DEV_GUARD_128 3-arm coding-replay mechanism trial (w7_orig, coding_replay, zero_pass_cf) strictly on DEV splits -> preregister and execute Wave W8 (G0 -> G1 with in-domain G0 coding-pass replay, balanced 120-160 unique discovery pool via fixed 3-Spark rustc, moderated frob ~1.0-1.5) -> advance G1 -> G2 and confirm causal inheritance on blind single-use environment-lab lockbox.",
+    "change_reason": "Initial versioned rsi-lab direction handoff profile anchored on Wave W7 Rev 6 closure (VALID -> INCONCLUSIVE_UNDERPOWERED) and launching the Sprint 23/24 DEV_GUARD_128 -> Wave W8 (G0 -> G1 -> G2) workstream.",
+    "questions": [
+      {
+        "id": "q-w8-replay-mechanism",
+        "choice": "Select primary weight-consolidation recipe for Wave W8 Stage-0 preregistration after DEV_GUARD_128 3-arm trial",
+        "options": [
+          "coding_replay: in-domain G0-solved coding-pass replay + balanced 120-160 miss pool + moderated frob (~1.0-1.5)",
+          "coding_replay_plus_contrastive: add on-policy contrastive preference (y_verified vs y_failed_G0) if coding_replay retains semantic drift",
+          "hold_and_redesign: pause Wave W8 if neither arm reduces pass|compile regression on DEV_GUARD_128"
+        ],
+        "recommendation": "coding_replay: in-domain G0-solved coding-pass replay + balanced 120-160 miss pool + moderated frob (~1.0-1.5)",
+        "meanwhile": "Execute DEV_GUARD_128 3-arm trial (w7_orig, coding_replay, zero_pass_cf) strictly on DEV splits with fixed 3-Spark rustc; keep EVAL_FRESH and blind environment-lab lockbox untouched."
+      }
+    ],
+    "delegation": null
+  },
+  "context_query_template": {
+    "version": 1,
+    "direction_revision": null,
+    "problem": "Sprint 23/24 handoff for DEV_GUARD_128 3-arm coding-replay trial -> Wave W8 (G0 -> G1) -> G1 -> G2 blind environment-lab lockbox under AGENTS.md §1-§7",
+    "handoff_scope": "project:rsi-lab",
+    "policy": "mneme.direction-context/1",
+    "limits": {
+      "items": 32,
+      "bytes": 65536,
+      "visits": 512
+    },
+    "exposure": [],
+    "current_work": null,
+    "requested_subject": null
+  }
+}

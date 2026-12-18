@@ -1,0 +1,21 @@
+{
+  "name": "noble_cpu_smoke",
+  "revision": "096b3d820b66a94f78e46ac3a2dd5c5660bfe6e2",
+  "seed": 20260927,
+  "k": 8,
+  "val_pct": 10,
+  "test_pct": 10,
+  "chunk": {"max_tokens": 256},
+  "candidate_min_tokens": 16,
+  "easy_length_tolerance": 4,
+  "window_tokens": 4096,
+  "tokens": {"counter": "hf", "tokenizer": null},
+  "budget": {"counter": "words", "max_tokens": 512},
+  "rwkv_tokens": false,
+  "near_dup": {"shingle": 8, "perms": 128, "threshold": 0.5, "shared_chunk_min_tokens": 64},
+  "recall": {"min_distance_tokens": null, "golds_per_point": 1},
+  "decisions": {
+    "next_chunk": {"per_window": 2, "max": {"train": 120, "val": 40, "test": 40}},
+    "recall": {"per_window": 2, "max": {"train": 120, "val": 40, "test": 40}}
+  }
+}

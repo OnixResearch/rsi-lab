@@ -1,0 +1,63 @@
+schema_version = "1.3"
+artifacts = ["/workspace/report.json"]
+
+[task]
+name = "rwkv-clm/crash-recovery-audit"
+description = "Independently verify a source-grounded crash-recovery audit."
+
+[metadata]
+category = "repository-investigation"
+harbor_version = "0.24.0"
+root_task_id = "crash-recovery-audit"
+
+[metadata.source_provenance.persist]
+origin_path = "crates/swarm-core/src/persist.rs"
+origin_sha256 = "c378b3109bba0b148d4fc4dff2d2f1438b2758b19b0ce3726ae2888c609bef1f"
+line_ranges = ["19", "103", "153"]
+excerpt_policy = "Three comment lines copied verbatim with source indentation, in source order. Two lines are not asked for."
+embedded_document_id = "persist-comments"
+embedded_text_sha256 = "27ddf9b48a3d32b49a5a917904d4881b3a345dcd36841dcc2177a95e6532d5e4"
+
+[metadata.source_provenance.inbox]
+origin_path = "crates/swarm-core/src/inbox.rs"
+origin_sha256 = "73affc3c2bbfba26754e1f59ef233c7b925c8cfa0536906ba63660c9ac2a00ce"
+line_ranges = ["279", "315"]
+excerpt_policy = "Two comment lines copied verbatim with source indentation, in source order. One line is not asked for."
+embedded_document_id = "inbox-comments"
+embedded_text_sha256 = "cae0721318fea75f0840bddf54f90e15c8510fd25659dd1b394844a4e3b50286"
+
+[metadata.source_provenance.architecture]
+origin_path = "docs/ARCHITECTURE.md"
+origin_sha256 = "da0d2804163c37dd8b807317d99d3b055e8be88a134f63e383b03d3e0a414f94"
+line_ranges = ["701-702", "705-706", "770-773"]
+excerpt_policy = "Six sentences of \"Persistence and recovery\" in source order, one per line: the write-ahead sentence, the two log sentences after it, and the three sentences after the crash-window table; Markdown soft-wrapped lines are joined with single spaces; wording and punctuation are retained. Three sentences are not asked for."
+embedded_document_id = "recovery-guarantees"
+embedded_text_sha256 = "ef3cdd6a816955871b50666b02ac870f09057ec2617fff23022b888e6df1d943"
+
+[metadata.source_provenance.scenario_format]
+origin_path = "docs/SCENARIO_FORMAT.md"
+origin_sha256 = "d8463e8f9eefac68699d15934bb0d33340ad5d23e9c16c82352e5efcbc3b1560"
+line_ranges = ["79-81"]
+excerpt_policy = "Used to select conjunctive search terms that match exactly one sentence across all shards."
+
+[environment]
+build_timeout_sec = 600
+network_mode = "no-network"
+cpus = 1
+memory_mb = 1024
+storage_mb = 1024
+workdir = "/workspace"
+
+[agent]
+timeout_sec = 600
+
+[verifier]
+timeout_sec = 30
+environment_mode = "separate"
+network_mode = "no-network"
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 256
+storage_mb = 512

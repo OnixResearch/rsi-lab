@@ -1,0 +1,56 @@
+{
+  "dev_bootstrap": {
+    "all_assistant_frames_valid": true,
+    "category_counts": {
+      "adversarial_placebo_and_hidden_rejection": 16,
+      "adversarial_wire_rejection": 24,
+      "multi_hop_ssa_repair": 48,
+      "ssa_conflict_arbitration": 24,
+      "u1_strict_64b_ssa_repair": 24,
+      "weight_edit_handoff": 24
+    },
+    "count": 160,
+    "family_counts": {
+      "ssa_bad_op_replace": 17,
+      "ssa_neg_not_complement": 17,
+      "ssa_noncomm_sub_order": 23,
+      "ssa_redef_register_fix": 17,
+      "ssa_select_branch_flip": 23,
+      "ssa_shift_mask_pack": 23,
+      "ssa_undef_register_fix": 17,
+      "ssa_xor_affine_mix": 23
+    },
+    "file": "dev_bootstrap.jsonl",
+    "sha256": "9ef011e576249389a69376faae9a2b4361bbffd90ba3443fef789f109e6fdaef",
+    "total_assistant_turns": 568
+  },
+  "eval_swarm": {
+    "category_counts": {
+      "eval_adversarial_placebo_and_hidden": 6,
+      "eval_adversarial_wire_firewall": 10,
+      "eval_ssa_repair_json256": 16,
+      "eval_ssa_repair_u1_64b": 8
+    },
+    "count": 40,
+    "family_counts": {
+      "eval_ashr_sign_fold": 11,
+      "eval_eq_mask_dispatch": 9,
+      "eval_poly_horner_chain": 9,
+      "eval_unsigned_clamp_sel": 11
+    },
+    "file": "eval_swarm.jsonl",
+    "sha256": "c915b3a51d5e1aa7a796e27e5b258150226f2d5f854db44bb62db10725449295"
+  },
+  "format": "nwsp1-noble-ssa-curriculum-manifest/1",
+  "overlap_audit": {
+    "family_overlap": 0,
+    "fingerprint_overlap": 0,
+    "passed": true,
+    "prompt_overlap": 0,
+    "scope_overlap": 0,
+    "task_id_overlap": 0
+  },
+  "seed": 20261202,
+  "target_language": "noble-ssa/0",
+  "wire_protocol": "NWSP-1"
+}

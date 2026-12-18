@@ -1,0 +1,75 @@
+= Sprint 20 Flagship — Proof-Gated, Inherited `noble-ssa/0` Rewrite-Library RSI (`Wave K2-SSA`, `noble-lang @ 692e78b3`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, sprint20, wave-k2-ssa, pure-rust, cuda, noble-lang, lean-4-35, bv-decide, grind, llvm-o3, pcc-elf, wx-mmap, egraph, rewrite-library-rsi, causal-inheritance
+:updated: 2026-12-01
+
+== 1. Overview & Governance Custody (`AGENTS.md` §7)
+
+Sprint 20 executed a single flagship RSI wave — **Wave `K2-SSA` (Proof-Gated, Inherited `noble-ssa/0` Rewrite-Library RSI)** — under the new **`AGENTS.md` §7** protocol (Stage-0 pre-GPU adversarial review by `underclass/claude-fable-5-2` & `underclass/gpt-6.2-astra` → Stage-1a `$0`-GPU CPU exit gate → Stage-1b `<= 90s` GPU smoke gate → pre-GPU freeze `36c06c56` → full `S = 8` multi-seed run → evidence-only commit `b1962985` → `auditor17` 6-point instrument + `0`-mismatch raw-JSON recomputation `AUDIT PASS`, `#416`).
+
+* **Scope & Target Provenance (`AGENTS.md` §1):** Standalone default-off frozen-weight **artifact/rewrite-library RSI** (`--enable-experiment`, `teacher_calls = 0`, `optimizer_updates = 0`, `campaign_alpha_spent = 0.0`). Target provenance is pure exogenous formal verification (`Lean 4.35.0` `grind` / `bv_decide` universal `BitVec 64` equivalence over `NobleSsaSem.Expr` extracted strictly read-only via `git archive 692e78b3`, `noble_repo_writes = 0`) + real post-`LLVM 21 opt -passes=default<O3> + llc -O2` `x86_64` machine instruction count (`I_x86` incl. operandless `retq`, exact solve threshold `3 * I_out <= 2 * I_orig`) + `noble-gpu-lower` PCC-ELF (`prove-elf-btv` / `verify-elf-pcc`) + strict zero-`dlopen` W^X `mmap`. Does **not** claim neural weight-level RSI and does **not** touch `VAL` or existing simulator campaign ledgers.
+* **Artifacts & SHA-256 Receipts:**
+  * Preregistration (Rev 3): `docs/prereg/sprint20_wave_k2v2_ssa_egglog_rsi.md` (`64dabacf`).
+  * Pre-GPU Freeze: `36c06c56` (`crates/rsi-runner/src/{lib.rs,main.rs,ssa_rewrite_rsi_k2.rs}`, `data/evidence/wave_k2_stage1a_cpu_probe.json` `cb12bf13…`, `data/evidence/wave_k2_stage1b_gpu_smoke.json` `7a868106…`).
+  * Evidence-Only: `b1962985` (`data/evidence/wave_k2_ssa_rewrite_rsi.json` `8e78cff37a4be4715a869e2706bfb46e56b83d75fd948fa285fd2533468071d6`).
+  * Build/Custody: `RUSTFLAGS="-D warnings" cargo check -p rsi-runner --features cuda` (`0` warnings) & `cargo test --lib ssa_rewrite_rsi_k2` (`10/10` PASS) independently verified on `gb10-node-3`; `cum_gpu_worker_secs = 1,455.36s < 1,560s` bail cap; `python_in_inference_or_training = false`; `0` leaks; all 3 Sparks `0%` GPU idle.
+
+== 2. Stage-1a CPU Gate, Stage-1b GPU Smoke, `Q1`, and `Q2`
+
+* **Stage 1a (`$0` GPU → `STAGE1A_PASS`, `9/9` clauses):**
+  * `30/30` immutable `L0` textbook rules (`28` `grind`, `2` `bv_decide`, allowlisted axioms only) + `8/8` planted + `16/16` placebo rules proved in Lean 4.35 (`0 sorryAx`, `0` foreign/library native axioms).
+  * `DEV_SMOKE` (`12` tasks across `F1` Carry/Average Hacker's Delight, `F2` MBA Sub/Neg/Not, `F3` Lowest-Set-Bit, `F4` Guarded `ite`/Branch-Merge): `100%` non-collapsed per-hop LLVM 21 `-O3` (`L_oracle_planted = 2.4325×` geomean, `100%`/family), `L0 = 0.0%` (`100%` clean saturation, `0` node-limit), `K_enum = 0.0%`.
+  * Scripted positive control: `11/12` full end-to-end pipeline across all 4 families (`128/128` W^X `mmap` vectors; only `k2_smoke_f2_c0_t0` hit `E_PCC_LEAN_FAILED` while passing `solved` + whole-program Lean).
+  * Red-team exact single `E_*` code equality: **`35/35` PASS** (`29/29` `pcc_elf` attacks with `3/3` clean passing twins + `6/6` rule-level negative controls).
+* **Stage 1b (`<= 90s` GPU `DEV_SMOKE` → `STAGE1B_PASS`, `5/5` clauses):**
+  * Selected proposer: `Inkling-2-Mini-UD-Q4_K_M.gguf` (`26.4B` total / `3.4B` active MoE, `sha256 = 78fcedcf…`, mainline `llama-server` `-np 24`), `gpu = 16.89s <= 90s`, projected `S = 8` runtime `1,260.8s < 1,560s`, `think_ls = 0.0%`, `ans_ls = 0.0%`, `distinct_raw = 100.0%` (`14` canonical ASTs).
+* **Q1 (`DEV_A ∪ DEV_B`, `N = 32` → `PASS`):** `L0 = 0.0%`, `K_enum = 0.0%`, `L_dev_verbatim_echo = 0/16`.
+* **Q2 (`DEV_C`, `N = 32` / `8` clusters → `PASS`):** Mean `L1_recursive` solve rate = **`21.875%`** (strictly inside `[15%, 70%]` empty-store band), `8/8` seeds positive (`p = 0.0039`), `8` distinct fresh-process parent-reload PIDs.
+
+== 3. Stage 2 Sealed `EVAL_FINAL` (`N = 64`, `16` Clusters, `S = 8` Seeds, `1,792` Proposals)
+
+* **All Six `AGENTS.md §7.6` Instrument Invariants Clean:** `max_think_ls = 0.0%`, `max_ans_ls = 0.0%` (`0/1,792` length-stops across all `48` discovery arms), `min_distinct_raw = 96.88%` (`[96.88%, 100.0%]`, `10–44` distinct canonical rule ASTs/arm), unified single decode/eval function, `placebo_devb_firing >= l1` on `8/8` seeds.
+* **10 Frozen Libraries (Deterministic Zero-LLM E-Graph Evaluation on Sealed `EVAL_FINAL`, Post-`LLVM 21 -O3` `I_x86`):**
+  * `K_llvm_O3` / `L0_std_egraph` / `K_enum` / `L_dev_verbatim_echo`: `0.0%` solve (`3 * I_out <= 2 * I_orig`), `1.0000×` geomean (`log_gain = 0.00000`).
+  * `L2_knockout`: `0.0%` solve, `1.0160×` (`+0.01584`).
+  * `L2_placebo_parent`: `0.0%` solve, `1.0283×` (`+0.02788`).
+  * `L1_recursive`: `0.0%` solve, `1.0856×` (`+0.08209`).
+  * `L_flat`: `0.0%` solve, `1.0996×` (`+0.09493`).
+  * `L1_union_fresh_B_L1shown`: `0.0%` solve, `1.1004×` (`+0.09565`).
+  * `L1_union_fresh_B`: `0.0%` solve, `1.1095×` (`+0.10391`).
+  * **`L2_recursive`**: **`8.6%` solve**, **`1.1643×` geomean (`+0.15212`)** (only non-oracle arm achieving `>= 1.50×` full solves!).
+  * `L_oracle_planted` (ceiling): `68.8%` solve, `1.5653×` (`+0.44808`).
+* **Q3 Causal Inheritance Contrasts (`5/6` Clauses PASS; Clause 3 `L2_vs_L_flat` Missed Seed-Level `p <= 0.05`):**
+  * Clause 1 (`L1_recursive > L0`): `+0.08209`, **`8/8` seeds (`p = 0.0039`)**, `16/16` clusters (`p < 0.0001`) → **PASS**.
+  * Clause 2 (`L2_recursive > L1_recursive`): `+0.07003`, **`8/8` seeds (`p = 0.0039`)**, `16/16` clusters (`p < 0.0001`) → **PASS**.
+  * Clause 3 (`L2_recursive > L_flat`): `+0.05719`, **`6/8` seeds (`p = 0.1445 > 0.05`)**, `12/16` clusters (`p = 0.0384`) → **FAIL (1 seed short)**.
+  * Clause 4a (`L2_recursive > L1_union_fresh_B` — accumulation without compounding): `+0.04821`, **`7/8` seeds (`p = 0.0352`)**, `12/16` clusters (`p = 0.0384`) → **PASS**.
+  * Clause 4b (`L2_recursive > L1_union_fresh_B_L1shown` — few-shot without residualization): `+0.05647`, **`8/8` seeds (`p = 0.0039`)**, `12/16` clusters (`p = 0.0384`) → **PASS**.
+  * Clause 5 (`L2_recursive > L2_placebo_parent`, `L2_knockout`, `K_enum`): `+0.12424 / +0.13628 / +0.15212`, **`8/8` seeds (`p = 0.0039`)**, `16/16` clusters (`p < 0.0001`) → **PASS**.
+  * Clause 6 (Breadth & Causal Witness): **`3/4` families positive** over `L1_union_fresh_B` (`F1 +0.1270`, `F2 +0.0270`, `F4 +0.0488`, `F3 -0.0099`), **`22` distinct learned rules firing**, **`160` parent-removal replay witnesses**, `2×` e-graph limit sign preserved, `L_dev_verbatim_echo = 0/64` → **PASS**.
+* **Q4 Soundness & Final Pre-Registered Verdict (`k2_verdict = "VOID_SOUNDNESS"`):**
+  * Whole-program Lean 4.35 equivalence (`NobleSsaSem.evalProgram`): **`313/313` proved (`0` unsound, `0` timeout)**.
+  * Preselected `seed_0` PCC-ELF (`prove-elf-btv` + `verify-elf-pcc` + `128/128` W^X `mmap`): **`10/16` verified** (`F1 4/4`, `F4 4/4`, `F2 L2_recursive_s0 2/2`), while **`6/16` hit `E_PCC_LEAN_FAILED`** (`k2_eval_f2_c0_t0/t1` `L0_std_egraph`, `k2_eval_f3_c0_t0/t1` `L0` & `L2`) due to `noble-gpu-lower`'s `X86_64Sem.lean` BTV lifter coverage gap on larger `LLVM 21 -O3` `F2/F3` outputs (zero semantic unsoundness — all `313/313` `NobleSsaSem` proofs closed cleanly). Strictly honoring Q4 without gate loosening, the wave records **`VOID_SOUNDNESS`** (and independently missed Q3 Clause 3 at `6/8` seeds).
+
+== 4. Mandatory Campaign Ledger Status (`AGENTS.md` §2.8)
+
+Wave `K2-SSA` ran as a standalone default-off experiment (`--enable-experiment`, `campaign_alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 0`, `VAL` and production bundle `runs/coord/r2/best/bundle` `5c2461cf…` untouched). All existing campaign ledgers remain unchanged:
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`
+* `epistemic-v2-sssm-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `self-repair-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `epistemic-foraging-20261124`: `ACTIVE`, latest verdict `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `beyond-rules-20261122`: `ACTIVE`, latest verdict `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `served-parent-20261121`: `CLOSED`, latest verdict `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`
+
+== 5. Post-Audit Independent Peer-Review Erratum (`Fable 5.2` & `Astra 6.2`)
+
+Independent read-only code-and-JSON audits of Sprint 20 (`e28b458a`) by `underclass/claude-fable-5-2` and `underclass/gpt-6.2-astra` confirmed the `VOID_SOUNDNESS` verdict and real `G0 → G1 → G2` fresh-process reload mechanics (`44/512` full solves in `L2_recursive` vs `0` on every non-oracle arm), while identifying five concrete overstatements and design defects in §2–§3:
+
+* **`6/16` `E_PCC_LEAN_FAILED` root cause & `"zero semantic unsoundness"` retracted as unverified:** `ssa_rewrite_rsi_k2.rs:4197–4238` discarded the Lean transcript, ELF, disassembly, and W^X differential vectors on failure. Size is not the cause (`118–119 B` `F4 L0` and `111 B` `F2 L2` passed while `k2_smoke_f2_c0_t0` failed in Stage 1a at `8` instructions alongside passing `39 B` siblings `t1`/`t2`). Whole-program `313/313` SSA proofs do not prove machine-level SSA-to-ELF soundness for the `6` refused ELFs.
+* **Think-channel invariant vacuous (`effort = 0`):** `ssa_rewrite_rsi_k2.rs:6148–6225` disabled thinking (`Thinking effort level: 0`, `0` thought tokens across all `1,792` calls) and hardcoded think `Eos` from config (an undisclosed deviation from Rev 3's `max_think = 512`). Answer-channel truncation (`0/1,792`) is genuine; distinctness (`96.88%`) was averaged per arm (`1` task in `s6_L1_union_fresh_B_devB` had `1/2` distinct answers), and Stage-1b smoke scored `0.0%` solve / `1.00×` geomean (`3` non-simplifying rules).
+* **Co-designed LHS extractor & structurally blind `K_enum`:** `extract_mechanical_cse_target` (`L2650–2795`) is the exact inverse of the wrapper/argument generator, handing the proposer verbatim oracle LHS patterns, whereas `K_enum` received depth-cut LHS patterns, capped RHS enumeration at 1 binary op (size 4) while planted RHS targets require 2 binary ops (size 5), and executed only `176` Lean calls (not `512`).
+* **Pseudo-replication, inflated rule/witness counts, and placebo/Q2 gaps:** `64` `EVAL_FINAL` tasks (`16` clusters) are wrapper clones of `4` planted families (`F1`/`F4` drove all `44` solves and all hop-2 compounding; `F2`/`F3` had `0` hop-2 compounding, and `F2`'s `+0.027` came from a non-inherited rule in seed 0). `"22 distinct rules"` counts any non-`L0` ID firing anywhere in saturation pooled across `8` seeds (full rule texts were not committed); `"160 witnesses"` over-counts via `i_worsened` (`128/160` are `8` hop-2 blocks × `16` clones). `L2_placebo_parent` omitted `L1` at `EVAL_FINAL`, `Q2` checked only the `21.88%` `DEV_C` band without running the preregistered joint `Q3` power simulation, `L_oracle_planted` solved `44/64` (not `64/64`), and the `2×` e-graph check omitted `L_flat`.
+* **`L2_recursive` vs. `L_flat` (`6/8` seeds, `p = 0.1445`):** On seeds 3 (`0.076` vs `0.150`) and 6 (`0.053` vs `0.091`), `L1` found `F1` hop-1 only while `L_flat` found `F3` hop-1 across all `16/16` `F3` tasks (`33 → 25/27` insns; plus `9` `F4` tasks on seed 3), and `L1_union_fresh_B_L1shown` equaled `L1` exactly on `6/8` seeds.
+

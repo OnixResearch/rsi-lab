@@ -1,0 +1,43 @@
+= Vault Note 114: Sprint 68 (`Qwen4-RoutedSkill-RSI-v8`, `--ladder t2_to_t3`) — All-Time Record Stage-A (`+33W:1L, +50.0 pp, p = 2e-9`) & `4/5` Berger IUT Pass on Fresh Held-Out Tier-3 (`G2 = 28/40 [70.0%]` > `G0`, `G1`, `placebo_shuffled`, `placebo_wrong_route`, `HOLD` vs `frozen_G0 = 31/40`)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-10
+* **Sprint:** Sprint 68
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model & 3-Spark Fleet:** `Qwen/Qwen4-35B-A3B-FP8` on bit-exact 3-Spark parallel fleet (`gb10-node-1:8101` + `gb10-node-3:8101` serving + `gb10-node-2` offline `--network none` `qwen4-rsi-trainer:5.27.0`; both serving Sparks cleanly unloaded back to `["qwen4-35b-a3b-fp8"]`).
+* **Commits & Stack:** Pre-VAL freeze `8ca83a5e` (`STAGE0_APPROVE`, `26/26` targeted unit tests `PASS`, `base_seed = 2027030800`, `2,976` unique prior `v1–v33_g3` + `qwen4_v1–v7` EVALs excluded); native 16-node `OnixResearch/lattice @ e25965be` DAG `workflows/qwen4-routed-skill-rsi-v8.ncl` (`16/16` nodes clean, `0` failures); `OnixResearch/data-lab @ 2cb1f15` (`0` leakage/dups/teacher contamination); `OnixResearch/environment-lab @ 77fc1a0` (`python-algo-t3` dry-run `32/32` `8/8/8/8` routed; `0` live lockbox calls spent on `HOLD`); `OnixResearch/mneme @ 15eb7283`.
+* **Verdict:** **`HOLD`** on `EVAL_CONFIRM_72` (`dev_worker_secs = 5,660.69s <= 7,200s`, `val_worker_secs = 5,990.43s <= 7,200s`, `0` blind lockbox calls spent). **First Qwen4 wave to pass `4 / 5` Berger IUT contrasts (`ALL p1 <= 0.0327`) including `G2 > G1` (`+10W:2L, p1 = 0.0193`)** and **all-time record Stage-A (`+33W:1L, +50.0 pp, p = 2e-9`, `4/4` clusters admitted)** + **continual Tier-2 retention (`4/16 → 11/16 → 12/16 [75.0%]`, `+8W:0L, p = 0.0039`)** + **`0` OOD/chat/coding regressions**.
+* **Upstream Friction:** `none` (`environment-lab @ 77fc1a0` already provides native `python-algo-t3`; `lattice @ e25965be`, `data-lab @ 2cb1f15`, `mneme @ 15eb7283`, `inference-lab @ e751978` all clean on `main`).
+
+== 1. End-to-End Stage A (Tier-2) → Stage B (Tier-3) Progression
+
+1. **Stage A (`G0 → G1` on `RS7_TIER2_FAMILIES`, `dev_secs = 3,173.46s`):**
+   * `search_g1` (`569.32s` worker / `369.55s` wall across 2 serving Sparks): `31/88` Turn-0 + **`49` recovered misses** = `80/88 (90.9%)`, `distinct = 0.989`, `0.0%` trunc, `0` think hits, `0` `data-lab` violations.
+   * `train_g1` (`768.57s`, `8` steps/cluster, `step0_max_lp_diff = 0.0`, `reload_max_diff = 0.0`) + `gate_g1` (`1,835.57s`): **`CONTINUE`** — **ALL `4/4` clusters admitted `[0, 1, 2, 3]`** on `CG1 (n = 8/cluster)`: `g1_c0 (+1W:0L, loss=0.0269)`, `g1_c1 (+7W:0L, loss=0.0358)`, `g1_c2 (+2W:1L, loss=0.0389)`, `g1_c3 (+5W:0L, loss=0.0426)`.
+   * **`DEV_GUARD_64` (Held-Out Tier-2, `B = 1`):** **`21/64 (32.8%) → 53/64 (82.8%)`** = **`+33W : 1L` (`+50.00 pp`, `p1 = 2.0e-9`)**, `0` chat/coding losses, `0.0%` trunc, `0` think hits.
+2. **Stage B (`G1 → G2` on `RS33_TIER3_FAMILIES`, cumulative `dev_secs = 5,660.69s <= 7,200s`):**
+   * `search_stage_b` (`869.09s`): **`SAT_OK`** — `G1` solved `23/48 (47.9%)` Turn-0 (`12/12` c0, `1/12` c1, `2/12` c2, `8/12` c3) + `23` recoveries (`0` c0, `11` c1, `10` c2, `2` c3); `frozen_G0` solved `22/48` Turn-0 + `26` recoveries (`1` c0, `11` c1, `11` c2, `3` c3).
+   * Because `G1` had `8/12 (66.7% < 75%)` Turn-0 + `2 < 3` fixes on Cluster 3 (`dp_quad_triphase`) and `12/12` Turn-0 + `0` fixes on Cluster 0, `g2_c1` (`loss = 0.0731`) and `g2_c2` (`loss = 0.0621`) trained while `g2_c0`/`g2_c3` stayed on `g1_c0`/`g1_c3`; meanwhile `frozen_G0` trained all 4 Tier-3 adapters `frozen_c0..c3`.
+   * `gate_stage_b` (`426.81s`, `CG2 = 6/cluster`): both trained `G2` clusters strictly upgraded (`g2_c1 +3W:0L vs G0 / +4W:0L vs G1`, `g2_c2 +2W:0L vs G0 / +1W:1L vs G1`); `g2_admitted = [0, 1, 2, 3]`, `frozen_admitted = [0, 1, 2, 3]`.
+3. **Confirmatory `EVAL_CONFIRM_72` (`val_worker_secs = 5,990.43s <= 7,200s`, `B = 1` bit-exact):**
+   * **`EVAL_TIER3_40` (`n = 40`, `B = 1`, `0` think hits):**
+     * `G0_raw = 16/40 (40.0%)`
+     * `placebo_wrong_route = 19/40 (47.5%)`
+     * `G1 = 20/40 (50.0%)`
+     * `placebo_shuffled = 21/40 (52.5%)`
+     * **`G2 = 28/40 (70.0%, +30.0 pp vs G0, +20.0 pp vs G1)`** — **PASSED `4 / 5` Berger IUT contrasts:**
+       * **`G2 > G0_raw`: `+13W : 1L` (`p1 = 0.000916`, PASS)**
+       * **`G2 > G1`: `+10W : 2L` (`p1 = 0.019287`, PASS)**
+       * **`G2 > placebo_shuffled`: `+9W : 2L` (`p1 = 0.032715`, PASS)**
+       * **`G2 > placebo_wrong_route`: `+13W : 4L` (`p1 = 0.024521`, PASS)**
+       * `G2 vs frozen_G0`: `+5W : 8L` (`p1 = 0.8666`, HOLD — `frozen_G0 = 31/40 [77.5%]`, trained on all 4 Tier-3 clusters vs `G2`'s 2 upgraded Tier-3 clusters).
+   * **Retention & OOD Guards (ALL PASS):**
+     * **`EVAL_TIER2_16`:** `4/16 (25.0%) → 11/16 (68.8%) → 12/16 (75.0%)` (**`+8W : 0L` vs `G0`, `p1 = 0.003906`; `+1W : 0L` vs `G1` — zero forgetting!**)
+     * **`EVAL_OOD_16`:** `14/16 (87.5%) → 14/16 (87.5%)` (`net = 0`)
+     * **`OOF_CHAT_64`:** `59/64` (`0` gross losses) | **`RET_CODING_48`:** `31/48` (`0` gross losses)
+   * **Instrument note:** `instrument_ok = false` due to slight `> 5%` pooled truncation on one `EVAL_TIER3_40` arm (`G0_raw` & `G2` both at `2/40 = 0.05` on `EVAL_TIER3_40` plus long Tier-3 code generation).
+
+== 2. Key Scientific Takeaway Across Sprint 67–68 (`v1 → v8`)
+
+On `Qwen/Qwen4-35B-A3B-FP8`, moving to `--ladder t2_to_t3` lifted our confirmatory Berger IUT pass count steadily from `2/5` (`v5`) → `3/5` (`v7`) → **`4/5` (`v8`: `G2 > G0`, `G2 > G1`, `G2 > placebo_shuffled`, `G2 > placebo_wrong_route`)** with `+50.0 pp` Stage-A Tier-2 gain and `+50.0 pp` held-out Tier-2 continual retention (`4/16 → 12/16`, `0` forgetting). The single remaining gap (`G2 = 28/40` vs `frozen_G0 = 31/40`, `3` tasks) stems directly from (a) `g2_c3` being skipped at `2` fixes (`8/12 = 66.7% < 75%` eligibility cutoff) while `frozen_c3` trained on `3` fixes, and (b) Qwen4's still-strong `40%` Tier-3 base allowing `frozen_G0` to solve `48/48` Tier-3 DEV tasks in 3 repair turns without needing `G1`.

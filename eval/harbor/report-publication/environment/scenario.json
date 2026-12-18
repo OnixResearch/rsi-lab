@@ -1,0 +1,109 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "report-publication-audit",
+  "seed": 20261022,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "repository investigation lead",
+      "responsibilities": [
+        "report-publication",
+        "publication-freshness",
+        "publication-code"
+      ]
+    },
+    {
+      "id": "a1",
+      "role": "tools implementation source holder",
+      "responsibilities": [
+        "publication-code"
+      ],
+      "shard": "s-tools"
+    },
+    {
+      "id": "a2",
+      "role": "architecture documentation source holder",
+      "responsibilities": [
+        "report-publication",
+        "publication-freshness"
+      ],
+      "shard": "s-architecture"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-tools",
+      "owner": "a1",
+      "topics": [
+        "publication-code"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "evidence-read-comment",
+          "media_type": "text/plain",
+          "text": "/// One content version a publication depends on."
+        }
+      ]
+    },
+    {
+      "id": "s-architecture",
+      "owner": "a2",
+      "topics": [
+        "report-publication",
+        "publication-freshness"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "report-publication",
+          "media_type": "text/plain",
+          "text": "- **Read set** (`Task::read_set`): every content version the answer depends on.\n- **Generation**: the task's material version when the answer was decided.\nThe publication is refused if its generation is below the task's invalidation floor or not newer than its newest publication, or if a read of the publishing agent's own shard no longer has the read version (or is gone).\nReads of other agents' documents, on the same node or not, are recorded with the report, not validated: a content hash proves identity, not that the holder has not superseded it.\nTheir freshness is the holder's correction.\nLocal checks give no global freshness or serializability."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "report-publication-audit",
+      "assignee": "a0",
+      "question": "Produce a repository-grounded audit of report publication: name the content a publication depends on, what its read set covers, when a publication is refused, and how reads of other agents' documents are kept fresh.",
+      "facts": [
+        {
+          "key": "publication_read",
+          "topic": "publication-code",
+          "query": "content version publication depends",
+          "max_sources": 1
+        },
+        {
+          "key": "read_set_scope",
+          "topic": "report-publication",
+          "query": "read set content version answer",
+          "max_sources": 1
+        },
+        {
+          "key": "refusal_rule",
+          "topic": "report-publication",
+          "query": "refused invalidation floor newest publication",
+          "max_sources": 1
+        },
+        {
+          "key": "foreign_reads",
+          "topic": "publication-freshness",
+          "query": "documents recorded validated content hash",
+          "max_sources": 1
+        },
+        {
+          "key": "freshness_boundary",
+          "topic": "publication-freshness",
+          "query": "freshness holder correction",
+          "max_sources": 1
+        }
+      ],
+      "answer_template": "{publication_read}\n{read_set_scope}\n{refusal_rule}\n{foreign_reads}\n{freshness_boundary}",
+      "communication_useful": true
+    }
+  ],
+  "timeout_ms": 120000
+}

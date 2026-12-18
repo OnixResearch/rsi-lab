@@ -1,0 +1,21 @@
+{
+  "name": "noble_full",
+  "revision": "096b3d820b66a94f78e46ac3a2dd5c5660bfe6e2",
+  "seed": 20260927,
+  "k": 8,
+  "val_pct": 10,
+  "test_pct": 10,
+  "chunk": {"max_tokens": 256},
+  "candidate_min_tokens": 16,
+  "easy_length_tolerance": 4,
+  "window_tokens": 8192,
+  "tokens": {"counter": "hf", "tokenizer": null},
+  "budget": {"counter": "hf", "tokenizer": null, "max_tokens": 2048},
+  "rwkv_tokens": true,
+  "near_dup": {"shingle": 8, "perms": 128, "threshold": 0.5, "shared_chunk_min_tokens": 64},
+  "recall": {"min_distance_tokens": null, "golds_per_point": 3},
+  "decisions": {
+    "next_chunk": {"per_window": null, "max": {"train": null, "val": null, "test": null}},
+    "recall": {"per_window": null, "max": {"train": null, "val": null, "test": null}}
+  }
+}

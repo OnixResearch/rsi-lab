@@ -1,0 +1,35 @@
+= Vault Note 109: `Nemotron-RoutedSkill-RSI-v31` — Clean `5/5` Berger IUT Sweep (`G2 = 29/40 [72.5%]`, ALL `p <= 0.0195`), `EVAL_TIER1_16 = 13/16 (81.25%)` Pass, Zero Parity Drift & 1-Task OOD `HOLD` (`0` Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 64
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (Option-2 warm hot-LoRA `cold_boot_secs = 0.0s`, `total_swap_secs = 6.594s`, SHA-256 verified, hot-LoRAs cleanly unloaded back to base-only)
+* **Commits & Stack:** Freeze `351fddb1` (`STAGE0_APPROVE`, `22/22` tests `PASS`, `2,256` unique prior `v1–v30` EVALs excluded; `base_model`-only `B = 1` dedup fixing `v30` LoRA LRU eviction drift); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v31.ncl` (Node 9 `eval-stage-b` completed cleanly after an outer host ENOSPC crash terminated the parent `lattice` wrapper; Node 10–12 `HOLD` branch verified with `0` blind lockbox calls spent); `data-lab @ 2cb1f15`; `environment-lab @ 45e8dd6`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD` (clean `5/5` Berger IUT sweep + `EVAL_TIER1_16` PASS + `0` chat/coding losses + `instrument_ok = true`, held by `1` task on `EVAL_OOD_16`: `7/16 -> 6/16`, `ood_32_net = -1`; `0` blind `python-algo-t2` lockbox calls spent)** — `dev_secs = 6,841.78s <= 7,200s`, `val_secs = 5,041.19s <= 7,200s`.
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. Aggregate Scoreboard & Instrument Verification
+
+1. **Zero Parity Drift Under Base-Only Dedup (`v31` Fix Validated Live):**
+   * Restricting `B = 1` caching strictly to unrouted `base_model_id` calls (with every LoRA-routed forward pass executed live on GPU and `probe_max = 2` unrouted parity probes intact) produced **`0` parity flips (`instrument_ok = true`)** across all 6 `EVAL_TIER2_40` arms, `EVAL_TIER1_16`, `EVAL_OOD_16`, `chat_64`, and `ret_48` in `val_secs = 5,041.19s <= 7,200s`.
+   * Truncation was `0.0%` (`0` raw think hits) across Tier-1, Tier-2, chat, and coding retention (`6.25%` on `EVAL_OOD_16`, matched across `G0_raw` and `G2`).
+2. **Stage A & Stage B DEV Progression (`dev_secs = 6,841.78s <= 7,200s`):**
+   * `DEV_GUARD_64`: **`CONTINUE`** — `15W : 1L` (`+14` net, `+21.88 pp`, `p1 = 0.000259`), admitted `[0, 1, 3]` (`0` chat/coding losses, `distinct = 0.9503`, `reload_max_diff = 0.0`).
+   * `search_stage_b` (`1,097.39s`): **`SAT_OK`** on `[0, 1, 2]` (`24` Turn-0 + `18` recovered = `42/48` total; `frozen_G0`: `17` Turn-0 + `20` recovered = `37/48`), `train_stage_b` (`1,543.28s`, `10` jobs), `gate_stage_b` (`316.50s`) strictly upgraded `[0, 2]` and admitted `[0, 1, 2, 3]` (`frozen_G0` admitted `[0, 1, 2]`).
+3. **Fresh Held-Out `EVAL_TIER2_40` — Clean `5/5` Berger IUT Sweep (Tied All-Time Record `G2 = 29/40 [72.5%]`):**
+   * `placebo_wrong_route = 14/40 (35.0%)`, `G0_raw = 15/40 (37.5%)`, `frozen_G0 = 17/40 (42.5%)`, `G1 = 21/40 (52.5%)`, `placebo_shuffled = 22/40 (55.0%)`, **`G2 = 29/40 (72.5%, +35.0 pp)`**.
+   * **ALL `5/5` causal contrasts passed (`ALL p1 <= 0.0195`):**
+     * `G2 > G0_raw`: **`16W : 2L` (`+14`, `p1 = 0.000656`)**
+     * `G2 > G1`: **`9W : 1L` (`+8`, `p1 = 0.010742`)**
+     * `G2 > frozen_G0`: **`13W : 1L` (`+12`, `p1 = 0.000916`)**
+     * `G2 > placebo_wrong_route`: **`16W : 1L` (`+15`, `p1 = 0.000137`)**
+     * `G2 > placebo_shuffled`: **`8W : 1L` (`+7`, `p1 = 0.019531`)**
+4. **Retention & OOD Gate Breakdown:**
+   * **`EVAL_TIER1_16` continual retention (`2:1` replay): `PASS`** — `G0_raw = 8/16 (50.0%) -> G1 = 12/16 (75.0%) -> G2 = 13/16 (81.25%)` (`5W : 0L` vs `G0_raw`, `p1 = 0.03125`; `1W : 0L` vs `G1`, `0` losses).
+   * **Chat & Coding retention: `PASS`** — `chat_64 = 44/64` (`chat_net = 0, gross_losses = 0`), `ret_48 = 47/48 (97.92%)` (`ret_net = 0, gross_losses = 0`).
+   * **`EVAL_OOD_16` (sole gate triggering `HOLD`):** `G0_raw = 7/16 (43.75%) -> G2 = 6/16 (37.5%)` (`ood_32_net = -1`, `ood_ok = false`; `routed_rate = 50.0%`, `8/16` OOD prompts routed to in-family adapters).
+5. **Takeaway & Next Wave:**
+   * Both the `2:1` Tier-1 replay (`EVAL_TIER1_16 = 81.25%`, `0` losses vs `G1`) and `base_model`-only dedup (`0` parity flips, `val_secs = 5,041s`) are now proven live alongside a clean `5/5` Berger IUT sweep (`G2 = 29/40 [72.5%]`).
+   * The sole remaining failure mode (`ood_32_net = -1` on `8/16` routed OOD tasks) points directly to OOD router threshold calibration (or advancing to a clean replication / next-gen `Qwen4-35B-A3B-FP8` track).

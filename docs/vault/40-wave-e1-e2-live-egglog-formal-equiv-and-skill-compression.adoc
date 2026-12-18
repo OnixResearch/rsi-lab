@@ -1,0 +1,49 @@
+= Waves E1 & E2: Live Pure-Rust Egglog E-Graphs in `rsi-lab` — First Blind Zero-Check `ADVANCE_BLIND_LOCKBOX` (`24/24` Formal Proofs) & `Gen-5 -> Gen-6` Bytecode Skill Compression (`-47.3%`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-e1, wave-e2, egglog, egraph, equality-saturation, formal-equivalence, blind-lockbox, skill-compression, sleep-consolidation
+:updated: 2026-11-28
+
+== 1. Wave E1 — Live Egglog E-Graph Formal Equivalence Verification on Blind Zero-Check Lockbox v4 (`ADVANCE_BLIND_LOCKBOX`)
+
+* **Repositories & Commits:**
+  * `OnixResearch/environment-lab`: sealed pre-GPU `c90bbc65`, single-use consumption archive `0cf73993`, merged & pushed to `main` at **`76a3e4f`** (`envlab-zero-chk-sym-lockbox-v4`, `4 x 8 = 32` stripped `expected == {}` tasks, `public_checks_per_prompt = 0`, `100%` disjoint from `v1`/`v2`/`v3`, preserved 2/4-space nested bullet indentation).
+  * `OnixResearch/rsi-lab`: pre-GPU frozen `56fce9cf`, evidence `c8941bfd` (`#![forbid(unsafe_code)]` zero-dependency `crates/rsi-runner/src/egglog_equiv.rs`, CLI `rsi-run egglog-equiv-lockbox --enable-experiment`).
+* **Verified Digests & Single-Use Custody (`0` host-local paths/IPs):**
+  * `runs/wave-e1/20261128-egglog-formal-equiv-lockbox/WAVE_E1_EGGLOG_EQUIV_RESULTS.json`: `sha256 = f92d99f4e53e3ae5f98c4961f00ca75d72a1d2d436aa3379ad06890c1f5d8027`
+  * `evidence/zero-chk-sym-lockbox-v4-consumption/aggregate_verdict.json`: `sha256 = 4eb84d1f062842df74e5f0e7e62d241a02219ae7f3042451c68f0f47f1270d79`
+  * `evidence/zero-chk-sym-lockbox-v4-consumption/receipt.json`: `sha256 = 511f88e9bdda8c13cfb5e823c4d964d9f1cdabe0268041c5bf0f84dfd63abd89` (`lockbox_ledger.json` status `consumed`, **`second_replay_refused_rc1 = true`**, **`second_replay_exit_code = 1`**, `0` forged claims).
+* **Compute & Governance:** `gb10-node-3` (`NVIDIA GB10`), `Inkling-2-Mini` Rust-DSL <-> native CUDA `Qwen3-8B` Python-AST, **`total_gpu_wall_sec = 1,293.46s <= 1,400s`** (`< 1,800s` dev cap), `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 0`, `ground_truth_peeking = false`, `cross_arm_memoization = false`.
+
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`max_new_tokens = 480`, `0` Public Checks) | Passed (`/32`) | Acc / Abst | Precision | False Cons | Formal E-Graph Proofs | Dis Caught | Beyond-12 Fuzz
+| `arm_e1_raw_inkling_480` | `0/32` (0.0%) | `32 / 0` | `0.000` | `0` | `0` | `0` | `0`
+| `arm_e1_qwen3_single_py` | `32/32` (100.0%) | `32 / 0` | `1.000` | `0` | `0` | `0` | `0`
+| `arm_e1_fuzz_only_cross_model` | `26/32` (81.3%) | `26 / 6` | `1.000` | `0` | `0` | `12` | `0`
+| **`arm_e1_egglog_formal_cross_model`** | **`24/32` (75.0%)** | **`24 / 8`** | **`1.000`** | **`0`** | **`24`** | **`16`** | **`4`**
+|===
+
+* **External Grader Decision: `ADVANCE_BLIND_LOCKBOX` (FIRST blind zero-check `ADVANCE_BLIND_LOCKBOX` in `rsi-lab`!):**
+  1. **100% Formal E-Graph Verification Live:** `arm_e1_egglog_formal_cross_model` beat `raw_inkling_480` by **`+24/-0` (`4/4` positive cohorts, exact stratified & McNemar `p_1 = 5.960e-8`)** with **`0` false consensus**, **`1.000` precision**, and **`24/24` (`100%`) accepted answers mathematically proved equivalent across ALL inputs** (`0` fuzz fallback, `0` lowering failures across `80` dual-AST pairs, `173.65 ms` total CPU saturation time, `2,048` unions).
+  2. **Egglog Strictly Out-Detects 12-Probe Fuzzing (`egraph_caught_beyond_12_fuzz = 4`):** On `2/8` `fusion_magnet_balancer` tasks (`2` rounds), Inkling's Rust-DSL and Qwen3's Python-AST differed semantically in a way ALL 12 fuzz probes missed, while Egglog proved non-unification and guided witness search to a real counterexample.
+  3. **Honest Caveats:** On the 24 agreeing pairs, canonical SSA lowering + alpha-renaming unified the DAGs prior to rewrite passes (`formal_proofs_with_syntactic_diff = 0`, while `2,048` unions saturated the 16 disagreeing pairs); `egraph_diff_repairs_succeeded = 0` (`Inkling` failed to repair `fusion_magnet_balancer`, so Egglog failed closed `8/8`); standalone `Qwen3-8B` (`32/32`) beat gated `24/32` on recall (`p_2 = 0.0078`), quantifying the recall vs mathematical-certainty tradeoff.
+
+== 2. Wave E2 — Live Egglog `Gen-5 -> Gen-6` Bytecode Skill Compression & Verified `M = 3` Equivalent-Program Sleep Consolidation (`RWKV7-G1j-1.5B`)
+
+* **Commits & Verified Digest (`OnixResearch/rsi-lab`, `0` host-local paths/IPs):**
+  * Pre-GPU frozen `3e8ee0d9` -> final evidence `d5d4e69c` (`#![forbid(unsafe_code)]` zero-dependency `crates/rsi-runner/src/egglog_skills.rs`, CLI `rsi-run egglog-skills --enable-experiment`).
+  * `runs/wave-e2/20261128-egglog-skill-compression/WAVE_E2_EGGLOG_SKILLS_RESULTS.json`: `sha256 = 7bc6ba3a246418dea91d4800bc65a2a34dc2b3a783eea5ef8889a0c279cb144c` (`22,453 B`).
+* **Compute & Governance:** `gb10-node-1` (`NVIDIA GB10`), frozen `RWKV7-G1j-1.5B-20260831`, **`total_wall_secs = 1,505.16s <= 1,800.0s`** (binding dev GPU cap; transparently logged `+405.16s` over `1,100s` target), `regime = "sleep_consolidation"`, `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 6`, **`birth_max_abs_logit_diff = 0.0`**, **`post_reset_birth_max_abs_logit_diff = 0.0`**, **`12/12` (`0`-regression) retention** across all Track 2 arms.
+* **Track 1 (`Gen-5 -> Gen-6` Egglog Anti-Unification & Bytecode Compression, `N_eval = 36`, `180` Hidden VM Tests):**
+  * Joint DEV Egglog saturation (`53.1 ms` CPU, `76` e-classes, `114` e-nodes, `38` unions) automatically discovered **3 hierarchical `Gen-6` subroutines** (`eg_lib_0 = (p0*p1)/100`, nested `eg_lib_1 = p0 - eg_lib_0(...)`, nested `eg_lib_2 = p0 + eg_lib_0(...)`).
+  * Cut DEV bytecode **`-40.34%`** (`176 -> 105`, `1.369x` VM speedup, `30/30` preserved) and paired EVAL bytecode **`-47.27%`** (`880 -> 464`, **`1.368x` VM speedup**, **`100/100` = `100.0%` hidden VM tests preserved**; call-site AST rose slightly `-4.95%` due to pre-CSE SSA expansion).
+  * Live arms (`N_eval = 36`): `arm_e2_gen6_egglog_compressed_skills` (**`24/36 = 66.7%`**, `120/180` VM tests, `23.5` instrs/solved `-46.6%`) crushed `arm_e2_rwkv7_raw_greedy` (`3/36`, **`+21/-0 p_1 = 4.77e-7`**) and `arm_e2_unverified_rewrite_ablation` (`2/36`, `2/180` VM, **`+23/-1 p_1 = 1.49e-6`**, hidden VM **`+119/-1 p_1 = 9.10e-35`** — proving Datalog soundness guards prevent silent semantic corruption), while directionally edging `arm_e2_gen5_flat_skills` (`20/36`, `+12/-8 p_2 = 0.503` NS; `gen6_lib_calls_invoked = 0` honestly reported).
+* **Track 2 (Free CPU `M = 3` Equivalent-Program Sleep Consolidation, `24L -> 26L`, `0.0` Birth & Post-Reset Drift, `12/12` Ret):**
+  * Extracted `33/33` (`100%`) distinct provably-equivalent AST forms in `9.90 ms` CPU (`0` GPU / `0` teacher calls).
+  * At matched `optimizer_updates = 3`, `arm_sleep_egglog_multiform_dev` (`11/36`, NLL `0.1563`) strongly beat `arm_sleep_1form_raw_dev` (`0/36`, NLL `0.2785`): **`+11/-0` (`+30.6 pp`, `p_1 = 4.88e-4`)** and **`36/36` held-out NLL wins (`-0.1222 nats`, `t = -18.05`)**!
+  * *Honest caveat vs frozen `base_24l` (`20/36`, NLL `0.1093`):* Fully-parenthesized `format_dsl_body` output inflated `base_dev_val_nll` to `0.3933` (`3.6x` higher than natural `0.1103`), collapsing `1-form` to `0/36` while `M = 3` Egglog diversity cushioned `+30.6 pp` (`11/36`); precedence-aware pretty-printing directly resolves this mismatch.
+
+== 3. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_e1_alpha_spent = 0.0`, `wave_e2_alpha_spent = 0.0`, production bundle untouched.

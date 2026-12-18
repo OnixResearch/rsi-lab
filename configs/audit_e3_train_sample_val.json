@@ -1,0 +1,107 @@
+{
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "experiment_id": "E3",
+  "run_kind": "experiment",
+  "claims": "Audit experiment E3: evaluate child_4 against child_3 on a fresh 8x24 VAL pool drawn from Round 13's TRAIN sample distribution (harbor_shape plus 2-12 agent teams; Python simulator, rules-table messaging) to test whether the TRAIN/VAL scenario mismatch explains transfer loss.",
+  "question": "Does child_4's Round 13 gain over child_3 hold on a VAL pool drawn with TRAIN's sample distribution (harbor_shape and 2-12 agent teams)?",
+  "decision_rule": "If the Round 13 gain disappears or flips on the TRAIN sample distribution (harbor_shape, 2-12 agents), record the Round 13 advance as specific to 2-4-agent teams.",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent_dir": "runs/weight-compiler/20261117-09/candidate-3",
+  "child_dir": "runs/weight-compiler/20261119-13/candidate-0",
+  "parent_sha256": "c035265d3f732a6c32310a47a4b8cd0c300ac3ef9bd4db086df5d3746ef220be",
+  "child_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+  "child_policy_mode": {
+    "comm": "rules",
+    "latent_k": 0
+  },
+  "train_config": "python/configs/weight_compiler_round13.json",
+  "enforce_sample_parity": true,
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v35.json",
+    "sha256": "082c2587b473131dfd93b5798b0831e2026950173221d2a9e6ebbcf45642e624",
+    "pools": 309,
+    "normalized_parents": 11806
+  },
+  "episodes_per_cohort": 24,
+  "cohort_seeds": [
+    281564201,
+    281564202,
+    281564203,
+    281564204,
+    281564205,
+    281564206,
+    281564207,
+    281564208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "rust_parity_defer": true,
+    "sidecar": null
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1.0,
+      "correction": 1.0,
+      "delayed_fact": 1.0,
+      "dependent": 1.5,
+      "harbor_shape": 1.0,
+      "no_comm": 1.0
+    },
+    "agents_choices": [
+      2,
+      3,
+      4,
+      4,
+      5,
+      5,
+      6,
+      8,
+      8,
+      12
+    ],
+    "p_intervention": 0.5
+  },
+  "primary": {
+    "metric": "whole-task all_correct",
+    "primary_statistic": "stratified_exact",
+    "max_stratified_exact_p": 0.05,
+    "interval": "paired cohort mean Student-t95 (secondary check)",
+    "ci95_lower_bound": 0,
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4,
+    "maximum_negative_cohorts": 1,
+    "require_secondary_checks": false
+  },
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes"
+  },
+  "oracle_provenance": {
+    "target_source": "counterfactual",
+    "checkpoint_origin": "child_3 (R9 rules) -> child_4 (R13 counterfactual branching targets, sim/plan_exec.py)",
+    "rules_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, 2-12-agent TRAIN-matched VAL teams (with harbor_shape)"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "custody": "retain all inputs, raw outcomes and resource receipts in at least two digest-verified copies",
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning or retries."
+}

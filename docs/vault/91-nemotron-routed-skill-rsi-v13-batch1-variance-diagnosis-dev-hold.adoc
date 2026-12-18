@@ -1,0 +1,30 @@
+= Vault Note 91: `Nemotron-RoutedSkill-RSI-v13` (`STOP_DEV` / `HOLD_STAY_DEV` — Identical `v11` Hyperparams Exposed `grad_accum = 1` Batch-Size-1 Variance)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 46
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `642ad323` (`18/18` unit tests + `AGENTS.md` size-cap test `PASS`; `1,000` prior `v1–v12` EVALs excluded; native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v13.ncl` with `--data-dir`, `ne:PROMOTE`, `--progress jsonl`; archived via upgraded `OnixResearch/mneme @ 15eb7283` `mneme document import --from-file`)
+* **Verdict:** Binding **`STOP_DEV` (`HOLD_STAY_DEV`)** cleanly gated by `lattice` (`run_id: 0`, `16/16` nodes, `completed = 6`, `0` failures; `dev_secs = 3,505.25s <= 7,200s`, `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+* **Upstream Friction:** `none` (`OnixResearch/mneme @ 15eb7283` `document import --from-file` landed and consumed directly here; `OnixResearch/lattice @ 2c661898, e25965be`, `OnixResearch/dots-onixos @ 69de337`, `OnixResearch/data-lab @ 2cb1f15`, `OnixResearch/environment-lab @ 63e9b8c` all clean on `main`).
+
+== 1. Measured Stage-A Receipts (Aggregate Only)
+
+* **`search-g1` (`20`/fam = `80` tasks, `repair_turns = 3`, `783.44s`):** Recovered **`32`** verified fixes across **all `4/4` clusters** (`c0=4`, `c1=13`, `c2=4`, `c3=11`; `distinct_ratio = 96.03%`, `0.66%` trunc, `0` think hits).
+* **`train_g1` (`11` steps × `4` clusters, `grad_accum = 1`, `lr = 2.2e-4`, `kl_beta = 0.08`, `1,037.67s`):**
+  * Identical Stage-A recipe to `v11` (`11W : 1L`), yet `g1_c1` ended at **`final_loss = 0.2522`** (vs `v11`'s `0.0521`) and `g1_c2` at `0.2544` (`0.55` epochs on `20`-example clusters!):
+  * `g1_c0`: `pos=4, rep=14, steps=11, epochs=0.61, loss=0.0798, ΔF=1.223`
+  * `g1_c1`: `pos=13, rep=7, steps=11, epochs=0.55, loss=0.2522, ΔF=1.156`
+  * `g1_c2`: `pos=4, rep=8, steps=11, epochs=0.92, loss=0.2544, ΔF=1.056`
+  * `g1_c3`: `pos=11, rep=9, steps=11, epochs=0.55, loss=0.0942, ΔF=1.275`
+* **`DEV_CLUSTER_GATE_G1 (16)` & `DEV_GUARD_32` (`8`/fam, Same-Server Bit-Exact `B = 1`):**
+  * `CG1` rejected `c2` (`0W:3L`) and `c3` (`0W:2L`), admitting `[0, 1]` (`c0: 0W:0L`, `c1: 3W:1L`).
+  * `DEV_GUARD_32` (`G0 = 17/32 [53.1%]` → `G1 = 14/32 [43.8%]`, `1W : 4L`, `-9.38 pp`, `p1 = 0.9688`): `bitpack 7/8 → 6/8 (1W:2L)`, `parity 5/8 → 3/8 (0W:2L)`, `dp & sliding` unrouted (`0W:0L` bit-exact), **`0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits** → Lattice cleanly sealed **`STOP_DEV` (`HOLD_STAY_DEV`)**.
+
+== 2. Cross-Wave Root-Cause Synthesis (`v6–v13`): `grad_accum = 1` Batch-Size-1 Gradient Variance
+
+Running `v13` with the **exact same Stage-A hyperparameters as `v11`** proved that seed-to-seed oscillation (`v11: 11W:1L` vs `v13: 1W:4L`, `g1_c1 loss: 0.052 vs 0.252`) is caused by **micro-batch-1 (`grad_accum = 1`) AdamW updates on `0.55` epochs**:
+* Every optimizer step updates 30B LoRA weights from a **single** `temp = 1.05` repaired solution. If steps 10–11 happen to land on an atypical high-temperature repair, the final LoRA weights are yanked off-manifold (visible immediately in `final_loss = 0.252`), whereas when steps 10–11 land on clean solutions (`v11`, `loss = 0.052`), the adapter generalizes strongly (`+6W:0L`).
+* **Architectural Fix for `v14` (Same Compute, `4×` Lower Variance):** Switch trainer from `grad_accum = 1` (11 single-sample steps = `0.55` epochs) to **`grad_accum = 4` (effective batch size `4`) over `1.0` full epoch** (`4–5` clean averaged optimizer steps seeing `100%` of cluster examples, cosine LR decay to `0.1 × lr`, same forward/backward cost!) so no single noisy repair can ever derail an adapter.

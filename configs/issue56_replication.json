@@ -1,0 +1,35 @@
+{
+  "format": "rwkv-clm-issue56-replication-protocol/1",
+  "question": "Does the fixed learner-continuation recipe improve complete multi-agent tasks over its unchanged historical parent across independent cohort/seed pairs?",
+  "base_protocol_sha256": "afbfc9c74366ad358b41d8db3e87e6f9b9986b72aebd83c504d6020594dee244",
+  "pairs": [
+    {"seed": 56101, "pool_nonce": 281506201},
+    {"seed": 56102, "pool_nonce": 281506202},
+    {"seed": 56103, "pool_nonce": 281506203},
+    {"seed": 56104, "pool_nonce": 281506204},
+    {"seed": 56105, "pool_nonce": 281506205},
+    {"seed": 56106, "pool_nonce": 281506206},
+    {"seed": 56107, "pool_nonce": 281506207},
+    {"seed": 56108, "pool_nonce": 281506208}
+  ],
+  "counts": {"train": 40, "val": 80, "test": 0},
+  "sample": {
+    "categories": {"delayed_fact": 1, "correction": 1, "changed_question": 1, "no_comm": 1, "dependent": 1.5},
+    "p_intervention": 0.5
+  },
+  "primary": {"metric": "multi.all_correct", "minimum_gain": 0.02, "ci95_lower_bound": 0.0,
+    "interval": "two-sided Student-t, df=7, across eight paired cohort/seed means; no pooled IID-episode interval",
+    "incomplete_pairs": "INVALID/incomplete; never drop pairs or replace exhausted attempts"},
+  "retention": {"metric": "single_agent.all_correct", "maximum_mean_loss": 0.02, "maximum_pair_loss": 0.05,
+    "interpretation": "Separate observed retention rule, not a statistical noninferiority claim; report paired losses and per-family results even when aggregate improves."},
+  "wall_budget": {"total_seconds": 21600, "per_command_seconds": 3600, "cleanup_reserve_seconds": 180,
+    "termination_grace_seconds": 10, "scope": "One attempt from first embedding start, including between-phase copying and execution cleanup; deadline never resets."},
+  "authorization": {"user_selection": "Eight pairs, six-hour cap", "host": "gb10-node-2",
+    "services": "Only while offered GPU is idle; never change serving services.", "production_promotion": false},
+  "analysis": {"primary_status": ["replicated", "not_established"], "retention_status": ["passes_observed_rule", "regressed"],
+    "family_results": "descriptive, no post-hoc acceptance rule", "cost_matching": "fixed learner recipe, not equal-compute with zero-update parent",
+    "test_execution": false, "runtime_promotion": false, "recursive_improvement_claim": false,
+    "prior_result": "The original issue56 comparison and its NO-GO adoption decision remain unchanged."},
+  "exclusion_admission": "runs/issue56/20261113-spark-05/POOL_ADMISSION.json",
+  "additional_excluded_pool": "runs/issue56/20261113-spark-05/pool"
+}

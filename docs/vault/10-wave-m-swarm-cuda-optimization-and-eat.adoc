@@ -1,0 +1,86 @@
+= Wave M (`OnixResearch/rsi-lab#164`): Pure-CUDA `swarm-cuda` GB10 Optimization & EAT Supervisor-Restructuring Benchmark (`default-off`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-m, swarm-cuda, blackwell-gb10, eat, sim, issue-164
+:updated: 2026-11-26
+
+== 1. Problem & Scientific Scope
+
+Wave M investigates two coupled questions on the `NVIDIA GB10` (`sm_121`) pure-Rust/CUDA stack at **`0` `α` spent** and **zero VAL/lockbox/campaign-ledger reads**:
+
+1. **Part 1 (`crates/swarm-cuda/**`):** How far can pure-CUDA kernel fusion, cuBLAS BF16 Tensor Core GEMM (`cublasGemmEx`), warp-shuffle reductions, `float4` vectorization, and multi-context thread-local safety accelerate full-depth `RWKV7-G1j-1.5B` (24L) + `Qwen3-8B` (36L) + `Projection.head` inference without breaking strict `>= 0.9999` cosine parity (`0` flips, `0.0` solo drift)?
+2. **Part 2 (`OnixResearch/rsi-lab#164`, `crates/rsi-runner/src/eat_swarm.rs`, strictly default-off):** Under strictly matched token and GPU-evaluation budgets on live `swarm-cuda` GB10 kernel-tuning workloads, does an **EAT-style Supervisor Agent** with dynamic role restructuring and a **persistent `SIM` learnings directory** outperform single-agent hill-climbing and a static fixed-role swarm — and **do speedup gains survive when the persistent learnings directory is explicitly ablated every round**?
+
+* **External claim provenance (strictly non-gating):** `OnixResearch/rsi-lab#164` was motivated by UC Berkeley's *Evolving Agent Teams* (`caoshiyi/EAT`, `arXiv:2610.36848`, X post `@Xudong07452910` `2026-11-10`, `status_id = 2119999739714478538`) reporting `1.21x` geomean speedup over FlashInfer on `47` MLA decode workloads. We pin this citation explicitly as `"status": "unverified_non_gating"` (`used_as_target = false`, `used_as_gate = false`).
+* **Zero-budget default-off & isolation invariants:** `EatSwarmConfig::default().enabled == false`; `rsi-run eat-swarm` without `--enable-experiment` exits `0` with `status: "disabled_default_off"`, `evaluations_run: 0`, `alpha_spent: 0.0`, `val_reads: 0`, `lockbox_reads: 0`, `teacher_calls: 0`, `optimizer_updates: 0`. All frozen baselines (`5c2461cf`, `0ac3ab47`, `ef30bf74`, `43f35e2b`, `630b5354`), `configs/*_campaign_*`, `Cargo.lock`, and `flake.lock` remain 100% untouched.
+
+== 2. Part 1: Pure-CUDA `swarm-cuda` GB10 Kernel Optimization (`gb10-node-2`)
+
+=== 2.1 Iteration Log (Kept & Rejected Hypotheses)
+
+1. **Iter 1 (Kept — Launch, Warp Reduction, & Sync Elimination):** Resolved a `SwarmGpuEngine` drop-order `SIGSEGV` (`cublas` dropped before `ctx` in `crates/swarm-cuda/src/lib.rs`), added asynchronous kernel launch (`launch_kernel_async` in `driver.rs`), converted `qwen3_rmsnorm_f32`, `layernorm_1d_f32`, and `l2_normalize_scale_f32` to block-per-row warp-shuffle reductions with `float4` vector loads, added `BT=8` `rwkv7_wkv_seq_hd64_f32`, Flash-style `BK=16` `qwen3_gqa_attn_f32`, and GPU embedding lookup/pooling (zero mid-layer host syncs). Result (`rsi-run gpu-parity` on `gb10-node-2`): `3.6795 -> 2.7444 s/ep` (`1.34×`), `embed 33.1029 -> 28.26 s`, `0` action flips.
+2. **Iter 2 (Partial Keep — Contiguous State Repack Rejected):** Tested contiguous 24-layer state repacking plus skipping the `12.6 MB` CPU `state.clone()` for single-chunk `read_features` (`<= 512` tokens). CPU repacking was neutral/slightly slower on GB10 unified memory (`2.7444 -> 2.7754 s/ep`) and was rejected; non-cloning single-chunk `read_features` was kept. Profiling showed `gpu_linear_bf16` (`bf16_to_f32` + FP32 `sgemm`, `10 B/param` traffic) accounted for `~95%` of step latency.
+3. **Iter 3 (Kept — BF16 Tensor Core `cublasGemmEx` + Multi-Context TLS Guard):** Replaced `bf16_to_f32 + sgemm` with native BF16 Tensor Core `cublasGemmEx` (`CUDA_R_16BF`, `CUBLAS_COMPUTE_32F`) for `m > 4` plus vectorized `bf16_gemv_nt_f32` for `m <= 4`. Also added `CudaContext::ensure_current()` TLS binding across `driver.rs` and `cublas.rs` after `sealed-eval aa-check` caught `state_digest_mismatches = 4` when two `SwarmServerEngine` contexts shared a thread (`test_multi_context_interleaved_determinism` now passes bit-for-bit `0.0` diff, and `sealed-eval aa-check --trials 8` passes `0/8` flips and `0` state digest mismatches). Result: `2.7444 -> 0.8130 s/ep` (`4.53×` vs baseline), `embed 28.26 -> 21.11 s`.
+4. **Iter 4 (Kept — Warp-Parallel `Projection.head` + Vectorized RNE BF16):** Converted `projection_linear_f32` and `projection_linear_gelu_f32` to 8 warps/block (`256` threads, `float4` `warp_dot_f32`) and added 4× vectorized `f32_to_bf16_rne_f32`. Result: `Projection.head` dropped `318.98 -> 41.88–42.05 us` (`~7.6×` GPU speedup).
+5. **Iter 5 (Kept — Fused Token-Shift, Packed QKV/Gate-Up, & `pool_last_mean` Length Fix):** Fused `rwkv7_token_shift_seq_bf16_f32` with `v_lora0` shift reuse, fused Qwen3 `qkv_proj` / `gate_up_proj` + `qwen3_swiglu_packed_f32`, and fixed a CPU `pool_last_mean` length mismatch caught by `--full-depth` parity. Result: `0.8130 -> 0.7727 s/ep` (`4.76×` vs baseline).
+
+=== 2.2 Verified `gb10-node-2` (`NVIDIA GB10`, `sm_121`) Parity & Throughput
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Benchmark / Checkpoint | CPU Ref | GPU Latency | Speedup vs Baseline / CPU | Parity (`>= 0.9999` cos)
+| `rsi-run gpu-parity` (`24L` RWKV7 + `36L` Qwen3, `4` eps) | — | `3.6795 -> 0.7727 s/ep` | **`4.76×`** vs baseline GPU | `0/45` flips (`rwkv7 cos=0.999834`, `qwen3 cos=0.999890`)
+| `swarm-cuda-ckpt-parity --full-depth`: `Projection.head` | `2,682.90 us` | **`42.05 us`** | **`63.80×`** vs CPU (`318.98 -> 41.88 us` GPU) | `cos = 1.000000`, `diff = 4.77e-7`
+| `swarm-cuda-ckpt-parity --full-depth`: `rwkv7_layer0` | `676,977.50 us` | **`1,242.95 us`** | **`544.65×`** vs CPU (`1,459.95 -> 1,235.62 us`) | `cos = 1.000000`, `diff = 1.67e-5`
+| `swarm-cuda-ckpt-parity --full-depth`: `rwkv7_g1j_full` (`24L, seq=8`) | `28,206.78 ms` | **`38.44 ms`** | **`733.80×`** vs CPU | **`cos = 0.9999976`** (`PASS`)
+| `swarm-cuda-ckpt-parity --full-depth`: `qwen3_8b_full` (`36L, seq=8`) | `79,417.88 ms` | **`67.72 ms`** | **`1,172.76×`** vs CPU | **`cos = 0.99999666`** (`PASS`)
+| `swarm-cuda-bench`: `cublas_bf16_gemm_nt_f32` (`64x2048x2048`) | `1,219.12 ms` | **`18.85 us`** | **`28,484.24 GFLOPS`** | `cos = 1.000000`, `diff = 0.0`
+| `swarm-cuda-bench`: `projection_linear_gelu_resident_f32` | `47,251.57 us` | **`123.42 us`** | **`382.86×`** vs CPU (`516.88 -> 104.83 us` peak) | `diff = 1.00e-6`
+| `swarm-cuda-bench`: `rwkv7_multilayer_fwd_f32` (`4L`) / `qwen3_multilayer_fwd_f32` (`4L`) | `130.05 / 613.13 ms` | **`807.53 / 636.43 us`** | `161.05×` / `963.39×` vs CPU | `diff = 0.0` / `2.38e-7`
+| `swarm-cuda-bench`: `rwkv7_g1j_24l_read_t64` / `ingest_t1` / `qwen3_8b_36l_encode_batch8` | — | **`20.80 ms` / `17.87 ms` / `89.34 ms`** | Live full-depth GB10 timings | `cuda_parity_verified = true`
+| `rsi-run sealed-eval aa-check --trials 8` (`rwkv7`) | — | `mean = 0.908 ms` | `0/8` flips, `0` state digest mismatches | `max_score_abs_diff = 0.0`
+|===
+
+== 3. Part 2: `OnixResearch/rsi-lab#164` — EAT Dynamic Restructuring & SIM Learnings Benchmark
+
+=== 3.1 Experimental Design (`crates/rsi-runner/src/eat_swarm.rs`)
+
+Instead of synthetic rewards, `rsi-run eat-swarm --enable-experiment --require-cuda` runs **live synchronized GB10 GPU kernel-tuning evaluations** across four frozen `swarm-cuda` workloads (`rwkv7_wkv_step_resident` baseline `12,959.78 us`, `projection_head_mlp` baseline `1,416.65 us`, `qwen3_rmsnorm_rope_swiglu` baseline `878.11 us`, and `gdn_recurrent_step` baseline `10,564.63 us`), searching over real CUDA residency modes (`HostRoundtrip`, `ResidentVectorCopy`, `ResidentDeviceOnly`), GEMM backends (`NaiveCudaKernel`, `CublasSgemmEpilogue`), launch block dimensions (`32..=1024`, plus invalid `2048`), synchronization cadences (`1, 4, 12, 24`), and numerical pass variants (`Exact` vs fast parity traps: `skip_l2_normalize_scale`, `coarse_layernorm_eps_0.5`, `truncated_half_grid_launch`, `skip_half_steps`, `interleaved_rope_mismatch`, `wrong_rope_theta_1000`).
+
+* **Dual Numerical Parity Gate (`cosine >= 0.9999` AND `max_abs_diff <= 1e-3` AND `0` NaN/Inf):** During initial `gb10-node-1` testing, gating on `cosine >= 0.9999` alone failed to catch `skip_l2_normalize_scale` (because cosine similarity is scale-invariant, giving `cos = 1.0` despite wrong output norms) and single-step truncation on converged `RWKV7` states (`cos = 0.99994`, `max_abs_diff = 0.0404`). Adding `max_abs_diff <= 1e-3` alongside `cosine >= 0.9999` closes both loopholes cleanly.
+* **Strictly Matched Budgets Across All 4 Arms:** Every arm runs `6` rounds × `8` GPU evals/round = **`48` max GPU evals** (`192` total live GPU evals) and **`12,000` max tokens** (`2,000`/round, accounting for both coordination/SIM messages and candidate proposals).
+* **Explicit Ablation Control (`eat_supervisor_learnings_ablated`):** Identical EAT Supervisor state machine and role-restructuring rules (`EatExploreArchitecture -> EatParityHardening -> EatOccupancyBreakthrough -> EatConsolidation`) as `eat_supervisor_with_sim_learnings`, except its `learnings/` directory is **explicitly deleted and recreated empty at the start of rounds `1..=5`** (`wipes_executed = 5`).
+
+=== 3.2 Live Combined `gb10-node-2` (`NVIDIA GB10`) Results (`7.79s`, `0` `α` Spent)
+
+[cols="2,1,1,1,1,1,1",options="header"]
+|===
+| Arm | GPU Evals / Tokens | Restructurings | Parity Pass (`N=48`) | Repeat Dead-Ends | Dup Evals | Geomean Speedup (Mean)
+| `single_agent_control` | `48 / 1,799` | `0` | `37/48` (`77.08%`) | `2` (`4.17%`) | `6` | `9.876×` (`10.485×`)
+| `fixed_role_swarm_control` | `48 / 1,961` | `0` | `23/48` (`47.92%`) | `17` (`35.42%`) | `3` | `5.323×` (`6.968×`)
+| `eat_supervisor_learnings_ablated` (`5` wipes) | `48 / 2,001` | `4` | **`40/48` (`83.33%`)** | `1` (`2.08%`) | `13` (`27.1%`) | **`11.736×` (`11.859×`)**
+| `eat_supervisor_with_sim_learnings` (`0` wipes) | `48 / 2,023` | `5` | **`40/48` (`83.33%`)** | **`0` (`0.00%`)** | **`0` (`0.00%`)** | **`11.586×` (`11.682×`)**
+|===
+
+Per-workload live GB10 winners under `eat_supervisor_with_sim_learnings` (all `pass_variant = exact`, `cosine >= 0.9999`):
+* `rwkv7_wkv_step_resident`: `12,959.78 -> 1,264.11 us` (**`10.25×`**, `ResidentDeviceOnly`, `block_dim=64`, `sync=4`)
+* `projection_head_mlp`: `1,416.65 -> 111.35 us` (**`12.72×`**, `ResidentDeviceOnly + CublasSgemmEpilogue`, `block_dim=128`)
+* `qwen3_rmsnorm_rope_swiglu`: `878.11 -> 86.29 us` (**`10.18×`**, `ResidentDeviceOnly`, `block_dim=512`)
+* `gdn_recurrent_step`: `10,564.63 -> 778.27 us` (**`13.57×`**, `ResidentDeviceOnly`, `block_dim=128`, `sync=4`)
+
+=== 3.3 Honest Ablation Verdict
+
+1. **Dynamic EAT Supervisor restructuring decisively outperforms fixed-role and single-agent controls under matched budgets:** Both EAT arms (`11.59×` and `11.74×` geomean, `83.33%` parity pass rate) beat `fixed_role_swarm_control` (`5.32×`, `47.92%` parity) by **`+6.26×` to `+6.41×`** and beat `single_agent_control` (`9.88×`, `77.08%` parity) by **`+1.71×` to `+1.86×`**, because the Supervisor switches from `ExploreArchitecture` -> `ParityHardening` when fast-trap failures spike (`>= 25%`) and into `OccupancyBreakthrough` / `Consolidation` on plateau.
+2. **Speedup gains DO survive persistent-learnings ablation, while eval efficiency & dead-end avoidance degrade sharply without SIM:** Comparing `eat_supervisor_with_sim_learnings` vs `eat_supervisor_learnings_ablated`, final geomean speedup is statistically tied within GB10 timing jitter (`11.586×` vs `11.736×`, `-1.28%`), because dynamic Supervisor role topologies re-focus each round on winning architectural priors (`ResidentDeviceOnly + CublasSgemmEpilogue`). However, wiping persistent learnings causes **`27.1%` (`13/48`) of the GPU budget to be wasted on duplicate evaluations** and permits repeat dead-end failures (`1/48`), whereas persistent SIM learnings (`8` dead-ends, `40` verified configs, `32` rationales persisted in `dead_ends.sim.adoc` `3d09ec38…`) achieve **`0/48` repeat dead-ends** and **`0/48` duplicate evaluations** at only `+22` coordination tokens (`2,023` vs `2,001`).
+
+== 4. Verification & Artifact Digests
+
+* **Combined live aggregate JSON:** `runs/eat-swarm/20261126-wave-m-eat-cuda/EAT_SWARM_RESULTS.json` (`sha256 = c6c4f560dce12c84c868e89de2c08b7914550dd26949012ac98b8684ed2929d7`).
+* **Verification gates on `gb10-node-2`:** `cargo fmt --all -- --check` PASS; CPU+CUDA `cargo clippy --locked --offline --all-targets -- -D warnings` PASS; `cargo test --release --locked --offline -p swarm-cuda` (`16/16` PASS); `cargo test --release --locked --offline -p rsi-runner --features cuda` (`30/30` lib + `16/16` `stage2_pipeline` PASS); `sealed-eval aa-check --trials 8` (`0/8` flips, `0` digest mismatches); `0` new host-local paths across all changed/added files.
+* **Issue closeout:** Closes `OnixResearch/rsi-lab#164`.
+
+== 5. Lessons Carried Forward
+
+* **Multi-context CUDA libraries must guard thread-local current context (`cuCtxSetCurrent`) and drop order:** Creating two `SwarmGpuEngine` handles on one thread silently breaks `state_digest` A/A parity (`4` mismatches) and risks `cuCtxDestroy` SIGSEGV unless cuBLAS is dropped before `CudaContext` and every device op calls `ensure_current()`.
+* **Cosine similarity alone is scale-invariant:** Kernel parity gates for normalization/scaling passes must pair `cosine >= 0.9999` with `max_abs_diff <= 1e-3`.
+* **EAT's two mechanisms decouple cleanly:** Supervisor role restructuring drives peak architectural speedup discovery (`11.6×–11.7×` vs `5.3×` fixed-role), while persistent SIM learnings eliminate wasted duplicate evals (`13 -> 0`) and repeat dead-ends (`1 -> 0`) under matched budgets.

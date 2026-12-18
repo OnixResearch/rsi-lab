@@ -1,0 +1,97 @@
+= Sprint 18 — Kill-Controls-First Attribution & Hard `hw46` Shootout (`Wave U2`), Out-of-Family 3-Seed `P_null` vs. Replay & Random-Basis Stress Test (`Wave W3`), and Live `RWKV7-7.2B` `STATE_FORK` + `GPU-HW-45D` Zero-`dlopen` W^X `mmap` PCC-ELF (`Wave S7`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, sprint18, wave-u2, wave-w3, wave-s7, pure-rust, cuda, noble-lang, kill-controls, cegis, hw46, pnull-stress, oof-retention, rwkv7-7b2, state-fork, pcc-elf, wx-mmap
+:updated: 2026-11-30
+
+== 1. Overview & Governance Custody
+
+Sprint 18 executed **three 100% Pure-Rust + CUDA (+ mainline `llama-server` for `Inkling-2-Mini`) GPU waves** across the 3-Spark DGX GB10 cluster (`gb10-node-3`, `gb10-node-2`, `gb10-node-1`), pinning `OnixResearch/noble-lang @ 9cfe09ea` strictly read-only (`git archive 9cfe09ea`, `noble_repo_writes = 0`), enforcing fail-closed runtime GPU-cap `bail!` inside every runner (`<= 1,560s` / `<= 1,620s < 1,650s < 1,800s`), spending `0` external lockboxes and `0.0` existing-campaign `α`, and passing independent line-by-line adversarial `PASS` verification from `auditor15` (`#395`, `#396`, `#398`, `0` blockers, `0` recomputation mismatches).
+
+Sprint 18 directly addressed three open scientific questions left by Sprint 17 and external peer review:
+
+1. **Attribution & Benchmark Non-Enumerability (`Wave U2` — `VOID_CPU_ENUMERABLE`, `RENAME_DRAFT_HANDOFF`, `NON_ENUMERABLE_CONFIRMED`, `SOLO_INKLING_LEADS_HW46`):**
+   * On the fresh `768`-tag grammar (`N = 64` tasks / `32` unseen families), a `0`-GPU CPU enumerator testing against the public check vectors solved **`64/64` (`32/32` families) in `0.0746s`**, permanently retiring the `768`-tag grammar as `VOID_CPU_ENUMERABLE`.
+   * On that retired grammar, `Qwen3 -> Inkling` with counterexamples (`53/64`, `23/32` families) beat solo `Inkling` (`40/64`, `16/32` families, `p_2 = 0.0156`), but `draft_only_handoff` without counterexamples scored **`54/64` (`24/32` families, `p_2 = 1.0`)** and `0`-GPU `rules -> Inkling` reached **`50/64` (`21/32` families, `0.521` tasks/GPU-s)** — demonstrating that Sprint 17's `U1` lift was draft-handoff framing rather than counterexample signal (`RENAME_DRAFT_HANDOFF`).
+   * On the genuinely non-enumerable `hw46` `noble-ssa/0` `T2–T5` benchmark (`N = 32`, `16/32` `if`/`yield`, 8-thread `10s`/task `5M`-node CPU enumerator = **`1/32` = `3.1% < 25%`** -> `NON_ENUMERABLE_CONFIRMED`), **solo `Inkling-2-Mini` CEGIS reached `29/32 (90.6%)`** (`18` attempt-1 + **`11` genuine CEGIS attempt-2 rescues**, `15/16` `if`/`yield`, `5/8` `T5`, `156.1s`, `0.1858` tasks/GPU-s), outperforming `Qwen3 -> Inkling` CEGIS (`26/32 = 81.3%`, `212.8s`, `0.1222` tasks/GPU-s; `+3/-0`, `p_2 = 0.25`, `1.52×` higher tasks/GPU-s) and solo `Qwen3-8B` (`9/32 = 28.1%`, `244.5s`).
+2. **True Out-of-Family `P_null` Stress Test (`Wave W3` — `RETIRE_PNULL_FAILS_OOF_OR_PLASTICITY`):**
+   * Across **`3` seeds × `6` arms × `3` sequential skill installs (`S1: noble-ssa T1/T2`, `S2: StackVM64`, `S3: BitRoute64`)** evaluated on a brand-new `oof_200` probe suite (`base = 184/200 = 92.0% >= 90%`, zero shared chat/`Final Answer` wrappers and zero 4-gram template twins vs. the `72` DEV anchors), `arm_3_pnull_72_anchors` strongly outperformed unprojected LoRA (`87/63/78` lost), **rank-matched random orthogonal projection (`84/62/80` lost, `p_2 <= 1.64e-15` across all `3` seeds)**, and plain replay-only LoRA (`23/74/15` lost; `arm_3` beat replay by `+13, +69, +5` probes across `3/3` seeds, Clause 2 PASS), AND solved `S3` at `20/32, 32/32, 18/32` while unprojected `arm_1` collapsed to `0/32` on all `3` seeds.
+   * Crucially, this proves **anchor subspace direction** (not rank shrinkage or norm scaling) delivers real out-of-family protection. However, under the strict pre-registered keep gate, `arm_3` still lost **`5.43%, 2.17%, 3.80%` on `oof_200` (`> 2.0%` Clause 1 ceiling)** and failed to retain `S1` (`2->3, 3->0, 2->0` across `S1->S3`, Clause 3 FAIL), triggering an honest `RETIRE_PNULL_FAILS_OOF_OR_PLASTICITY` (`0/3` seeds keep): `P_null` is a strong regularizer (substantially better than replay or random projection), not a zero-loss continual-install mechanism.
+3. **Sovereign Execution & Live `RWKV7-7.2B` `STATE_FORK` (`Wave S7`):**
+   * `noble-lang @ 9cfe09ea` (`GPU-HW-45D` `8d468a8d`) passed **`29/29` red-team PCC-ELF checks** (`24/24` live loader-view `E_PCC_*` rejections + `5/5` x86_64 Lean BTV fail-closed on AArch64, **`0` unpinned bypasses**, closing Sprint 16's audit nit) and executed **`8/8` real `hw46` programs (`1,024/1,024` bit-exact vectors, `3/3` tamper rejections) natively on AArch64 via zero-`dlopen` W^X `mmap`** (`dlopen_used = false`, `dc cvau / ic ivau`).
+   * On live GB10 (`GPU-HW-46A/C`), `RWKV7-G1j-7.2B` `128`-token `STATE_FORK` (`B=1 -> B=16`) ran in **`7.3287 ms` median**; on the `B=16` lane-0 fork parity check, it had **`0 / 1,048,576` unequal `f32` elements (`max_abs_diff = 0.0`)** and **`0 / 983,040` unequal `f32` elements across lanes `1..15`** when lane 0 was perturbed (`3437 -> 1337`, changing all `65,536/65,536` `f32` elements of lane 0 with `max_abs = 5.495`).
+   * On unseen `hw46-dev-corpus-300.json` (`N = 32` `T1–T4`, `9` `if`/`yield`, `128`-vec independent spec-oracle), `STATE_FORK B=16` lifted frozen `RWKV7-7.2B` from **`6/32 (18.75%)`** greedy (`91.40s`) to **`13/32 (40.63%, +21.88 pp, p_2 = 0.015625)`** (`551.61s`, `13 -> 13 -> 13` with `0` CEGIS R2–R3 rescues), while **`Qwen3-8B` CEGIS reached `24/32 (75.00%)`** (`19 -> 23 -> 24`, `4/9` `if`/`yield`, `3/8` `T4`, `182.66s`) — beating frozen `RWKV7-7.2B` `STATE_FORK` by `+34.38 pp` (`p_2 = 0.000977`) at `5.58×` higher verified tasks/GPU-s.
+
+== 2. Wave `U2` — Kill-Controls-First Attribution & Non-Enumerable `hw46` Shootout (`gb10-node-3`)
+
+* **Artifacts & Custody:** Merge commit `e8114771` (pre-GPU freeze `25c3f4ca`, evidence `28267eca`, `crates/rsi-runner/src/typed_swarm_u2.rs`, `data/evidence/wave_u2_attribution_and_hard.json` `sha256 = 09457e800b33e9813400bf48b1ec2a60e9954e10aa851b1478d2f7841db3bd85`, `cum_gpu_secs = 1,325.79s < 1,620s` bail cap, `optimizer_updates = 0`, `teacher_calls = 0`, `0` warnings, `8/8` unit tests PASS, `0` skipped arms, `0` prompt truncations, `0` leaks).
+* **Protocol Hardening Over Sprint 17 `U1`:**
+  * Raw byte length `<= 64 B` enforced strictly **before** `.trim()` (`max_raw_wire_bytes_accepted = 54 B`, `oversized_raw_rejected = 0` live, `5/5` adversarial raw `> 64 B` / whitespace-padded records rejected fail-closed).
+  * UTF-8-safe preview truncation (`.chars().take()`), no skipped solo `Inkling` arm, and all `9` arms executed end-to-end.
+* **Part A — Kill-Controls FIRST on Fresh `768`-Tag Families (`N = 64` Tasks / `32` Families, `125` Hidden Spec Vectors Outside Repair):**
+  * `arm_0_cpu_public_check_enumerator` (`0` GPU, `0.0746s` CPU): **`64/64 (100.0%)` tasks, `32/32` strict families** -> **`grammar_768_verdict = VOID_CPU_ENUMERABLE`** (retires the `768`-tag grammar).
+  * `arm_1_single_inkling_repair` (`203.5s` GPU): `40/64 (62.5%)` tasks, `16/32` strict families (`0.1966` tasks/GPU-s).
+  * `arm_2_rules_to_inkling` (`95.9s` GPU): `50/64 (78.1%)` tasks, `21/32` strict families (`0.5214` tasks/GPU-s).
+  * `arm_3_draft_only_handoff` (no counterexamples, `159.4s` GPU): **`54/64 (84.4%)` tasks, `24/32` strict families** (`0.3388` tasks/GPU-s).
+  * `arm_4_qwen3_to_inkling_ce_repair` (`167.1s` GPU): `53/64 (82.8%)` tasks, `23/32` strict families (`0.3172` tasks/GPU-s).
+  * **Paired Attribution:** `arm_4` vs `arm_1` (`53 vs 40`, families `23 vs 16`, `p_2 = 0.0156` -> `heterogeneity_verdict = KEEP_HETERO`, noting `0`-GPU `rules -> Inkling` captured most of the lift at `50/64` and `1.64×` higher tasks/GPU-s); `arm_4` vs `arm_3` (`53 vs 54`, family `p_2 = 1.0` -> **`counterexample_verdict = RENAME_DRAFT_HANDOFF`**).
+* **Part B — Non-Enumerable Hard `hw46` `T2–T5` `noble-ssa/0` Shootout (`N = 32`, `16/32` `if`/`yield`, `128` Hidden Spec Vectors):**
+  * `hw46_cpu_enum_10s` (`10s`/task, `8` threads, `5M` nodes): **`1/32 (3.1% < 25%)`** -> **`NON_ENUMERABLE_CONFIRMED`**.
+  * **`hw46_solo_inkling_cegis` (`156.1s` GPU):** **`29/32 (90.6%)`** (`8/8` T2, `8/8` T3, `8/8` T4, `5/8` T5, `15/16` `if`/`yield`; `18` attempt-1 + **`11` genuine CEGIS attempt-2 rescues**, `0.1858` tasks/GPU-s) -> **`SOLO_INKLING_LEADS_HW46`**.
+  * `hw46_qwen3_to_inkling_cegis` (`212.8s` GPU): `26/32 (81.3%)` (`0.1222` tasks/GPU-s; solo `Inkling` led `+3/-0`, `p_2 = 0.25`, `1.52×` higher tasks/GPU-s).
+  * `hw46_solo_qwen3_cegis` (`244.5s` GPU): `9/32 (28.1%)` (`0.0368` tasks/GPU-s; solo `Inkling` led `+20/-0`, `p_2 = 1.91e-6`).
+
+== 3. Wave `W3` — Out-of-Family 3-Seed `P_null` vs. Replay & Random-Basis Stress Test (`gb10-node-2`)
+
+* **Artifacts & Custody:** Merge commit `e1741b39` (pre-GPU freeze `b557acb0`, evidence `452c15eb`, `crates/rsi-runner/src/pnull_oof_stress_w3.rs`, `data/evidence/wave_w3_pnull_oof_stress.json` `sha256 = b7028226bdf68c14c3d8dd793ce85347ebdf20f65f1e5eb94f630e38d83e91f9`, `cum_gpu_secs = 1,400.11s < 1,620s` bail cap, `base_restore_exact = true`, `teacher_calls = 0`, `0` warnings, `8/8` unit tests PASS, `0` leaks, `60/60` McNemar `p_2` independently recomputed by `auditor15` with `0` mismatches).
+* **Anti-Confound Design (`3` Seeds `20261130301..303`, `L12..L23` `rank = 16`, `alpha = 36.0`, `13/9/8` Steps = `30` Updates/Arm):**
+  * **`oof_200` Hygiene:** Zero shared `Final Answer` or `Assistant: <think></think>\n` wrappers and zero 4-gram template twins vs. the `72` DEV anchors (`arm_0_frozen_base = 184/200 = 92.0% >= 90%`: `raw_fact 37/40`, `raw_word_math 35/40`, `code_expr 32/40`, `sequence 40/40`, `direct_qa 40/40`).
+  * **3 Sequential Non-Saturated Skills (`base = 0/32` on all three):** `S1: noble-ssa T1/T2` (`noble-lang @ 9cfe09ea` `hw46-dev-corpus-300.json`), `S2: StackVM64`, `S3: BitRoute64`.
+  * **Matched Comparisons:** `arm_1..arm_4` share identical trained LoRA adapters `[ad_s1, ad_s2, ad_s3]`; `arm_4_random_basis_matched_rank` uses exact 1-to-1 per-layer rank match to `arm_3` (`max_orthonormality_err = 4.44e-15`); `arm_1_matched_norm` matches `arm_3` `||ΔW||_F` to `rel <= 9.93e-7`; `arm_5_replay_only_lora` runs unprojected replay-only. Raw UTF-8-safe outputs stored for every probe and task.
+* **3-Seed Results After All 3 Sequential Installs (`@S3`, `oof_200` `kept/gained/lost` & `L/184`):**
+  * `arm_1_unprojected_lora`: OOF `99/200 (87 lost = 47.28%)`, `125/200 (63 lost = 34.24%)`, `107/200 (78 lost = 42.39%)`; `S1 6/1/6 -> 0/0/0`; `S2 0/0/0`; `S3 0/32, 0/32, 0/32` (cumulative collapse; dominant failure mode early-EOS `empty` `59–76`).
+  * `arm_1_matched_norm` (telemetry, `rel <= 9.93e-7`): OOF `102/200 (84 lost)`, `128/200 (60 lost)`, `112/200 (74 lost)`; `S3 0/32, 0/32, 1/32`.
+  * `arm_4_random_basis_matched_rank`: OOF `102/200 (84 lost = 45.65%)`, `125/200 (62 lost = 33.70%)`, `106/200 (80 lost = 43.48%)`; `S1 6/0/4 -> 0/0/0`; `S2 0/0/0`; `S3 0/32, 0/32, 0/32`.
+  * `arm_5_replay_only_lora`: OOF `163/200 (23 lost = 12.50%)`, `113/200 (74 lost = 40.22%)`, `172/200 (15 lost = 8.15%)`; `S1 1/0/0 -> 0/0/0`; `S2 0/0/0`; `S3 0/32, 2/32, 1/32`.
+  * `arm_2_pnull_8_anchors`: OOF `173/200 (13 lost = 7.07%)`, `179/200 (7 lost = 3.80%)`, `179/200 (7 lost = 3.80%)`; `S1 3/3/2 -> 0/0/0`; `S2 0/0/0`; `S3 11/32, 29/32, 25/32`.
+  * **`arm_3_pnull_72_anchors`:** OOF **`176/200 (10 lost = 5.43%)`, `182/200 (4 lost = 2.17%)`, `177/200 (7 lost = 3.80%)`** (`empty` reduced to `1–4`); `S1 2->3, 3->0, 2->0`; `S2 0/0/0`; **`S3 20/32, 32/32, 18/32`** (`p_2 <= 7.63e-6` vs `arm_1` on combined 96 skills).
+* **Exact Paired McNemar `p_2` (`@S3` `oof_200`) & Pre-Registered Verdict:**
+  * `arm_3` vs `arm_4_random_basis_matched_rank`: S0 `+74/-0 (p_2 = 1.06e-22)`, S1 `+59/-2 (p_2 = 1.64e-15)`, S2 `+74/-3 (p_2 = 1.01e-18)`.
+  * `arm_3` vs `arm_5_replay_only_lora`: S0 `+19/-6 (p_2 = 1.46e-2)`, S1 `+71/-2 (p_2 = 5.72e-19)`, S2 `+12/-7 (p_2 = 0.359)`.
+  * `arm_3` vs `arm_2_pnull_8_anchors`: S0 `+3/-0 (p_2 = 0.25)`, S1 `+3/-0 (p_2 = 0.25)`, S2 `+2/-4 (p_2 = 0.688)` (modest 8->72 dose-response on OOF probes).
+  * **Strict Pre-Registered Verdict (`pnull_w3_verdict = RETIRE_PNULL_FAILS_OOF_OR_PLASTICITY`, `0/3` seeds keep):** Clause 1 FAIL (`5.43%/2.17%/3.80% > 2.0%`), Clause 2 PASS (`3/3`, `+13/+69/+5` vs replay), Clause 3 FAIL (`S1` retained `2->3, 3->0, 2->0`; `S2` `0/32`; `arm_1` `S3 = 0/32` failed the `arm1_s3 > 0` denominator guard).
+
+== 4. Wave `S7` — Live `RWKV7-7.2B` `STATE_FORK` + `hw46` Shootout + `GPU-HW-45D` Zero-`dlopen` W^X `mmap` PCC-ELF (`gb10-node-1`)
+
+* **Artifacts & Custody:** Merge commit `e804276f` (pre-GPU freeze `9498b25b`, evidence `d070ea5f`, `crates/rsi-runner/src/rwkv7b_statefork_pcc_s7.rs`, `data/evidence/wave_s7_7b2_statefork_pcc.json` `sha256 = e8f25215f1bad6fdadcd741f7f5568cded35b4ce3d64ebe14f4cc56b338aac7a`, `cum_gpu_secs = 895.16s < 1,560s` bail cap, `optimizer_updates = 0`, `teacher_calls = 0`, `0` warnings, `11/11` unit tests PASS, `0` leaks).
+* **Part 1 — `GPU-HW-45D` (`8d468a8d`) PCC-ELF & Native AArch64 Zero-`dlopen` W^X `mmap`:**
+  * **`24/24` live loader-view `E_PCC_*` tamper rejections + `5/5` x86_64 Lean BTV fail-closed (`E_PCC_LEAN_UNAVAILABLE` on AArch64; `0` unpinned bypasses, `0` live semantic proofs executed on AArch64).**
+  * **Native AArch64 zero-`dlopen` W^X `mmap` (`dlopen_used = false`, `dc cvau / ic ivau`):** `8/8` reference-compiled `hw46` tasks executed natively with **`1,024/1,024` bit-exact agreement** against independent spec oracles and `3/3` tampered ELF rejections.
+* **Part 2A — `RWKV7-G1j-7.2B` `GPU-HW-46A/C` Noble PTX 8.0 `STATE_FORK` & Lane-Perturbation Control:**
+  * `128`-token prefix `STATE_FORK` (`B=1 -> B=16`): median **`7.3287 ms`**; on `B=16` lane-0 fork parity, **`0 / 1,048,576` unequal `f32` elements (`max_abs_diff = 0.0`)**.
+  * Explicit lane-0 perturbation intervention (`3437 -> 1337`): lane 0 changed on **`65,536/65,536` `f32` elements (`max_abs = 5.495`)**, while lanes `1..15` had **`0 / 983,040` unequal `f32` elements (`max_abs = 0.0`)**, establishing causal cross-lane isolation.
+* **Part 2B — `hw46-dev-corpus-300.json` Shootout (`N = 32` Unseen `T1–T4`, `9` `if`/`yield`, `128`-Vec Independent Spec-Oracle):**
+  * `arm_0_rwkv7_7b2_greedy_b1`: `6/32 (18.75%)`, `91.40s` GPU (`0.0656` tasks/GPU-s).
+  * `arm_1_rwkv7_7b2_state_fork_b16_cegis`: **`13/32 (40.63%, +21.88 pp, p_2 = 0.015625 vs greedy)`**, `551.61s` GPU (`0.0236` tasks/GPU-s; round curve `13 -> 13 -> 13`, `0` CEGIS R2–R3 rescues).
+  * **`arm_2_qwen3_8b_cegis`:** **`24/32 (75.00%)`** (`19 -> 23 -> 24`, `4/9` `if`/`yield`, `3/8` `T4`), `182.66s` GPU (`0.1314` tasks/GPU-s) — beat frozen `RWKV7-7.2B` `STATE_FORK` by `+34.38 pp` (`p_2 = 0.000977`) at **`5.58×` higher verified tasks/GPU-s**.
+
+== 5. Mandatory Campaign Ledger Status (`AGENTS.md` §2.8)
+
+All three Sprint 18 waves ran as standalone default-off experimental binaries (`--enable-experiment`, `campaign_alpha_spent = 0.0`, `teacher_calls = 0`, `VAL` and production Harbor/Rust runtime bundle `runs/coord/r2/best/bundle` `5c2461cf…` completely untouched). All existing campaign ledgers remain unchanged:
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`
+* `epistemic-v2-sssm-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `self-repair-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `epistemic-foraging-20261124`: `ACTIVE`, latest verdict `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `beyond-rules-20261122`: `ACTIVE`, latest verdict `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `served-parent-20261121`: `CLOSED`, latest verdict `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`
+
+== 6. Post-Audit Independent Peer-Review Erratum (`Fable 5.2` & `Astra 6.2`)
+
+Independent read-only code-and-JSON audits of Sprint 18 (`71772d15`) by `underclass/claude-fable-5-2` and `underclass/gpt-6.2-astra` identified the following concrete corrections and scope boundaries (all fixed in Sprint 19):
+
+* **Documentation corrections applied above:** `S7` source path is `crates/rsi-runner/src/rwkv7b_statefork_pcc_s7.rs` (not `noble_7b2_statefork_s7.rs`); `U2` Part A CPU enumeration wall time is `0.0746s` (not `0.06s`); `S7` Part 2A parity (`0 / 1,048,576`) and lane-perturbation (`0 / 983,040`) counters count unequal `f32` elements (not differing bits), and timing (`B=1 -> B=16`) used a distinct prefix setup from the `B=16` lane-0 fork parity check; `S7` `total_candidates_generated = 961` counts graded branches until first pass (`1,120` decoded lanes).
+* **`U2` boundaries:** In Part A, `draft_only_handoff` still notifies failure and includes the 3 public checks, at least `6/15` `arm_3` wins over solo `Inkling` are pure attempt-1 `Qwen3` cascade union, and `6/24` solo-`Inkling` failures were output-truncated by the `34`-token wire cap. In Part B, solo `Qwen3-8B` (`9/32`) failed `23/23` times at `extract_or_parse_fail` (harness/prompt artifact; Part B did not store raw outputs), `Inkling-2-Mini` (`26.4B` total / `3.4B` active MoE) attempt-2 `11` rescues confounded feedback with turning thinking on, and `NON_ENUMERABLE_CONFIRMED` is bounded to that `10s`/task I/O-only enumerator.
+* **`W3` boundaries:** `arm_1..arm_4` summed three adapters trained independently on frozen `W_0` while only `arm_5` (replay) trained sequentially; every arm scored `0/32` immediately after `S2` (making Clause 3 uninformative/void); `arm_5` was step-matched (`grad_accum = 1`) rather than exposure- or cost-matched; and `8` vs `72` anchors did not separate anchor-specific subspace protection from generic chat-wrapper dominant-activation PCA.
+* **`S7` boundaries:** `grade_candidate_live` fed the first mismatch from the same `128`-vector grading oracle back into repair (`13/32` and `24/32` are oracle-guided search, not directly comparable to `U2`'s firewalled scores; only `Qwen3` Round 1 `19/32` is prompt-only); no equal-sample no-fork baseline isolated `STATE_FORK` wall-time speedup; and `24/24` structural ELF rejections + `5/5` `E_PCC_LEAN_UNAVAILABLE` did not execute live semantic Lean proofs on AArch64.
+

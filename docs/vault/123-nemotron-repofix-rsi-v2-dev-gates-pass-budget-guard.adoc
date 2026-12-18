@@ -1,0 +1,73 @@
+= Vault Note 123: `Nemotron-RepoFix-RSI-v2` — Full Stage-A (`+25.0 pp`, `p = 0.0107`) & Stage-B DEV Pass Stopped by Hard `7,200s` DEV Cap (`7,594.3s`)
+:toc: macro
+
+* **Date:** 2026-12-17
+* **Wave / Run ID:** `Nemotron-RepoFix-RSI-v2` (Sprint 75, Lattice Run `44`, commit `06e6d9fa`)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (warm Option-2 `hot_lora=1` `nemotron-parent`, offline `--network none` `routed_skill_trainer.py`)
+* **Outcome:** **`VOID_BUDGET_EXCEEDED (DEV)`** — Passed EVERY DEV gate end-to-end (Node 0 `data-lab` clean, Stage A **`+25.00 pp`, `p = 0.0107`, `4/4` admitted**, Stage B `SAT_OK`, Stage B training + `data-lab` clean, Stage B cluster gate strictly upgrading `g2_c0` and `g2_c3`!), then failed closed cleanly at `dev_secs = 7,594.31s > 7,200.0s` (`+394.3s` over cap) strictly BEFORE `EVAL_CONFIRM` (`0.0s` VAL spent, `0` lockbox consumed).
+* **Upstream Friction:** `OnixResearch/environment-lab`: calibrated cross-module `python-repo-t2` lockbox synced upstream at `cdd5880` (`c0808b8..cdd5880`, `46/46` lib tests, `0` clippy `-D warnings`).
+
+== 1. What We Found (Aggregate DEV Receipts Only — Zero VAL Touched)
+
+[cols="2,1,1,1,1"]
+|===
+| Stage | `G0_raw` / Control | `G1` / `G2` | Delta / Status | Worker-Secs
+
+| Stage A Search (`40` T1 repos)
+| `DEV_SEARCH_G1`
+| `distinct = 0.9054`, `trunc = 0.0%`, `think = 0`
+| `data-lab`: `0` leaks, `0` dups
+| `457.72s`
+
+| Stage A Train (`4` clusters × `4` steps)
+| `step0_max_lp_diff = 0.0`
+| `final_loss = 0.027–0.079`
+| `4/4` trained cleanly
+| `1,433.08s`
+
+| Stage A DEV Gate (`DEV_GUARD_32`)
+| `18/32` (`56.25%`)
+| **`26/32` (`81.25%`)**
+| **`+25.00 pp` (`9W:1L`, `p = 0.010742`)**, `4/4` admitted, `0` chat/ret loss
+| `908.84s`
+
+| Stage B Search (`40` T2 repos)
+| `frozen_G0`: `8/40` T0 + `12` rec = `20/40` (`0.0%` trunc)
+| **`G1`**: `10/40` T0 + `13` rec = **`23/40`** (`1.08%` trunc, `0` think)
+| **`SAT_OK`**: `quota` zero-shot `5/10 -> 9/10 (+40 pp)`, `mvcc` `10/10` rec!
+| `1,951.85s`
+
+| Stage B Train (`8` jobs × `3` steps)
+| `frozen_c0..3` (`loss = 0.046–0.105`); `placebo_c0,c3` (`loss = 0.749–0.927`)
+| **`g2_c0` (`0.0210`), `g2_c3` (`0.0223`)**
+| Warm-started from `G1` + `2:1` T1 replay
+| `2,365.79s`
+
+| Stage B DEV Cluster Gate
+| `frozen_c0..3` gated
+| **`g2_c0`, `g2_c3` strictly upgraded** (`g1_c1`, `g1_c2` retained)
+| `2/2` active Stage-B clusters passed -> stopped cleanly at DEV cap
+| `477.03s`
+
+| **DEV Total**
+| —
+| **All DEV gates PASS**
+| **`7,594.31s > 7,200.0s` (`+394.3s`)** (`0.0s` VAL spent)
+| **`7,594.31s`**
+|===
+
+=== Artifact SHA-256s (`train_StageB_receipt.json`)
+* `g2_c0` (`dag_pkg`): `fcd2abff312472791862a61dc591eee8b35fb6cd6bcd98073e7bfbd21b17ea40` (`final_loss = 0.0210`)
+* `g2_c3` (`mvcc_pkg`): `15af2e09419fb33689f2cd48ad7c7eedb5bd80a7de554b7ea35636217806f1bf` (`final_loss = 0.0223`)
+* `frozen_c0`: `a2a88809df9a3f6a6e15be43596550cfe6c1183d526811f1741eef20e6248a5e` (`final_loss = 0.0535`)
+* `frozen_c3`: `34bd1e7cb8a7bd40d40f45e21a9eea822235fccc3c3c3eca92739712501b157f` (`final_loss = 0.0617`)
+
+== 2. Key Scientific Highlights & Exact `v3` Action
+
+1. **Zero-Shot Cross-Module Tier-1 → Tier-2 Transfer Observed:** `G1` (trained strictly on single-file Tier-1 `quota_window`) jumped from `G0_raw = 5/10 (50%)` to **`9/10 (90%, +40 pp)`** zero-shot on unseen 2-file Tier-2 `quota_leases`, while recovering `10/10 (100%)` on unseen 2-file `mvcc_compaction`!
+2. **Exact `~1,050s` DEV Trim for `Nemotron-RepoFix-RSI-v3` (Zero Code Changes Needed):**
+   * `--g1-per-family 8 --g2-per-family 8` (`-480s` across `search_g1` + `search_stage_b`)
+   * `--guard-max-workers 12` (`-260s` in `gate_g1`, while `EVAL_CONFIRM` & blind lockbox remain `100%` `B = 1`)
+   * `--max-steps 3 --lr 3.0e-4` in `train_g1` (`-250s` in `train_g1`)
+   * Projects `DEV = ~6,540s <= 7,200s` (`+660s` margin) and unlocks `EVAL_CONFIRM` + 4-cohort blind `environment-lab @ cdd5880` `python-repo-t2` lockbox (`VAL + Lockbox ~6,000s <= 7,200s`).

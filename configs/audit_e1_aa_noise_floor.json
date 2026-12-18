@@ -1,0 +1,97 @@
+{
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "experiment_id": "E1",
+  "run_kind": "aa_control",
+  "claims": "Audit experiment E1: A/A noise-floor control running child_4 against itself on a fresh 8x24 VAL pool (Python simulator, rules-table messaging, 2-4-agent VAL teams) with identical harness and same host per cohort.",
+  "question": "How often does an identical checkpoint (child_4 vs child_4) flip an episode on a fresh 8x24 VAL pool, and does the measured rate confirm the ledger's noise bound (0-2 discordant pairs)?",
+  "decision_rule": "The ledger's bound predicts 0-2 discordant pairs; that confirms the bound. More than 2 means noise is larger than the ledger implies: re-derive the gate from E1's rate.",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent_dir": "runs/weight-compiler/20261119-13/candidate-0",
+  "child_dir": "runs/weight-compiler/20261119-13/candidate-0",
+  "parent_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+  "child_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+  "child_policy_mode": {
+    "comm": "rules",
+    "latent_k": 0
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v34.json",
+    "sha256": "c5f65da5309ee71b6d71ac01698b9d2c9d7e6badb6d939308de784480f8b40a5",
+    "pools": 292,
+    "normalized_parents": 11326
+  },
+  "episodes_per_cohort": 24,
+  "cohort_seeds": [
+    281561201,
+    281561202,
+    281561203,
+    281561204,
+    281561205,
+    281561206,
+    281561207,
+    281561208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "rust_parity_defer": true,
+    "sidecar": null
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1.0,
+      "correction": 1.0,
+      "delayed_fact": 1.0,
+      "dependent": 1.5,
+      "no_comm": 1.0
+    },
+    "p_intervention": 0.5
+  },
+  "aa_control": {
+    "maximum_discordant_pairs": 2,
+    "on_confirm": "confirm_ledger_noise_bound",
+    "on_exceed": "re_derive_gate_from_measured_rate"
+  },
+  "primary": {
+    "metric": "whole-task all_correct",
+    "primary_statistic": "stratified_exact",
+    "max_stratified_exact_p": 0.05,
+    "interval": "paired cohort mean Student-t95 (secondary check)",
+    "ci95_lower_bound": 0,
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4,
+    "maximum_negative_cohorts": 1,
+    "require_secondary_checks": false
+  },
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Monitor solo discordant pairs alongside multi discordant pairs for A/A symmetry."
+  },
+  "oracle_provenance": {
+    "target_source": "aa_control_identical_checkpoint",
+    "checkpoint_origin": "child_4 (Round 13 counterfactual branching targets, sim/plan_exec.py)",
+    "rules_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, 2-4-agent VAL teams"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "custody": "retain all inputs, raw outcomes and resource receipts in at least two digest-verified copies",
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning or retries."
+}

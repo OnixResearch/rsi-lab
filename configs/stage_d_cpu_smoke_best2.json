@@ -1,0 +1,92 @@
+{
+  "note": "CPU smoke eval with the matched best-of-2 solo baseline (issue #51): two solo attempts per test episode with distinct seeds and the same solo budget, success-any with summed attempt cost.",
+  "seed": 0,
+  "device": "cpu",
+  "reward": {
+    "c_msg": 0.01,
+    "c_byte": 1e-05,
+    "c_compute": 0.002,
+    "c_delay": 2e-05
+  },
+  "model": {
+    "ctx_dim": 64,
+    "key_dim": 32
+  },
+  "pool": {
+    "seed": 7,
+    "train": 8,
+    "val": 4,
+    "test": 4,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1.0,
+        "correction": 1.0,
+        "changed_question": 1.0,
+        "no_comm": 1.0,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    },
+    "runtime_random_test": 2
+  },
+  "rollout": {
+    "batch_worlds": 4,
+    "max_pendings": 5000
+  },
+  "warm": {
+    "episodes": 6,
+    "learned_action_episodes": 2,
+    "val_episodes": 2,
+    "chunk_episodes": 4,
+    "steps": 20,
+    "batch": 16,
+    "replay_batch": 32,
+    "lr": 0.0003,
+    "weight_decay": 0.01,
+    "warmup": 4,
+    "lambda_ground": 1.0,
+    "lambda_bc": 0.5,
+    "lambda_replay": 1.0,
+    "eval_every": 10,
+    "ckpt_every": 10
+  },
+  "rl": {
+    "iterations": 2,
+    "episodes_per_iter": 4,
+    "ppo_epochs": 2,
+    "minibatches": 2,
+    "clip": 0.2,
+    "lr": 0.0001,
+    "weight_decay": 0.0,
+    "entropy": 0.01,
+    "max_grad_norm": 1.0,
+    "adv_norm": false,
+    "lambda_replay": 0.5,
+    "replay_batch": 32,
+    "critic": false,
+    "critic_lr": 0.001,
+    "critic_hidden": 64,
+    "critic_epochs": 2,
+    "priv_dim": 128,
+    "val_every": 1,
+    "val_episodes": 2,
+    "team_relative": true,
+    "group_size": 2
+  },
+  "eval": {
+    "episodes": null,
+    "baselines": [
+      "rules_comm",
+      "single_agent"
+    ],
+    "intervention_kinds": "delegate,evidence_request",
+    "interventions": {
+      "remove": "drop:{kinds}:1.0",
+      "delay": "delay:{kinds}:2000",
+      "shuffle": "shuffle:{kinds}:500"
+    },
+    "random_init_seed": 1234,
+    "kl_eps": 0.001,
+    "best_of_n": 2
+  }
+}

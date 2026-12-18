@@ -1,0 +1,56 @@
+{
+  "format": "rwkv-clm-weight-diagnosis/1",
+  "question": "Which observed TRAIN action disagreements survive the existing tensor program, trust-region clip and successful-trajectory projection, and which remain individually reachable inside the same protected weight space?",
+  "kind": "Exploratory retrospective TRAIN diagnosis, not a confirmatory experiment or checkpoint-selection rule",
+  "source_revision_before_diagnosis": "5eb1dfddad7e970c37501f798f0835978b6c029d",
+  "input": {
+    "development_root": "runs/astra-proposer/20261115-01",
+    "development_tree_sha256": "d63ed202828ca76e41b02546bdf5167d98a3677e40f1d39420910e13bf73f87d",
+    "choices_sha256_from": "python/configs/astra_proposer_round1_selected.json",
+    "blocks": [0, 1, 2, 3, 4, 5],
+    "parent_projection_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "allowed": "Only the six existing TRAIN pools, parent reports, captured probes, successful-TRAIN anchors, all thirty-six programs/checkpoints/receipts and their immutable bindings. Read original source identities to verify the replay implementation.",
+    "forbidden": "No validation or test reports, trajectories, scenarios, cached features, outcome-derived labels, fresh cohort generation, or model-service changes. Published aggregate validation conclusions are already known and are not diagnostic inputs."
+  },
+  "population": "Every retained parent probe and all instructions in all 36 proposals; report failed multi, successful multi and successful-solo strata separately. The probes are an at-most-eight-per-episode subsample, not all decisions. Failed solo episodes have no probe geometry in this instrument.",
+  "metrics": [
+    "Capture fidelity: recorded score argmax versus recorded choice, reconstructed parent affine argmax versus recorded choice, normalized score gaps for any mismatch; preserve all discrepancies.",
+    "Rule disagreements: exact rule_scores argmax, positive base-rule regret excluding tie-break-only differences, action-kind transitions and task.ready state, episode and point coverage.",
+    "Program intent: rule agreement of each preferred action, points/episodes covered, pairwise preference and argmax before edit, after reconstructed clipped raw program, and in the actual retained projected checkpoint.",
+    "Projection attenuation: raw/final relative Frobenius norms, norm/energy retained, clipped program multiplier, contrast-margin changes and instructions whose positive raw preference is erased by the mandatory projection.",
+    "Protected-space geometry: normalized successful-TRAIN anchor rank at rtol 1e-10, each edit activation's residual outside the protected span, and a Cauchy-Schwarz upper bound on pairwise contrast improvement under the unchanged 2-percent cap.",
+    "Separate individually impossible pairwise flips from potentially reachable flips; the bound does not prove joint feasibility, positive requested margin, whole-episode success or fresh retention."
+  ],
+  "numerics": {
+    "device": "cpu",
+    "threads": 2,
+    "affine_dtype": "float64",
+    "checkpoint_dtype": "retained float32",
+    "anchor_rank_rtol": 1e-10,
+    "normalized_near_tie_tolerance": 1e-6,
+    "reconstructed_raw_receipt_rtol": 1e-7,
+    "weight_cap": 0.02
+  },
+  "execution": {
+    "output": "runs/astra-diagnosis/20261115-01",
+    "fresh_model_rollouts": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "checkpoint_adoption": false,
+    "raw_reconstruction": "Replay the unchanged trusted apply_program on recorded TRAIN geometry. Compare its receipt numerically with the original execution; label the result a CPU reconstruction, not an original saved raw checkpoint. Score actual retained projected checkpoints directly.",
+    "failure": "Missing/broken bindings, non-TRAIN inputs, invalid geometry or raw-receipt mismatch prevent diagnosis claims; retain failed execution and error evidence. No silent dropped rows."
+  },
+  "decision": "Use the exhaustive TRAIN diagnosis to select and implement one targeted weight-space mechanism, or explicitly conclude the proposed protected space cannot support the desired correction. Freeze its fresh-data protocol before any new measurement. Do not adopt an edit or assert improved task performance from cached point geometry.",
+  "followup_constraints": {
+    "parent_unchanged": true,
+    "fresh_solo_losses_required": 0,
+    "confirmation_series": "matched-proposer-confirmation",
+    "next_study_index": 1,
+    "next_alpha": 0.0125,
+    "minimum_sign_test_blocks": 7,
+    "historical_exposed_pools": 136,
+    "historical_validation_use": "exclusion identities only",
+    "no_opus": true,
+    "no_production_promotion": true
+  }
+}

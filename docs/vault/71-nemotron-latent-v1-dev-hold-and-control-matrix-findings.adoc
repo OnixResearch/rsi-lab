@@ -1,0 +1,59 @@
+= `Nemotron-Latent-v1` — Frozen-Receiver 23-Layer Mamba-2 SSM-State Telepathy (`HOLD_STAY_DEV` / `STOP_DEV`)
+:toc: macro
+:idprefix:
+:idseparator: -
+
+*Date:* 2026-12-04 +
+*Regime:* `latent_telepathy` (`--enable-experiment`, `AGENTS.md §1` 2026-11-28 amendment; `0.0` existing-campaign `α` spent; production Harbor/Rust bundle untouched; `receiver_unfrozen = False`; `teacher_calls = 0`) +
+*Pre-GPU Freeze & Fix Commits:* `4f78a2a7` (Stage-0 v2 preregistration post-Claude Opus 5.5 `#518` & Gemini 4 Neon `#519` reviews, `240` strictly unique `lv1_*` multi-bug tasks with `240/240` positive control, `0/240` rule-kill, `24/24` Rust `compiler-lab` Cranelift JIT parity, Rust `data-lab audit-multigen-lineage` `PASS` with `0` leaks, on-manifold DEV-PCA `<= 256 B` codec, live `G0`/`G0-v3` smoke) + `d3a7fe8e` (`DynamicLayer` & `LinearAttentionLayer` metadata dict copy fix `_copy_layer_meta` / `_stack_unpadded_caches`, `22/22` unit tests PASS + real `transformers.cache_utils.DynamicCache` CPU verification) +
+*Scope Qualifier:* Frozen pinned `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`G0*`, digest `67f21da80ce245a3…`), 23 Mamba-2 SSM layers (`(64, 64, 128)` `float32`), `conv_state_policy = zero_scout_leak` (bitwise verified), `injection_point = post_prefill_blend` at Patcher user-turn boundary, `<= 256 B` quantized `int8` wire packet, DEV-only 23-layer PCA manifold (`K = 16`, `96` DEV train Scout states, `89.12%` variance explained), pure binary environment-verifier REINFORCE (`r = all_correct ∈ {0, 1}`, `teacher_calls = 0`), unified `enable_thinking = False`, `max_tokens = 384`, orchestrated via 11-node Lattice Nickel DAG (`workflows/nemotron-latent-v1.ncl`, `run:24`) and audited by compiled Rust `data-lab` and `inference-lab @ 10a97b0f`. +
+*Receipt SHA-256 Digests:* `dev_train_guard_receipt.json` `0791d6a4cbb5d830…`, `dev_screen_gate.json` `095791221488acf1…`, `budget_ledger.json` `e3656aa3cc45425c…`, `final_wave_receipt.json` `54b24a001f398dd0…`. +
+*Verdict:* **`STOP_DEV` → `HOLD_STAY_DEV` (`NEMOTRON_LATENT_V1_DEV_HOLD_CLOSED`)** — `0.0s` spent on `EVAL_LATENT_96` (`N = 96`), `0` calls to blind external `environment-lab` lockbox (both preserved **100% untouched**), `0.0` existing-campaign `α` spent.
+
+== 1. Complete `DEV_LATENT_GUARD` (`N = 48`) Scoreboard & Control-Matrix Catch
+
+Both preregistered trainable codecs completed `25/25` mixed-variance REINFORCE updates strictly on `DEV_LATENT_TRAIN` (`per_layer_manifold`: `399,072` params, `85` tasks visited, `25` mixed groups, `distinct_ratio = 0.471`, `1,310.1s`; `shared_cross_layer_manifold`: `407,328` params, `103` tasks visited, `25` mixed groups, `distinct_ratio = 0.507`, `1,547.8s`). Both codecs and both `α ∈ {0.10, 0.25}` were then screened on `DEV_LATENT_GUARD (N = 48)`:
+
+[cols="3,1,1,1,1",options="header"]
+|===
+| Codec Architecture | Blend `α` | `active_transfer` (`N=48`) | `counterfactual_swap` (`N=48`) | Net `active - cf` (Gate `>= +4`)
+| `per_layer_manifold` | `0.10` | `21/48` (`43.8%`) | `21/48` (`43.8%`) | **`0` (FAIL)**
+| `per_layer_manifold` | `0.25` | `20/48` (`41.7%`) | `21/48` (`43.8%`) | **`-1` (FAIL)**
+| `shared_cross_layer_manifold` | `0.10` | `21/48` (`43.8%`) | `21/48` (`43.8%`) | **`0` (FAIL)**
+| `shared_cross_layer_manifold` | `0.25` | `20/48` (`41.7%`) | `21/48` (`43.8%`) | **`-1` (FAIL)**
+|===
+
+Full 8-arm diagnostic matrix for the top-ranked configuration (`shared_cross_layer_manifold`, `α = 0.10`) on `DEV_LATENT_GUARD (N = 48)` (`aa_noise_floor = 0/48` discordant pairs):
+
+[cols="3,1,2,1,1,2",options="header"]
+|===
+| Arm (`DEV_LATENT_GUARD`, `N = 48`) | Passed | Pass Rate | Truncation | Raw Think Hits | Paired `active_transfer` vs Arm
+| **`blend_with_zeros`** (`0.90 × S_own`, zero Scout info) | **`23/48`** | **`47.9%`** | `0.0%` | `0` | `2W : 4L` (`net -2`) — **zeros beat active!**
+| `active_transfer` (paired Scout `<= 256 B` packet) | `21/48` | `43.8%` | `0.0%` | `0` | — (reference)
+| `counterfactual_swap` (within-family deranged Scout) | `21/48` | `43.8%` | `0.0%` | `0` | **`1W : 1L` (`net 0`)**
+| `p_theta_zero` (`P_theta(0)` constant zero-wire bias) | `21/48` | `43.8%` | `0.0%` | `0` | **`1W : 1L` (`net 0`)**
+| `scout_prefill_only` (Scout before bug diagnosis) | `21/48` | `43.8%` | `0.0%` | `0` | **`2W : 2L` (`net 0`)**
+| `none` (unmodified `G0*` Patcher baseline) | `19/48` | `39.6%` | `0.0%` | `0` | `3W : 1L` (`net +2`; `zeros` vs `none` = **`5W : 1L`**, `+4`)
+| `equal_bandwidth_text` (raw `<= 256 B` Scout text) | `9/48` | `18.8%` | `0.0%` | `0` | `16W : 4L` (`net +12`)
+| `placebo_norm_matched` (per-head random perm, `rel_err <= 2.2e-6`) | `1/48` | `2.1%` | `47.9%` | `1` | `21W : 1L` (`net +20`)
+|===
+
+== 2. Key Scientific Findings & Audit Catches
+
+1. **The `blend_with_zeros` Control Catch (Critical Methodological Result):** Without our Stage-0 v2 adversarial control matrix, `active_transfer (21/48)` would appear to beat `none (19/48)` (`+4.2%`), crush `equal_bandwidth_text (9/48)` (`+25.0%`), and obliterate `placebo_norm_matched (1/48)` (`+41.7%`). Our full control matrix immediately exposed the confound:
+   * **`blend_with_zeros` (`0.90 × S_own + 0.10 × 0`, zero Scout data) scored `23/48` (`+4`, `5W:1L` vs `none`)**, outperforming `active_transfer (21/48)`.
+   * **`counterfactual_swap`, `p_theta_zero`, and `scout_prefill_only` ALL scored `21/48`**, tying `active_transfer` identically (`1W:1L`, `1W:1L`, `2W:2L`).
+   * Therefore, **100% of the `+2/48` lift over `none` came from state damping `(1 - α) S_own`**, with **zero bits of task-specific Scout information read by the frozen 30B receiver**.
+   * Meanwhile, `placebo_norm_matched` matched `active_transfer`'s per-head L2 norms to `2.2e-6`, yet collapsed to `1/48` (`47.9%` trunc) because permuting coordinates inside each `(64, 128)` Mamba-2 head breaks the low-rank PCA subspace (`89.1%` variance in top-16 dims). **Lesson for all future SSM-injection experiments:** beating a norm-matched random permutation only proves your injected vector stays *on-manifold*; proving *task-specific information transfer* strictly requires `active_transfer > max(blend_with_zeros, counterfactual_swap, p_theta_zero, scout_prefill_only)`.
+2. **Why Frozen-Receiver Binary REINFORCE Flatlined (`loss ≈ -0.005`):** With `receiver_unfrozen = False`, a frozen 30B Mamba-2 Patcher has no pre-existing convention for decoding an injected `α P_theta(z)` perturbation, and 25 binary `0/1` REINFORCE updates over 155-token rollouts (`distinct_ratio ≈ 0.47–0.51`) cannot push gradients cleanly through 23 frozen Mamba-2 layers into a 256-byte bottleneck. `P_theta` therefore remained a near-constant on-manifold prior.
+3. **Rust `inference-lab` & Budget Audits:**
+   * **SSM-v2 Norm Audit:** Rust `inference-lab --validate-ssm-state` passed `none` and `blend_with_zeros` (`0.0` error) and honestly flagged `E_SSM_NORM_MISMATCH` on `active_transfer`, `counterfactual_swap`, and `placebo_norm_matched` because Scout's post-generation per-head L2 norms diverged from Patcher's post-prefill norms (median `13.3%`, max `354.9×`), confirming that any future SSM-v2 wave must normalize injected states per-(layer, head) to Patcher's `S_own` norms.
+   * **Batch-Jitter Audit:** Unpadded `B=1` prefill eliminated prefill drift, yet `B=4` decode still diverged on `1/8` tasks (`7/8` exact tokens/pass, `max_abs_logit_diff = 1.9375`), and the observation JSON omitted the required `batch_size` key expected by `inference-lab --audit-batch-jitter`.
+   * **DEV Budget Overage (`+42.24s`):** Total DEV container runtime reached `7,242.24s` (`+42.24s` above the `7,200s` cap), triggering `run:24`'s `7,200s` SSH timeout ~30s before the container wrote its DEV-only receipt. Both the `+42.24s` overage and the binding `net_over_cf = 0 < +4` stop rule are recorded transparently; **`0.0s` of `EVAL_LATENT_96` and `0` lockbox calls were spent**.
+
+== 3. Closure & Next Research Implications
+
+* **`Nemotron-Latent-v1` (frozen-receiver Mamba-2 SSM telepathy) is formally CLOSED as `HOLD_STAY_DEV` (`STOP_DEV`)** — preserving `EVAL_LATENT_96`, the blind `environment-lab` lockbox, and all frozen-campaign `α` budgets `100%` unspent.
+* **Two Clean Paths Forward:**
+  1. **If continuing Mamba-2 telepathy (`Nemotron-Latent-v2`):** Co-adapt a tiny receiver LoRA (`r = 8` on Mamba-2 `in_proj`/`out_proj`) alongside per-(layer, head) `S_own`-norm-matched injection and DEV-only self-solved contrastive/supervised alignment warmstart (`teacher_calls = 0`), keeping the exact same `blend_with_zeros` + `counterfactual_swap` + `p_theta_zero` control matrix.
+  2. **If prioritizing direct Weight-Level RSI:** Move to `enable_thinking = True` structured search + verified-trace consolidation / GRPO (fixing Phase-4's `no_think` 1-shot ceiling) or proof-gated artifact+weight co-evolution.

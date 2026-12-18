@@ -1,0 +1,65 @@
+= Vault Note: nemotron35-phase3-fork-rsi-g0-g1-g2 (nemotron35-phase3-20261203) — HOLD_STAY_DEV
+:revdate: 2026-12-03
+:scope: project:rsi-lab
+:campaign: nemotron35-phase3-20261203
+:regime: sleep_consolidation
+:verdict: HOLD_STAY_DEV
+:commit: 6101d2f118cd
+
+== Plain-English Takeaway
+
+Executed deterministic `research-lab gate-rsi-campaign` statistical-governance evaluation for wave `nemotron35-phase3-fork-rsi-g0-g1-g2` under scope *Dual-Spark Nemotron-3.5-Lightning-30B-A3B forked-clone noble-ssa/0 RSI (Lattice DAG, 3-agent NWSP-1 mining, teacher_calls = 0)* (target provenance: *Pure binary noble-ssa/0 verifier self-discoveries mined autonomously by 3-agent NWSP-1 swarm (teacher_calls = 0, zero human edits between G0*->G1->G2)*; `teacher_calls = 0`; `existing_campaign_alpha_spent = 0.0000`).
+
+Verdict: **`HOLD_STAY_DEV`** (pipeline_valid=`true`, dev_calibration_valid=`true`, oof_36_zero_loss=`true`, causal_inheritance=`false`, external_lockbox_confirmed=`false`).
+
+== Statistical Governance & Causal-Inheritance Matrix
+
+[cols="2,1,1,1,2,1",options="header"]
+|===
+| Contrast | W / L | Net | Exact `p1` | Exact Fraction | Gate |
+| `G1 vs G0* (DEV_GUARD)` | `1 / 0` | `+1` | `0.500000` | `1 / 2^1` | `HOLD` |
+| `G1 vs G0* (EVAL_CONFIRM)` | `5 / 0` | `+5` | `0.031250` | `1 / 2^5` | `PASS` |
+| `G2 vs G0* (EVAL_CONFIRM)` | `20 / 1` | `+19` | `0.000010` | `22 / 2^21` | `PASS` |
+| `Candidate vs frozen_G0_fork (EVAL_CONFIRM)` | `2 / 5` | `-3` | `0.937500` | `120 / 2^7` | `HOLD` |
+| `Candidate vs placebo_fork (EVAL_CONFIRM)` | `11 / 0` | `+11` | `0.000488` | `1 / 2^11` | `PASS` |
+| `Blind External Lockbox vs G0*` | `2 / 6` | `-4` | `0.964844` | `247 / 2^8` | `HOLD` |
+|===
+
+== Gate Checks & Calibration Audit
+
+* Rule-kill solve rate: `3/48` (`6.25%`, bound `<= 25%`)
+* Baseline DEV band: `18/48` (`37.50%`, required `15%–70%`)
+* Alpha budget: `existing_campaign_alpha_spent = 0.0000`, `wave_alpha_budget = 0.0500`, `wave_alpha_spent = 0.0250`, `remaining_alpha = 0.0250`
+* Harness health: `positive_control = 100.0%`, `think_trunc = 0.00%`, `answer_trunc = 0.00%`, `distinct_ratio = 96.0%`, `zero_split_overlap = true`
+* External lockbox `nemotron35-rsi-lockbox-20261203210140` (`envlab_noble_ssa0_lockbox_v1`): `expected_stripped_empty = true`, `single_use_second_replay_refused = true`, `aggregate_only = true`, `decision = LOCKBOX_NO_ADVANCE`
+
+=== Diagnostic Failure Codes
+
+* `E_CAUSAL_INHERITANCE_FROZEN_G0_FAILED` (`hold_gate`): candidate vs frozen_G0_fork failed causal-inheritance bar: net=-3, 2W:5L, exact p1=0.937500 (max 0.0500)
+* `E_LOCKBOX_NOT_PASSED` (`hold_gate`): external lockbox `nemotron35-rsi-lockbox-20261203210140` returned environment_lab_passed=false (decision=LOCKBOX_NO_ADVANCE)
+* `E_LOCKBOX_MCNEMAR_NOT_SIGNIFICANT` (`hold_gate`): external lockbox `nemotron35-rsi-lockbox-20261203210140` McNemar contrast failed: net=-4, 2W:6L, exact p1=0.964844 (max 0.0500)
+
+== Sealed Artifacts & SHA-256 Receipts
+
+* `gate_verdict.json` (`receipt_sha256 = 636fccedd3d179c2388240f8e7316569fbe2e9c10b386abc2130afcd1cddf372`)
+* `G0*` checkpoint (`sha256 = 5aa03e3459928e3ae3c36a9e11d51955dc29d98e1701d06cdb0eb9793fd2e650`)
+* `G1` checkpoint (`sha256 = 10144f33a0658e79becd40f711f2e0e9685e22b96229f8ece5d5a384762f1f39`, `optimizer_updates = 22`)
+* `G2` checkpoint (`sha256 = a232fc8466174f0d54df3c3e94c93605096d275ba73c00d71825f1754195728e`, `optimizer_updates = 24`)
+* `data/evidence/nemotron_rsi_phase3/stage_baseline.json` (`sha256 = 4c4f91abf854402d16e5abc7ab9d27281d9b49c57ba5e0da23cca531c2e31858`)
+* `data/evidence/nemotron_rsi_phase3/gen1_receipt.json` (`sha256 = 7793200a30e8f64588a511afcbec85844a24e30b98e556bfb7d7035a268d3d62`)
+* `data/evidence/nemotron_rsi_phase3/gen2_receipt.json` (`sha256 = 691e4898cb0844d16fddd3cf0c74a4345f77d4129410ede00dfa748b2a5cd119`)
+* `data/evidence/nemotron_rsi_phase3/stage_controls.json` (`sha256 = c7a40826e7e45cf4e2344ec0dc4a2e9f018530ead2194f2ba338b7d3e69b7d32`)
+* `data/evidence/nemotron_rsi_phase3/lockbox_verdict.json` (`sha256 = 728efbf7acb17eb396b069d2e3407ce290df398c5fe1a30824165566891d46cd`)
+
+== Root-Cause Diagnosis & Multi-Lab Audit Findings
+
+1. **Genuine Self-Trained Skill Acquisition Confirmed (`EVAL_CONFIRM` `N = 64`, `teacher_calls = 0`):** `G0* -> G1 -> G2` progressed `17/64 -> 22/64 -> 36/64` (`+20W:1L` vs `G0*`, `p1 = 1.05e-5`), beat the shuffled wrong-answer `placebo_fork` (`25/64`) by `+11W:0L` (`p1 = 4.88e-4`), and preserved `OOF_36` chat anchors with `0` gross losses (`34/36 -> 34/36 -> 34/36`).
+2. **Why `frozen_G0_fork` (`39/64`) Beat Sequential `G2` (`36/64`, `2W:5L`):** `frozen_G0_fork` trained jointly in one pass on `43 + 63 = 106` self-discoveries with zero inter-generation forgetting, whereas `G2` trained sequentially on `43` (`G1`) then `48` (`G2`) with zero `G1` experience replay. Next iteration requires curated `G1` replay plus genuinely harder `G2`-only tasks that `G0*` cannot mine.
+3. **Why Blind External Lockbox Regressed (`16/48` vs `20/48`, `2W:6L`, `LOCKBOX_NO_ADVANCE`, 2nd replay refused):** `G1` and `G2` mined 100% *buggy-code repair* prompts, whereas `environment-lab`'s blind `noble-ssa/0` lockbox grades 100% *from-scratch synthesis* (`expected == {}`, no `buggy_ssa`). Specializing solely on repair slightly hurt from-scratch synthesis (`E_SSA_PUBLIC_FAIL` rose `1 -> 5`). Next iteration must include mixed repair + from-scratch synthesis mining.
+4. **Automated Multi-Lab Lattice Audit Catches:**
+   * `data-lab audit-multigen-lineage` (`manifest_sha256 = 651e1572...`): confirmed `teacher_contamination_count = 0` and flagged `cross_generation_overlap_count = 4` (`FAIL_CLOSED`) across the 91 mined `G1 + G2` records -> enforce `data-lab` alpha-SSA dedup between generations before compiling `G2`.
+   * `environment-lab audit-lockbox-calibration`: confirmed `difficulty_band_status = IN_BAND` (`20/48 = 41.7%`) and `zero_leak_status = CLEAN`, and flagged `VOID_FORGED_CLAIMS` because `live_fork_rsi_runner.py` hardcoded `claimed_pass = True` on unverified solo lockbox outputs -> fixed to `claimed_pass = False`.
+
+== Campaign Ledger Footer
+
+Ledger (`AGENTS.md §2.8`): prior_campaign=`beyond-rules-20261122` (`ACTIVE`, latest=`ADVANCE`) | wave=`nemotron35-phase3-fork-rsi-g0-g1-g2` verdict=`HOLD_STAY_DEV` | remaining_alpha=`0.0250` (existing_campaign_alpha_spent=`0.0000`) | no_advance_streak=`0/5`.

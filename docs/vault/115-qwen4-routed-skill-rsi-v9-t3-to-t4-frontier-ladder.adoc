@@ -1,0 +1,38 @@
+= Vault Note 115: Sprint 69 `Qwen4-RoutedSkill-RSI-v9` (`--ladder t3_to_t4`) — Frontier Tier-4 Calibration, Upstream `python-algo-t4` Lockbox, `+10`-Task Causal Search Inheritance (`35/48` vs `25/48`), & Stage-B Replay-Dilution Under-Training Catch
+:revdate: 2026-12-11
+:scope: project:rsi-lab
+:wave: Qwen4-RoutedSkill-RSI-v9
+:verdict: HOLD
+
+== Summary
+
+* **Wave / Commit:** `Qwen4-RoutedSkill-RSI-v9` (Pre-VAL freeze `f91fbda8`, `STAGE0_APPROVE`, `25/25` unit tests `PASS`, native 16-node `lattice @ e25965be` DAG `workflows/qwen4-routed-skill-rsi-v9.ncl`, `data-lab @ 2cb1f15` `0` violations across `3,048` excluded prior EVAL fingerprints).
+* **Model & Regime:** `Qwen/Qwen4-35B-A3B-FP8` (`model_arch = "qwen4_moe_fp8"`, 68 locked BF16 PEFT modules) across the 3-Spark DGX GB10 parallel fleet (`gb10-node-1` + `gb10-node-3` bit-exact serving, `gb10-node-2` offline trainer); `regime = "sleep_consolidation"`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched.
+* **Verdict:** Clean **`HOLD`** (`0` blind `python-algo-t4` lockbox calls spent; `instrument_ok = true`, `retention_ok = true`, `ood_ok = true`, `0` chat/coding losses, `raw_think_hits = 0`, `0.0%` truncation on `G0_raw`/`G1`/`G2`, both serving Sparks cleanly unloaded back to base-only).
+* **Budget:** `dev_secs = 6,692.09s <= 7,200.0s`, `val_secs = 3,514.59s <= 4,700.0s` (`1,185s` below the lockbox reserve cliff thanks to empirical Stage-0 sizing and two-wave read-only `G1` `B = 1` caching with live 2-item parity probes).
+* **Upstream Friction:** `OnixResearch/environment-lab: missing native K=4 Tier-4 blind single-use lockbox (python-algo-t4) -> landed and pushed to origin/main at ac82e7a4533d13fb1e0a03b924d0e887ee0c627a (40/40 unit tests PASS, clippy -D warnings clean, verified 32/32 [8/8/8/8] zero-label Router_2 alignment)`
+
+== What Worked
+
+1. **Frontier Tier-4 Difficulty Suite (`RS69_TIER4_FAMILIES`) Solved `frozen_G0` Saturation:**
+   * Live 2-Spark DEV calibration (`n = 32`, 3-turn repair): `G0_raw` Turn-0 = `9/32 (28.1%)`, 3-turn repair total = `22/32 (68.8%)` (`1/8` DP, `5/8` sliding), `pos = 32/32`, `rk = 0.0%`, `r1_on_t4_purity = 1.0`, `align_cos = 0.9560`, `trunc = 4.65%`, `think = 0`.
+2. **Stage A (`G0 -> G1` on Tier-3 `RS33_TIER3_FAMILIES`) Passed Cleanly (`CONTINUE`):**
+   * `search_g1` (`n = 72`): `31/72 (43.1%)` Turn-0 + `30` recovered = `61/72 (84.7%)`, `trunc = 2.55%`, `think = 0`.
+   * `DEV_GUARD_48`: `22/48 (45.8%) -> 33/48 (68.75%)` (`+14W:3L, +22.92 pp, p1 = 0.006363`), `3/3` non-saturated Tier-3 clusters admitted (`[1, 2, 3]`), `trunc = 0.0%`, `0` chat/coding losses.
+3. **Strongest Causal Inheritance Ever Measured in Stage-B Search (`DEV_SEARCH_G2`, `n = 48` Tier-4):**
+   * **`G1` solved `35/48 (72.9%)`** (`17` Turn-0 + `18` recovered, `711.6s`, `trunc = 0.89%`) vs **`frozen_G0`'s `25/48 (52.1%)`** (`12` Turn-0 + `13` recovered, `873.8s`, `trunc = 2.16%`) — **`+10` tasks** while using `19%` less GPU time and `2.4x` lower truncation!
+   * On Cluster 3 (`rs69_t4_sliding_quadphase_budget`), `frozen_G0` solved **`0/12 (0.0%)`** in 3 repair turns, while `G1` solved **`9/12 (75.0%)`** (`4` Turn-0 + `5` recovered).
+4. **Strong Backward-Transfer Continual Learning on Tier-3 (`EVAL_TIER3_16`, `B = 1`):**
+   * `G0_raw = 7/16 (43.8%)` -> `G1 = 10/16 (62.5%)` -> **`G2 = 13/16 (81.25%)`** (`+7W:1L vs G0 [p1 = 0.0352]`, `+3W:0L vs G1`, zero forgetting), `EVAL_OOD_16 = 12/16 -> 12/16`, `OOF_CHAT_64 = 63/64` (`0` losses), `RET_CODING_48 = 37/48` (`0` losses).
+
+== Why `EVAL_TIER4_24` Held (`HOLD`) — Exact DEV Root-Cause Diagnosis
+
+* **Fresh `B = 1` `EVAL_TIER4_24` Scores:** `placebo_wrong_route = 7/24 (29.2%)`, `G0_raw = 9/24 (37.5%)`, `G1 = 10/24 (41.7%)`, `placebo_shuffled = 10/24 (41.7%)`, **`G2 = 11/24 (45.8%)`**, `frozen_G0 = 11/24 (45.8%)`.
+  * Paired contrasts vs `G2`: `vs G0_raw` `4W:2L (p1 = 0.344)`, `vs G1` `2W:1L (p1 = 0.500)`, `vs frozen_G0` `1W:1L (p1 = 0.750)`, `vs placebo_shuffled` `1W:0L (p1 = 0.500)`, `vs placebo_wrong_route` `5W:1L (p1 = 0.109)`.
+* **Exact Mechanism Caught in `train_StageB_receipt.json` (DEV-Only):**
+  1. **Severe Stage-B Tier-3 Replay Dilution + Sub-1-Epoch Under-Training:** With `--g2-steps 8 --grad-accum 2` (`16` total training rows seen!) and `n_replay = 15..17` Tier-3 rows, **`g2_c2` ran only `0.571` epochs** (`11` Tier-4 fixes diluted in `17` Tier-3 replay = `28` unique rows) and **`g2_c3` ran only `0.800` epochs** (`5` Tier-4 fixes diluted in `15` Tier-3 replay = `75%` Tier-3!). Neither `g2_c2` nor `g2_c3` even saw its own Tier-4 fixes once, explaining why Stage-B boosted **Tier-3** by `+18.75 pp` (`10/16 -> 13/16`) while leaving **Tier-4** nearly flat (`CG2`: `0W:0L` on `c2`, `1W:1L` on `c3`)!
+  2. **Smaller `n = 24` EVAL Pool:** Only `12` tasks landed in the two upgraded clusters (`C2`, `C3`); because `val_secs = 3,514.59s` left `1,185s` of spare VAL headroom below the `4,700s` reserve cliff, the next wave (`v10`) can cleanly run `EVAL_TIER4_32` (`--eval-t2-per-family 8`) while giving `g2_c*` proper Tier-4 exposure (`~2.0` epochs on Tier-4 fixes, capped Tier-3 replay `<= 1:1` of `n_pos`).
+
+== Actionable Next Step (`Qwen4-RoutedSkill-RSI-v10`)
+
+* Cap Stage-B Tier-1/Tier-3 replay strictly to `min(len(replay), replay_t1_ratio * n_pos)` (or `replay_t1_ratio = 0.5–1.0` proportional to `n_pos`, NOT dumping all `17` Tier-3 rows into a `5`-fix Tier-4 dataset!) and ensure `g2_steps` delivers `>= 1.5–2.0` realized epochs on Tier-4 fixes (e.g., `12–16` steps at `lr = 2.0e-4`), then evaluate on `EVAL_TIER4_32` + `python-algo-t4` blind lockbox.

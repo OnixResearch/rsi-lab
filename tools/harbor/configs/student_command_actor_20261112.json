@@ -1,0 +1,68 @@
+{
+  "format": "rwkv-clm-harbor-student-pilot/1",
+  "pilot_id": "student-command-actor-20261112",
+  "frozen_before_outcomes": true,
+  "seed": 5720261112,
+  "actor": {
+    "embedding_dim": 24,
+    "hidden_dim": 48
+  },
+  "training": {
+    "family": "write-exact-line-basic",
+    "examples": 32,
+    "epochs": 30,
+    "batch_size": 4,
+    "learning_rate": 0.01
+  },
+  "evaluation": {
+    "primary_family": "write-exact-line-destination-first",
+    "primary_tasks": 8,
+    "retention_family": "write-exact-line-preserve-neighbour",
+    "retention_tasks": 8
+  },
+  "decision": {
+    "minimum_primary_success_gain": 0.25,
+    "maximum_retention_success_drop": 0.125,
+    "preserve_incumbent_on_no_go": true,
+    "require_parameter_change": true,
+    "require_fresh_process_reload_parity": true,
+    "require_isolated_worker_parity": true,
+    "require_nonvacuous_retention": true
+  },
+  "resources": {
+    "device": "cpu",
+    "torch_threads": 1,
+    "max_training_optimizer_steps": 240,
+    "max_context_bytes": 4096,
+    "max_generation_tokens": 256,
+    "max_command_bytes": 2048,
+    "generation_timeout_ms": 2000,
+    "command_cpu_seconds": 2,
+    "command_processes": 32,
+    "command_wall_seconds": 5,
+    "command_output_bytes": 32768,
+    "command_address_space_bytes": 536870912,
+    "command_file_size_bytes": 1048576
+  },
+  "task_split": {
+    "training_source": "owned synthetic write demonstrations; no teacher, Terminal-Bench, or unknown-source data",
+    "training_family_excluded_from_evaluation": true,
+    "task_families": [
+      "write-exact-line-basic",
+      "write-exact-line-destination-first",
+      "write-exact-line-preserve-neighbour"
+    ],
+    "fresh_workspace_per_arm_and_task": true
+  },
+  "worker": {
+    "python": "current-pilot-interpreter",
+    "persistent_per_arm": true,
+    "network_namespace": "user+network",
+    "startup_timeout_seconds": 30
+  },
+  "scorer": {
+    "kind": "fixed-one-proposal-pass-through-plus-independent-exact-effect-verifier",
+    "proposal_count": 1,
+    "adaptive_reranking": false
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "child_sha256": "c035265d3f732a6c32310a47a4b8cd0c300ac3ef9bd4db086df5d3746ef220be",
+  "claims": "Zero-teacher deterministic Generation 2 compositional Layer-1 post-GELU / coupled 2-layer hidden_apex weight-compiler round on real-model rollouts over child_1 under the prospective Option A Compounding RSI Gate. Experimental checkpoint advancement only; not a Harbor/Rust runtime promotion or TEST evaluation.",
+  "cohort_seeds": [
+    281529201,
+    281529202,
+    281529203,
+    281529204,
+    281529205,
+    281529206,
+    281529207,
+    281529208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 128,
+    "sidecar": null
+  },
+  "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+  "episodes_per_cohort": 24,
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching.",
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "parent_sha256": "18581b7ee87fb9d03c31aba2de34a09ce5284d641b4a12184e5110445974921a",
+  "pilot": "runs/weight-compiler/20261117-09",
+  "primary": {
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+    "maximum_negative_cohorts": 1,
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4,
+    "rationale": "Owner-authorized prospective Round 8+ Compounding RSI Gate (Option A): requires paired cohort-mean Student-t95 lower bound > 0 (ci95_t[0] > 0), >= 4/8 positive cohorts, <= 1/8 negative cohorts, zero net solo regression (solo_child >= solo_parent, minimum_net_solo_gains: 0), and <= 1 paired solo loss across 8x24 fresh VAL cohorts; historical Rounds 1-7 verdicts unaltered."
+  },
+  "question": "Does the Round 8 Generation 2 compositional Layer-1 post-GELU / coupled 2-layer hidden_apex TRAIN-selected child_2 checkpoint satisfy the prospective Option A Compounding RSI Gate over child_1 across 8x24 fresh cohorts?",
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes"
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1,
+      "correction": 1,
+      "delayed_fact": 1,
+      "dependent": 1.5,
+      "no_comm": 1
+    },
+    "p_intervention": 0.5
+  }
+}

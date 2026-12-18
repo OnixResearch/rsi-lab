@@ -1,0 +1,36 @@
+= Vault Note 93: `Nemotron-RoutedSkill-RSI-v15` (`STOP_DEV` / `HOLD_STAY_DEV` — `grad_accum = 2` Stabilized Training Across Seeds; Mathematical Power Ceiling on `DEV_GUARD_32` Exposed)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 48
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `f7a5dd9f` (`18/18` unit tests + `AGENTS.md` size-cap test `PASS`; `1,160` prior `v1–v14b` EVALs excluded; native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v15.ncl`; archived via `OnixResearch/mneme @ 15eb7283` `--from-file`)
+* **Verdict:** Binding **`STOP_DEV` (`HOLD_STAY_DEV`)** cleanly gated by `lattice` (`run_id: 0`, `16/16` nodes, `completed = 6`, `0` failures; `dev_secs = 3,589.25s <= 7,200s`, `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+* **Upstream Friction:** `none` (`lattice @ 2c661898, e25965be`, `mneme @ 15eb7283`, `dots-onixos @ 69de337`, `data-lab @ 2cb1f15`, `environment-lab @ 63e9b8c` all clean on `main`).
+
+== 1. Measured Stage-A Receipts (Aggregate Only)
+
+* **`search-g1` (`18`/fam = `72` tasks, `repair_turns = 3`, `repair_temp = 1.15`, `631.78s`):** Recovered **`27`** verified fixes across **all `4/4` clusters** (`c0=5`, `c1=13`, `c2=3`, `c3=6`; `distinct_ratio = 91.49%`, `0.0%` trunc, `0` think hits).
+* **`train_g1` (`6` steps × `grad_accum = 2`, `lr = 2.6e-4`, `kl_beta = 0.08`, `--max-train-loss 0.25`, `1,049.24s`):**
+  * **Highly consistent convergence across seeds (`v14b` vs `v15`):**
+    * `g1_c0`: `loss = 0.0619` (vs `v14b` `0.0678`), `ΔF = 1.010`
+    * `g1_c1`: `loss = 0.1411` (vs `v14b` `0.1416`), `ΔF = 1.033`
+    * `g1_c2`: `loss = 0.2274`, `ΔF = 0.950`
+    * `g1_c3`: `loss = 0.1741`, `ΔF = 1.060`
+* **`DEV_CLUSTER_GATE_G1 (16)` & `DEV_GUARD_32` (`8`/fam, Same-Server Bit-Exact `B = 1`):**
+  * `CG1` (`n = 4`/cluster) admitted `[0, 1]` (`c0: 0W:0L`, `c1: 1W:1L`; `c2: 1W:2L` and `c3: 0W:1L` rejected by 1-of-4 flips).
+  * `DEV_GUARD_32` (`G0 = 19/32 [59.4%]` → `G1 = 20/32 [62.5%]`, `2W : 1L`, `+1` net, `+3.13 pp`, `p1 = 0.50`, **`0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits**):
+    * `bitpack` (`c0`): `7/8 → 7/8` (`0W : 0L` — only `1` unsolved problem in pool!)
+    * `parity` (`c1`): `4/8 → 5/8` (`2W : 1L` — only `4` unsolved problems in pool!)
+    * `dp` (`c3`, unrouted) & `sliding` (`c2`, unrouted): `0W : 0L` bit-exact.
+
+== 2. Meta-Diagnosis Across 10 Waves (`v6–v15`): Mathematical Power Ceiling in `DEV_GUARD_32`
+
+`grad_accum = 2` + `kl_beta = 0.08` + `--max-train-loss 0.25` **solved training stability** (reproducible `0.062 / 0.141` loss across seeds, zero collapses, `0` chat/coding losses). The remaining bottleneck is **pure statistical power in Stage A's `DEV_GUARD_32` gate**:
+
+1. **Tier-1 `ss_bv64_bitpack_merge_lanes` is at ceiling (`83.3%` mean `G0` pass rate across `v9–v15`: `7/8, 6/8, 7/8, 7/8, 6/8, 7/8`)** — leaving `1–2` unsolved tasks out of `8`.
+2. **When `CG1` (`n = 4`/cluster) admits `2` clusters (`16` tasks in `DEV_GUARD_32`), `G0` routinely solves `11–13/16` (`v9: 13/16`, `v12: 12/16`, `v15: 11/16`), leaving only `3–5` unsolved tasks in the entire routed guard!**
+3. **Under `exact_mcnemar_p1 <= 0.05` (`>= 5W : 0L` or `>= 6W : 1L`), a guard with `<= 4` unsolved tasks is *mathematically impossible* to pass even at `100%` accuracy (`p1(4, 0) = 0.0625 > 0.05`), and with `5` misses requires `5/5` perfection with `0` losses!**
+4. **Actionable Architecture Fix (Before Any `v16`):** Stop re-rolling the under-powered `8`/fam Tier-1 `DEV_GUARD_32`. Instead, move Stage A's practice gate onto **calibrated Tier-2 headroom (`G0 = 25%–40%`, `20–24` unsolved tasks across 4 families)** or harden Tier-1 `bitpack` so `G0` sits at `35%–45%` across all 4 families, and increase `CG1` from `4 → 6` tasks/cluster so clusters aren't dropped by single-task noise.

@@ -1,0 +1,45 @@
+= Wave S: All Four RSI Walls Natively on `RWKV-7` (`O(R·T)` Looped Delta-Rule Block & Live 24-Layer `RWKV7-G1j-1.5B` vs. `Qwen3-8B`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: wave-s, rwkv7, walls-1-4, linear-state-space, looped-wsp, skill-cache, mneme, swarm-cuda, pure-rust, default-off
+:updated: 2026-11-27
+
+*Scope & Governance:* Strictly default-off (`RwkvWallsConfig::default().enabled == false`), `0.0` `α` spent, `0` campaign ledger / VAL / lockbox / `Cargo.lock` / `flake.lock` / production bundle mutations, `optimizer_updates = 0`, `teacher_calls = 0`, `0` Python runtime files. +
+*Implementation:* Pure-Rust `O(1)` recurrent causal decoding (`load_lm_head`, `forward_last_logits_step`) added to `ResidentRwkv7G1jModel` in `crates/swarm-cuda/src/g1j_gpu.rs`, plus `crates/rsi-runner/src/rwkv_walls.rs` (`rsi-run rwkv-walls [--enable-experiment]`). +
+*Aggregate Evidence:* `runs/rwkv-walls/20261127-wave-s-rwkv7-walls/RWKV_WALLS_RESULTS.json` (`sha256 = eeb43d7ff2bec68be886859adb3486da73b538872412c4daaa2443d1a1441a0f`, `NVIDIA GB10` `gb10-node-2`, `rwkv7_g1j_1_5b_swarm_cuda`, `182` live 24-layer `RWKV7-G1j-1.5B` BF16 CUDA calls, `0` cross-arm LLM memoization, `341.75s` total wall, verdict **`GO_ALL_FOUR_WALLS_VERIFIED_ON_RWKV7`**).
+
+== 1. Part 1: Wall 1 `O(R·T)` Looped RWKV-7 Delta-Rule State-Space Block vs. `O(R·T²)` Attention (`2×–20×`)
+
+Compiling `dependency_chain_reachability` directly into a single-block RWKV-7 erase-before-write delta-rule state-space recurrence (`S <- diag(w)*S - a*(k_t^T S)k_t + v_t k_t`, `y_t = r_t^T S`, zero quadratic attention, `R = n_tokens` linear passes) eliminates the `O(T²)` attention scaling bottleneck observed in Wave O while maintaining **`100.0%` exact length generalization through `20×` (`L = 80`)**:
+
+[cols="1,1,2,2,2,1",options="header"]
+|===
+| Hops (`L`) | Mult vs. `DEV<=4` | `rwkv7_looped` (`O(R·T)`) | `rwkv7_fixed_r1` (`R=1`) | `attention_looped` (`O(R·T²)`) | RWKV-7 vs. Attn Speedup
+| `4` | `1×` | **`32/32` (`100%`)**, `0.69 us` | `16/32` (`50%`), `0.15 us` | `32/32` (`100%`), `90.64 us` | **`130.5×`**
+| `8` | `2×` | **`32/32` (`100%`)**, `1.88 us` | `16/32` (`50%`), `0.28 us` | `32/32` (`100%`), `718.72 us` | **`382.4×`**
+| `20` | `5×` | **`32/32` (`100%`)**, `8.46 us` | `16/32` (`50%`), `0.50 us` | `32/32` (`100%`), `11,270.31 us` | **`1,332.7×`**
+| `40` | `10×` | **`32/32` (`100%`)**, `30.32 us` | `16/32` (`50%`), `1.14 us` | `32/32` (`100%`), `90,840.32 us` | **`2,995.7×`**
+| `80` | **`20×`** | **`32/32` (`100%`)**, `114.65 us` | `16/32` (`50%`), `1.88 us` | exceeds Wave O `64`-node cap | linear `O(R·T)`
+|===
+
+* **Unseen `2×–20×` Paired Exact McNemar (`N = 128`):** `rwkv7_looped` **`128/128` (`100.0%`)** vs `rwkv7_fixed_r1` **`64/128` (`50.0%`, `+64/-0`, 1-sided exact `p = 5.42e-20`)**.
+
+== 2. Part 2: Full Walls 1–4 Autonomous Loop on Live `RWKV7-G1j-1.5B` vs. Wave Q `Qwen3-8B` (`seed = 20261127001`, `N = 136`)
+
+Running the **exact same frozen `136`-task `HIDDEN_TEST` suite, `max_evals_per_gen = 6`, and 5-arm ablation protocol** as Wave Q (`Qwen3-8B`), replacing the fallback LLM with live 24-layer `RWKV7-G1j-1.5B` BF16 CUDA (`O(1)` recurrent token decode via `ResidentRwkv7G1jModel` + pinned `RwkvTokenizer`, `0` cross-arm memoization):
+
+[cols="2,1,1,1,1,1,1",options="header"]
+|===
+| Model / Arm | `Gen-0` Cold (`N=136`) | `Gen-3` Compound (`N=136`) | `Gen-3` Struct (`in_schema / novel`) | Mean GPU Latency (`ms/call`) | `Gen-3` LLM Wall (`s`) | Total 182-Call Wall (`s`)
+| Wave Q: **`Qwen3-8B`** (`8B`, `O(T²)` attn) | `56/136` (`41.18%`, `8/40` struct) | `124/136` (`91.18%`, `+68/-0`, `p=3.39e-21`) | `28/40` (`28/30`, `0/10`) | `8,056` | `96.61` | `1,594.04`
+| Wave S: **`RWKV7-G1j-1.5B`** (`1.5B`, `O(1)` RNN) | `52/136` (`38.24%`, `4/40` struct) | **`125/136` (`91.91%`, `+73/-0`, `p=1.06e-22`)** | **`29/40` (`29/30`, `0/10`)** | **`1,737–1,866` (`4.6×` faster)** | **`20.84` (`4.64×` faster)** | **`338.44` (`4.71×` faster)**
+|===
+
+* **Monotonic `RWKV7-G1j-1.5B` Trajectory (`Gen-0 -> Gen-3`):**
+  `52/136 (38.24%, 40 calls, 70.45s) -> 66/136 (48.53%, 23 calls, 42.92s) -> 114/136 (83.82%, 96/96 chains, 42.91s) -> 125/136 (91.91%, 12 calls, 20.84s, 0 false hits)`.
+* **All 4 Wall Ablations Verified on `RWKV7-G1j-1.5B` (`N = 136`):**
+  * `arm_ablate_mneme_memory` (No Wall 3): `66/136` (`48.53%`, `-43.38 pp`, `p = 1.73e-18`, `42.89s` GPU).
+  * `arm_ablate_looped_blocks` (No Wall 1): `77/136` (`56.62%`, `-35.29 pp`, `p = 3.55e-15`, `48/96` chains).
+  * `arm_ablate_skill_cache` (No Wall 2): `100/136` (`73.53%`, `-18.38 pp`, `p = 2.98e-8`, `4/40` structured, `40` GPU calls, `70.19s`).
+  * `arm_ablate_oracle_gate` (No Wall 4): `61/136` (`44.85%`, `-47.06 pp`, `p = 5.42e-20`, `8/10` silent novel false hits).
+* **Scientific Takeaway:** Even though `RWKV7-G1j-1.5B` is `5.3×` smaller and starts lower at cold-start (`4/40` vs `8/40` structured), wiring Walls 1–4 around it closed the entire accuracy gap against `Qwen3-8B` (`125/136 = 91.91%` vs `124/136 = 91.18%`, solving `1/2` scale-bound fallbacks) while running **`4.64×–4.71×` faster** on live GB10 GPU via `O(1)` recurrent decoding and **`2,996×` faster** on Wall 1 at `L = 40` via `O(R·T)` linear state-space recurrence.

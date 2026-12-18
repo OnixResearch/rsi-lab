@@ -1,0 +1,203 @@
+{
+  "accept_inert_lora": true,
+  "accept_v2_text": true,
+  "action_head_bundle": "runs/coord/r2/best/bundle",
+  "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+  "alpha_threshold": 0.0049999999999999975,
+  "cadence": {
+    "aa_control_config_template": "python/configs/audit_e1_aa_noise_floor.json",
+    "aa_control_harness": "python/scripts/spark_fleet_replication.py",
+    "aa_control_required": true,
+    "cadence_every": 5,
+    "due_this_round": true,
+    "round_number": 5,
+    "sealed_rust_runtime_eval_groups": [
+      "cooperative",
+      "hierarchy",
+      "hierarchy-w16"
+    ],
+    "sealed_rust_runtime_eval_required": true,
+    "sealed_rust_runtime_eval_script": "python/scripts/sealed_runtime_eval.py"
+  },
+  "cadence_hooks": {
+    "aa_control_every_n_rounds": 5,
+    "post_promotion_root_comparison": true,
+    "sealed_runtime_eval_every_n_rounds": 5
+  },
+  "campaign_id": "served-parent-20261121",
+  "campaign_ledger": "python/configs/served_parent_campaign_ledger.json",
+  "child_dir": "runs/weight-compiler-served/20261122-served-r7/candidate-1",
+  "child_policy_mode": {
+    "comm": "rules",
+    "latent_k": 0
+  },
+  "child_residual_sha256": "727048506539a51239f1d8f8d5c2268b21c28ef823c0bb40d7c0343a9275ebc9",
+  "child_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "child_state_prefix": null,
+  "claims": "Served-parent campaign Round 7 VAL \u2014 Generation-2 Recursive Self-Improvement (child_1 -> child_2) under Phase-2 statistical governance (exact stratified paired test + linear alpha-spending budget, alpha=0.05 across 10 rounds, alpha_5=0.005, no_advance_streak=0/5; Python simulator, rules-table messaging, unified 2-4-agent teams including harbor_shape, with rust_parity_defer=true enforced and recorded in binding.json) evaluating a closed-form gradient-free Generation-2 compositional multi_root-only ResidualHead (W_total = W_1 + dW_2, rank=8, routes=[multi_root], alpha=1.0, ep_norm=none, target_type=v_minus_vc, orth_dw_k=1) against Generation-1 promoted parent child_1 (c9d32bb4...) on top of the frozen served parent projection (2e3ca8ce...) with exact 0.0 solo drift by construction. An advance yields a non-mutating Generation-2 candidate bundle attaching W_total via derive_candidate; the deployed bundle is never mutated.",
+  "cohort_seeds": [
+    281577201,
+    281577202,
+    281577203,
+    281577204,
+    281577205,
+    281577206,
+    281577207,
+    281577208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "rust_parity_defer": true,
+    "sidecar": null
+  },
+  "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, residual heads, raw outcomes and resource receipts in at least two digest-verified copies",
+  "enforce_sample_parity": true,
+  "episodes_per_cohort": 24,
+  "exclusions": {
+    "normalized_parents": 13645,
+    "path": "python/configs/weight_compiler_exclusions_v48.json",
+    "pools": 365,
+    "rule": "Exclude 100% of normalized_parent scenario identities from all 365 prior exposed pools (13645 IDs: v47 + served-r7 TRAIN pool).",
+    "sha256": "59d384565bc3b9fdde47a94646b4d049df588b8a490a55555bdff8691c6d62e8"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "failure": "Any missing cohort, source/checkpoint/residual mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching.",
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "oracle_provenance": {
+    "checkpoint_origin": "Generation-1 promoted child_1 (c9d32bb4 over frozen production-served policy projection 2e3ca8ce under served action head bd792f45) + closed-form Generation-2 compositional role-routed ResidualHead(rank=8, routes=[multi_root], alpha=1.0, ep_norm=none, target_type=v_minus_vc, orth_dw_k=1) compiled from pooled child_1 R4 + R5 + R6 + R7 counterfactual branching targets (sim/plan_exec.py; no LLM, no gradient step)",
+    "rules_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, unified 2-4-agent TRAIN/VAL teams (5 core categories + harbor_shape)",
+    "target_source": "counterfactual"
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "parent_dir": "runs/coord/r2/best/bundle/policy",
+  "parent_residual_dir": "runs/weight-compiler-served/20261122-served-r6-candidate-bundle",
+  "parent_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+  "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "pilot": "runs/weight-compiler-served/20261122-served-r7",
+  "primary": {
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 (secondary diagnostic)",
+    "maximum_negative_cohorts": 1,
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4,
+    "primary_statistic": "stratified_exact",
+    "require_secondary_checks": false
+  },
+  "question": "Does the served-r7 Generation-2 compiled compositional multi_root-only ResidualHead (child_2) clear the served-parent-20261121 stratified exact paired test (alpha_5=0.005) and solo retention gate over Generation-1 promoted parent child_1 (c9d32bb4... on top of frozen served projection 2e3ca8ce...) across 8x24 fresh VAL cohorts embedded with the real served action head (bd792f45...) under verified rust_parity_defer=true?",
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes (structurally 0/0 under solo-bypassed role_residual)"
+  },
+  "round_id": "served-r7",
+  "run_kind": "experiment",
+  "sample": {
+    "categories": {
+      "changed_question": 1.0,
+      "correction": 1.0,
+      "delayed_fact": 1.0,
+      "dependent": 1.5,
+      "harbor_shape": 1.0,
+      "no_comm": 1.0
+    },
+    "p_intervention": 0.5
+  },
+  "selected_name": "gen2-c1b-w015-l015-r3-odw1",
+  "selected_slot": 1,
+  "selection_override": null,
+  "served_space": {
+    "action_space_revision": {
+      "action_truncation": "keep-head",
+      "base_action_space": {
+        "action_truncation": "keep-head",
+        "encoder_dtype": "bf16",
+        "encoder_id": "Qwen/Qwen3-8B",
+        "encoder_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+        "head_cfg": {
+          "activation": "gelu",
+          "depth": 3,
+          "hidden_size": 4096,
+          "layernorm": true,
+          "model": "Qwen/Qwen3-8B",
+          "projection_dim": 512,
+          "residual": false,
+          "width": 1536
+        },
+        "head_id": "Contrastive-LM/CLM-v0.1-8B",
+        "head_revision": "e939398d4556fcd9400c76fa8c5a513202f42b0a",
+        "head_sha256": "b2b4a8c9c2d39263eff78a351eb909a342ce9b3bf21a3f07c1d1bf15f1c4eda5",
+        "impl": "transformers==4.57.6,contrastive-lm==0.1.0",
+        "kind": "clm",
+        "max_tokens": 2048,
+        "pooling": "last-token/final-norm/l2"
+      },
+      "encoder_dtype": "bf16",
+      "encoder_id": "Qwen/Qwen3-8B",
+      "encoder_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+      "head_cfg": {
+        "activation": "gelu",
+        "depth": 3,
+        "hidden": 4096,
+        "kind": "clm_mlp",
+        "layernorm": true,
+        "proj": 512,
+        "residual": false,
+        "width": 1536
+      },
+      "head_id": "self-learned",
+      "head_revision": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+      "head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+      "impl": "transformers==4.57.6,contrastive-lm==0.1.0",
+      "kind": "clm",
+      "max_tokens": 2048,
+      "pooling": "last-token/final-norm/l2"
+    },
+    "base_memory_revision": {
+      "dtype": "bf16",
+      "event_template": "event_template_v3",
+      "feature_version": "feat_v1:last+meansuffix:final_norm",
+      "impl": "fla==0.5.2",
+      "model_id": "fla-hub/RWKV7-G1j-1.5B-20260831",
+      "model_revision": "1045beb21e5be5cad784a9f47531850586e74015",
+      "read_template": "read_template_v3",
+      "shape": {
+        "head_size": 64,
+        "n_embd": 2048,
+        "n_head": 32,
+        "n_layer": 24
+      },
+      "state_layout": "fla/rwkv7/att_shift[L,C],wkv[L,H,K,V]f32,ffn_shift[L,C]/v1",
+      "tokenizer": "rwkv_vocab_v20230424@sha256:8324476023347dec2964625ccb2075c864d250a9c6d9a74f36daba628de8c008",
+      "weights_sha256": "40b0d5b8be0c3f84d69881d3ac1ae7f33efea779400bb0fc14f4ea8f1d91ab82"
+    },
+    "bundle": "runs/coord/r2/best/bundle",
+    "bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+    "bundle_rel": "runs/coord/r2/best/bundle",
+    "head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+    "lora_inert": true,
+    "lora_revision": "22dfcd9e6d0fecc1febc0cd58f4e8dcbf8adba586c560b70654919d1686e7f23",
+    "staged_bundle": "served_bundle",
+    "text_template_note": ": it was recorded with the v2 text templates, and this code renders v3, which escapes line breaks in ingested and read text (issue #10). Re-prepare and retrain under v3; the adapter server alone can serve it as it is, with --accept-v2-text-artifacts (sound only if its training streams held no line breaks)"
+  },
+  "train_config": "python/configs/weight_compiler_served_r7.json"
+}

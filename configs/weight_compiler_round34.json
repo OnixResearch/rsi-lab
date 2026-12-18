@@ -1,0 +1,386 @@
+{
+  "format": "rwkv-clm-weight-compiler-round/34",
+  "generation": 4,
+  "claims": "Zero-teacher deterministic Track B round over the production-served policy projection with a larger edit budget (target margin 0.012, out 0.03, inp 0.02, hidden 0.04) because the served head's defaults produced only a +2/-0 edit; screens unchanged. A VAL advance yields a candidate bundle for the sealed runtime gate.",
+  "question": "Does one apex3-full-head edit of the served policy projection produce a multi gain with at most one contrary episode per three gains and sign p at most 0.10, with zero protected solo losses, on 96 fresh TRAIN scenarios, and then pass Option A across 8x24 fresh VAL cohorts?",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent": {
+    "path": "runs/coord/r2/best/bundle/policy",
+    "projection_json_sha256": "930e1240252a96c4b2915e330aef339c2592561d4652a9957df1f671a489e78e",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "role": "production-served policy projection (self-learned action head; v2 bundle mapped to v3 text)",
+    "accept_v2_text": true,
+    "bundle": "runs/coord/r2/best/bundle"
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v34.json",
+    "sha256": "c5f65da5309ee71b6d71ac01698b9d2c9d7e6badb6d939308de784480f8b40a5",
+    "pools": 292,
+    "normalized_parents": 11326,
+    "rule": "Exclude 100% of normalized_parent scenario identities from all 292 prior exposed pools (11326 IDs); never materialize VAL pools before selection freezes child_sha256."
+  },
+  "pool": {
+    "train": 96,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "train_seed": 281554001,
+    "sample": {
+      "categories": {
+        "changed_question": 1.0,
+        "correction": 1.0,
+        "delayed_fact": 1.0,
+        "dependent": 1.5,
+        "harbor_shape": 1.0,
+        "no_comm": 1.0
+      },
+      "agents_choices": [
+        2,
+        3,
+        4,
+        4,
+        5,
+        5,
+        6,
+        8,
+        8,
+        12
+      ],
+      "p_intervention": 0.5
+    }
+  },
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "sidecar": null,
+    "comm_sup_max_episodes": 0,
+    "latent_max_pairs": 0,
+    "rust_parity_defer": true,
+    "latent_co_capture_max_episodes": 0,
+    "counterfactual": {
+      "evaluator": "rwkv_clm_adapter.sim.plan_exec.evaluate_counterfactual_candidates",
+      "scope": "failed TRAIN multi decisions",
+      "window_ms": 5000,
+      "max_pendings": 512,
+      "max_events": 5000,
+      "rules_calls": 0,
+      "liveness_calls": 0,
+      "extra_model_forwards": 0
+    }
+  },
+  "compiler": {
+    "format": "rwkv-clm-comm-latent-apex-compiler/1",
+    "implementation": "rwkv_clm_adapter.editgate.comm_latent_apex.compile_track_b_candidates",
+    "candidate_slots": 1,
+    "editable": [
+      "head.inp.weight",
+      "head.inp.bias",
+      "head.hidden.0.weight",
+      "head.hidden.0.bias",
+      "head.out.weight",
+      "comm.*",
+      "latent_map.*"
+    ],
+    "frozen": [
+      "head.norms.0.weight",
+      "head.norms.0.bias",
+      "head.out.bias",
+      "logit_scale"
+    ],
+    "solo_cv_folds": 8,
+    "target_source": "counterfactual",
+    "target_source_rule": "R1-R11 symbolic-oracle (rules.py + liveness.py) subspace distillation is superseded prospectively at R12 by empirical counterfactual trajectory credit assignment (#107); rules_legacy only when no captured decision carries counterfactual scores",
+    "comm_policy_rebind": true,
+    "solo_step_change_scope": "parent_solo_success",
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "bank_compression": {
+      "max_hard_rank": 360,
+      "soft_rank": 384,
+      "margin_threshold": 0.06,
+      "tier1_sv_rtol": 0.0001,
+      "target_margin": 0.012,
+      "inp_max_rel_norm": 0.02,
+      "hidden_max_rel_norm": 0.04,
+      "out_max_rel_norm": 0.03
+    },
+    "prior_solo_banks": [
+      {
+        "all_decisions_sha256": "230d5e52c2a65e567508ef2ab7aa313234b79cc1416b35f6cc9947f60f7db661",
+        "expected_solo_states": 581,
+        "input_features_sha256": "73b0ef61bdfbf15846d090d1b67dc88bd26bf2c040bcfd3c0597a6328a9703ff",
+        "name": "round3-train-20261116-03",
+        "path": "runs/weight-compiler/20261116-03"
+      },
+      {
+        "all_decisions_sha256": "c52fb16488d5a537ce00d8ca6bc8c51bdd3bac698bc21b79536c638c9ad0d095",
+        "expected_solo_states": 651,
+        "input_features_sha256": "bba167a054a6ca1292f4646ae3f1a3eae16b53ea71ca920ced0bfc61ea4f11cb",
+        "name": "round4-train-20261116-04",
+        "path": "runs/weight-compiler/20261116-04"
+      },
+      {
+        "all_decisions_sha256": "4d7b58ff37c5f9b68a4f433e241bc73b800cea8b2b11e8f7ca41ade7e55cefbe",
+        "expected_solo_states": 760,
+        "input_features_sha256": "9d3ae3bfb6aa521d6e101a5edfbed061e28b13b19ea9e44b646cad894496cfc8",
+        "name": "round5-train-20261116-05",
+        "path": "runs/weight-compiler/20261116-05"
+      },
+      {
+        "all_decisions_sha256": "a7e201c1e883ff6541462e4ab1c3b58e43d013fa61fcbe62bf50b5829f5dc811",
+        "expected_solo_states": 711,
+        "input_features_sha256": "f6868a30edb2b21c049b52252f54606d5440ebd0efd8dbd5c382e977ea8bef48",
+        "name": "round6-train-20261116-06",
+        "path": "runs/weight-compiler/20261116-06"
+      },
+      {
+        "all_decisions_sha256": "90c0513a3b9a7cf0dfd37784da26b470f2130cadcf4826a5cc58c055d8e6f2d9",
+        "expected_solo_states": 592,
+        "input_features_sha256": "d7e1973026c14fda8cd25604dcb927c8e67bbd17987a8a723be51a14f155c8b7",
+        "name": "round7-train-20261116-07",
+        "path": "runs/weight-compiler/20261116-07"
+      },
+      {
+        "all_decisions_sha256": "e28d44e2077a9b588fcb5edcf83f93f63e9dd63135f9a0d9adef34ad40ec83e4",
+        "expected_solo_states": 814,
+        "input_features_sha256": "3f6bf9569b9ecd623cf1219a3edf05f6bf01ee234cb75e99002a0e8c982eb540",
+        "name": "extra-bank-0-20261116-08",
+        "path": "runs/weight-compiler/20261116-08"
+      },
+      {
+        "all_decisions_sha256": "5af8d8b6e72094b0c5e981d58b3479042eecf21d4d67d89c9e3d997deafe4917",
+        "expected_solo_states": 699,
+        "input_features_sha256": "3ace73712dee66b0e8e78743703e640cf7bd3429a16d9131841438da7a6c9180",
+        "name": "extra-bank-1-20261117-08",
+        "path": "runs/weight-compiler/20261117-08"
+      },
+      {
+        "all_decisions_sha256": "a422c7ae7559d1386b55ba093dd08b8b050b5c5ba2248e831fc79ce0d8fe4cf4",
+        "expected_solo_states": 648,
+        "input_features_sha256": "038f0bc9a1f13fb71fa71699f1a7110f740c19b31714e422c4e3d8c0e26da713",
+        "name": "extra-bank-2-20261117-09",
+        "path": "runs/weight-compiler/20261117-09"
+      },
+      {
+        "all_decisions_sha256": "e354863c65fdaa67f79c31f0a7a4500264fb7163f0f1a0cd4c68aaf3ce52ae3d",
+        "expected_solo_states": 651,
+        "input_features_sha256": "4202f982f9e9162df44b817bdfe67c4bc3cd23c93f1cd54e04d87ddb0d925226",
+        "name": "round10-train-20261117-10",
+        "path": "runs/weight-compiler/20261117-10"
+      },
+      {
+        "name": "round11-train-20261118-11",
+        "path": "runs/weight-compiler/20261118-11",
+        "expected_solo_states": 1023,
+        "all_decisions_sha256": "aa94b83d08c4eeae73058c1f6d61bc92b0f8d7a246a31cb2ba6fbc96834c44fa",
+        "input_features_sha256": "0e05e262de88d8e80d55bfeb91ef560efd667428a75c98987fd182053c2e991f"
+      },
+      {
+        "name": "round13-train-20261119-13",
+        "path": "runs/weight-compiler/20261119-13",
+        "expected_solo_states": 409,
+        "all_decisions_sha256": "bc821fa46bee414d9a44bfb322f92f4057b78fdcd1d0f1d1c9aa4d11ab3ef28d",
+        "input_features_sha256": "96ea4fdbccff66864e348b6b64bdab7010f2b1f20f97bc91533fac10a73f828c"
+      },
+      {
+        "name": "round14-train-20261119-14",
+        "path": "runs/weight-compiler/20261119-14",
+        "expected_solo_states": 364,
+        "all_decisions_sha256": "962380022b0ce90ce01b71353491acfeb48b3a204aba465a2955f4c839f1b255",
+        "input_features_sha256": "fd33fdd7ebfbc4e89470f7347705be9cde5cf502915dda97dfc5d2a554b265c1"
+      },
+      {
+        "name": "round15-train-20261119-15",
+        "path": "runs/weight-compiler/20261119-15",
+        "expected_solo_states": 370,
+        "all_decisions_sha256": "a8e6e861bbea16268c75653c6e79113f693d5b5bcfdac667053b6bd67de4fd25",
+        "input_features_sha256": "0df6c1bbacf9f5230b1e04aae0b2ce7997885b06f1a7aa12a01776bbd17b293f"
+      },
+      {
+        "name": "round16-train-20261119-16",
+        "path": "runs/weight-compiler/20261119-16",
+        "expected_solo_states": 371,
+        "all_decisions_sha256": "517870429b4bb1b38e83355edbc92a874ae236895c1a0b6ad50a3b425aa10f46",
+        "input_features_sha256": "7bd0dddaedda519b4139ae51454005012d6bfa217c391537a03e9e185d1b2702"
+      },
+      {
+        "name": "round17-train-20261119-17",
+        "path": "runs/weight-compiler/20261119-17",
+        "expected_solo_states": 390,
+        "all_decisions_sha256": "f824ef56c60c491b5c6f728d779d4b9e7c1637817c9b7aea3ee47b6604603b1b",
+        "input_features_sha256": "c3d0c56806d22965ef7d38103d6fe03e29df900c472dd8b24ac9d4580db9d268"
+      },
+      {
+        "name": "round18-train-20261119-18",
+        "path": "runs/weight-compiler/20261119-18",
+        "expected_solo_states": 601,
+        "all_decisions_sha256": "f7992806ac689550cdca0468b6e041add66a456fb75a835cdd10553bd08c7974",
+        "input_features_sha256": "6365526e447af62ffcdd702eaaa4c232a45487f9e43b4e1ec327994dfa3e3286"
+      },
+      {
+        "name": "round19-train-20261119-19",
+        "path": "runs/weight-compiler/20261119-19",
+        "expected_solo_states": 568,
+        "all_decisions_sha256": "1985d18a3d5122c9ab7459e54c08c1c8531038aa0b31d7c38364bb487248d646",
+        "input_features_sha256": "4ea6777594ae55a0b124e04fb2fdf8ce13025d905034d2f09fbc0cb448bf77b7"
+      },
+      {
+        "name": "round20-train-20261119-20",
+        "path": "runs/weight-compiler/20261119-20",
+        "expected_solo_states": 550,
+        "all_decisions_sha256": "682a971705c002767434b127a4633a7b4a4c0d43cff011ace5b3d77997644c24",
+        "input_features_sha256": "20693d3a2752dacbeeb53f44f97d75a2ccb7a113861bef3fede4749a51d0171b"
+      },
+      {
+        "name": "round21-train-20261119-21",
+        "path": "runs/weight-compiler/20261119-21",
+        "expected_solo_states": 572,
+        "all_decisions_sha256": "5789bfbf1c154dca14a881b3b37fb3b134d29ff3e83bbe00e0d646c7f4975a76",
+        "input_features_sha256": "1c95bd362e4aab201e48980561258a9b13b18e62b19fd2f0673b9bf073c9f66c"
+      },
+      {
+        "name": "round22-train-20261119-22",
+        "path": "runs/weight-compiler/20261119-22",
+        "expected_solo_states": 556,
+        "all_decisions_sha256": "ed0e233a3b55a7335ff4082c650bb4e4f7d504da196cdcb5a1a9da9d0fc9d086",
+        "input_features_sha256": "f8c774c8d372985c10caadf0f2366767bed4b4136ef866b22f5a5dc8ed1a2932"
+      },
+      {
+        "name": "round23-train-20261119-23",
+        "path": "runs/weight-compiler/20261119-23",
+        "expected_solo_states": 778,
+        "all_decisions_sha256": "9dee619adbf1cdd0326508879b14f80d8c1b483492c52a315bf6a6b6f68b1e3e",
+        "input_features_sha256": "6e7d90d474a9b81349963ad1ffd86b4c8819bed3c7b369f1ed41caeed194fa29"
+      },
+      {
+        "name": "round24-train-20261120-24",
+        "path": "runs/weight-compiler/20261120-24",
+        "expected_solo_states": 549,
+        "all_decisions_sha256": "09fd28f4cc55ca69f85e4219cdb310b16ea087538bbb1e5cc423150829c551ab",
+        "input_features_sha256": "faecd75f09f23743ef092150a9925226fd2ed25e316280789a8c8209744310e1"
+      },
+      {
+        "name": "round25-train-20261120-25",
+        "path": "runs/weight-compiler/20261120-25",
+        "expected_solo_states": 608,
+        "all_decisions_sha256": "f9580ca0ece92ddf4c20049582d623ed984354cdef120213d2e9e5cfb82608a2",
+        "input_features_sha256": "cfd538ab931ebae0047732127ef24b701fa1660fa9467ac39b69456e9bb99bd7"
+      },
+      {
+        "name": "round26-train-20261120-26",
+        "path": "runs/weight-compiler/20261120-26",
+        "expected_solo_states": 526,
+        "all_decisions_sha256": "7ad9b27581db96c5e264b59ee365b7f4d5b67f06dd4a44a74cd950b20be47066",
+        "input_features_sha256": "dec130f670c377746fccc848d665f2c461528239df4b44c03afc88778c05e017"
+      },
+      {
+        "name": "round33-train-20261121-33",
+        "path": "runs/weight-compiler/20261121-33",
+        "expected_solo_states": 636,
+        "all_decisions_sha256": "d4aaae646c3479b28c3c74e6d5aa1384af7a66a798bc8616bc6c1d250fc49a04",
+        "input_features_sha256": "c5b3dbaf259fd8e16e87d0c2315923309823276d751a96c9b3f4c140acc94b27"
+      }
+    ],
+    "variants": [
+      "apex3-full-head"
+    ]
+  },
+  "selection": {
+    "maximum_paired_solo_losses": 0,
+    "maximum_cv_heldout_solo_succ_flips": 0,
+    "require_zero_refused_folds": true,
+    "require_zero_solo_trajectory_changes": true,
+    "solo_step_change_scope": "parent_solo_success",
+    "conditional_maximum_paired_multi_losses": 1,
+    "conditional_multi_loss_minimum_net_gain": 3,
+    "data": "TRAIN only",
+    "multi_loss_to_gain_ratio": 3,
+    "maximum_multi_sign_p": 0.1,
+    "conditional_maximum_paired_solo_losses": 1,
+    "conditional_solo_loss_minimum_net_gain": 3,
+    "maximum_protected_solo_change_fraction": 0.5
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "gpu_seconds_total": 1800,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "network": "model workers network-isolated",
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "test_execution": false
+  },
+  "replication": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "claims": "Zero-teacher Generation 4 Track B round over the production-served policy projection under Option A Compounding RSI Gate. An advance yields a candidate bundle for the sealed runtime gate; the deployed bundle is not mutated.",
+    "question": "Does the Round 34 larger served-space edit satisfy Option A Compounding RSI Gate over the served parent across 8x24 fresh VAL cohorts?",
+    "parent_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+    "episodes_per_cohort": 24,
+    "cohort_seeds": [
+      281554201,
+      281554202,
+      281554203,
+      281554204,
+      281554205,
+      281554206,
+      281554207,
+      281554208
+    ],
+    "controller": {
+      "action": "argmax",
+      "batch_worlds": 1,
+      "communication": "rules",
+      "max_pendings": 256,
+      "rust_parity_defer": true,
+      "sidecar": null
+    },
+    "sample": {
+      "categories": {
+        "changed_question": 1.0,
+        "correction": 1.0,
+        "delayed_fact": 1.0,
+        "dependent": 1.5,
+        "no_comm": 1.0
+      },
+      "p_intervention": 0.5
+    },
+    "primary": {
+      "metric": "whole-task all_correct",
+      "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+      "ci95_lower_bound": 0,
+      "minimum_net_gains": null,
+      "minimum_positive_cohorts": 4,
+      "maximum_negative_cohorts": 1
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 1,
+      "minimum_net_solo_gains": 0,
+      "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes"
+    },
+    "execution": {
+      "host": "gb10-node-2",
+      "memory_max_gib": 48,
+      "model_worker_seconds_total": 3600,
+      "network": "model workers network-isolated",
+      "optimizer_updates": 0,
+      "production_promotion": false,
+      "retries": 0,
+      "services": "require idle GPU; never change serving services",
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "teacher_calls": 0,
+      "test_execution": false,
+      "threads": 2
+    },
+    "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+    "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+    "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching."
+  }
+}

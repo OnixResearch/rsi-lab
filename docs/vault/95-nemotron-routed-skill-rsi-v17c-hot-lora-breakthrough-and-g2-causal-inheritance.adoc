@@ -1,0 +1,55 @@
+= Vault Note 95: `Nemotron-RoutedSkill-RSI-v17c` — Option-2 Warm Hot-LoRA Breakthrough (`0s` Cold Boot) & First In-Budget Stacked `G0 → G1 → G2` Causal Inheritance (`HOLD` on Tier-1 Retention / `G2 vs G1 p1 = 0.072`)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-08
+* **Sprint:** Sprint 50
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Option-2 warm runtime LoRA hot-swap & freeze `5b34f574` (`STAGE0_APPROVE`, `16/16` tests `PASS`) + pre-train `repair_temp = 1.25` amendment `c90dcaba` + pre-eval unified-cap fix `TRAINER_MAX_SEQ_LEN = 6144` (`8446c0f9`); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v17.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 63e9b8c`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD` (at `EVAL_CONFIRM_72`, `0` blind lockbox calls spent)** — clean `lattice` completion (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 6,322.31s <= 7,200s`, `val_secs = 6,472.24s <= 7,200s`, `cold_boot_secs = 0.0s`).
+* **Upstream Friction:** `none` (`lattice @ 2c661898, e25965be`, `mneme @ 15eb7283`, `dots-onixos @ 69de337`, `data-lab @ 2cb1f15`, `environment-lab @ 63e9b8c` all clean on `main`).
+
+== 1. Engineering Breakthrough: Option-2 Warm Runtime LoRA Hot-Swapping
+
+Upgrading `nemotron-parent` (`gb10-node-1:8101`) to always-warm `--enable-lora --max-loras 8 --max-cpu-loras 16 --max-lora-rank 16` + `VLLM_ALLOW_RUNTIME_LORA_UPDATING=True` + `VLLM_SERVER_DEV_MODE=1` and adding `tools/nemotron-rsi/vllm_hot_lora.py` eliminated **100% of vLLM cold-boot overhead** (`~1,460s` → **`0.0s` cold boot**):
+
+* **Pre-wave live logit & isolation proof:** `base_model` (`-0.051975`), `g1_c0` (`-0.048435`), and `g1_c1` (`-0.046404`) produced distinct top logprobs; unloading `g1_c1` and loading `g1_c0` weights under name `g1_c1` matched `g1_c0` bit-exact to 6 decimal places; `base_model` remained bit-exact before, during, and after LoRA loading (`POST /reset_prefix_cache` `200 OK`).
+* **Live `v17c` swap receipts:** Stage A (`3` adapters) synced + SHA-256 verified + hot-loaded in **`1.89s`**; Stage B (`10` adapters + `G1`) swapped in **`6.33s`** (`sha256_all_verified = true`, `cold_boot_secs = 0.0`). On `HOLD`, all LoRAs unloaded cleanly back to base-only.
+* **Pre-eval audit catches preserved:** `routed_skill_rsi_v17/` halted pre-train on `distinct = 0.8701 < 0.90` (`repair_temp = 1.15 -> 1.25`); `routed_skill_rsi_v17b/` caught and fixed the unified cap mismatch `max_seq_len = 4096` vs `SS_UNIFIED_MAX_TOKENS = 4096` (`TRAINER_MAX_SEQ_LEN = 6144` with regression test).
+
+== 2. Complete In-Budget `G0 → G1 → G2` Results (`v17c`, Aggregate Only)
+
+=== Stage A (`DEV_GUARD_64` — `2×` Restored Sample Size)
+* **`search_g1` (`80 = 20/fam`, `repair_turns = 3`, `repair_temp = 1.25`, `786.9s`):** Clean distinctness & fix yield.
+* **`train_g1` (`6` steps × `grad_accum = 2`, `lr = 2.6e-4`, `kl_beta = 0.08`, `--max-train-loss 0.25`, `997.7s`):** All `3` trained clusters converged below `0.25` (`c0 = 0.056`, `c1 = 0.137`, `c2 = 0.244`).
+* **`CG1 (24)`:** Admitted **`[0, 1, 2]`** with **`6W : 0L` (`0` losses)**: `c0 = 3W:0L`, `c1 = 2W:0L`, `c2 = 1W:0L`.
+* **`DEV_GUARD_64` (`B = 1`, `2,055.7s`):** **`CONTINUE`** — `G0 = 27/64 (42.2%)` → `G1 = 38/64 (59.4%)` (**`18W : 7L`, `+11` net, `+17.19 pp`, `p1 = 0.0216`**, `0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits).
+
+=== Stage B (`G1 → G2` Stacked Search, Training & Pre-VAL Gate)
+* **`search_stage_b` (`40 = 10/fam` Tier-2, `767.5s`):** `SAT_OK` (`G1` `17/40` Turn-0 + `16` fixes across `[0, 1, 3]`; `frozen_G0` `13/40` Turn-0 + `20` fixes).
+* **`train_stage_b` (`3/4/3` steps × `grad_accum = 2`, `1,344.8s`):** Warm-started `g2_c0` (`loss = 0.040`), `g2_c1` (`loss = 0.106`), `g2_c3` (`loss = 0.271`); `placebo_c*` (`0.563–0.880`, `exec_pass_rate = 0.0`).
+* **`gate_stage_b` (`369.7s`, `dev_secs = 6,322.31s <= 7,200s`):** Strictly upgraded **`3/4` clusters (`[0, 1, 3]`)**; `frozen_G0` admitted `[1, 2, 3]`.
+
+=== Fresh Held-Out `EVAL_CONFIRM_72` (`1,256` Prior EVALs Excluded, Bit-Exact `B = 1`)
+* **Primary `EVAL_TIER2_40` (40 Unseen Hard Tier-2 Tasks):**
+  * `placebo_wrong_route`: `7/40 (17.5%)`
+  * `G0_raw`: `14/40 (35.0%)`
+  * `placebo_shuffled`: `16/40 (40.0%)`
+  * `frozen_G0`: `17/40 (42.5%)`
+  * `G1`: `19/40 (47.5%)` (`+12.5 pp` zero-shot over `G0`)
+  * **`G2`:** **`26/40 (65.0%)`** (**`+30.0 pp`** over `G0`!)
+* **5-Contrast Berger IUT (`α = 0.05`):** **`4/5` PASSED!**
+  * `G2 vs G0_raw`: **`16W : 4L` (`+12` net, `p1 = 0.0059` — PASS)**
+  * `G2 vs frozen_G0` (Causal Multi-Gen Inheritance): **`13W : 4L` (`+9` net, `p1 = 0.0245` — PASS)**
+  * `G2 vs placebo_shuffled`: **`14W : 4L` (`+10` net, `p1 = 0.0154` — PASS)**
+  * `G2 vs placebo_wrong_route`: **`22W : 3L` (`+19` net, `p1 = 0.000078` — PASS)**
+  * `G2 vs G1`: **`12W : 5L` (`+7` net, `p1 = 0.0717` — missed `<= 0.05` by 1 problem)**
+* **Retention, OOD & Safety:**
+  * `OOF_CHAT_64`: `0` gross losses (`chat_net = 0`) — **PASS**
+  * `RET_CODING_48`: `47/48 (97.9%)`, `0` gross losses (`ret_net = 0`) — **PASS**
+  * `EVAL_OOD_16`: `G0 = 8/16 (50.0%) → G2 = 9/16 (56.2%)` (`+1` net) — **PASS**
+  * `in_family_routed_rate = 100.0%`, `trunc_rate <= 5.0%`, `raw_think_hits = 0` — **PASS**
+* **Why `HOLD` (and Exact Fix for `v18`):**
+  1. **`EVAL_TIER1_16` Tier-1 Forgetting (`G0 = 10/16 [62.5%] → G1 = 13/16 [81.2%] → G2 = 9/16 [56.2%]`, `G2 vs G1 = 0W:4L`):** In `cmd_train_stage_b`, `g2_rep_eff = list(g2_rep_c[cid]) + list(g1_pos_c[cid]) + list(g1_rep_c[cid][:4])` placed Tier-2 Turn-0 solves FIRST before Tier-1 solves; with `g2_steps = 3` (`lr = 2.6e-4`), `g2_c0` (`7` Tier-2 Turn-0 solves) could take all `3` steps seeing zero Tier-1 replay! Interleaving Tier-1 replay first/equally (50/50 interleaved Tier-1 + Tier-2 replay) + gentler `g2_lr = 1.6e-4` & `kl_beta = 0.12` directly fixes Tier-1 retention while preserving Tier-2 gains.
+  2. **`VAL` Lockbox Budget Margin (`val_secs = 6,472.24s`):** `eval_stage_b` did not yet deduplicate unrouted `base_model` calls across arms (e.g., `G1` unrouted `c3`, `frozen_G0` unrouted `c0`, `G2` `eval_ood_16`), leaving only `727.8s` before `7,200s` VAL cap. Adding the same fail-closed unrouted-`base_model` deduplication used in `DEV_GUARD` & `blind-lockbox` reclaims `~1,500–2,000s` of VAL budget so `PROMOTE` flows cleanly into the 48-task blind `environment-lab` lockbox well inside `7,200s`.

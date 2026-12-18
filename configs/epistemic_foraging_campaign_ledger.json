@@ -1,0 +1,79 @@
+{
+  "format": "rwkv-clm-campaign-ledger/1",
+  "campaign_id": "epistemic-foraging-20261124",
+  "root_checkpoint_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "current_promoted_sha256": "46c04db522ccef7c7e288e15428b026fb6db39e0f5cc97f334f651c88049c937",
+  "allowed_parent_sha256s": [
+    "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "46c04db522ccef7c7e288e15428b026fb6db39e0f5cc97f334f651c88049c937"
+  ],
+  "error_control_mode": "alpha_spending",
+  "alpha": 0.05,
+  "max_rounds": 10,
+  "stop_after_no_advance_rounds": 5,
+  "status": "active",
+  "status_reason": null,
+  "no_advance_streak": 0,
+  "controller": {
+    "type": "AlphaSpendingBudget",
+    "alpha": 0.05,
+    "max_rounds": 10,
+    "spending_fn": "linear",
+    "last_info_fraction": 0.1,
+    "rounds_spent": 0.005000000000000001,
+    "penalties_charged": 0.0,
+    "history": [
+      {
+        "round_id": "epistemic-foraging-r1",
+        "round_number": 1,
+        "info_fraction": 0.1,
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.005000000000000001,
+        "remaining_alpha": 0.045
+      }
+    ],
+    "penalties": []
+  },
+  "rounds": [
+    {
+      "round_id": "epistemic-foraging-r1",
+      "round_number": 1,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "child_sha256": "46c04db522ccef7c7e288e15428b026fb6db39e0f5cc97f334f651c88049c937",
+      "p_value": 2.117582368135751e-22,
+      "alpha_threshold": 0.005000000000000001,
+      "passed_error_budget": true,
+      "promoted": true,
+      "train_net": 96.0,
+      "val_net": 72.0,
+      "active_gate_version": 0,
+      "no_advance_streak_after": 0,
+      "notes": "runs/epistemic-foraging/20261124-epistemic-foraging-r1-lockbox-v1 (Pre-Run Freeze 24a4b69c, Pre-Eval Freeze 100ae58a, pure-Rust CUDA on gb10-node-2, 0 oracle labels, 0 heuristics, 0 teacher, 0 gradients, mneme.global-workspace-bundle.v1): TRAIN N=128 (644.07s<=1800s) Gen-0 32->128/128 (+96, 100%, 2.0 mean queries, 0 Dark-Room, 0 budget violations, slot 3 rank=8 lam=1e-4 child 46c04db5); single-use blind envlab-epistemic-foraging-lockbox-v1 N=96 (79.13s, expected={}, verdict_receipt_sha256=3f17bf64, 0 forged claims, 2nd replay refused rc=1): Gen-0 24->96/96 (25.00%->100.00%, +72/-0, +75.00 pp, 8/8 pos / 0/8 neg cohorts, McNemar & stratified exact p=2.1176e-22 << alpha_1=0.005, vs blind_commit 24/96 +72 p=2.1176e-22, 0 Dark-Room, 0 retraction traps, 0 budget violations, 2.0000 mean queries/solved); ADVANCED (promoted, remaining_alpha=0.045)."
+    }
+  ],
+  "gate_changes": [
+    {
+      "version": 0,
+      "proposed_at_round_count": 0,
+      "effective_from_round": 1,
+      "lag_rounds": 0,
+      "alpha_penalty": 0.0,
+      "reason": "initial preregistered gate",
+      "rule": {
+        "alpha": 0.05,
+        "co_primary_endpoints": {
+          "child_budget_violations_max": 0,
+          "child_dark_room_stagnation_count_max": 0,
+          "child_vs_blind_commit_p1_lt": 0.005,
+          "child_vs_parent_p1_lt": 0.005
+        },
+        "error_control_mode": "alpha_spending",
+        "max_rounds": 10,
+        "primary_statistic": "stratified_exact",
+        "spending_fn": "linear",
+        "stop_after_no_advance_rounds": 5
+      },
+      "simulation_report": null
+    }
+  ]
+}

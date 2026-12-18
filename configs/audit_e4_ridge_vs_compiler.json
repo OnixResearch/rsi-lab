@@ -1,0 +1,166 @@
+{
+  "format": "rwkv-clm-audit-e4-ridge-vs-compiler/1",
+  "experiment": "E4",
+  "experiment_id": "E4",
+  "title": "Experiment E4: Plain Constrained Closed-Form Ridge Distillation vs Weight Compiler",
+  "question": "Does the weight compiler beat plain closed-form float64 ridge least-squares distillation of the exact same oracle targets under the same solo nullspace and Frobenius/relative norm budget?",
+  "settles": "Finding 1 (oracle distillation provenance) and what the weight compiler itself adds beyond constrained distillation",
+  "decision_rule": "If plain distillation matches, describe the method as constrained distillation, not self-improvement.",
+  "scope_qualifier": "Python simulator, rules-table messaging, 2-4-agent VAL teams",
+  "optimizer_updates": 0,
+  "teacher_calls": 0,
+  "val_worker_budget_s": 3600,
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent": {
+    "role": "generation-3 round-9 replicated experimental checkpoint (child_3)",
+    "path": "runs/weight-compiler/20261117-09/candidate-3",
+    "projection_sha256": "c035265d3f732a6c32310a47a4b8cd0c300ac3ef9bd4db086df5d3746ef220be",
+    "projection_json_sha256": "56d4131ab0bcf5eb203de9c7ad4c5910c1ccc3b68ff6763f7a8ae3959ae05bd6"
+  },
+  "compiler_candidate": {
+    "role": "generation-4 round-13 promoted compiler checkpoint (child_4, apex3-full-head)",
+    "path": "runs/weight-compiler/20261119-13/candidate-0",
+    "projection_sha256": "f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220",
+    "projection_json_sha256": "d374d47ba480302936ee8d3f9b0f4cc2fcc30763b523be0195ceff971531ba06",
+    "compiler_implementation": "rwkv_clm_adapter.editgate.comm_latent_apex.compile_track_b_candidates",
+    "relative_norm": 0.010428225821011371,
+    "per_layer_relative_norms": {
+      "head.inp": 0.010965770720842843,
+      "head.hidden.0": 0.005026068765630512,
+      "head.out": 0.017883530169857623
+    }
+  },
+  "ridge_candidate": {
+    "role": "plain constrained closed-form float64 ridge distillation baseline (e4-ridge-distill-full-head)",
+    "path": "runs/weight-compiler/20261121-e4-ridge/ridge_candidate",
+    "projection_sha256": "d2fc0978b54d7da3b5fbe27397f24cbb4fcacca583f4a1fe34feeecd6766420b",
+    "projection_json_sha256": "614171b7bac6553cea4b6b9abd45b311754c7b3a36e9952b57158aee1487479f",
+    "e4_receipt_sha256": "2069b276f131a51d447c7fcc5ddfbd301de19c0d3720d1c57012aa2130e4e2a7",
+    "relative_norm": 0.015080154542849587,
+    "max_solo_drift_f64": 7.525463679085206e-12,
+    "solo_choice_changes_f32": 0,
+    "optimizer_updates": 0,
+    "teacher_calls": 0
+  },
+  "train_capture": {
+    "round": 13,
+    "path": "runs/weight-compiler/20261119-13",
+    "all_decisions_sha256": "bc821fa46bee414d9a44bfb322f92f4057b78fdcd1d0f1d1c9aa4d11ab3ef28d",
+    "input_features_sha256": "96ea4fdbccff66864e348b6b64bdab7010f2b1f20f97bc91533fac10a73f828c",
+    "retention_anchors_sha256": "57c412068b630957922e9c6e7f173446ba1b902dbc9b782e5b7525f7da227fab",
+    "prior_solo_bank_decisions_file": "prior-solo-bank.json",
+    "prior_solo_bank_decisions_sha256": "71adc30dcb864784aa6298547053026d21860ea22ffda048af4d051ce69159e3",
+    "prior_solo_bank_features_file": "prior-solo-bank.safetensors",
+    "prior_solo_bank_features_sha256": "43923f4c59daf75915c2da8370db4c6a8a1c75e908e2c4d766677e9d5d0a1617",
+    "target_source": "counterfactual",
+    "target_source_description": "Empirical simulator counterfactual branching scores (sim/plan_exec.py:evaluate_counterfactual_candidates) captured on Round 13 failed TRAIN multi decisions (305 counterfactual decisions; 134 positive-regret targets), identical to the compiler's target surface."
+  },
+  "distillation": {
+    "format": "rwkv-clm-ridge-distill/1",
+    "implementation": "rwkv_clm_adapter.editgate.ridge_distill.fit_constrained_ridge_head",
+    "candidate_name": "e4-ridge-distill-full-head",
+    "layer": "all",
+    "editable_parameters": [
+      "head.inp.weight",
+      "head.inp.bias",
+      "head.hidden.0.weight",
+      "head.hidden.0.bias",
+      "head.out.weight"
+    ],
+    "frozen_parameters": [
+      "head.norms.0.weight",
+      "head.norms.0.bias",
+      "head.out.bias",
+      "logit_scale"
+    ],
+    "ridge_lambda": 1.0,
+    "norm_budget": 0.018,
+    "layer_norm_budgets": {
+      "head.inp": 0.011,
+      "head.hidden.0": 0.018,
+      "head.out": 0.018
+    },
+    "solo_rank_rtol": 1e-10,
+    "max_hard_rank": null,
+    "solo_scope": "solo_success",
+    "target_source": "counterfactual",
+    "target_scope": "failed_multi",
+    "include_helper_terminal_complete": true,
+    "include_prior_solo_bank": true,
+    "optimizer_updates": 0,
+    "teacher_calls": 0
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v35.json",
+    "sha256": "082c2587b473131dfd93b5798b0831e2026950173221d2a9e6ebbcf45642e624",
+    "pools": 309,
+    "normalized_parents": 11806,
+    "rule": "Exclude 100% of normalized_parent scenario identities from all 309 prior exposed pools (11806 IDs, including Round 34, E2, and E1)."
+  },
+  "validation": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "run_kind": "experiment",
+    "experiment": "E4",
+    "arm_a_role": "plain constrained float64 ridge distillation baseline (ridge_candidate)",
+    "arm_b_role": "weight compiler candidate (child_4, f6ccd178b30b7cf5f117b2ebb6e5077de540f7ca028acfd60db3547293a6f220)",
+    "episodes_per_cohort": 24,
+    "cohort_seeds": [
+      281565201,
+      281565202,
+      281565203,
+      281565204,
+      281565205,
+      281565206,
+      281565207,
+      281565208
+    ],
+    "controller": {
+      "action": "argmax",
+      "batch_worlds": 1,
+      "communication": "rules",
+      "max_pendings": 256,
+      "rust_parity_defer": true,
+      "sidecar": null
+    },
+    "sample": {
+      "categories": {
+        "changed_question": 1.0,
+        "correction": 1.0,
+        "delayed_fact": 1.0,
+        "dependent": 1.5,
+        "no_comm": 1.0
+      },
+      "p_intervention": 0.5
+    },
+    "primary": {
+      "metric": "whole-task all_correct",
+      "primary_statistic": "stratified_exact",
+      "secondary_statistics": [
+        "cmh_stratified",
+        "paired_cohort_t95",
+        "cohort_counts"
+      ],
+      "alpha": 0.05
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 1,
+      "minimum_net_solo_gains": 0,
+      "rule": "Compare solo retention on the identical 8x24 fresh VAL cohorts; zero net solo regression required for either arm to claim clean preservation."
+    },
+    "execution": {
+      "model_worker_seconds_total": 3600,
+      "memory_max_gib": 48,
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "threads": 2,
+      "network": "model workers network-isolated",
+      "optimizer_updates": 0,
+      "teacher_calls": 0,
+      "production_promotion": false,
+      "retries": 0,
+      "test_execution": false
+    },
+    "order": "arm_a then arm_b on even zero-based cohorts, arm_b then arm_a on odd cohorts; multi then solo within each arm",
+    "decision_rule": "If plain distillation matches, describe the method as constrained distillation, not self-improvement."
+  }
+}

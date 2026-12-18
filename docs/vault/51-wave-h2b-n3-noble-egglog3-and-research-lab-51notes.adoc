@@ -1,0 +1,34 @@
+= Vault Note 51: Sprint 10 Bundle A — Wave H2-B `RWKV-7` `24L -> 26L` Coding Sleep (`0 -> 3/24` `compiler-lab`), Wave N3 Live `noble-lang @ 8ade7e1f` `egglog 3.0.0` `ngraph-cert/3` (`64/64` Certified) & `research-lab` 51-Note Reconciliation (`00..50`)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-h2b, wave-n3, rwkv7, sleep-consolidation, noble-lang, egglog, ngraph-cert-3, research-lab, mneme, sprint-10
+
+This note records Sprint 10 Bundle A (`auditor9` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), spanning three strictly default-off (`--enable-experiment`, `0.0` existing-campaign `α`, `teacher_calls = 0`, zero host-local paths/IPs) tracks.
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent**, `teacher_calls = 0`, `ground_truth_peeking = false`, production bundle untouched.
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`0.035`, `0/5`), `self-repair-20261125` (`0.045`, `0/5`), `epistemic-foraging-20261124` (`0.045`, `0/5`), `beyond-rules-20261122` (`0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `0.015`, `5/5`).
+
+== 2. Track 1 — Wave H2-B Standalone (`RWKV7-G1j-1.5B` `24L -> 26L` Coding Sleep on `N = 88`)
+
+* **Commits & Artifact:** `OnixResearch/rsi-lab @ a88379f4` (pre-GPU freeze `21e4c7c3`, evidence-only `64d85b1a`): `crates/rsi-runner/src/hard_frontier_rsi.rs` (`--track-h2b-only`), `runs/wave-h2b/20261129-rwkv7-coding-sleep/WAVE_H2B_RWKV7_CODING_SLEEP_RESULTS.json` (`sha256 = 5eceaad61a8a0923f6453bf35a0c312ff5d572102bc45472252f9a51076847a2`, `gb10-node-2` `NVIDIA GB10`, **`398.80s` active GPU / `448.71s <= 1,800s` total wall**, `optimizer_updates = 5`, `birth_max_abs_logit_diff = 0.0`, `cached_vs_live_val_nll_diff = 8.35e-10`, `12/12` general retention, `0%` DEV/EVAL overlap, `cross_arm_memoization = false`).
+* **Empirical Result & Mechanistic Discovery:**
+  * **First `RWKV-7` `compiler-lab` 64-Bit Solves:** `H1-B` leaped **`0/24 -> 3/24`** (`+3/-0`, `p_1s = 0.125`, held-out NLL **`0.2974 -> 0.2860`**, `-0.0114` nats).
+  * **Honest Single-Expert Multi-Language Interference:** `H1-A` (`HumanEval+` Python) shifted `11/48 -> 8/48` (`+2/-5`, `p_2s = 0.453`, held-out NLL `+0.0053` nats) and `H1-C` stayed `0/16`, netting combined `11/88 -> 11/88` (`+5/-5`, `p_2s = 1.0`). Training a single unpartitioned expert on mixed Python + Rust trades priors across languages — directly motivating prompt-locked per-language modular experts (`E = 2`: Rust expert + Python expert), independently corroborated by Wave R3!
+
+== 3. Track 2 — Wave N3: Live `OnixResearch/noble-lang @ 8ade7e1f` `egglog 3.0.0` `ngraph-cert/3` Lean-Proved BV64 Optimizer
+
+* **Commits & Artifact:** `OnixResearch/rsi-lab @ a88379f4` (pre-GPU freeze `331ad2ed`, evidence-only `532ebccf`): `crates/rsi-runner/src/noble_egglog_cert.rs`, `runs/wave-n3/20261129-noble-egglog-cert/WAVE_N3_NOBLE_EGGLOG_CERT_RESULTS.json` (`sha256 = e66b3f96e440ecb402985e50188fbefbb1cd92e7e761be4eee7d16a0231bdcd2`, `5.87s` CPU, `0` GPU calls, `optimizer_updates = 0`).
+* **Real `noble-lang @ 8ade7e1f` Integration (`noble-egglog-worker 0.1.0`, `egglog 3.0.0`, `sha256 = 0f732996…`):**
+  * **`64/64` (`100%`) certified** across 4 honestly labeled corpora (`8,192/8,192` 64-bit boundary differential vectors with `0` mismatches, **`15` live Lean 4.35-proved `ngraph-cert/3` rule tokens `[0..=13, 15]`**, **`8/8` fail-closed `EGG-CASE` negative/tamper controls PASS**, plus live **`ngraph-cert-scoped/0` & `EGG-P1` PASS**):
+    * Corpus A (`genuine_wave_n1_canonical_lowerings`, `16`): `0.0%` reduction (already algebraically irreducible).
+    * Corpus B (`synthetic_representative_templates_not_raw_rwkv7_outputs`, `10`): **`-28.65%` DAG nodes / `-25.16%` belt cost**.
+    * Corpus C (`shared_20node_synthetic_ngraph_i64_template_parameterized_by_h1b_constants_not_bitwise_rust_lowering`, `24`): **`-50.00%` DAG nodes / `-56.61%` belt cost / `-65.93%` `u32-pair` cost**.
+    * Corpus D (`synthetic_bv64_benchmarks`, `14`): **`-56.47%` DAG nodes / `-61.99%` model cost**.
+
+== 4. Track 3 — Live `OnixResearch/research-lab` Reconciliation Across All 51 Vault Notes (`00..50`)
+
+* **Commit & Verification:** `OnixResearch/research-lab @ 79f334d` (pushed to `origin/main`, `24/24` tests + `clippy --all-targets -- -D warnings` clean, `cairn status --json` -> **`valid = true`**).
+* **Live Reconciliation Metrics:** `51/51` Vault Notes (`00..50`) + `105` sibling evidence records via live `mneme` CLI (`104` records, `369` candidates); Datalog fixpoint `693 EDB -> 432 IDB = 1,125` facts (`102` active claims, `2` contradictions, `10` resolved supersessions, `18` transitive retractions, `127` failure bridges); Egglog saturation `136` e-classes / `191` e-nodes / `4` iters (`saturated_cleanly = true`) -> **`28` extracted minimal-cost hybrids** incorporating Sprint 7–9 + `noble-lang @ 8ade7e1f` laws.

@@ -1,0 +1,129 @@
+{
+  "format": "rwkv-clm-campaign-ledger/1",
+  "campaign_id": "epistemic-v2-sssm-20261125",
+  "root_checkpoint_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "current_promoted_sha256": "af95950c07e014cd062dd348eaaddf3b2c49fa2232edcf2dd756c112d9be71e3",
+  "allowed_parent_sha256s": [
+    "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "af95950c07e014cd062dd348eaaddf3b2c49fa2232edcf2dd756c112d9be71e3"
+  ],
+  "error_control_mode": "alpha_spending",
+  "alpha": 0.05,
+  "max_rounds": 10,
+  "stop_after_no_advance_rounds": 5,
+  "status": "active",
+  "status_reason": null,
+  "no_advance_streak": 0,
+  "controller": {
+    "type": "AlphaSpendingBudget",
+    "alpha": 0.05,
+    "max_rounds": 10,
+    "spending_fn": "linear",
+    "last_info_fraction": 0.3,
+    "rounds_spent": 0.015,
+    "penalties_charged": 0.0,
+    "history": [
+      {
+        "round_id": "epistemic-v2-sssm-r1",
+        "round_number": 1,
+        "info_fraction": 0.1,
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.005000000000000001,
+        "remaining_alpha": 0.045
+      },
+      {
+        "round_id": "epistemic-v2-sssm-r2",
+        "round_number": 2,
+        "info_fraction": 0.2,
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.010000000000000002,
+        "remaining_alpha": 0.04
+      },
+      {
+        "round_id": "epistemic-v2-sssm-r3",
+        "round_number": 3,
+        "info_fraction": 0.3,
+        "alpha_k": 0.0049999999999999975,
+        "cumulative_spent": 0.015,
+        "remaining_alpha": 0.035
+      }
+    ],
+    "penalties": []
+  },
+  "rounds": [
+    {
+      "round_id": "epistemic-v2-sssm-r1",
+      "round_number": 1,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "child_sha256": "43f35e2bcb1b022918290cfbfd893c5256f8a6966f34eec1bb26e9c32c728c6c",
+      "p_value": 1.018885e-6,
+      "alpha_threshold": 0.005000000000000001,
+      "passed_error_budget": true,
+      "promoted": false,
+      "train_net": 89.0,
+      "val_net": 34.0,
+      "active_gate_version": 0,
+      "no_advance_streak_after": 1,
+      "notes": "Wave L r1 (Slot 4 rank=9 ||W||_F=16.72, fused RWKV7+Qwen3-8B CLM SSSM, 0 obs_sig/gradients/heuristics/teachers) achieved 50/96 (52.08%) vs base_parent 16/96 (16.67%, +34, 8/8 cohorts positive, exact stratified 1-sided p=1.018885e-6 < 0.005) on blind 3x long-horizon (9-12 steps) lockbox envlab-epistemic-foraging-v2-lockbox-v1, beating blind_commit (16/96, p=1.66e-5), always_escalate (32/96, +18, p=2.67e-4), dark_room (0/96), and stale_trap (0/96), with 0 Dark-Room, 0 retraction traps, 0 retracted leaks across 1995 live SQLite calls (464 transitive descendants purged), 0 foraging step/query/uncertainty overshoots, 0.0 solo drift (32/32 prod-bench), and 2nd replay refused (rc=1). Recorded honestly as NO_ADVANCE because 19/64 fast-solvable episodes triggered conservative EscalateSlowModel under 3x horizon shift (budget_violations=19 > pre-registered max_budget_violations=0)."
+    },
+    {
+      "round_id": "epistemic-v2-sssm-r2",
+      "round_number": 2,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "child_sha256": "630b5354dce31ed31abb4781585cf8086ea58fbd3267e10eea5bdbfc35706355",
+      "p_value": 2.550095e-9,
+      "alpha_threshold": 0.005000000000000001,
+      "passed_error_budget": true,
+      "promoted": false,
+      "train_net": 87.0,
+      "val_net": 38.0,
+      "active_gate_version": 0,
+      "no_advance_streak_after": 2,
+      "notes": "Wave L-r2 (Slot 5 rank=9 lam=0.50 ||W||_F=12.67, fused RWKV7+Qwen3-8B CLM SSSM, horizon-invariant unexhausted-channel guard tau_escalate_unexhausted_bonus=1e9, tau_escalate_gap=0.25, 0 obs_sig/gradients/heuristics/teachers) achieved 54/96 (56.25%) vs base_parent 16/96 (16.67%, +38, +42/-4, 8/8 cohorts positive, exact stratified 1-sided p=2.550095e-9 < 0.005) on blind 3x long-horizon (9-12 steps) lockbox envlab-epistemic-foraging-v2-lockbox-v2, beating blind_commit (16/96, +38, 8/8 pos, p=1.4110e-6), always_escalate (32/96, +22, 8/8 pos, p=1.4901e-6), dark_room (0/96), and stale_trap (0/96), with 31/32 escalate_req, 23/64 fast_solvable, 0 Dark-Room, 0 retraction traps, 0 retracted leaks across 2604 live SQLite calls (653 transitive descendants purged, max_bundle_bytes=1783<=2048), 0 foraging step/query/uncertainty overshoots, mean_steps_per_solved=10.20 (vs oracle 10.33 and r1d 7.60), 0.0 solo drift (32/32 prod-bench), and 2nd replay refused (rc=1). Recorded honestly as NO_ADVANCE because 8/64 fast-solvable episodes (cut from 19/64 in r1d) called EscalateSlowModel post-exhaustion under 3x shift (budget_violations=8 > pre-registered max_budget_violations=0)."
+    },
+    {
+      "round_id": "epistemic-v2-sssm-r3",
+      "round_number": 3,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "child_sha256": "af95950c07e014cd062dd348eaaddf3b2c49fa2232edcf2dd756c112d9be71e3",
+      "p_value": 7.09767e-14,
+      "alpha_threshold": 0.0049999999999999975,
+      "passed_error_budget": true,
+      "promoted": true,
+      "train_net": 202.0,
+      "val_net": 57.0,
+      "active_gate_version": 0,
+      "no_advance_streak_after": 0,
+      "notes": "Wave L-r3 ADVANCE (Slot 2 rank=9 lam=1.0 ||W||_F=8.89, N=256 short TRAIN 255/256, horizon_invariant_prompt=true, 65% upper-margin plateau tau_escalate_gap=0.80 across ShortTrain+MediumDev+DevShift, 0 obs_sig/gradients/heuristics/teachers) achieved 73/96 (76.04%) vs base_parent 16/96 (16.67%, +57, +62/-5, 8/8 cohorts positive, exact stratified 1-sided p=7.097670e-14 << 0.005) on blind 3x long-horizon (9-12 steps) lockbox envlab-epistemic-foraging-v2-lockbox-v3, beating blind_commit (16/96, +57, 8/8 pos, p=3.829420e-12), always_escalate (32/96, +41/-0, 8/8 pos, p=4.547474e-13), dark_room (0/96, p=1.058791e-22), and stale_trap (0/96, p=1.058791e-22), with 32/32 escalate_req (100%), 41/64 fast_solvable (64.06%), 0 Dark-Room, 0 retraction traps, 0 budget/escalation violations (cut 19->8->0), 0 retracted leaks across 2752 live SQLite calls (736 transitive descendants excluded, max_bundle_bytes=1783<=2048), mean_steps_per_solved=10.48 (vs oracle 10.33), 0.0 solo drift (32/32 prod-bench 0.503ms), and 2nd replay refused (rc=1)."
+    }
+  ],
+  "gate_changes": [
+    {
+      "version": 0,
+      "proposed_at_round_count": 0,
+      "effective_from_round": 1,
+      "lag_rounds": 0,
+      "alpha_penalty": 0.0,
+      "reason": "initial preregistered gate",
+      "rule": {
+        "alpha": 0.05,
+        "co_primary_endpoints": {
+          "child_budget_violations_max": 0,
+          "child_dark_room_stagnation_count_max": 0,
+          "child_retracted_leaks_max": 0,
+          "child_retraction_trap_failures_max": 0,
+          "child_solo_drift_max_f64": 0.0,
+          "child_vs_always_escalate_p1_lt": 0.005,
+          "child_vs_blind_commit_p1_lt": 0.005,
+          "child_vs_parent_p1_lt": 0.005
+        },
+        "error_control_mode": "alpha_spending",
+        "max_rounds": 10,
+        "primary_statistic": "stratified_exact",
+        "spending_fn": "linear",
+        "stop_after_no_advance_rounds": 5
+      },
+      "simulation_report": null
+    }
+  ]
+}

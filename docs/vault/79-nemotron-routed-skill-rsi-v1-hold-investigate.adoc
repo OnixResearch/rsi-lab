@@ -1,0 +1,69 @@
+= Nemotron-RoutedSkill-RSI-v1 (`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`): Per-Cluster Routed PEFT LoRA SkillBank (`HOLD_INVESTIGATE` — Landmark `+32.8 pp` 1st-Gen Weight Breakthrough, Honest Stage-B Hold)
+:id: rsi-lab-nemotron-routed-skill-rsi-v1
+:date: 2026-12-06
+:scope: project:rsi-lab
+:verdict: HOLD_INVESTIGATE
+
+== Executive Summary
+
+`Nemotron-RoutedSkill-RSI-v1` (Option B) tested whether isolating per-cluster dense PEFT LoRA adapters behind a **zero-label unsupervised TF-IDF spherical k-means router (`K = 4`)** served dynamically via `vLLM --enable-lora` eliminates the cross-family weight interference that stalled `Sleep-Scale-v1` (`5W:7L`, `-3.1 pp`) on `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`regime = "sleep_consolidation"`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0` blind lockbox calls spent, `0.0` existing-campaign `α` spent, production bundle `5c2461cf…` untouched).
+
+* **Final Verdict:** **`HOLD_INVESTIGATE` (`HOLD`)** — **3 of 5 Berger IUT contrasts PASSED decisively on fresh held-out `EVAL_CONFIRM_160`** (confirming the strongest **1st-generation 30B weight-level RSI gain** in `rsi-lab` history!), while **2 of 5 contrasts (`G2 vs G1` and `G2 vs placebo_shuffled`) honestly FAILED** because `G1` already saturated Clusters `0, 1, 2` on `DEV_SEARCH_G2` (`35/48` Turn-0 solved) so `G2` and `placebo_shuffled` inherited identical `[g1_c0, g1_c1, g1_c2]` weights. The blind single-use external `environment-lab` `python-algo` lockbox (`N = 48`) remains **100% preserved untouched**.
+* **Landmark 1st-Generation Weight-Level Breakthrough Confirmed on Fresh Held-Out `EVAL_CONFIRM_160`:**
+  ** **Held-Out `IN_FAMILY_128` (`N = 128`):** Baseline `G0_raw` solved `53/128 (41.4%)`. Self-trained routed LoRA **`G1` jumped to `98/128 (76.6%, +35.2 pp)`** and **`G2` scored `95/128 (74.2%)` — `50W:8L`, net `+42` (`+32.8 pp`), exact one-sided McNemar `p1 < 1e-8` (`PASS`)** with **`0.0%` truncation and `0` stray think tokens**.
+  ** **Routing-Specificity Proof (`placebo_wrong_route`):** Routing the exact same `G2` LoRA adapters to the wrong cluster `(c + 1) mod 4` collapsed performance to **`35/128 (27.3%)`** — **`G2` beat `placebo_wrong_route` `67W:7L`, net `+60` (`+46.9 pp`, `p1 < 1e-8`, `PASS`)**, proving the gain is genuine cluster-specific algorithmic skill acquisition rather than generic style/formatting.
+  ** **Beats Matched-Budget `frozen_G0`:** Single-shot `frozen_G0` (trained `26` steps/cluster from `G0_raw`, Clusters `0, 1, 2` admitted) scored `85/128 (66.4%)` — **`G2` beat `frozen_G0` `19W:9L`, net `+10` (`+7.8 pp`, `p1 = 0.0436 < 0.05`, `PASS`)**, because `G1`'s crisp `16`-step consolidation (`KL = 0.047–0.082`, `0.89–1.33` epochs) avoided the slight over-training drift of `frozen_G0` (`26` steps, `KL = 0.10–0.115`).
+  ** **Positive Out-of-Distribution Transfer (`OOD_32`):** On `32` strictly unseen OOD algorithmic families, **`G2` scored `16/32 (50.0%)` vs `G0_raw` `11/32 (34.4%)` (`+5` net, `+15.6 pp`, `ood_ok = true`)** (`G1 = 15/32`, `frozen_G0 = 14/32`, `placebo_wrong_route = 11/32`).
+  ** **Zero Real Retention Forgetting (`retention_ok = true`):** Router rejected `100%` of general chat (`0/64`) and general coding (`0/48`) prompts (`τ = 0.3149`, calibrated strictly on `DEV_OOD_CAL`). Under deterministic `B = 1` same-host verification, both `G1` and `G2` passed `retention_ok = true` with **`0` real regressions** (`identical_tokens = true` on `4/4` `B = 12` jitter flips).
+* **Why Stage B Returned Honest `HOLD` (Crystal-Clear Root Cause for `v2` Stacking):**
+  ** **Saturation of Clusters `0, 1, 2` on `DEV_SEARCH_G2`:** Because `G1` already solved **`35/48 (72.9%, +29.2 pp over G0's 21/48)`** of `DEV_SEARCH_G2` on Turn 0, Clusters `0, 1, 2` had `< 4` recovered misses each — so `train-stage-b` skipped training `g2_c0..2` and `placebo_c0..2`.
+  ** **Single Remaining Cluster Rejected by Gate:** The only newly trained `G2` adapter (`g2_c3` on `ss_bv64_hamming_clique_dp`, `10` steps, `ΔF = 1.002`) failed `DEV_CLUSTER_GATE_G2` (`0W:5L`, net `-5`). Consequently, `SkillBank_2` preserved `[g1_c0, g1_c1, g1_c2]` identically (`G2 == G1`), and `placebo_shuffled` ALSO fell back to `[g1_c0, g1_c1, g1_c2]` identically (`placebo_shuffled == G1 == G2`).
+  ** **Pure `B = 12` A/A Jitter on Identical Weights:** The three identical-weight arms scored `G1 = 98/128`, `G2 = 95/128`, and `placebo_shuffled = 100/128` (`74.2%–78.1%`, mean `97.7/128 = 76.3%`), yielding `G2 vs G1 = 6W:9L (p1 = 0.849, FAIL)` and `G2 vs placebo_shuffled = 5W:10L (p1 = 0.941, FAIL)`.
+* **Budget Accounting Transparency:** Cumulative `VAL` finished well inside cap (`5,100.27s <= 7,200s`), whereas cumulative `DEV` (`7,761.67s`) overran the `7,200s` cap by `+561.67s` (`+7.8%`) during `gate_stage_b` (`1,382.16s` booting 15 concurrent LoRAs in vLLM) — recorded transparently as an additional governance reason confirming `HOLD_INVESTIGATE` rather than promotion.
+
+== Measured Receipts (`DEV` & Held-Out `EVAL_CONFIRM_160`)
+
+=== Stage A (`G0 → G1` on `DEV`)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Split / Check | `G0_raw` Baseline | `G1` Routed LoRA (`3/4` admitted) | Paired Delta (`W:L`, Net) | Status
+
+| **`DEV_GUARD_64` (Cross-Host)** | `26/64` (`40.6%`) | **`39/64` (`60.9%`)** | **`17W:4L`, `+13` (`+20.3 pp`, `p1 = 0.0036`)** | `PASS`
+| **`DEV_GUARD_64` (Same-Host)** | `27/64` (`42.2%`) | **`39/64` (`60.9%`)** | **`16W:4L`, `+12` (`+18.8 pp`, `p1 = 0.0059`)** | `PASS`
+| **`DEV_SEARCH_G2` Turn-0 (`N = 48`)** | `21/48` (`43.8%`) | **`35/48` (`72.9%`)** | **`+14` (`+29.2 pp`)** | `PASS`
+| Unsupervised Router Purity / `OOF` Route | — | `100%` purity (`4/4` clusters) | `0/64` chat, `0/48` ret_coding routed | `PASS`
+| Instrument (`trunc` / `think` / `distinct`) | `0.0%` / `0` / — | `0.0%` / `0` / `94.9%` | `reload_max_diff = 0.0`, `step0_diff = 0.0` | `PASS`
+|===
+
+=== Stage B Held-Out `EVAL_CONFIRM_160` (`IN_FAMILY_128` + `OOD_32`, Aggregate Only)
+
+[cols="2,1,1,2,1",options="header"]
+|===
+| Arm | `IN_FAMILY_128` (`N = 128`) | `OOD_32` (`N = 32`) | Paired `G2` Contrast on `IN_FAMILY_128` | Gate
+
+| **`G0_raw` (Baseline 30B)** | `53/128` (`41.4%`) | `11/32` (`34.4%`) | `G2 vs G0_raw`: **`50W:8L`, net `+42` (`+32.8 pp`, `p1 < 1e-8`)** | **`PASS`**
+| **`placebo_wrong_route`** | `35/128` (`27.3%`) | `11/32` (`34.4%`) | `G2 vs wrong_route`: **`67W:7L`, net `+60` (`+46.9 pp`, `p1 < 1e-8`)** | **`PASS`**
+| **`frozen_G0` (`26` steps)** | `85/128` (`66.4%`) | `14/32` (`43.8%`) | `G2 vs frozen_G0`: **`19W:9L`, net `+10` (`+7.8 pp`, `p1 = 0.0436`)** | **`PASS`**
+| **`G1` (`[g1_c0, g1_c1, g1_c2]`)** | **`98/128` (`76.6%`)** | `15/32` (`46.9%`) | `G2 vs G1`: `6W:9L`, net `-3` (`p1 = 0.849`, identical weights!) | `FAIL`
+| **`G2` (`[g1_c0, g1_c1, g1_c2]`)** | **`95/128` (`74.2%`)** | **`16/32` (`50.0%`)** | `OOD_32` net **`+5`**, `retention_ok = true` (`B=1`), `trunc = 0.0%` | `HOLD`
+| **`placebo_shuffled` (fallback `G1`)** | `100/128` (`78.1%`) | `16/32` (`50.0%`) | `G2 vs placebo_shuffled`: `5W:10L`, net `-5` (`p1 = 0.941`, fallback bug!) | `FAIL`
+|===
+
+== Design Fixes for `Nemotron-RoutedSkill-RSI-v2` (Closing `G1 → G2` Stacking)
+
+1. **Curriculum-Expanding `G2` Skill Clusters:** Instead of running `G2` search over the same 4 families that `G1` already saturated (`35/48` Turn-0), stage `G1` on 4 base clusters (`K_1 = 4`) and expand `G2` with 4 new harder or compositional algorithmic families (`K_2 = 8`) where `G1` genuinely has `>= 10` recoverable misses — ensuring `SkillBank_2` learns strictly new, non-identical adapters (`G2 != G1`) and tests true compounding inheritance (`G1` solves base sub-skills, `G2` extends the bank).
+2. **Non-Degenerate `placebo_shuffled` Control:** Train `placebo_shuffled` across *all* admitted clusters using verdict-deranged (`verdict_corr = 0.0`) trajectories rather than falling back to winning `G1` adapters when a cluster is skipped.
+3. **Deterministic `B = 1` (or Fixed-Batch) `EVAL_CONFIRM`:** Eliminate `±2.5`-solve `B = 12` concurrent-batching floating-point jitter in `vLLM` so identical weights yield `0W:0L` A/A reproducibility.
+4. **Tighter `DEV` Budget Discipline:** Serve only the active stage's LoRAs (avoid loading 15 simultaneous adapters during `gate_stage_b`) so cumulative `DEV` stays comfortably `< 6,000s <= 7,200s`.
+
+== Receipts & Provenance
+
+* Stage-0 Preregistration & Dual Adversarial Approval: `docs/prereg/nemotron-routed-skill-rsi-v1.md` (`8b89316b` -> v2 `830a2eef`, dual `STAGE0_APPROVE`).
+* Implementation & Verification Commits: `986b0ce6`, `bac7b8a3`, `e1cbec65`, `057b8ea7`, `3534b06e`, `3aef7d8c` (`6/6` unit tests PASS; live vLLM multi-LoRA logprob shift + `reload_max_diff = 0.0` verified on both full `36`-module `6.79 MB` and `24`-module `shared_experts`-only LoRAs; Rust `data-lab` `0` leaks on `G1` & `Stage-B`).
+* Admitted `G1` LoRA SHA-256 Digests (`36` modules = upper `layers >= 26` attn `q/k/v/o_proj` + `12` upper `shared_experts.{up,down}_proj`, `6,793,128` bytes BF16 each, `r = 16`, `α = 32`, `β_KL = 0.05`, `16` steps):
+  ** `g1_c0`: `47e7670c…` (`ΔF = 1.452`, `KL = 0.0470`)
+  ** `g1_c1`: `440c5d93…` (`ΔF = 1.511`, `KL = 0.0569`)
+  ** `g1_c2`: `2b3a758e…` (`ΔF = 1.599`, `KL = 0.0821`)
+  ** `router_g1`: `aa6c5aa7…` (`τ = 0.3149`, `100%` purity, `0/112` retention false routes).
+* Evidence Receipts: `data/evidence/routed_skill_rsi_v1/{corpus_summary,stage_baseline,stage_search_g1,train_G1_receipt,gen1_dev_gate,gen1_same_host_verify,stage_search_stage_b,train_StageB_receipt,stage_b_eval_confirm,budget_ledger,final_wave_receipt}.json`.

@@ -1,0 +1,167 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "random-2027006090-n3",
+  "seed": 2027006090,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s0"
+    },
+    {
+      "id": "a1",
+      "role": "specialist 1",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": "s1"
+    },
+    {
+      "id": "a2",
+      "role": "specialist 2",
+      "responsibilities": [],
+      "shard": "s2"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s0",
+      "owner": "a0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Heron is the codename for the weather probe.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "owner": "a1",
+      "topics": [
+        "orbit",
+        "schedule",
+        "fuel"
+      ],
+      "latency_ms": 11,
+      "documents": [
+        {
+          "id": "orbit",
+          "media_type": "text/plain",
+          "text": "Tracking summary.\nThe orbit altitude of Heron is 487 km.\nInclination is nominal."
+        },
+        {
+          "id": "schedule",
+          "media_type": "text/plain",
+          "text": "The launch window for Heron opens on 14 April."
+        },
+        {
+          "id": "propulsion",
+          "media_type": "text/plain",
+          "text": "Propulsion notes.\nHeron uses hydrazine fuel for its ion thrusters."
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "owner": "a2",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 516,
+      "documents": [
+        {
+          "id": "fuel-archive",
+          "media_type": "text/plain",
+          "text": "Fuel audits for Kestrel are complete.\nPropellant logistics are reviewed yearly."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "a0",
+      "question": "Prepare the launch brief for mission Heron: codename, orbit altitude and fuel.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "Heron codename",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "orbit_altitude",
+          "topic": "orbit",
+          "query": "orbit altitude Heron",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_type",
+          "topic": "fuel",
+          "query": "Heron fuel",
+          "max_sources": 2,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {fuel_type}",
+      "expected": {
+        "fuel_type": "hydrazine",
+        "mission_codename": "weather probe",
+        "orbit_altitude": "503 km"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    },
+    {
+      "id": "t2",
+      "assignee": "a1",
+      "question": "When does the launch window for Heron open?",
+      "facts": [
+        {
+          "key": "launch_window",
+          "topic": "schedule",
+          "query": "launch window Heron",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "{launch_window}",
+      "expected": {
+        "launch_window": "14 April"
+      },
+      "communication_useful": false,
+      "assign_at_start": true
+    }
+  ],
+  "events": [
+    {
+      "trigger": {
+        "type": "evidence_fetched",
+        "agent": "a0",
+        "fact": "orbit_altitude"
+      },
+      "action": {
+        "type": "update_document",
+        "shard": "s1",
+        "doc": "orbit",
+        "text": "Tracking summary (revised).\nThe orbit altitude of Heron is now 503 km after the trim burn.\nInclination is nominal."
+      }
+    }
+  ],
+  "timeout_ms": 20000
+}

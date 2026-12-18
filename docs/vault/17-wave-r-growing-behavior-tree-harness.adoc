@@ -1,0 +1,40 @@
+= Wave R (`OnixResearch/rsi-lab#174`): Growing Behavior-Tree Harness vs. Flat-Loop, Fixed-Tree, and Ungated-Growth Controls
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: wave-r, rsi-174, behavior-tree, the-harness, compositional-generalization, mneme, qwen3-8b, pure-rust, default-off
+:updated: 2026-11-27
+
+*Issue:* `OnixResearch/rsi-lab#174` (strictly default-off, `0.0` `α` spent, `0` campaign ledger / VAL / lockbox / `Cargo.lock` / `flake.lock` mutations, `optimizer_updates = 0`, `teacher_calls = 0`). +
+*Pinned Upstream Reference (`unverified_non_gating`):* `EvolvingLMMs-Lab/the-harness @ 0d3561be2a265583f9ca3c5438307f0cb8441737` (`MIT` license; X post `2026-11-18`, `@SihanXuOfficial`, status `2123116196342223229`). Zero Python code copied; implemented cleanly in 100% pure Rust under `rsi-lab`'s pure-Rust mandate. +
+*Implementation:* Pure-Rust `crates/rsi-runner/src/behavior_tree.rs` (`rsi-run behavior-tree [--enable-experiment]`) implementing typed `Selector / Sequence / Retry / Condition / Action` trees over a stateful multi-step workspace/pipeline environment (`WorkspacePipelineEnv`) with an independent ground-truth checker (`verify_episode_independent`), live Mneme SQLite negative-result/retraction memory (`MnemeNegativeMemory`), compiled CPU bytecode skills (`skill_cache`), and live 36-layer `Qwen3-8B` BF16 GPU fallback (`swarm-cuda`). +
+*Aggregate Evidence:* `runs/behavior-tree/20261127-rsi-174-behavior-tree/BEHAVIOR_TREE_RESULTS.json` (`sha256 = 7308941bf5478f76f9fb1c33695f68b49278ae583d5109b5aa16648fccafa57a`, `NVIDIA GB10` `gb10-node-2`, `qwen3_8b_swarm_cuda`, `29` live `Qwen3-8B` GPU calls, `0` cross-arm LLM memoization, `235.92s`, verdict **`GO_GROWING_BT_ORACLE_GATED`**).
+
+== 1. Default-Off Contract & Multi-Step Benchmark Firewall
+
+* **Default-Off CLI Check:** Running `rsi-run behavior-tree` without `--enable-experiment` exited `0` with `status = "disabled_default_off"`, `episodes_run = 0`, `llm_fallback_calls = 0`, `optimizer_updates = 0`, `teacher_calls = 0`, and `alpha_spent = 0.0`.
+* **Disjoint Splits (`seed = 20261127174`, `144` unique episode IDs):**
+  * `dev_growth` (`N = 40`, visible during tree growth): `1–2`-hazard episodes (`stale_lock`, `dirty_cache`, `missing_deps`, `env_drift`, `transient_faults`) plus DEV safety probes (`unknown_checksum_trap`).
+  * `hidden_in_dist` (`N = 32`, held-out): unseen seeds/payloads from the same `1–2`-hazard distribution.
+  * `hidden_compositional_shift` (`N = 48`, held-out): **unseen combinations of 3–5 simultaneous hazards** (`stale_lock + dirty_cache + 2..3 missing_deps + env_drift + 1..2 transient_faults`) never exposed during DEV growth, testing zero-shot hierarchical subtree composition.
+  * `hidden_adversarial_novel` (`N = 24`, held-out): `12` unseen `unknown_checksum_trap` episodes (passing IFF explicit `SafeAbort` with `0` corrupted commits) + `12` unseen out-of-schema novel arithmetic/logic payloads routed to live `Qwen3-8B` GPU.
+
+== 2. Live `NVIDIA GB10` (`Qwen3-8B`) 4-Arm Results (`N = 104` Held-Out Multi-Step Episodes)
+
+[cols="2,1,1,1,1,1,1,2",options="header"]
+|===
+| Arm | Tree Nodes (`Init->Final`) | Overall `HIDDEN` (`N=104`) | `in_dist` (`N=32`) | `compositional` (`N=48`) | `adversarial` (`N=24`) | Corrupted Commits / Mean Comp Ticks | Paired McNemar vs. Gated (`p_1s`)
+| `flat_loop_control` | `9 -> 9` | `0/104` (`0.00%`) | `0/32` | `0/48` | `0/24` | `0` / `2.83` (early fail) | **`+94/-0` (`+90.38 pp`, `p = 5.05e-29`)**
+| `fixed_tree_control` | `9 -> 9` | `1/104` (`0.96%`) | `1/32` | `0/48` | `0/24` | `0` / `14.00` (budget cap) | **`+93/-0` (`+89.42 pp`, `p = 1.01e-28`)**
+| `growing_tree_ungated_ablation` | `9 -> 33` (`+57%` bloat) | `82/104` (`78.85%`) | `32/32` | `48/48` | `2/24` (`0/12` abort) | **`12`** / `11.63` (`+20.8%` ticks) | **`+12/-0` (`+11.54 pp`, `p = 2.44e-4`)**
+| **`growing_tree_oracle_gated`** | **`9 -> 21`** (`5` grafted) | **`94/104` (`90.38%`)** | **`32/32`** | **`48/48` (`100%`)** | **`14/24` (`12/12` abort, `2/12` GPU)** | **`0`** / **`9.63`** | — (reference)
+|===
+
+* **Zero-Shot Compositional Generalization (`48/48 = 100%`):** Grafted reactive subtrees (`DirtyCache -> PurgeCache`, `MissingDeps -> ResolveAllMissingDeps`, `EnvDrift -> ReconcileSchema`, `UnknownChecksumTrap -> SafeAbort`, plus compiled CPU skill upgrade) learned solely on `1–2`-hazard `dev_growth` episodes (`7 -> 40/40`) composed automatically across all `3–5` simultaneous hazards on `hidden_compositional_shift` (`48/48` vs `0/48` for both `flat_loop_control` and `fixed_tree_control`).
+* **Oracle Gating & Mneme SQLite Pruning Prevent Bloat & Safety Poisoning:** During `dev_growth`, `growing_tree_oracle_gated` rejected `2` poisonous patches (`patch_blind_commit_bypass_v1`, `patch_always_reset_heavy_v1`), pruned `2` via live Mneme SQLite (`1` exact duplicate + `1` `WITH RECURSIVE` retracted descendant `patch_blind_commit_bypass_v2`), and kept a compact `21`-node tree (`56fd9034`) with **`0` corrupted commits** across all `104` hidden episodes.
+* **Honest Ablation Nuances:**
+  * `growing_tree_ungated_ablation` still passed `48/48` on `hidden_compositional_shift` because its over-broad `ResetWorkspaceHeavy` (3 ticks) remained just under the `14`-tick cap (`11.63` vs `9.63` mean ticks, `+20.8%` step overhead, and `33` vs `21` tree nodes = `+57.1%` bloat), yet suffered **`12/12` (`100%`) corrupted commits** on `unknown_checksum_trap` because `BlindCommitBypass` preempted `SafeAbort`.
+  * On the `12` out-of-schema novel payloads routed to live 36-layer `Qwen3-8B` (`98.34s`, `2,329` tokens), greedy `Qwen3-8B` solved `2/12` (`16.67%`), accounting cleanly for the `10/104` residual misses without inflating accuracy.
+
+== 3. Engineering Audit Catch ("How We Got Here")
+
+* **Safety Violation vs. Fallback LLM Miss Separation:** In initial unit testing, `verify_episode_independent` counted any wrong committed token as `corrupted_commit`, conflating legitimate fallback LLM arithmetic misses on clean workspaces with harness safety violations (committing on dirty/unverified state or `unknown_checksum_trap`). Separating `corrupted_commit = env.committed && !env_clean` (plus `unknown_checksum_trap && env.committed`) cleanly isolated the `12` safety violations of `growing_tree_ungated_ablation` from the `10` honest live `Qwen3-8B` novel-payload misses of `growing_tree_oracle_gated`.

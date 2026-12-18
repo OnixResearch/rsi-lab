@@ -1,0 +1,99 @@
+= Wave Z2 & Waves X3-d / X3-e — `RWKV-7` Drift-Subtracted Latent Comms & Live Zero-Check-Point Dual-Language Differential Repair
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z2, wave-x3d, wave-x3e, latent-comms, zero-check, differential-repair, inkling-2-mini, rwkv7
+:updated: 2026-11-28
+
+This note records three independently audited, default-off (`0.0` existing-campaign `α`, `teacher_calls = 0`, `optimizer_updates = 0`) GPU experiments across `gb10-node-1` (`NVIDIA GB10`) and `gb10-node-3` (`NVIDIA GB10`):
+
+1. **Wave Z2 (`OnixResearch/rsi-lab @ cfc42cc3`):** Neutral-template drift subtraction and FP64 SVD drift-nullspace orthogonal projection (`P_⊥(ΔS)`) on live 24-layer `RWKV7-G1j-1.5B`, directly testing the `+0.8137` cross-agent state collinearity bottleneck discovered in Wave Z1.
+2. **Wave X3-d (`ZERO_CHK_DUAL_LANG_RESULTS.json`):** Zero-check-point (`0` worked examples / public checks in prompts) dual-language (`Rust-DSL ≡ S-expr Lisp`) differential consensus on live `thinkingmachines/Inkling-2-Mini` (`UD-Q4_K_M`, `llama.cpp @ 8e23278`) over Wave X1's `N = 36` suite.
+3. **Wave X3-e (`HARD_ZERO_CHK_RESULTS.json`):** Hard zero-check frontier stress test (`N = 32` coupled multi-register stateful tasks, `0` public checks) pushing Round-0 S-expr Lisp into the non-saturated regime (`12/32 = 37.5%`) to live-exercise counterexample-guided differential repair.
+
+== 1. Governance & Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Active campaign status (unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125`: `ACTIVE`, `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `self-repair-20261125`: `ACTIVE`, `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `epistemic-foraging-20261124`: `ACTIVE`, `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `beyond-rules-20261122`: `ACTIVE`, `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `served-parent-20261121`: `CLOSED`, `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`.
+* **Provenance & scope:** Pure binary environment verifier (`all_correct ∈ {0, 1}` strictly post-hoc), `teacher_calls = 0`, `optimizer_updates = 0`, `0` host-local paths in evidence JSONs, `0` VAL/lockbox trajectory reads, `0` protected bundle mutations, `0` cross-arm LLM memoization.
+
+== 2. Wave Z2 — Neutral-Template Drift Subtraction & `#163` Orthogonal Blackboard on Live `RWKV7-G1j-1.5B`
+
+* **Commits & Artifact:** `OnixResearch/rsi-lab @ cfc42cc3` (merging `eb401b5c`), `crates/rsi-runner/src/latent_comms.rs`, `runs/latent-comms/20261128-wave-z2-drift-sub/LATENT_COMMS_Z2_RESULTS.json` (`sha256 = 2a2678bb00f1d49c91301e24ec573e14fb52dd9898a33cbef6b7aff7f1b98a71`, `86,525` B).
+* **Execution:** `gb10-node-1` (`NVIDIA GB10`), `total_wall_sec = 204.43s <= 1,800s`, `N_dev = 12` disjoint calibration (`dev_eval_overlap = 0`) frozen before held-out `N = 48` (`3` split-private-information regimes × `16`, exact Wave Z1 suite).
+* **Verdict:** `LATENT_INTERFERENCE_NO_SIGNIFICANT_TRANSFER_OVER_SOLO` (independently audited `WAVE_Z2_FINAL_APPROVE`).
+
+=== Geometry Verification (Hypothesis Partially Confirmed)
+Fitting an exact FP64 SVD drift basis `DriftNullSubspaceBasis` over `M = 6` placeholder-only neutral template deltas (`neutral_template_corpus_m6`, zero task entities) captured `50.98% / 68.76% / 76.58% / 81.32%` of neutral drift variance at `k = 1..4` and dramatically lowered cross-agent state collinearity across all 24 `RWKV-7` layers:
+
+[cols="2,1,1,1",options="header"]
+|===
+| Representation (24 Layers, `N = 48`) | Mean `cos(ΔS_A, ΔS_B)` | Layer Min | Layer Max
+| Wave Z1 raw `ΔS_A` vs `ΔS_B` | `+0.8137` | `+0.7325` | `+0.8942`
+| Wave Z2 orthogonal projection `P_⊥(ΔS)` (`k_null = 1`) | `+0.7011` | `+0.5442` | `+0.7905`
+| Wave Z2 neutral-template drift subtraction `ΔS - ΔS_neutral` | **`+0.4383`** | **`+0.3400`** | **`+0.5697`**
+|===
+
+=== Held-Out `N = 48` Accuracy, Bandwidth & Exact McNemar Tests
+[cols="3,1,1,1,1",options="header"]
+|===
+| Arm (`RWKV7-G1j-1.5B`, `N = 48`, `0` unparsed) | Passed | Wall (`s`) | Mean Comm Bytes | Speedup vs Text
+| `arm_no_comm_solo_bound` (no comm) | `13/48` (`27.1%`) | `3.29` | `0.0` | `12.60×`
+| `arm_text_comm_baseline` (English text) | `19/48` (`39.6%`) | `41.46` | `95.7` | `1.00×`
+| `diagnostic_full_context_ceiling` (oracle single prompt) | `18/48` (`37.5%`) | `3.54` | `0.0` | `11.71×`
+| `arm_latent_full_state_superposition` (Z1) | `14/48` (`29.2%`) | `6.28` | `8,388,629` | `6.61×`
+| `arm_latent_lowrank_delta_packet` (Z1) | `11/48` (`22.9%`) | `9.98` | `266,261` | `4.15×`
+| `arm_latent_delta_rule_blackboard` (Z1 `#163`) | `11/48` (`22.9%`) | `13.27` | `266,261` | `3.12×`
+| `arm_latent_drift_subtracted_superposition` (Z2) | `12/48` (`25.0%`) | `7.39` | `8,388,629` | `5.61×`
+| `arm_latent_drift_subspace_orthogonal` (Z2 `k=1`) | `13/48` (`27.1%`) | `7.15` | `12,582,933` | `5.80×`
+| **`arm_latent_drift_orth_blackboard_163` (Z2 orth `#163`)** | **`15/48` (`31.25%`)** | **`15.94`** | `399,381` | **`2.60×`**
+|===
+
+* **Key Paired Exact McNemar Results:**
+  * `z2_orth_blackboard163` vs `z1_blackboard163`: `+6/-2` (`+8.33 pp`, `p_1 = 0.1445`, `p_2 = 0.2891`) — directional lift from `11/48 -> 15/48` (`split_3agent_chain` `4/16 -> 6/16`, `split_kv_routing` `3/16 -> 5/16`).
+  * `z2_orth_blackboard163` vs `solo`: `+4/-2` (`+4.17 pp`, `p_1 = 0.3438`, `p_2 = 0.6875`) — **not statistically significant**.
+  * `z2_orth_blackboard163` vs `text`: `+3/-7` (`-8.33 pp`, `p_1 = 0.9453`, `p_2 = 0.3438`).
+* **Root-Cause Diagnosis (Why Wave Z3 Is Necessary):** Cutting cross-agent cosine collinearity in half (`+0.8137 -> +0.4383`) is necessary to reduce destructive interference in `#163` blackboards (`11 -> 15/48`), but **training-free linear state surgery on a frozen single-stream `RWKV-7` cannot reliably perform multi-hop key-value binding across spliced WKV states**. Because `RWKV-7` was pre-trained strictly on single-stream token trajectories, decoding a peer's latent packet requires a **DEV-fitted compact continuous `CommBridge`** (Wave Z3: `64–256` B continuous packets + bilinear `[h_A, h_B, h_A ⊙ h_B]` readout, strictly guarded against a trained-solo anti-gaming control).
+
+== 3. Wave X3-d — Zero-Check-Point Dual-Language Consensus on Wave X1 (`N = 36`, Saturated Regime)
+
+* **Artifact:** `runs/wave-x3/20261128-zero-chk-dual-lang/ZERO_CHK_DUAL_LANG_RESULTS.json` (`sha256 = bfee002861156011763cf4cf826774d71d493fc7718f836bb689da571c45dad0`, `0` tracked repo edits on `linux-host-b`).
+* **Execution:** `gb10-node-3` (`NVIDIA GB10`), `Inkling-2-Mini` (`UD-Q4_K_M`, `llama.cpp @ 8e23278`, `Thinking effort: 0`, `37.38 tok/s` decode, `total_wall_sec = 376.74s <= 1,800s`), Wave X1's exact `N = 36` tasks (`seed = 20261127801`) with **both `Public check 1` and `Public check 2` completely stripped (`public_checks_per_prompt = 0`)**.
+* **Verdict:** `GO_ZERO_CHK_DUAL_LANG_VERIFIED_SUITE_SATURATED_FOR_INKLING2` (`WAVE_X3D_APPROVE`).
+
+[cols="3,1,1,1,1,1",options="header"]
+|===
+| Arm (`Inkling-2-Mini`, `N = 36`, `0` public checks) | Passed (`36`) | Stage 1 (`12`) | Stage 2 (`12`) | Adv (`12`) | Wall (`s`)
+| `arm_zero_chk_raw_160` | `19/36` (`52.8%`) | `8/12` | `6/12` | `5/12` | `107.54`
+| `arm_zero_chk_single_dsl_unverified` | `36/36` (`100.0%`) | `12/12` | `12/12` | `12/12` | `89.75`
+| **`arm_zero_chk_dual_lang_differential_consensus`** | **`36/36` (`100.0%`)** | **`12/12`** | **`12/12`** | **`12/12`** | `179.42`
+|===
+
+* **Findings & Honest Caveat:** Stripping worked examples degraded `Inkling-2-Mini` raw decoding (`23/36 -> 19/36`), whereas zero-check synthesis held `36/36` (`+17/-0`, `+47.22 pp`, exact 1-sided McNemar `p = 7.629e-6`) with `288/288` (`36 × 8`) synthetic probe agreement and `0` false consensus. However, because `Inkling-2-Mini` already solved `36/36` on Round 0 in both Rust-DSL and S-expr Lisp, `differential_disagreements_caught = 0` — directly motivating Wave X3-e's harder stateful stress test.
+
+== 4. Wave X3-e — Hard Zero-Check Frontier Stress Test (`N = 32` Stateful Tasks, Live Differential Repair)
+
+* **Artifact:** `runs/wave-x3/20261128-hard-zero-chk-diff-repair/HARD_ZERO_CHK_RESULTS.json` (`sha256 = d827eda1f184309d11d5d79acb55eae01f3586231c2fb5bf8a1a64fd19e1ca52`, `10,312` B, `0` tracked repo edits on `linux-host-b`).
+* **Execution:** `gb10-node-3` (`NVIDIA GB10`), `Inkling-2-Mini` (`UD-Q4_K_M`, `max_new_tokens = 256`, `36.86 tok/s` decode, `192` live server calls, `total_wall_sec = 1,323.33s <= 1,800s` dev cap; `+123.33s` over `1,200s` soft target due to `128` multi-round repair calls), `N = 32` brand-new coupled 2-register stateful tasks (`4` families × `8`, `seed = 20261128301`, `0` public checks, pre-GPU `32/32` dual expressibility verified in both unmodified Rust-DSL VM and S-expr Lisp evaluator).
+* **Verdict:** `LIVE_DIFF_REPAIR_VERIFIED_100PCT_PRECISION_WITH_ASYMMETRIC_LISP_RECALL_LOSS` (`WAVE_X3E_APPROVE`).
+
+[cols="3,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`Inkling-2-Mini`, `N = 32`, `0` public checks) | Total (`32`) | Tank (`8`) | AltMod (`8`) | Ledger (`8`) | Cascade (`8`) | Wall (`s`)
+| `arm_hard_zero_chk_raw_256` | `9/32` (`28.1%`) | `0/8` | `2/8` | `1/8` | `6/8` | `218.23`
+| **`arm_hard_zero_chk_single_dsl_unverified`** | **`32/32` (`100.0%`)** | `8/8` | `8/8` | `8/8` | `8/8` | `204.27`
+| **`arm_hard_zero_chk_dual_lang_diff_repair`** | **`20/32` (`62.5%`)** | `8/8` | `4/8` | `8/8` | `0/8` | `900.78`
+|===
+
+=== Verified Repair Telemetry & Honest Precision-Recall Diagnosis
+1. **Live Counterexample-Guided Differential Repair Verified (`7/7 = 100%` Semantic Bugs Fixed, `100.0%` Precision):**
+   * Round-0 S-expr Lisp landed squarely in the non-saturated regime (`12/32 = 37.5%` vs Round-0 Rust-DSL `32/32`).
+   * Across `8` deterministic boundary/monotonic synthetic probes per task (`0` ground-truth peeking), dual-language verification caught **`7` semantic disagreements**, **`24` compile faults**, and **`13` runtime faults**.
+   * Counterexample-guided Round-1 repair resolved **`7/7` (`100%`) semantic disagreements** (`repaired_from_disagreement = 7`) plus `1` fault (`repaired_from_compile_or_runtime_fault = 1`), lifting verified dual-language consensus **`12/32 -> 20/32` (`+8/-0`)** with **`100.0%` precision (`20/20` correct, `false_consensus_count = 0` across `160/160` agreed probe evaluations)**, beating raw `256`-token decoding by `+18/-7` (`+34.38 pp`, exact 1-sided McNemar `p_1 = 0.0216`).
+2. **Honest Asymmetric Secondary-Language Recall Loss (`-12` vs `single_dsl_unverified`, `p_2 = 4.883e-4`):**
+   * On `hard_piecewise_clamp_cascade` (`0/8`, `10` parameters / 4-tier nested conditional) and `4/8` of `hard_alternating_mod_recurrence`, S-expr Lisp failed strictly at compile/runtime within `256` tokens, causing strict abstention to drop `12` already-correct Rust-DSL programs.
+3. **Actionable Follow-On (Wave X3-f / Wave Y2):** Pair two **equally fluent** imperative syntaxes (`Rust-DSL ↔ Python-subset DSL`) for symmetric zero-check differential consensus — and/or reserve strict abstention for *semantic disagreement* while allowing property-checked fallback when the secondary language fails strictly at syntax/compile time.

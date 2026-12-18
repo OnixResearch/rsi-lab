@@ -1,0 +1,64 @@
+{
+  "note": "CPU path proof: deterministic-trainable memory + deterministic-test action space; the tiny Stage C of the pipeline and the MiMo CPU routing smoke as replay; not a model result",
+  "seed": 0,
+  "device": "cpu",
+  "variant": "hybrid",
+  "candidate_template": "prose_v1",
+  "with_comm": false,
+  "lora": {
+    "last_n": 2,
+    "rank": 4,
+    "alpha": 8.0,
+    "tail_tokens": 32
+  },
+  "data": {
+    "corpus_dir": "",
+    "replay": {
+      "stage_c": "runs/selflearn/cpu_smoke/stage_c/episodes.jsonl",
+      "mimo_routing": "runs/mimo_route/cpu_smoke/real/episodes.jsonl"
+    },
+    "stage_c_eval": "runs/selflearn/cpu_smoke/stage_c/episodes.jsonl",
+    "mimo_eval": "runs/mimo_route/cpu_smoke/real/episodes.jsonl"
+  },
+  "train": {
+    "rounds": 2,
+    "steps_per_round": 6,
+    "batch": 4,
+    "replay_batch": 4,
+    "lm_windows": 2,
+    "lm_window_tokens": 64,
+    "lm_context_tokens": 64,
+    "lambda_decision": 1.0,
+    "lambda_lm": 0.5,
+    "lambda_replay": 0.5,
+    "lr_lora": 0.0001,
+    "lr_head": 3e-05,
+    "lr_projection": 0.0003,
+    "weight_decay": 0.0,
+    "warmup": 2,
+    "max_grad_norm": 1.0,
+    "mined_share": 0.5
+  },
+  "mine": {
+    "distractors": 7,
+    "pool_limit": 256,
+    "decisions_limit": 24
+  },
+  "eval": {
+    "corpus_test_limit": 24,
+    "lm_test_windows": 4,
+    "stage_c": true,
+    "mimo": true,
+    "closed_loop": false,
+    "closed_loop_episodes": null,
+    "single_agent": true
+  },
+  "model": {
+    "ctx_dim": 64,
+    "key_dim": 32
+  },
+  "rollout": {
+    "batch_worlds": 4,
+    "max_pendings": 5000
+  }
+}

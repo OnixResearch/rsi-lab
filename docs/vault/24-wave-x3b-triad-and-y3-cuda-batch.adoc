@@ -1,0 +1,67 @@
+= Waves X3-b & Y3: 3-Architecture Triad (`RWKV-7` vs. `Qwen3-8B` vs. `Inkling-2-Mini`) & `11.2×–18.1×` Batched CUDA / KV-Cache Engine on `NVIDIA GB10`
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-11-28
+* **Scope:** `project:rsi-lab` — Strictly default-off (`0.0` existing-campaign `α` spent, `optimizer_updates = 0`, `teacher_calls = 0`, `0` campaign ledger / `VAL` / lockbox / production-bundle mutations).
+* **Primary Artifacts & Approvals:**
+  - Wave X3-b (`WAVE_X3B_APPROVE` by `@skepticw`, `gb10-node-3` GB10, `954.27s <= 1,200s`): `runs/wave-x3/20261127-inkling2-triad-eval/INKLING2_TRIAD_RESULTS.json` (`sha256 = e4f76a6622109d954c6115f9c7721195e0a4ce29b469ceb5f3041fad5ee744ee`).
+  - Wave Y3 (`WAVE_Y3_FINAL_APPROVE` by `@skepticw`, `gb10-node-2` GB10, merged `f9bfa792`): `crates/swarm-cuda/{kernels/swarm_kernels.cu,src/driver.rs,src/g1j_gpu.rs,src/bin/swarm-cuda-batch-bench.rs}`, `runs/wave-y3/20261127-cuda-batch-bench/CUDA_BATCH_BENCH_RESULTS.json` (`sha256 = bf83dae8780e0aa9c109986dd4cd753b8b29c5ae8cd1409dabbe895963522893`).
+* **Verdicts:**
+  - Wave X3-b: **`GO_TRIAD_INKLING2_RAW_LEAP_AND_GEN5_TTS_UNIVERSAL_100PCT`**.
+  - Wave Y3: **`11.19×` `RWKV7-G1j-1.5B` (`593.04 tok/s`, `1024/1024` exact greedy match) & `18.09×` `Qwen3-8B` (`204.16 tok/s`, `512/512` `B=8` KV exact match)** on `NVIDIA GB10`.
+
+== 1. Wave X3-b — Live 3-Architecture Triad on Wave V's Exact `N = 48` Suite (`gb10-node-3`)
+
+Evaluated live `Inkling-2-Mini` (`26.4B` total / `5.4B` effective active 3× looped MoE, `UD-Q4_K_M`, `llama.cpp @ 8e23278`, `--temp 0 --seed 42`, `cache_prompt = false`, zero ground-truth peeking, zero cross-arm memoization) on Wave V's exact frozen suite (`seed = 20261127500`: `36` unseen across 3 families + `12` overlapping-schema adversarial probes, ref `ae3c2e76…`):
+
+[cols="3,1,1,1,1,1,1,1"]
+|===
+| Arm / Architecture | Total (`48`) | Unseen (`36`) | Adv (`12`) | Calls | CPU Hits | False Hits | Wall (`s`)
+
+| `RWKV7-G1j-1.5B` raw 128 (Wave V archived)
+| `4/48` (`8.3%`) | `2/36` | `2/12` | `48` | `0` | `0` | `104.71`
+
+| `Qwen3-8B` raw 128 (Wave V archived)
+| `4/48` (`8.3%`) | `3/36` | `1/12` | `48` | `0` | `0` | `1,026.00`
+
+| **`Inkling-2-Mini` raw 128 (live, `Thinking effort: 0`)**
+| **`25/48` (`52.1%`)** | **`15/36`** | **`10/12`** | `48` | `0` | `0` | **`149.81`**
+
+| `Inkling-2-Mini` raw 512 reasoning (`reasoning_effort=low`, live)
+| `8/48` (`16.7%`) | `6/36` | `2/12` | `48` | `0` | `0` | `671.38`
+
+| `Inkling-2-Mini` TTS unverified ablation (live)
+| `36/48` (`75.0%`) | `36/36` | `0/12` | `3` | `45` | **`12`** | `7.35`
+
+| `Inkling-2-Mini` TTS verified no-crystallize (live)
+| `48/48` (`100.0%`) | `36/36` | `12/12` | `48` | `0` | `0` | `112.11`
+
+| **`RWKV7-G1j-1.5B` + Gen-5 TTS (Wave V archived)**
+| **`48/48` (`100.0%`)** | **`36/36`** | **`12/12`** | **`6`** | **`42`** | **`0`** | **`6.04`**
+
+| **`Inkling-2-Mini` + Gen-5 TTS (live)**
+| **`48/48` (`100.0%`)** | **`36/36`** | **`12/12`** | **`6`** | **`42`** | **`0`** | **`13.58`**
+|===
+
+=== Key Findings
+1. **Looped-MoE Raw Leap (`+43.75 pp`):** Under matched 128-token direct decode (`37.47 tok/s`, `866.07 tok/s` prompt), `Inkling-2-Mini` scored **`25/48` (`52.1%`)** vs. **`4/48` (`8.3%`)** for BOTH `RWKV7-G1j-1.5B` and `Qwen3-8B` while running `6.85×` faster than `Qwen3-8B`.
+2. **Honest Fixed-Budget Over-Thinking Trap (`8/48`):** Enabling `reasoning_effort=low` with `max_tokens=512` caused `39/48` (`81.25%`) tasks to exhaust all `512` tokens inside `<|content_thinking|>` before emitting an answer (`8/48` overall, yet **`8/9 = 88.9%`** conditional accuracy when thinking finished).
+3. **Gen-5 Verified TTS Is Architecture-Universal (`48/48`):** Lifting `Inkling-2-Mini` itself from `25/48 -> 48/48` (`+23/-0`, exact 1-sided McNemar `p = 1.192e-7`, `11.03×` faster wall; `p = 9.095e-13`, `49.44×` faster vs. `512`-tok reasoning; `p = 2.441e-4` vs. unverified ablation eliminating `12/12` false hits; `8.0×` fewer calls vs. no-crystallize) — while tiny **`1.5B` `RWKV7-G1j-1.5B` + Gen-5 TTS (`48/48` in `6.04s`)** beats **raw `26.4B` `Inkling-2-Mini` (`25/48` in `149.81s`)** by **`+47.92 pp` at `24.80×` faster wall-clock**.
+
+== 2. Wave Y3 — `11.2×` `RWKV-7` & `18.1×` `Qwen3-8B` Batched CUDA / KV-Cache Engine (`gb10-node-2`)
+
+Eliminated the two major decode bottlenecks in `crates/swarm-cuda/src/g1j_gpu.rs` + `kernels/swarm_kernels.cu` (`18/18` release CUDA tests pass, `0` clippy warnings across `swarm-cuda` & `rsi-runner --features cuda`, `100%` backward-compatible):
+
+* **`RWKV7-G1j-1.5B` (24L — GPU-resident `GpuRwkv7G1jBatchState` + `rwkv7_wkv_batch_step_hd64_f32` + GPU `argmax_rows_f32`, eliminating per-token `12.6 MB` H2D/D2H transfers):**
+  - `B=8, t=32`: `51.12 -> 61.35` (`B=1` GPU-res) -> **`308.82 tok/s`** (**`6.04×`**), `max_abs_logit_diff = 0.0`, `cos = 1.0`, `256/256` exact greedy match.
+  - `B=8, t=64`: `52.32 -> 61.82` -> **`343.90 tok/s`** (**`6.57×`**), `max_abs_logit_diff = 0.0`, `cos = 1.0`, `512/512` exact greedy match.
+  - `B=16, t=64`: `53.01 -> 61.79` -> **`593.04 tok/s`** (**`11.19×`**, `1.73s` vs `19.32s`), **`1024/1024` (`100%`) exact greedy match**, `min_logit_cos = 0.99977` (`cublasGemmEx` BF16 Tensor Cores).
+* **`Qwen3-8B` (36L — GPU-resident `GpuQwen3KvCache` + fused NeoX RoPE KV append + 4-warp split-T online-softmax `qwen3_attn_kv_decode_f32`, eliminating `O(T²)` full re-prefill per token):**
+  - `B=8, t=32`: `11.78 -> 14.45` (`B=1` KV) -> **`99.64 tok/s`** (**`8.46×`**, `2.57s` vs `21.74s`), `256/256` (`100%`) exact greedy match, `min_logit_cos = 0.99991`.
+  - `B=8, t=64`: `11.20 -> 14.42` -> **`101.29 tok/s`** (**`9.04×`**, `5.06s` vs `45.71s`), **`512/512` (`100%`) exact match** between KV `B=1` and `B=8` (`508/512` vs legacy BF16-act no-cache, `min_logit_cos = 0.99991`).
+  - `B=16, t=64`: `11.28 -> 14.38` -> **`204.16 tok/s`** (**`18.09×`**, `5.02s` vs `90.75s`), `1010/1024` (`98.63%`, `min_logit_cos = 0.999787` across 36 layers of `m > 8` BF16 Tensor Core rounding — transparently flagged under strict `0.9999` threshold).
+
+== 3. Active Campaign Ledger Status (`AGENTS.md` §2.8 — Unchanged, `0.0` `α` Spent)
+
+`continual-multitask-20261125` active `ADVANCE` (`f5d0ef27`, `α = 0.04`, streak `0/5`); `epistemic-v2-sssm-20261125` active `ADVANCE` (`af95950c`, `α = 0.035`, streak `0`); `self-repair-20261125` active `ADVANCE` (`ef30bf74`, `α = 0.045`, streak `0`); `epistemic-foraging-20261124` active `ADVANCE` (`46c04db5`, `α = 0.045`, streak `0`); `beyond-rules-20261122` active `ADVANCE` (`5584fa80`, `α = 0.035`, streak `0`); `served-parent-20261121` closed `NO_ADVANCE` (`α = 0.025`, streak `1`).

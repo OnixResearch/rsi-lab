@@ -1,0 +1,70 @@
+{
+  "note": "Coordination single-weight diagnostic (issue #24 ask 3): plain `single` labels weighted 1.0 (1.0 vs the default 0.5 vs 0), 200 steps, closed-loop off; held-out decision accuracy is the teacher policy's test table.",
+  "seed": 0,
+  "device": "cuda",
+  "variant": "hybrid",
+  "candidate_template": "prose_v1",
+  "data": {
+    "teacher": [
+      "runs/teach/bulk/episodes.jsonl"
+    ],
+    "sim_points": [
+      "runs/teach/points.jsonl"
+    ],
+    "teacher_val_pct": 15,
+    "djev_caches": [
+      "runs/teach/pilot/cache.sqlite",
+      "runs/teach/bulk/cache.sqlite"
+    ],
+    "replay": {},
+    "coord_data": "runs/teach/coord_v2/data.jsonl"
+  },
+  "heads": {
+    "coord_name": "coord"
+  },
+  "lora": {
+    "last_n": 4,
+    "rank": 8,
+    "alpha": 16.0
+  },
+  "train": {
+    "steps": 200,
+    "batch": 16,
+    "replay_batch": 0,
+    "lambda_replay": 0.0,
+    "lr_projection": 0.0001,
+    "lr_coord_head": 3e-05,
+    "warmup": 20,
+    "max_grad_norm": 1.0,
+    "eval_every": 100,
+    "save_checkpoints": false,
+    "random_weights": null,
+    "single_weight": 1.0
+  },
+  "select": {
+    "w_teacher": 1.0,
+    "w_replay": 0.5,
+    "w_closed_loop": 1.0,
+    "max_drop_replay": 0.03,
+    "max_drop_closed_loop": 0.03,
+    "closed_loop_episodes": 0
+  },
+  "fusion": {
+    "min_rows": 20,
+    "fit_classes": [
+      "agree",
+      "oracle"
+    ],
+    "l2": 0.01,
+    "iters": 100
+  },
+  "eval": {
+    "closed_loop": false,
+    "closed_loop_episodes": null,
+    "single_agent": true
+  },
+  "rollout": {
+    "batch_worlds": 16,
+    "max_pendings": 5000
+  }
+}

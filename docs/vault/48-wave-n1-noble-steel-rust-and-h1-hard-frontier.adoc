@@ -1,0 +1,50 @@
+= Vault Note 48: Sprint 8 Frontier — Wave N1 (`noble-lang @ dde603c0` vs. Rust-DSL Bytecode vs. Steel S-Expr) & Wave H1 Hard Non-Saturated Frontier (`HumanEval+` 48, `compiler-lab` `24×128`, Multi-File Rust SWE 16)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-n1, wave-h1, noble-lang, steel, rust-bytecode, compiler-lab, humaneval-plus, rust-swe, egglog, sprint-8
+
+This note records two independently audited (`auditor7` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), default-off (`--enable-experiment`, `0.0` existing-campaign `α`, `optimizer_updates = 0`, `teacher_calls = 0`, strictly `<= 1,800s` binding dev GPU cap) Sprint 8 frontier benchmarks that integrate freshly updated `OnixResearch/noble-lang @ dde603c0` (Push D + `EGG-P1`/`EGG-P2` `noble-eq-trace/v1`) and `OnixResearch/compiler-lab @ 994652b1`, and move `rsi-lab` beyond saturating micro-benches onto genuinely hard external coding, 64-bit compiler, and multi-file Rust SWE tasks.
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent**, `optimizer_updates = 0`, `teacher_calls = 0`, `ground_truth_peeking = false`, production bundle untouched.
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`0.035`, `0/5`), `self-repair-20261125` (`0.045`, `0/5`), `epistemic-foraging-20261124` (`0.045`, `0/5`), `beyond-rules-20261122` (`0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `0.015`, `5/5`).
+
+== 2. Wave N1 — `noble-lang @ dde603c0` vs. Rust-DSL Bytecode vs. Steel/Scheme S-Expr Lisp
+
+* **Commits & Artifacts:** `OnixResearch/rsi-lab @ f9224eb3` (pre-GPU freeze `0b899976`, evidence-only `2582cf42`, coordinator-approved Option B strict `<= 1,800s` dev cap): `crates/rsi-runner/src/noble_lang_bench.rs`, `runs/wave-n1/20261129-noble-steel-bench/{WAVE_N1_NOBLE_STEEL_BENCH_RESULTS,part_rwkv7,part_inkling}.json` (`sha256 = b54aa202…`, `5e26dd1c…`, `1a0cadaf…`, canonical completed GPU wall **`1,146.50s <= 1,800s`** = `329.03s` `RWKV-7` on `gb10-node-2` + `817.47s` `Inkling-2-Mini` on `gb10-node-3`, `cross_arm_memoization = false`).
+* **CPU Runtime, Typecheck & Formal `noble-eq-trace/v1` Microbenchmark (`60/60` Tasks, `16 × 128 = 2,048` 64-Bit Boundary Vectors):**
+  * **100% 3-Way Expressibility & Formal Equivalence:** `60/60` tasks expressible in Noble, Rust-DSL, and Steel S-Expr; `2,048/2,048` exact 64-bit boundary differential checksum parity (`0` mismatches); **`16/16` live Egglog 3-way proofs (`16/16` non-trivial syntactic diffs, `16/16` verified `noble-eq-trace/v1` certificates, mean `19.7` steps, `329.8 µs`)** + `EGG-CASE-03` tamper rejection PASS.
+  * **Parse/Typecheck & Compactness:** Steel **`45.0 µs`** (`29.6` tok) < Noble + full static stack-effect checker **`55.9 µs`** (`31.6` tok, **`-22.4%`** smaller than Rust-DSL) < Rust-DSL **`94.5 µs`** (`40.7` tok).
+  * **Execution Speed:** Pure-Rust Bytecode VM **`835.8 ns/call`** (**`10.6×`** faster than Steel AST `8,855.5 ns/call`, **`42.2×`** faster than Noble Core-Bootstrap stack VM `35,253.7 ns/call`).
+* **Live 2-Architecture × 3-Paradigm Synthesis Results (`k = 1`, `160` T1 / `224` T2 tok):**
+  * **Track 1 (`N = 36`, exact Wave X1 parity suite):**
+    * `RWKV7-G1j-1.5B` (`329.0s`): Rust-DSL **`33/36` (`91.7%`)** vs Steel flat `0/36` vs Steel `Gen-6` `0/36` vs Noble flat **`0/36` (`36/36` static stack rejections)** vs Noble `Gen-6` **`0/36`** (`p_2s = 2.33e-10`).
+    * `Inkling-2-Mini` (`817.5s`): Rust-DSL **`36/36`** (`29.2` tok), Steel flat **`36/36`** (`22.25` tok), Steel `Gen-6` **`36/36`** (**`17.3` tok, `-40.6%` vs Rust-DSL**), vs Noble flat/Gen-6 **`0/36` (`32/36` static rejections)** (`p_2s = 2.91e-11`).
+  * **Track 2 Hard Prose-Only (`N = 24`, `0` public checks, `128`-vector boundary diff):**
+    * `RWKV7-G1j-1.5B`: Rust-DSL **`3/24` (`12.5%`)** vs Steel `0/24` vs Noble `0/24` (`24/24` static rejections).
+    * `Inkling-2-Mini`: Rust-DSL **`18/24` (`75.0%` `128`-diff; `19/24` target)** vs Steel **`13/24` (`54.2%`; `14/24` target)** vs Noble **`0/24` (`23/24` static rejections**, `p_2s = 7.63e-6` vs Rust-DSL, `2.44e-4` vs Steel).
+    * **Zero-Check Cross-Paradigm Consensus (`Inkling-2-Mini`):** **`Steel ≡ Rust-DSL`** achieved **`13/14` (`92.9%` precision vs `79.2%`/`58.3%` standalone, `1` false consensus, `4` bug catches, `8` live Egglog formal proofs + `8/8` verified `noble-eq-trace/v1` certs)**; `Noble ≡ Rust-DSL` achieved `0/0` (`0` false consensus, `6` bug catches, `23/24` pre-exec static rejections).
+* **Scientific Takeaway & Honest Disclosures:** Pretrained LLMs have zero concatenative Noble pretraining prior (`0/36`, `0/24`), yet Noble's static stack-effect typechecker acts as a strict fail-closed shield (`91–100%` pre-exec rejection, `0` false consensus) and its `noble-eq-trace/v1` Egglog certificates already verify live `Steel ≡ Rust-DSL` syntheses. Unlocking live Noble synthesis requires either Rust-DSL/Steel->Noble compiler lowering or dedicated `24L -> 26L` Egglog sleep consolidation on Noble trajectories. Under Option B, `Qwen3-8B` BF16 (`~13 tok/s`) was omitted to respect the `1,800s` dev cap, and `5` discarded calibration probes (`~4,279s` across session) are transparently logged in `gpu_accounting.aborted_calibration_attempts_disclosed` (`0` cherry-picking).
+
+== 3. Wave H1 — Hard Non-Saturated Frontier Benchmark (`N = 88`: `HumanEval+` 48, `compiler-lab` `24×128`, Multi-File Rust SWE 16)
+
+* **Commits & Artifacts:** `OnixResearch/rsi-lab @ 4dfd893e` (pre-GPU freeze `1a99c28f`, evidence-only `cb4c2a65`): `scripts/fetch_hard_benchmarks.py`, `configs/benchmarks/h1_humaneval_plus_manifest.json` (`sha256 = be237f74…`, pinning official `evalplus/humanevalplus_release v0.1.10`), `crates/rsi-runner/src/hard_frontier_bench.rs`, `runs/wave-h1/20261129-hard-frontier-bench/WAVE_H1_HARD_FRONTIER_RESULTS.json` (`sha256 = 953f1fac84556b29f3643fb2b245e657fda8d9425430e96456051f41e0c90522`).
+* **Pre-GPU Verification:** `48/48` canonical `HumanEval+` PASS across `31,152` base+plus tests; `24/24 × 128 = 3,072` `compiler-lab` `rustc -O2` boundary checksums PASS (`0/24` broken); `0/16` buggy baseline FAIL vs `16/16` golden patch PASS under real `rustc --test -O` + `>= 64` randomized property tests each.
+* **Live Multi-Spark Frontier Results (`1,291.71s` active GPU across `gb10-node-1` + `gb10-node-3`, `1,509.00s <= 1,800s` total wall):**
+
+[cols="2,1,1,1,1"]
+|===
+| Arm (`N = 88` Hard Frontier) | H1-A `HumanEval+` (`48`, `31,152` tests) | H1-B `compiler-lab` (`24×128`, `rustc -O2`) | H1-C Multi-File Rust SWE (`16`, `rustc --test`) | Combined (`88`)
+| `arm_rwkv7_1_5b` (`RWKV7-G1j-1.5B`) | `12/48` (`25.0%`) | `0/24` (`0.0%`) | `0/16` (`0.0%`) | **`12/88` (`13.6%`)**
+| `arm_check_gated_hybrid` (`RWKV7 -> Qwen3`) | `29/48` (`60.4%`) | `13/24` (`54.2%`) | `5/16` (`31.3%`) | **`47/88` (`53.4%`)**
+| `arm_qwen3_8b` (`Qwen3-8B` BF16) | `31/48` (`64.6%`) | `13/24` (`54.2%`) | `6/16` (`37.5%`) | **`50/88` (`56.8%`)**
+| **`arm_cross_model_diff_repair`** (`Qwen3 <-> Inkling`) | `31/48` (`64.6%`) | **`19/24` (`79.2%`)** | **`7/16` (`43.8%` — #1)** | **`57/88` (`64.8%`)**
+| **`arm_inkling_2_mini`** (`Inkling-2-Mini` Q4) | **`37/48` (`77.1%`)** | **`22/24` (`91.7%`)** | `5/16` (`31.3%`) | **`64/88` (`72.7%`)**
+|===
+
+* **Verified Paired Statistics & Honest Caveats:**
+  * `arm_cross_model_diff_repair` (`57/88`) beat `arm_qwen3_8b` (`50/88`) by **`+7 / -0` (`p_1s = 7.81e-3`, `p_2s = 1.56e-2`, `0` regressions)** and achieved **`#1` (`7/16 = 43.8%`) on Multi-File Rust SWE** (beating BOTH `Qwen3` `6/16` and `Inkling` `5/16` individually via zero-hidden-test compile-gated complementarity).
+  * `arm_check_gated_hybrid` (`47/88`) beat `arm_rwkv7_1_5b` (`12/88`) by **`+37 / -2` (`p_2s = 2.84e-9`)**.
+  * **Honest Caveats:** (1) `0.85 × 1,350s` deadline guard cleanly skipped Round-1 repair calls on `8` H1-A + `3` H1-B disagreements (`repairs_reached_consensus = 0`); (2) defaulting tie-breaks to `Qwen3` over `Inkling` left `diff_repair` at `57/88` vs `Inkling`'s `64/88` (`+5/-12`, `p_2s = 0.1435`), exposing a **`69/88` (`78.4%`) cross-model complementarity ceiling** (`52` both + `5` Qwen3-only + `12` Inkling-only); (3) `cross_arm_memoization = true` is explicitly logged for composite Arms 4–5 reusing deterministic greedy Round-0 outputs from fresh Arms 1–3.

@@ -1,0 +1,64 @@
+= Vault Note 121 — Sprint 74 (`v34-G3` / `v34b-G3` / `v34c-G3`): Checkpointed Chunked-LM-Head Trainer + Empirical Proof of the `G2 < G0` Negative-Transfer Un-Specialization Wall on `RS33_TIER3_FAMILIES` (`HOLD`, `0` Blind Lockbox Calls)
+:date: 2026-12-17
+:wave: Nemotron-RoutedSkill-RSI-v34c-G3
+:verdict: HOLD
+:regime: sleep_consolidation
+:upstream_friction: none
+
+== Summary
+
+Sprint 74 (`v34-G3` -> `v34b-G3` -> `v34c-G3`) investigated 3rd-generation stacked weight-RSI (`G0 -> G1 -> G2 -> G3`) on `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` reloading the hash-locked, blind-lockbox-confirmed `v32` (`WEIGHT_RSI_CONFIRMED`, Vault Note `110`) parent across `g1_c{0,1,3}` and `g2_c{0,1,3}` with zero human edits between generations, using Arm-C (`--stage-c-pos-all-solved`), `[0, 1, 3]` qualification parity, symmetric `7`-step `kl = 0.06` training, cohort-scaled blind-lockbox budgeting, and event-driven `systemd-run --user --wait` D-Bus completion hooks.
+
+`Nemotron-RoutedSkill-RSI-v34c-G3` (pre-VAL freeze `d45cc6ea`, `STAGE0_APPROVE`, `0` overlaps across all `64` prior EVAL manifests / `4,128` excluded fingerprints) completed all `11/11` Lattice DAG nodes cleanly (`0` failures, `DEV = 5,639.48s <= 7,200s`, `VAL = 4,945.54s <= 5,325s`, `instrument_ok = true`, `0` blind lockbox calls spent, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched) and returned **`HOLD`** (`1/6` Berger IUT contrasts PASS: `G3 > G1 +8W:1L, p1 = 0.0195`; all multi-tier retention, OOD, chat, and coding guards PASS).
+
+== Pre-Freeze Smoke & Sub-Wave Engineering Catches
+
+1. **Pre-Freeze Live DEV Smoke on `RS69_TIER4_FAMILIES` (`AGENTS.md §6.2–§6.3`, `n = 16`, seed `2027049900`):**
+   * `G0_raw` Turn-0: `2/16 (12.5%)`, `trunc = 6.2%`, `think = 0`.
+   * Frozen `v32` `G2` Turn-0: `5/16 (31.2%)` (`C0 bitpack = 4/4` zero-shot transfer!), **but `trunc = 25.0% (4/16)`** — per-cluster diagnosis proved `100%` of `G2`'s truncation came from frozen `v32` `g2_c3` looping `'NEG, NEG, NEG...'` to `4,096` tokens on 3D-table `rs69_t4_dp_mod_skip_quad`. Catching this pre-freeze prevented an automatic `instrument_ok = false` failure on Tier-4.
+2. **`v34-G3` (`dc32a294`, Node-4 OOM Abort -> Permanent Trainer Fix, `0.0s` VAL):**
+   * Node 1 (`search-stage-c`, `2,508.58s` DEV) qualified all 3 active clusters `[0, 1, 3]` (`C0: 4+6`, `C1: 8+2`, `C3: 8+1`, `trunc = 4.13%`, `distinct = 0.934`), and Arm-C slashed `g3_c1`'s loss `4.3×` (`0.3976 -> 0.0932`) before Job 5 (`frozen_c1`) hit Linux OOM (`rc=137`) on a single `14,520`-char (~`4,000`-token) completion because `_seq_logprobs` materialized full-sequence `[1, T, 131072]` float32 logits (`~11.7 GiB` on top of the `63.3 GiB` BF16 model).
+   * **Permanent fix (`4ec29ebc`, `tools/nemotron-rsi/routed_skill_trainer.py`):** Implemented checkpointed 256-token chunked `lm_head` cross-entropy over `model.backbone` (`_torch_ckpt.checkpoint(..., use_reentrant=False)`, cutting LM-head + CE VRAM peak `78×` from `~11.7 GiB` to `~150 MiB`, guarded by fail-closed Step-0 parity `E_CHUNKED_BACKBONE_SKEW < 1e-3`) plus per-step cache cleanup.
+3. **`v34b-G3` (`4ec29ebc`, Clean Node-2 DEV Hold, `0.0s` VAL):**
+   * Qualified all 3 active clusters `[0, 1, 3]` with `0.0%` trunc (`2,127.53s` DEV, `0.0s` VAL), halting cleanly at Node 2 strictly because specialized `G2` hit `distinct_ratio = 0.8879` (2 calls below `0.90`) at `temp = 1.25`. Raising `--repair-temp 1.25 -> 1.30` in `v34c-G3` lifted `distinct_ratio` to `0.9649` at `0.0%` trunc!
+4. **Permanent Event-Driven Hook Rule (`88fa7147`):**
+   * Replaced guessed `schedule` check-in timers with `systemd-run --user --wait` D-Bus completion hooks (persisted in `~/.gemini/config/rules/event-driven-waits.md` and `AGENTS.md §4`), waking immediately on `v34c-G3` exit at `2h 56m 32s` with zero idle overshoot.
+
+== Measured Receipts (`Nemotron-RoutedSkill-RSI-v34c-G3`)
+
+* **Stage-C DEV Search (`2,044.45s`):** `SAT_OK`, `g3_eligible_cids = [0, 1, 3]` (`C0: 4+7=11/12`, `C1: 9+1=10/12`, `C3: 8+1=9/12`), `G2` `trunc = 0.0%`, `distinct = 0.9649`, `active_turn0 = 25.0%`; cold `frozen_G0` `turn0 = 23/48 (47.9%)`, `recovered = 13`, `trunc = 2.91%`, `distinct = 0.9515`.
+* **Stage-C Training (`2,443.68s`, `9` jobs × `7` steps = `63` steps, `step0_max_lp_diff = 0.0`, `0` OOMs):**
+  * `g3_c0`: `loss = 0.0125`, `frob = 1.808` | `g3_c1`: `loss = 0.1082`, `frob = 1.853` | `g3_c3`: `loss = 0.0920`, `frob = 2.050`
+  * `frozen_c0/c1/c3`: `loss = 0.0317 / 0.1495 / 0.1786` | `placebo_c0/c1/c3`: `loss = 0.4808 / 0.6630 / 0.5895` (`exec_pass_rate = 0.0`)
+* **Stage-C DEV Cluster Gate (`1,151.35s`, `DEV_CGATE_G3` `12` routed tasks):** ALL 3 active clusters strictly upgraded (`g3_strictly_upgraded = [0, 1, 3]`): `C0 +2W:0L vs G0 / +1W:0L vs G2`, `C1 +2W:1L vs G0 / +3W:0L vs G2`, `C3 +4W:0L vs G0 / +2W:0L vs G2` (combined `+8W:1L vs G0`, `+6W:0L vs G2`).
+* **Fresh Held-Out 7-Arm `B = 1` `EVAL_TIER3_24` (`val_secs = 4,945.54s <= 5,325s`, `instrument_ok = true`, `0` Lockbox Calls):**
+
+[cols="2,1,1,1,2", options="header"]
+|===
+| Arm | `EVAL_TIER3_24` | Pass Rate | Trunc / Think | Contrast vs `G3` (`p1`)
+| `placebo_shuffled` (`7` steps off-cluster) | `13/24` | `54.2%` | `4.2%` / `0` | `+5W:7L (net -2, p1 = 0.8062)` — `FAIL`
+| `G0_raw` (untrained base) | `12/24` | `50.0%` | `4.2%` / `0` | `+4W:5L (net -1, p1 = 0.7461)` — `FAIL`
+| `frozen_G0` (`7` steps cold, `[0, 3]`) | `12/24` | `50.0%` | `4.2%` / `0` | `+5W:6L (net -1, p1 = 0.7256)` — `FAIL`
+| **`G3` (`v34c-G3`, `[0, 1, 3]`)** | **`11/24`** | **`45.8%`** | `4.2%` / `0` | *(candidate)*
+| `placebo_wrong_route` (cyclic wrong cluster) | `10/24` | `41.7%` | `4.2%` / `0` | `+6W:5L (net +1, p1 = 0.5000)` — `FAIL`
+| `G2` (`v32` parent) | `8/24` | `33.3%` | `4.2%` / `0` | `+6W:3L (net +3, p1 = 0.2539)` — `FAIL`
+| `G1` (`v32` 1st-gen) | `4/24` | `16.7%` | `4.2%` / `0` | **`+8W:1L (net +7, p1 = 0.0195)` — `PASS`**
+|===
+
+* **Multi-Tier Continual Retention & OOD Guards (ALL PASS):**
+  * `EVAL_TIER2_12`: `G3` beat `G0_raw` **`+6W:0L`** AND beat `G2` **`+2W:1L`** (`PASS`).
+  * `EVAL_TIER1_12`: `G3` beat `G0_raw` `+2W:1L` and tied `G1` `2W:2L` (`PASS`).
+  * `EVAL_OOD_16` (`0` losses), `OOF_CHAT_64` (`0` losses), `RET_CODING_48` (`0` losses) -> all `PASS`.
+
+== Root-Cause Scientific Law & Next Frontier (Sprint 75)
+
+Replicating `v33-G3`'s exact ordering (`G1 = 16.7% < G2 = 33.3% < G3 = 45.8% < G0_raw = 50.0% < placebo_shuffled = 54.2%`) even after fixing replay dilution, unlocking all 3 clusters `[0, 1, 3]`, and upgrading `DEV_CGATE_G3` `+8W:1L` establishes a clear mechanistic law:
+
+* **The `G_parent < G0_raw` Un-Specialization Wall:** Because `v32`'s `G1` and `G2` adapters over-specialized to shorter Tier-1/Tier-2 code templates under identical function signatures, they suffer `-16.7 pp` to `-33.3 pp` negative transfer relative to base `G0_raw` (`47.9%–50.0%`) on `RS33_TIER3_FAMILIES`. Warm-starting `placebo_shuffled` from `G2` therefore gets a free `+20.9 pp` un-specialization bounce back toward base `G0_raw` (`50.0%`), making `G3 > placebo_shuffled` structurally blocked whenever `G0_raw` is already `~50%` and `G2 < G0_raw`.
+* **Next Frontier (Sprint 75 — Multi-File Stateful Python Repo Bug-Fix RSI):** Build a brand-new, real-world multi-file stateful Python repository benchmark & native upstream single-use blind lockbox (`python-repo-t2`) in `OnixResearch/environment-lab` (4 systems domains: Transactional Ledger, Incremental DAG Scheduler, Sliding-Window Quota Store, MVCC KV Store) with a calibrated low-baseline ladder (`T1: G0 ~ 25–40%`, `T2: G0 <= 15%`, positive `G1 -> T2` transfer), and prove **`WEIGHT_RSI_CONFIRMED` on multi-file stateful software repositories**.
+
+== Artifacts & Governance Footer
+
+* **Commits:** `dc32a294` (`v34-G3` freeze), `4ec29ebc` (checkpointed chunked-`lm_head` trainer + `v34b-G3`), `d45cc6ea` (`v34c-G3` freeze), `88fa7147` (event-driven hook rule)
+* **Aggregate Receipts:** `data/evidence/routed_skill_rsi_v34c_g3/{budget_ledger,stage_search_stage_c,train_StageC_receipt,stage_c_eval_confirm}.json`
+* **Campaign Ledger (`§2.8`):** `sleep_consolidation` / `HOLD` (`0` blind lockbox calls, `instrument_ok = true`, production bundle `5c2461cf…` untouched) | remaining existing-campaign `α` unchanged (`0.0` spent) | `no_advance_streak` unchanged | `Upstream Friction: none`

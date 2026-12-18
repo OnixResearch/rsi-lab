@@ -1,0 +1,28 @@
+= Vault Note 86: `Nemotron-RoutedSkill-RSI-v8` (`STOP_DEV` / `HOLD_STAY_DEV` — Budget-Calibrated Stage A Caught `g1_c3` Constant Overfit & `DEV_GUARD_24` Sample Variance)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 41
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `14065b76` (`12/12` tests PASS; `608` prior `v1–v7` EVALs excluded; executed end-to-end inside native `lattice` DAG `workflows/nemotron-routed-skill-rsi-v8.ncl` invoking `OnixResearch/data-lab @ 2cb1f15` and `OnixResearch/environment-lab @ 63e9b8c`)
+* **Verdict:** Binding **`STOP_DEV` (`HOLD_STAY_DEV`)** cleanly gated by `lattice` (`run_id: 0`, `16/16` nodes, `0` failures; `dev_secs = 3,392.62s <= 7,200s`, `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+
+== 1. Measured Stage-A Receipts (Aggregate Only)
+
+* **DEV Budget Calibration Confirmed:** Stage A completed cleanly in **`3,392.62s`** (`search_g1: 553.61s`, `train_g1: 1,077.37s`, `gate_g1: 1,761.64s`), leaving **`3,807.38s`** of DEV budget for Stage B — confirming `v8`'s budget calibration sits safely under `7,200s`.
+* **`search-g1` (`repair_turns = 2`, `repair_temp = 1.05`):** `30/64` Turn-0 + `22` recovered (`distinct_ratio = 94.83%`, `0.0%` trunc, `0` think hits, Rust `data-lab` `PASS` `0` leaks).
+* **`train_g1` (`12` steps × `4` clusters, `lr = 2.4e-4`, `kl_beta = 0.05`):** `g1_c0` (`loss = 0.158`, `ΔF = 1.315`), `g1_c1` (`loss = 0.097`, `ΔF = 1.295`), `g1_c2` (`loss = 0.364`, `ΔF = 1.169`), `g1_c3` (`loss = 0.0455`, `ΔF = 1.444`).
+* **`DEV_CLUSTER_GATE_G1 (16)`:** Admitted `[0, 1, 3]` with **`5W : 0L` (`p1 = 0.03125`)** (`c0: 1W:0L`, `c1: 3W:0L`, `c3: 1W:0L`; `c2` rejected `0W:1L`).
+* **`DEV_GUARD_24` (`6`/fam, Same-Server Bit-Exact `B = 1`) & Retention:**
+  * `ss_bv64_bitpack_merge_lanes`: `6/6 → 6/6` (`0W:0L` — ceiling draw on `n = 6`, zero headroom)
+  * `ss_py_parity_shortest_path`: `3/6 → 4/6` (`1W:0L`)
+  * `ss_py_dp_forbid_run`: **`2/6 → 0/6` (`0W:2L`)** — short-code `g1_c3` overfit (`loss = 0.0455`, `ΔF = 1.444`)!
+  * `ss_py_sliding_subarray_mod`: `3/6 → 3/6` (`0W:0L`, unrouted bit-exact)
+  * **Total:** `14/24 → 13/24` (`1W : 2L`, `-4.17 pp`, `p1 = 0.875`) with **`0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits** → binding **`STOP_DEV` (`HOLD_STAY_DEV`)**.
+
+== 2. Actionable Diagnosis for `v9`
+
+1. **Prevent Short-Code `g1_c3` (`dp_forbid_run`) Overfitting:** Lower `lr` (`2.4e-4 → 2.0e-4`) and tighten KL anchor (`kl_beta: 0.05 → 0.08`) so short ~150-token DP solutions do not memorize training constants (`loss = 0.0455`, `ΔF = 1.444`).
+2. **Restore `DEV_GUARD_32` (`8`/fam):** `n = 6`/fam is too small against lucky `6/6` baseline draws; `v8`'s `3,392.6s` Stage-A timing proves restoring `DEV_GUARD_32` (`+~180s` -> `3,573s`) + `10/12/10` Stage-B steps still fits cleanly inside `DEV <= 7,200s` (`~6,850s`).

@@ -1,0 +1,23 @@
+{
+    "task": {
+        "path": "cancel-async-tasks",
+        "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+        "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+        "source": "terminal-bench"
+    },
+    "trial_name": "cancel-async-tasks__R5DeeNi",
+    "trials_dir": "jobs/tb2-harness-smoke",
+    "agent": {
+        "import_path": "rwkv_clm_harbor.terminal_agent:TerminalSwarmAgent",
+        "override_timeout_sec": 900.0,
+        "kwargs": {
+            "swarm_binary": "/workspace/git/rwkv-clm/target/debug/swarm",
+            "backend": "deterministic-test",
+            "proposer": "none",
+            "agents": 1,
+            "budget": 8,
+            "episode_timeout_ms": 120000
+        }
+    },
+    "job_id": "fd85a1ca-726e-4797-bad9-6b3083a53103"
+}

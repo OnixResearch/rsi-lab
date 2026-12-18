@@ -1,0 +1,9 @@
+# Preregistration — `Qwen4-RoutedSkill-RSI-v10c` (Sprint 70c: `v10` Arm-C Stage-B with Standard Unified Decode `rep_pen = 1.0` + `DEV_GUARD_40`)
+
+- **Wave ID:** `Qwen4-RoutedSkill-RSI-v10c`
+- **Workflow DAG:** `workflows/qwen4-routed-skill-rsi-v10c.ncl` (16-node typed Lattice Nickel DAG)
+- **Delta from `v10`/`v10b` (`0.0s` VAL & `0` lockbox spent in both):**
+  - `v10b` cleanly aborted in Node 1 (`search_g1`, `0.0s` VAL, `0` lockbox) because `repetition_penalty = 1.05` interacted adversely with `temperature = 1.25` repair sampling (`trunc_rate` rose from `2.42%` in `v10` → `7.38% > 5.0%`, and `recovered_misses` fell `23 → 14`).
+  - `v10c` reverts `repetition_penalty = 1.05` back to standard unified vLLM decode (`rep_pen = 1.0`, which produced `2.42%` search trunc in `v10` and `0.0%` eval trunc on `G0_raw`/`G1`/`G2` in `v9`), bumps `--guard-per-family 8 → 10` (`DEV_GUARD_40`, giving `n = 80` DEV baseline so `<= 4` truncs stays `<= 5.0%` while projected DEV remains `~6,310s <= 7,200s`), uses fresh `base_seed = 2027031090`, and excludes all `44` prior EVAL manifests (including `v10` & `v10b`).
+- **All Other Terms Identical to Approved `v10` (`docs/prereg/qwen4-routed-skill-rsi-v10.md`):** `--ladder t3_to_t4`, DEV-verified Arm-C Stage-B consolidation (`--g2-steps 18 --frozen-steps 18 --g2-lr 2.8e-4 --frozen-lr 2.8e-4 --kl-beta 0.025 --stage-b-pos-all-solved`), `EVAL_TIER4_32`, `6`-cohort (`24`-task / `384`-hidden-test) blind single-use `environment-lab python-algo-t4` lockbox (`ac82e7a`), `regime = "sleep_consolidation"`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, `DEV <= 7,200s`, `VAL + lockbox <= 7,200s`, production bundle `5c2461cf…` untouched.
+- **Upstream Friction:** `none` (`OnixResearch/environment-lab @ ac82e7a`, `lattice @ e25965be`, `data-lab @ 2cb1f15`, `mneme @ 15eb7283` all clean on `main`).

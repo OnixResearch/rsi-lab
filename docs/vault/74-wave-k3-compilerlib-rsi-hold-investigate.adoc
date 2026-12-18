@@ -1,0 +1,46 @@
+= Wave K3-CompilerLib-RSI: Zero-Extractor Cranelift `-O3` Rewrite-Library RSI (`HOLD_INVESTIGATE`)
+:id: rsi-lab-wave-k3-compilerlib-rsi
+:date: 2026-12-05
+:scope: project:rsi-lab
+:verdict: HOLD_INVESTIGATE
+
+== Executive Summary
+
+Wave 2 of the sequential flagship trilogy (`Wave K3-CompilerLib-RSI`) evaluated multi-generation verified `noble-ssa/0` BitVec64 rewrite-library synthesis (`G0 -> G1 -> G2` with fresh-process SHA-256 library reload between generations) on `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1`, `teacher_calls = 0`, `optimizer_updates = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle untouched) against **compiled Rust `compiler-lab noble-ssa-diff --opt-level speed`** (Cranelift `-O3` native `x86_64` `machine_inst_count_opt`).
+
+* **Verdict:** `HOLD_INVESTIGATE` (4-node Lattice Nickel DAG `workflows/wave-k3-compilerlib-rsi.ncl`, `run:30`, `4/4` nodes, `0` failures, `1,665.09s <= 1,800s` GPU budget, freeze commit `1f6b9484`).
+* **Real Soundness & Speedup Achieved (Zero Co-Designed LHS Extractor):** Across `S = 6` independent seeds and all `7` evaluated arms on held-out `EVAL_FINAL (N = 36)` spanning `6` distinct 2-hop Cranelift-`-O3`-blind MBA/BitVec64 families (`oracle = 2.597×`, `97.2%` tasks `>= 1.50×`), compiled Rust `compiler-lab` verified **`0` semantic discrepancies (`100%` `semantic_equivalent == True`)**. `L2_recursive` (`1.154×` geomean, `17.1%` solved `>= 1.50×`; Seed 4 reached **`1.343×`, `11/36` tasks `>= 1.50×`**) beat `L1_recursive` (`1.026×`) on **`6/6` seeds (`p1 = 0.0156`)** and beat fair exhaustive `K_enum` (`1.000×`, `0.0%` solved) on **`6/6` seeds (`p1 = 0.0156`)**.
+* **Why Causal RSI Was Withheld (`L_flat` Control Catch):** Although `L2_recursive` (`1.154×`, `17.1%`) outperformed both `L1_union_fresh_B` (`1.115×`, `11.6%`, `12W:6L` tasks, `p1 = 0.119`) and honest `L2_placebo_parent` (`1.115×`, `11.6%`) in mean speedup — with strong directional gains on `k3_mba_sub_succ` (`+0.154` log-gain) and `k3_mba_disj_xor` (`+0.077` log-gain) — the matched-budget single-generation control **`L_flat` (`1.188×`, `19.4%`) outperformed `L2_recursive` (`1.154×`)** (`24L:6W` tasks, `p1 = 0.9998`), and `L1_recursive` alone (`1.026×` vs `1.183×` Hop-1 oracle) had not yet achieved sufficient Hop-1 coverage for `L1` residualization to unlock `>= 4/6` families. In addition, the strict instrument audit caught `max_trunc_rate = 11.1%` (`> 5%`) on one 18-call slice and `1` raw think token ID across `648` calls.
+
+== Scope Qualifier & Target Provenance
+
+* **Evaluation Surface:** Compiled Rust `compiler-lab noble-ssa-diff --opt-level speed` (Cranelift `-O3` native `x86_64` `machine_inst_count_opt` + `semantic_equivalent == True`, `0` skipped failures) over `6` genuinely Cranelift-`-O3`-blind 2-hop BitVec64/MBA families (`k3_mba_2or_mux`, `k3_mba_or2_mulnot`, `k3_mba_sub_succ`, `k3_mba_sub2_pred`, `k3_demorgan_to_2or`, `k3_mba_disj_xor`) across `DEV_A (18)`, `DEV_B (18)`, and held-out `EVAL_FINAL (36)`.
+* **Target Provenance:** Exogenous 256-vector exact BitVec64 soundness verifier + compiled Rust Cranelift `-O3` machine-instruction verifier (`teacher_calls = 0`, `optimizer_updates = 0`, zero co-designed LHS extractor — `Nemotron-3.5-30B` saw only the full `noble-ssa/0` function + lossless full-function S-expression AST + current `I_x86` count).
+
+== Measured `EVAL_FINAL (N = 36, S = 6 Seeds)` Scoreboard
+
+[cols="2,1,1,2",options="header"]
+|===
+| Arm | Geomean Cranelift `-O3` Speedup | Solve Rate (`>= 1.50×`) | Seed / Task Contrast vs `L2_recursive`
+
+| `L0_base` (Cranelift `-O3` alone) | `1.000×` | `0.0%` | Baseline (`0` discrepancies)
+| `K_enum` (fair size-4 enumerator) | `1.000×` | `0.0%` | `L2 > K_enum`: **`6/6` seeds (`p1 = 0.0156`)**
+| `L1_recursive` (Gen-1 on `DEV_A`) | `1.026×` | `0.0%` | `L2 > L1`: **`6/6` seeds (`p1 = 0.0156`)** (`L1 > L0`: `4W:1L`, `p1 = 0.1875`)
+| `L1_union_fresh_B` (no `L1` resid.) | `1.115×` | `11.6%` | `L2 > fresh_B`: `3W:1L` seeds (`p1 = 0.3125`), `12W:6L` tasks (`p1 = 0.1189`)
+| `L2_placebo_parent` (`L1 ∪ placebo_B`) | `1.115×` | `11.6%` | `L2 > placebo`: `2W:2L` seeds (`p1 = 0.6875`)
+| **`L2_recursive` (`G0->G1->G2` fresh reload)** | **`1.154×`** | **`17.1%`** | **`0` Cranelift discrepancies; `6` distinct fresh-reload PIDs; Seed 4 = `1.343×` (`11/36`)**
+| **`L_flat` (matched-budget flat Gen-1)** | **`1.188×`** | **`19.4%`** | **`L2 vs L_flat`: `2W:3L` seeds (`p1 = 0.8125`), `6W:24L` tasks (`p1 = 0.9998`)**
+| `L_oracle` (planted Hop-1 + Hop-2 upper bound) | `2.597×` | `97.2%` | Stage-1a headroom verified (`>= 1.50×` on all `6/6` families)
+|===
+
+== How We Got Here (Audit Catches & Root Causes)
+
+1. **Cranelift `-O3` ISLE Reality Check (Stage 1a):** Four initial MBA families (`(x^y)+((x&y)<<1)`, `(x|y)+(x&y)`, `~(~x&~y)`, `~x+1`) were *already* fully collapsed by Cranelift `-O3`'s native ISLE optimizer (`1.00×` headroom). Empirical probing of 25 BitVec64 identities against compiled `compiler-lab` identified 12 genuine Cranelift-`-O3`-blind algebraic/MBA identities (`+1` to `+4` real `x86_64` instructions saved each), yielding `2.597×` real oracle headroom (`97.2%` `>= 1.50×`) with `0.0%` `K_enum` solve rate.
+2. **Flat SSA Tracing vs Full-Function AST + `// CHECK` Truth Table (Stage 1b):** Without a lossless full-function AST alongside raw `noble-ssa/0`, `Nemotron-3.5-30B` made flat register-index typos (`50%` unsound proposals). Providing the full-function S-expression AST (zero sub-pattern extraction) plus a concise 3-line `// CHECK` truth-table check raised Stage-1b live smoke to **`17` verified rules, `1.216×` Cranelift `-O3` speedup, `0.0%` trunc, `100%` distinct**.
+3. **Why `L_flat` Beat `L2_recursive` (`1.188×` vs `1.154×`):** With `samples_per_task = 1` (`3` tries/family on `DEV_A`), `L1_recursive` discovered only a subset of Hop-1 rules (`1.026×` vs `1.183×` Hop-1 oracle), leaving `4/6` families un-residualized on `DEV_B`. Where `L1` *did* unlock Hop-1 (`k3_mba_sub_succ` `+0.154`, `k3_mba_disj_xor` `+0.077`), `L2_recursive` beat `L1_union_fresh_B`, proving the exact threshold for future library RSI: `G1` must clear high Hop-1 coverage (`>= 4/6` families) before `G1 -> G2` residualization overtakes a matched-budget flat search.
+
+== Receipts & Provenance
+
+* Pre-GPU freeze commit: `1f6b9484` (`docs/prereg/wave_k3_compilerlib_rsi.md`, `tools/nemotron-rsi/wave_k3_compilerlib_rsi.py`, `workflows/wave-k3-compilerlib-rsi.ncl`, `tests/test_wave_k3_compilerlib_rsi.py`).
+* Lattice run: `wave-k3-compilerlib-rsi` `run:30` (`4/4` nodes, `0` failures, `total_gpu_wall_s = 1665.09s <= 1800s`).
+* Evidence files: `data/evidence/wave_k3_compilerlib_rsi/stage1a_cpu_probe.json`, `stage1b_gpu_smoke.json`, `multiseed_eval.json`, `final_k3_verdict.json`.

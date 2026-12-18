@@ -1,0 +1,92 @@
+{
+  "note": "Stage D smoke (linux-host-a): warm start + PPO + in-sim eval in <= ~1.5 h from the Stage C smoke artifacts",
+  "seed": 0,
+  "device": "cuda",
+  "reward": {
+    "c_msg": 0.01,
+    "c_byte": 1e-05,
+    "c_compute": 0.002,
+    "c_delay": 2e-05
+  },
+  "model": {
+    "ctx_dim": 256,
+    "key_dim": 128
+  },
+  "pool": {
+    "seed": 20260926,
+    "train": 256,
+    "val": 32,
+    "test": 64,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1.0,
+        "correction": 1.0,
+        "changed_question": 1.0,
+        "no_comm": 1.0,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    },
+    "runtime_random_test": 16
+  },
+  "rollout": {
+    "batch_worlds": 32,
+    "max_pendings": 5000
+  },
+  "warm": {
+    "episodes": 256,
+    "learned_action_episodes": 128,
+    "val_episodes": 32,
+    "chunk_episodes": 64,
+    "steps": 300,
+    "batch": 64,
+    "replay_batch": 128,
+    "lr": 0.0003,
+    "weight_decay": 0.01,
+    "warmup": 20,
+    "lambda_ground": 1.0,
+    "lambda_bc": 0.5,
+    "lambda_replay": 1.0,
+    "eval_every": 50,
+    "ckpt_every": 50
+  },
+  "rl": {
+    "iterations": 16,
+    "episodes_per_iter": 32,
+    "ppo_epochs": 4,
+    "minibatches": 4,
+    "clip": 0.2,
+    "lr": 0.0001,
+    "weight_decay": 0.0,
+    "entropy": 0.01,
+    "max_grad_norm": 1.0,
+    "adv_norm": true,
+    "lambda_replay": 0.5,
+    "replay_batch": 128,
+    "critic": true,
+    "critic_lr": 0.001,
+    "critic_hidden": 256,
+    "critic_epochs": 4,
+    "priv_dim": 512,
+    "val_every": 4,
+    "val_episodes": 32
+  },
+  "eval": {
+    "episodes": null,
+    "baselines": [
+      "rules_comm",
+      "no_comm",
+      "single_agent",
+      "no_payload",
+      "all_payload"
+    ],
+    "intervention_kinds": "delegate,evidence_request",
+    "interventions": {
+      "remove": "drop:{kinds}:1.0",
+      "delay": "delay:{kinds}:2000",
+      "shuffle": "shuffle:{kinds}:500"
+    },
+    "random_init_seed": 1234,
+    "kl_eps": 0.001
+  }
+}

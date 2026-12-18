@@ -1,0 +1,25 @@
+# Preregistration: `Nemotron-RoutedSkill-RSI-v26` (Sprint 59)
+
+- **Date:** 2026-12-09
+- **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at eval, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+- **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` always-warm `--enable-lora --max-loras 8 --max-cpu-loras 16 --max-lora-rank 16` Option-2 hot-LoRA server, `0.0s` cold boots; `gb10-node-2` isolated `--network none` PyTorch trainer)
+- **Orchestration & Labs:** 16-node native Lattice Nickel DAG `workflows/nemotron-routed-skill-rsi-v26.ncl` executed via **`OnixResearch/lattice @ e25965be`**, invoking **`OnixResearch/data-lab @ 2cb1f15`**, **`OnixResearch/environment-lab @ 45e8dd6`** (`python-algo-t2` blind single-use Path-A `K = 4` Tier-2 lockbox, `176/176` Rust tests `PASS`, `100%` E2E routing verified), and **`OnixResearch/mneme @ 15eb7283`**.
+- **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+## 1. Motivation: First Live Stage-B Execution of `a7b6196d` (`2:1` Tier-1 Replay + Cross-Arm `B = 1` Dedup) Into `environment-lab @ 45e8dd6` `python-algo-t2`
+- `v25` (`a7b6196d`) halted cleanly in Stage A (`HOLD_STAY_DEV`, `dev_secs = 4,031.09s`, `val_secs = 0.0s`, `0` EVAL peeks, `0` lockbox calls) on random seed variance (`g0_tier2_gate_rate = 0.0625` on 16-task `CG2`, `DEV_GUARD_64 = 8W:4L [p1 = 0.1938]`) despite admitting golden trio `[0, 1, 3]` at `CG1 = 9W:1L` and `0` chat/coding losses.
+- Because `v25` never entered Stage B, neither of `a7b6196d`'s two permanent upgrades — symmetric `2:1` Tier-1 interleaved replay (`--replay-t1-ratio 2`, `[T1, T1, T2, T1]`) and cross-arm same-server `B = 1` `(model_id, task_idx)` dedup (`probe_max = 2`, fail-closed `E_SAME_SERVER_PARITY_DRIFT`) — has been exercised live yet.
+- **`v26` makes zero code or hyperparameter changes from `a7b6196d`:** it runs the exact frozen `v25` recipe on a fresh disjoint seed (`base_seed = 2027011700`, excluding all `1,896` unique prior `v1–v25` EVAL fingerprints).
+
+## 2. Frozen Splits, Controls, Caps & Stop Rules
+- **Fresh Disjoint Corpus (`base_seed = 2027011700`):** Excludes all **`1,896`** unique prior `v1–v25` `EVAL_CONFIRM` semantic fingerprints (`v1–v3` built-in + explicit `--exclude-manifest` for `v4–v25`), with within-`v26` split disjointness audited by `data-lab @ 2cb1f15`.
+- **Splits:** `DEV_SEARCH_G1` (`88 = 22/fam`, `repair_turns = 3`, `repair_temp = 1.25`), `CG1` (`24 = 6/fam`), `CG2` (`16 = 4/fam`, warm `g0_cg2` reuse), `DEV_GUARD_64` (`64 = 16/fam`, Tier-1, `B = 1`), `DEV_SEARCH_G2` (`44 = 11/fam`, `v7` Tier-2, `repair_turns = 3`, `repair_temp = 1.25`), `EVAL_CONFIRM_72` (`40` Tier-2 [`10/fam`] + `16` Tier-1 [`4/fam`] + `16` OOD [`8/fam`]) + `OOF_CHAT_64` + `RET_CODING_48`.
+- **Evolving Artifact & Causal Controls:** Persistent LoRA skill-adapter bank (`G0_raw` → `G1` → `G2`, SHA-256 hashed and reloaded in fresh server state between generations with zero human edits), tested against matched-total-budget `frozen_G0`, `placebo_shuffled`, and `placebo_wrong_route` under the 5-contrast Berger IUT (`α = 0.05` per contrast) + calibrated `EVAL_TIER1_16` continual-retention guard (`net_vs_G0 >= 2`, `net_vs_G1 >= -1`, `losses_vs_G1 <= 2`) + `0` chat gross losses and `<= 1` coding gross loss.
+- **Blind Single-Use External Lockbox (`environment-lab @ 45e8dd6`, `python-algo-t2`):** `32` independently-seeded blind Tier-2 tasks (`8` cohorts × `4` Path-A families, `16` hidden tests/task = `512` hidden tests/arm, `expected == {}`, `hidden_tests == []`, `30` ordered paired comparisons covered by `verdict_digest_sha256`, `E_LOCKBOX_REPLAY_REFUSED` on 2nd replay). Emits `WEIGHT_RSI_CONFIRMED` iff `G2_vs_G0_raw` `net > 0` & `p_one_sided < 0.05`, `G2_vs_G1 net >= 0`, `G2_vs_placebo_wrong_route net >= 0`, `G2_vs_placebo_shuffled net >= 0`, `second_replay_refused == true`, `trunc <= 5%`, `think == 0`, and `val_total_secs <= 7,200.0s`.
+- **Training Hyperparameters (Frozen, Identical to `a7b6196d`):**
+  - `train_g1`: `6` steps × `grad_accum = 2`, `lr = 2.6e-4`, `kl_beta = 0.08`, `--max-train-loss 0.25`, `TRAINER_MAX_SEQ_LEN = 6144`.
+  - `train_stage_b`: `g2_steps = 4` (`lr = 2.6e-4`), `frozen_steps = 4` (`lr = 2.6e-4`), `grad_accum = 2`, `kl_beta = 0.08`, `--replay-t1-ratio 2` (`preserve_replay_order = True` symmetric `[T1, T1, T2, T1]` interleaved replay for BOTH `G2` and `frozen_G0`).
+- **Hard Compute Caps & Binding Stop Rules:**
+  - `DEV <= 7,200.0s` (fail-closed enforced before `EVAL_CONFIRM`; `v24` at identical `g1=22, g2=11, cg2=4` completed in `6,795.9s` even at `4/4` `G1` admitted).
+  - `VAL + 6-arm python-algo-t2 lockbox <= 7,200.0s` (with cross-arm same-server `B = 1` `(model_id, idx)` dedup + `probe_max = 2` fail-closed `E_SAME_SERVER_PARITY_DRIFT` checks; post-lockbox `val_secs <= 7,200.0s` enforced fail-closed before grading/receipt write).
+  - Any `STOP_DEV` or `HOLD` executes clean LoRA unload (`dev-hold-seal`) and leaves the blind lockbox untouched (`0` calls).

@@ -1,0 +1,51 @@
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+
+# direnv
+.direnv
+
+# pre-commit
+.pre-commit-config.yaml
+
+# Rust
+target/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Large local artifacts (live on linux-host-a; see docs/ENVIRONMENT.md)
+/models/*
+!/models/MANIFEST.tsv
+/runs/
+data/cache/
+
+# Generated node identities and run outputs of configs/ (keys are secret; never commit)
+/configs/**/keys/
+/configs/**/run/
+*.key
+
+# Python tool caches and generated model/training outputs (never commit)
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+*.sqlite
+*.sqlite3
+*.safetensors
+*.pt
+*.pth
+*.log
+logs/
+/data/*
+# the training-data registry index and its retention policy are committed (no data content)
+!/data/registry.jsonl
+!/data/generations.jsonl
+!/data/README.md
+/python/data/
+/python/runs/
+runs/
+.omp/

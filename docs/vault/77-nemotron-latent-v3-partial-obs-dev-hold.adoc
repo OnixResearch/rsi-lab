@@ -1,0 +1,37 @@
+= Nemotron-Latent-v3: Strict Partial-Observability Mamba-2 23L SSM Telepathy (`STOP_DEV` / `HOLD_STAY_DEV`)
+:id: rsi-lab-nemotron-latent-v3
+:date: 2026-12-05
+:scope: project:rsi-lab
+:verdict: STOP_DEV_HOLD_STAY_DEV
+
+== Executive Summary
+
+Pillar 3 of the Rising-Tide RSI swarm (`Nemotron-Latent-v3`) closed the exact information-redundancy confound from `Latent-v2` by constructing an **8-family strictly partially-observable `noble-ssa/0` task suite** (`272/272` positive control, `0.0%` counterfactual oracle ceiling, `12.5%` rule-kill, `data-lab` `PASS` `0` leaks, per-family shuffled balanced `hidden_cfg_id` decorrelated from `variant % 8`) where Scout sees the hidden parameters and Patcher sees only the stripped ambiguous skeleton. It paired `latent_codec.py`'s spherical per-head norm-matched 23L Mamba-2 SSM injection (`5/5 VALID` in Rust `inference-lab` SSM-v2) with an upgraded `r = 8` Receiver LoRA on upper 11 Mamba-2 `in_proj + out_proj` (`2.19M` total trainable params) trained for `120` steps on `128/128` DEV self-solved trajectories (`teacher_calls = 0`) using sequence-level log-odds counterfactual-margin loss (`116/120` active margin steps, `lora_frob = 0.9697`).
+
+* **Verdict:** **`STOP_DEV` / `HOLD_STAY_DEV`** (`nemotron-latent-v3` `run:36`, `11/11` Lattice nodes, `0` failures, `dev_secs = 3,453.97s <= 7,200s`, `eval_secs = 0.0s`, `0` blind lockbox calls spent, `0.0` existing-campaign `α` spent).
+* **Decisive Architectural Finding (Post-Prefill Recurrent State `S_t` vs Layer-0 Input Soft Thoughts):**
+  ** **Benchmark & Hygiene Worked Perfectly:** Blind `none` landed right at chance (`5/48 = 10.4% <= 25%`), while **`equal_bandwidth_text` (`<= 256 B` Scout text) hit `43/48` (`89.6%`, `+79.2 pp` over blind!)** — proving Scout's `<= 256 B` channel carries massive task-specific information. All hygiene gates passed (`0.0%` trunc on all non-placebo arms, `0` raw think IDs, `0/48` A/A noise, `34/36` `OOF_36` with `0` gross losses, `5/5 VALID` Rust `inference-lab` SSM-v2). Upstream `inference-lab` `01e23d2` also cleanly typed `E_JITTER_LOGIT_MAX_ABS_EXCEEDED` on `B=1` vs `B=4`.
+  ** **Zero Task-Specific Bits Decoded From Post-Prefill Mamba-2 `S_t`:** `active_transfer` (`4/48 = 8.3%`) tied `counterfactual_swap` identically (`4/48 = 8.3%`, `0W:0L`, `p1 = 1.0`) and stayed at the chance floor alongside `blend_with_zeros` (`5/48`), `p_theta_zero` (`5/48`), and `scout_prefill_only` (`5/48`), while off-manifold `placebo_norm_matched` collapsed (`0/48`, `81.2%` trunc).
+  ** **Line Closure:** Together with `Latent-v1` and `Latent-v2`, this definitively closes **post-prefill Mamba-2 recurrent-state (`S_t`) PCA-blending** on 30B hybrid models: exponential Mamba-2 state decay (`A_log`) + global `K = 16` PCA compression + lack of self-attention addressing prevents task-specific hidden parameter bits from surviving into generation. By contrast, **Layer-0 input-injected soft-thought tokens** (which flow through all self-attention + Mamba layers, as proven in `Wave Z6` `+81.25 pp`) remain the viable latent-telepathy architecture.
+
+== Measured `DEV_LATENT_GUARD (N = 48)` Control Matrix
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Arm | Pass (`N = 48`) | Receiver LoRA | Trunc / Think | Rust `inference-lab` SSM-v2
+
+| **`equal_bandwidth_text` (`<= 256 B` text)** | **`43/48` (`89.6%`)** | Disabled | `0.0%` / `0` | —
+| `none` (blind Patcher baseline) | `5/48` (`10.4%`) | Disabled | `0.0%` / `0` | **`VALID`**
+| `blend_with_zeros` (`0.80 × S_own`) | `5/48` (`10.4%`) | Disabled | `0.0%` / `0` | **`VALID`**
+| `p_theta_zero` (`P_theta(0)`) | `5/48` (`10.4%`) | Enabled | `0.0%` / `0` | —
+| `scout_prefill_only` (before solve) | `5/48` (`10.4%`) | Enabled | `0.0%` / `0` | —
+| `active_transfer` (paired Scout `<= 256 B`) | `4/48` (`8.3%`) | Enabled | `0.0%` / `0` | **`VALID`**
+| `counterfactual_swap` (wrong-task Scout) | `4/48` (`8.3%`) | Enabled | `0.0%` / `0` | **`VALID`**
+| `placebo_norm_matched` (off-manifold perm) | `0/48` (`0.0%`) | Enabled | `81.2%` / `0` | **`VALID`**
+|===
+
+== Receipts & Provenance
+
+* Merge commit: `836356a1` (`PRE_GPU_APPROVE` `#552/#562`), consuming upstream `inference-lab` `01e23d2` & `environment-lab` `199595d`.
+* Lattice run: `nemotron-latent-v3` `run:36` (`11/11` nodes, `0` failures, `dev_secs = 3,453.97s <= 7,200s`, `val_secs = 0.0s`).
+* Evidence files: `data/evidence/nemotron_latent_v3/dev_screen_receipt.json`, `budget_ledger.json`, `final_wave_receipt.json`.

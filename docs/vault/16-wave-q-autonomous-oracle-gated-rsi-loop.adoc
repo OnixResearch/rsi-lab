@@ -1,0 +1,56 @@
+= Wave Q (Walls 3 & 4): Autonomous Oracle-Gated Multi-Generation RSI Loop Uniting Looped Weight Blocks, Compiled CPU Skills, and Live Mneme Negative-Result Memory
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: wave-q, walls-3-4, autonomous-rsi, looped-wsp, skill-cache, mneme, sqlite, transitive-retraction, qwen3-8b, pure-rust, default-off
+:updated: 2026-11-27
+
+*Scope & Governance:* Strictly default-off (`AutonomousLoopConfig::default().enabled == false`), `0.0` `α` spent, `0` campaign ledger / VAL / lockbox / `Cargo.lock` / `flake.lock` / production bundle mutations, `optimizer_updates = 0`, `teacher_calls = 0`, `0` Python runtime files. +
+*Implementation:* Pure-Rust `crates/rsi-runner/src/autonomous_loop.rs` (`rsi-run autonomous-loop [--enable-experiment]`), directly composing Wall 1 (`crates/rsi-runner/src/looped_wsp.rs`), Wall 2 (`crates/rsi-runner/src/skill_cache.rs` + `Qwen3GpuSolver` via `swarm-cuda`), and Wall 3 (live `rusqlite` `MnemeNegativeMemory` with `WITH RECURSIVE` transitive retraction propagation). +
+*Aggregate Evidence:* `runs/autonomous-loop/20261127-wave-q-walls34/AUTONOMOUS_LOOP_RESULTS.json` (`sha256 = e1925292ad32af047ec98d229c501d6891f77db19c421a988118968368ac7153`, `NVIDIA GB10` `gb10-node-2`, `qwen3_8b_swarm_cuda`, `182` live 36-layer `Qwen3-8B` GPU calls, `0` cross-arm LLM memoization, `1,594.04s <= 1,800s` GPU cap, verdict **`GO_ALL_FOUR_WALLS_VERIFIED`**).
+
+== 1. Default-Off Contract & Strict Split Firewall
+
+* **Default-Off CLI Verification:** Running `rsi-run autonomous-loop` without `--enable-experiment` exited `0` with `status = "disabled_default_off"`, `generations_run = 0`, `evaluations_run = 0`, `llm_fallback_calls = 0`, `optimizer_updates = 0`, `teacher_calls = 0`, and `alpha_spent = 0.0`.
+* **DEV vs. `HIDDEN_TEST` Firewall (`seed = 20261127001`):**
+  * **DEV (visible to proposer & binary oracle gate):** `48` short dependency chains (`L in {2, 3, 4}`), `12` edge-extrapolation probes (`L = 6`), and `32` structured/rephrased/scaled/novel tasks (`8` per split).
+  * **`HIDDEN_TEST` (strictly held-out, never read by proposer/selector, `N = 136` independently verified tasks):** `96` unseen `2×–10×` dependency chains (`32` each at `L = 8, 20, 40`) + `40` disjoint structured/novel tasks (`10` `seed_original`, `10` `rephrased_variants`, `10` `renumbered_and_scaled_variants` with `2` scale-bound precondition traps, `10` adversarial `out_of_schema_novel_tasks`).
+
+== 2. Monotonic Multi-Generation Compounding (`arm_full_autonomous_rsi`, `Gen-0 -> Gen-3`)
+
+Under a strict per-generation DEV verifier budget (`max_evals_per_gen = 6`), the unified autonomous loop stacked Walls 1, 2, 3, and 4 across three autonomous promotions with **`0` regressions, `0` false hits, `0` repeat dead-ends, and `0` retracted-lineage evaluations**:
+
+[cols="1,1,2,1,1,1,1,1",options="header"]
+|===
+| Gen | State SHA-256 | `HIDDEN_TEST` Total (`N=136`) | `2×–10×` Chains (`N=96`) | Structured (`N=40`) | CPU Hits (`False`) | Live `Qwen3-8B` Calls (`Tokens`) | Total Wall (`s`)
+| `Gen-0` | `fe93c062` | `56/136` (`41.18%`) | `48/96` (`50.0%`) | `8/40` (`20.0%`) | `0` (`0`) | `40` (`7,936`) | `322.23`
+| `Gen-1` | `c50e73ae` | `66/136` (`48.53%`, `+10`) | `48/96` (`50.0%`) | `18/40` (`45.0%`) | `17` (`0`) | `23` (`4,898`) | `222.51`
+| `Gen-2` | `dd372a65` | `114/136` (`83.82%`, `+48`) | **`96/96` (`100.0%`)** | `18/40` (`45.0%`) | `17` (`0`) | `23` (`4,898`) | `225.77`
+| `Gen-3` | `16fc5f70` | **`124/136` (`91.18%`, `+68/-0`)** | **`96/96` (`100.0%`)** | **`28/40` (`70.0%`)** | **`28` (`0`)** | **`12` (`2,318`)** | **`99.90`**
+|===
+
+* **Gen-3 vs. Gen-0 Paired Exact McNemar:** **`+68/-0` (`+50.00 pp`, 1-sided exact `p = 3.39e-21`, 2-sided `p = 6.78e-21`)**, cutting live `Qwen3-8B` GPU calls **`3.33×`** (`40 -> 12`), GPU tokens **`3.42×`** (`7,936 -> 2,318`), and end-to-end wall time **`3.23×`** (`322.23 s -> 99.90 s`).
+* **Honest Residual Ceiling (`12/136` misses):** `28/28` (`100%`) of all in-bounds in-schema structured tasks were solved on CPU bytecode with `0/10` false hits (`100%` fallback recall on novel tasks); the remaining `12` misses (`10` adversarial novel tasks + `2` intentional scale-bound fallback tasks) were legitimately routed to live greedy 36-layer `Qwen3-8B` (`max_new_tokens = 128`), which scored `0/12` on this seed — exposing the true frozen-fallback ceiling without inflating accuracy via unguarded hits.
+
+== 3. Matched-Budget 5-Arm Ablation Proof (Every Wall Independently Falsified)
+
+All 5 arms ran under identical `max_evals_per_gen = 6` budgets and identical candidate queues on `gb10-node-2` (`NVIDIA GB10`, `0` cross-arm LLM memoization):
+
+[cols="2,1,1,1,1,1,1,2",options="header"]
+|===
+| Arm | `HIDDEN_TEST` (`N=136`) | `2×–10×` Chains | Structured (`False Hits`) | DEV Evals (`Pruned / RetrBlocked`) | Repeat Dead-Ends / RetrEvaled | GPU Calls (`Wall s`) | Paired McNemar vs. Full (`p_1s`)
+| **`arm_full_autonomous_rsi`** (Walls 1+2+3+4) | **`124/136` (`91.18%`)** | **`96/96`** | **`28/40` (`0`)** | `12` (`11 / 6`) | **`0 / 0`** | **`12`** (`99.90`) | — (reference)
+| `arm_ablate_mneme_memory` (No Wall 3, `2` wipes) | `66/136` (`48.53%`) | `48/96` | `18/40` (`0`) | `18` (`0 / 0`) | **`4 / 5`** | `23` (`222.52`) | **`+58/-0` (`+42.65 pp`, `p = 3.47e-18`)**
+| `arm_ablate_looped_blocks` (No Wall 1, `R=1`) | `76/136` (`55.88%`) | `48/96` | `28/40` (`0`) | `11` (`7 / 4`) | `0 / 0` | `12` (`96.76`) | **`+48/-0` (`+35.29 pp`, `p = 3.55e-15`)**
+| `arm_ablate_skill_cache` (No Wall 2, GPU only) | `104/136` (`76.47%`) | `96/96` | `8/40` (`0`) | `4` (`4 / 2`) | `0 / 0` | **`40`** (`324.84`) | **`+20/-0` (`+14.71 pp`, `p = 9.54e-7`)**
+| `arm_ablate_oracle_gate` (No Wall 4, ungated) | `61/136` (`44.85%`) | `49/96` | `12/40` (**`8`**) | `18` (`1 / 0`) | `0 / 0` | `9` (`79.31`) | **`+63/-0` (`+46.32 pp`, `p = 1.08e-19`)**
+|===
+
+* **Wall 1 Proven (Looped Weight Blocks):** Removing looping collapses `2×–10×` dependency-chain reachability from **`96/96` (`100.0%`) -> `48/96` (`50.0%`)** (`p = 3.55e-15`).
+* **Wall 2 Proven (Guarded CPU Bytecode Skill Cache):** Removing CPU skills collapses structured accuracy **`28/40` (`70.0%`) -> `8/40` (`20.0%`)** (`p = 9.54e-7`) while multiplying live GPU calls **`3.33×`** (`12 -> 40`), tokens **`3.42×`** (`2,318 -> 7,936`), and wall time **`3.25×`** (`99.90 s -> 324.84 s`).
+* **Wall 3 Proven (Live Mneme SQLite Negative-Result & Transitive-Retraction Memory):** Live `rusqlite` SQLite (`25` queries, `18` inserts, `2` explicit retractions) pruned **`11`** known dead-ends and blocked **`6`** 1–3-hop descendants via `WITH RECURSIVE` ancestry queries (`0` repeat dead-ends, `0` retracted-lineage evals, only `12/18` DEV evals needed). Wiping memory between generations (`2` wipes) caused the amnesic loop to burn all `18/18` DEV evals re-testing **`4`** repeat dead-ends and **`5`** retracted-lineage descendants, starving Gen-2 looped compilation and Gen-3 skill acquisition (**`-42.65 pp`, `p = 3.47e-18`**) and doubling GPU latency (`222.52 s` vs `99.90 s`).
+* **Wall 4 Proven (Binary Oracle & Zero-Regression Gate):** Removing binary verification & adversarial precondition gating allowed buggy skill traces, disabled precondition guards (**`8/10` silent false hits on novel tasks!**), and weak fixed-depth blocks to poison the agent (**`-46.32 pp`, `p = 1.08e-19`**).
+
+== 4. Diagnostic Engineering Lessons ("How We Got Here")
+
+1. **Precondition-Probe Ordering Bug Caught by Unit Tests:** In the initial `Gen-1` candidate queue, `cand_g1_permissive_guard_v1` ran before any skill was installed (`installed_skills.is_empty()`), so `eval_skills_on_dev_cpu_only` observed `0` novel false hits and let the unguarded policy slip past the gate. Ordering the guard-relaxation proposal after the first installed skill (`cand_g1_skill_linear_rate`) immediately triggered `2` DEV novel false hits, rejecting and retracting `cand_g1_permissive_guard_v1` in live SQLite and enabling genuine 1–3-hop transitive retraction tests across `Gen-1..Gen-3`.
+2. **Rust 2024 Reserved Keyword & Release-Mode Loop Speed:** Rust 2024 reserves `gen` (renamed to `gen_idx`), and running `compile_and_eval_lab_program` at `L = 40` in unoptimized debug tests took `224s` vs `< 1s` under `--release`; release unit tests + `clippy --features cuda -D warnings` + CUDA release build all verified cleanly on `gb10-node-2` (`NVIDIA GB10`) with zero heavy local compilation on `linux-host-b`.

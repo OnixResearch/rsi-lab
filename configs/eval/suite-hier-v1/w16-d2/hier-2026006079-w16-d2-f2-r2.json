@@ -1,0 +1,608 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "hier-2026006079-w16-d2-f2-r2",
+  "seed": 2026006079,
+  "agents": [
+    {
+      "id": "c0",
+      "role": "root coordinator",
+      "actor": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s-c0"
+    },
+    {
+      "id": "c1",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c0",
+      "responsibilities": [
+        "orbit",
+        "power",
+        "comms",
+        "payload"
+      ],
+      "shard": null
+    },
+    {
+      "id": "c2",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c0",
+      "responsibilities": [
+        "fuel",
+        "thermal",
+        "attitude",
+        "ground"
+      ],
+      "shard": null
+    },
+    {
+      "id": "w0",
+      "role": "orbit worker (clone 0)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w0"
+    },
+    {
+      "id": "w1",
+      "role": "fuel worker (clone 0)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w1"
+    },
+    {
+      "id": "w2",
+      "role": "power worker (clone 0)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w2"
+    },
+    {
+      "id": "w3",
+      "role": "thermal worker (clone 0)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w3"
+    },
+    {
+      "id": "w4",
+      "role": "comms worker (clone 0)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w4"
+    },
+    {
+      "id": "w5",
+      "role": "attitude worker (clone 0)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w5"
+    },
+    {
+      "id": "w6",
+      "role": "payload worker (clone 0)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w6"
+    },
+    {
+      "id": "w7",
+      "role": "ground worker (clone 0)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w7"
+    },
+    {
+      "id": "w8",
+      "role": "orbit worker (clone 1)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w8"
+    },
+    {
+      "id": "w9",
+      "role": "fuel worker (clone 1)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w9"
+    },
+    {
+      "id": "w10",
+      "role": "power worker (clone 1)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w10"
+    },
+    {
+      "id": "w11",
+      "role": "thermal worker (clone 1)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w11"
+    },
+    {
+      "id": "w12",
+      "role": "comms worker (clone 1)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w12"
+    },
+    {
+      "id": "w13",
+      "role": "attitude worker (clone 1)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w13"
+    },
+    {
+      "id": "w14",
+      "role": "payload worker (clone 1)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w14"
+    },
+    {
+      "id": "w15",
+      "role": "ground worker (clone 1)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w15"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-c0",
+      "owner": "c0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 15,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Kestrel is the codename for the weather probe.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s-w0",
+      "owner": "w0",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 27,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Kestrel is 6948 units.\nThe orbit lead of Kestrel is Chen Wei on duty."
+        },
+        {
+          "id": "orbit-signoff",
+          "media_type": "text/plain",
+          "text": "Eli Novak gives the orbit signoff at 641 hours.\nAna Ruiz gives the orbit signoff at 648 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w1",
+      "owner": "w1",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 46,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Kestrel is 9902 units.\nThe fuel lead of Kestrel is Ben Okafor on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w2",
+      "owner": "w2",
+      "topics": [
+        "power"
+      ],
+      "latency_ms": 28,
+      "documents": [
+        {
+          "id": "power-log",
+          "media_type": "text/plain",
+          "text": "Status log for power.\nThe power reading of Kestrel is 1289 units.\nThe power lead of Kestrel is Gus Tanaka on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w3",
+      "owner": "w3",
+      "topics": [
+        "thermal"
+      ],
+      "latency_ms": 41,
+      "documents": [
+        {
+          "id": "thermal-log",
+          "media_type": "text/plain",
+          "text": "Status log for thermal.\nThe thermal reading of Kestrel is 9330 units.\nThe thermal lead of Kestrel is Eli Novak on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w4",
+      "owner": "w4",
+      "topics": [
+        "comms"
+      ],
+      "latency_ms": 37,
+      "documents": [
+        {
+          "id": "comms-log",
+          "media_type": "text/plain",
+          "text": "Status log for comms.\nThe comms reading of Kestrel is 5852 units.\nThe comms lead of Kestrel is Ana Ruiz on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w5",
+      "owner": "w5",
+      "topics": [
+        "attitude"
+      ],
+      "latency_ms": 29,
+      "documents": [
+        {
+          "id": "attitude-log",
+          "media_type": "text/plain",
+          "text": "Status log for attitude.\nThe attitude reading of Kestrel is 7674 units.\nThe attitude lead of Kestrel is Dara Singh on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w6",
+      "owner": "w6",
+      "topics": [
+        "payload"
+      ],
+      "latency_ms": 52,
+      "documents": [
+        {
+          "id": "payload-log",
+          "media_type": "text/plain",
+          "text": "Status log for payload.\nThe payload reading of Kestrel is 3199 units.\nThe payload lead of Kestrel is Ana Ruiz on duty."
+        },
+        {
+          "id": "payload-signoff",
+          "media_type": "text/plain",
+          "text": "Ben Okafor gives the payload signoff at 1474 hours.\nAna Ruiz gives the payload signoff at 1481 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w7",
+      "owner": "w7",
+      "topics": [
+        "ground"
+      ],
+      "latency_ms": 55,
+      "documents": [
+        {
+          "id": "ground-log",
+          "media_type": "text/plain",
+          "text": "Status log for ground.\nThe ground reading of Kestrel is 4796 units.\nThe ground lead of Kestrel is Fay Moreau on duty."
+        },
+        {
+          "id": "ground-signoff",
+          "media_type": "text/plain",
+          "text": "Gus Tanaka gives the ground signoff at 1318 hours.\nAna Ruiz gives the ground signoff at 1325 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w8",
+      "owner": "w8",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 606,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Kestrel is 6948 units.\nThe orbit lead of Kestrel is Chen Wei on duty."
+        },
+        {
+          "id": "orbit-signoff",
+          "media_type": "text/plain",
+          "text": "Eli Novak gives the orbit signoff at 641 hours.\nAna Ruiz gives the orbit signoff at 648 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w9",
+      "owner": "w9",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 54,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Kestrel is 9902 units.\nThe fuel lead of Kestrel is Ben Okafor on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w10",
+      "owner": "w10",
+      "topics": [
+        "power"
+      ],
+      "latency_ms": 50,
+      "documents": [
+        {
+          "id": "power-log",
+          "media_type": "text/plain",
+          "text": "Status log for power.\nThe power reading of Kestrel is 1289 units.\nThe power lead of Kestrel is Gus Tanaka on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w11",
+      "owner": "w11",
+      "topics": [
+        "thermal"
+      ],
+      "latency_ms": 40,
+      "documents": [
+        {
+          "id": "thermal-log",
+          "media_type": "text/plain",
+          "text": "Status log for thermal.\nThe thermal reading of Kestrel is 9330 units.\nThe thermal lead of Kestrel is Eli Novak on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w12",
+      "owner": "w12",
+      "topics": [
+        "comms"
+      ],
+      "latency_ms": 599,
+      "documents": [
+        {
+          "id": "comms-log",
+          "media_type": "text/plain",
+          "text": "Status log for comms.\nThe comms reading of Kestrel is 5852 units.\nThe comms lead of Kestrel is Ana Ruiz on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w13",
+      "owner": "w13",
+      "topics": [
+        "attitude"
+      ],
+      "latency_ms": 667,
+      "documents": [
+        {
+          "id": "attitude-log",
+          "media_type": "text/plain",
+          "text": "Status log for attitude.\nThe attitude reading of Kestrel is 7674 units.\nThe attitude lead of Kestrel is Dara Singh on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w14",
+      "owner": "w14",
+      "topics": [
+        "payload"
+      ],
+      "latency_ms": 27,
+      "documents": [
+        {
+          "id": "payload-log",
+          "media_type": "text/plain",
+          "text": "Status log for payload.\nThe payload reading of Kestrel is 3199 units.\nThe payload lead of Kestrel is Ana Ruiz on duty."
+        },
+        {
+          "id": "payload-signoff",
+          "media_type": "text/plain",
+          "text": "Ben Okafor gives the payload signoff at 1474 hours.\nAna Ruiz gives the payload signoff at 1481 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w15",
+      "owner": "w15",
+      "topics": [
+        "ground"
+      ],
+      "latency_ms": 55,
+      "documents": [
+        {
+          "id": "ground-log",
+          "media_type": "text/plain",
+          "text": "Status log for ground.\nThe ground reading of Kestrel is 4796 units.\nThe ground lead of Kestrel is Fay Moreau on duty."
+        },
+        {
+          "id": "ground-signoff",
+          "media_type": "text/plain",
+          "text": "Gus Tanaka gives the ground signoff at 1318 hours.\nAna Ruiz gives the ground signoff at 1325 hours."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "c0",
+      "question": "Compile the status report for mission Kestrel: codename, readings, leads and sign-offs.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "Kestrel codename",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "orbit_reading",
+          "topic": "orbit",
+          "query": "Kestrel orbit reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_reading",
+          "topic": "fuel",
+          "query": "Kestrel fuel reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "power_reading",
+          "topic": "power",
+          "query": "Kestrel power reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "thermal_reading",
+          "topic": "thermal",
+          "query": "Kestrel thermal reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "comms_reading",
+          "topic": "comms",
+          "query": "Kestrel comms reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "attitude_reading",
+          "topic": "attitude",
+          "query": "Kestrel attitude reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "payload_reading",
+          "topic": "payload",
+          "query": "Kestrel payload reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "ground_reading",
+          "topic": "ground",
+          "query": "Kestrel ground reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_lead",
+          "topic": "fuel",
+          "query": "Kestrel fuel lead",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "lead of Kestrel is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "payload_signoff",
+          "topic": "payload",
+          "query": "{fuel_lead} payload signoff",
+          "max_sources": 1,
+          "needs": [
+            "fuel_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "power_lead",
+          "topic": "power",
+          "query": "Kestrel power lead",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "lead of Kestrel is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "ground_signoff",
+          "topic": "ground",
+          "query": "{power_lead} ground signoff",
+          "max_sources": 1,
+          "needs": [
+            "power_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "thermal_lead",
+          "topic": "thermal",
+          "query": "Kestrel thermal lead",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "lead of Kestrel is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "orbit_signoff",
+          "topic": "orbit",
+          "query": "{thermal_lead} orbit signoff",
+          "max_sources": 1,
+          "needs": [
+            "thermal_lead"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Report: {mission_codename} | {orbit_reading} | {fuel_reading} | {power_reading} | {thermal_reading} | {comms_reading} | {attitude_reading} | {payload_reading} | {ground_reading} | {fuel_lead} | {payload_signoff} | {power_lead} | {ground_signoff} | {thermal_lead} | {orbit_signoff}",
+      "expected": {
+        "attitude_reading": "7674 units",
+        "comms_reading": "5852 units",
+        "fuel_lead": "Ben Okafor",
+        "fuel_reading": "9902 units",
+        "ground_reading": "4796 units",
+        "ground_signoff": "at 1318 hours",
+        "mission_codename": "weather probe",
+        "orbit_reading": "6948 units",
+        "orbit_signoff": "at 641 hours",
+        "payload_reading": "3199 units",
+        "payload_signoff": "at 1474 hours",
+        "power_lead": "Gus Tanaka",
+        "power_reading": "1289 units",
+        "thermal_lead": "Eli Novak",
+        "thermal_reading": "9330 units"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    }
+  ],
+  "events": [],
+  "timeout_ms": 30000
+}

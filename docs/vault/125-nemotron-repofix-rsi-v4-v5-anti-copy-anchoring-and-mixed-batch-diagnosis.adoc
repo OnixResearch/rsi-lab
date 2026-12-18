@@ -1,0 +1,19 @@
+= Vault Note 125: `Nemotron-RepoFix-RSI-v4` & `v5` — Anti-Copy-Anchoring Fix (`distinct 0.851 -> 0.964`) & Mixed LoRA+Base `B = 12` Guard Diagnosis
+:toc: macro
+
+* **Date:** 2026-12-17
+* **Waves:** `Nemotron-RepoFix-RSI-v4` (`dc275744`, `VOID_HARNESS_DEFECT` at `468.6s` DEV) and `Nemotron-RepoFix-RSI-v5` (`d8a8b29d`, clean Stage-A `STOP_DEV` at `2,092.5s` DEV; **`0.0s` VAL spent**, **`0` lockbox consumed** across both)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Upstream Friction:** `none` (`OnixResearch/environment-lab @ cdd5880` clean).
+
+== 1. What We Found (Aggregate DEV Receipts Only)
+
+1. **`v4` (`dc275744`):** Aborted cleanly at Node 1 (`search_g1`, `468.62s`, `0.0%` trunc, `0` think) with `distinct = 0.851351 < 0.90` because consecutive overlaid repair turns on Tier-1 triggered verbatim copy-anchoring (`11/74` repeated outputs).
+2. **`v5` (`d8a8b29d`):** Adding stuck-aware anti-copy-anchoring in `sleep_scale_stage.py` (`next_stuck = next_src.strip() == prev_code.strip()`) immediately pushed `search_g1` `distinct_ratio` to **`0.963855`** (`0.0%` trunc, `0` think, `484.24s`). However, two subtle defects caused Stage-A `STOP_DEV` (`2W:7L`, `p = 0.9805`, `2,092.5s` DEV, `0.0s` VAL):
+   * **Too-hot `repair_temp = 0.90` with only `2` turns** on multi-file Tier-1 repos yielded only `2` (`ledger_t1`) and `1` (`mvcc_t1`) solves (`< 3`), skipping `g1_c2` and `g1_c3`.
+   * **Mixed LoRA + `base_model` `B = 12` batch-invariance drift in `gate_g1`:** Because `routed_skill_v4_stage.py:1125` fell back to running all `32` tasks (including unrouted `c2` and `c3` `base_model` calls) in a single `max_workers = 12` batch alongside `g1_c0`/`g1_c1` LoRAs, **unrouted `base_model` on Block 3 (`mvcc_pkg`) flipped `6/8 -> 3/8` (`0W : 3L`)** despite using identical `base_model`!
+
+== 2. Exact `v6` Fixes
+
+1. **`routed_skill_v4_stage.py:1125`:** Always deduplicate unrouted `base_model` tasks in `same_srv` mode (reusing `base["dev_guard_32"]["ok"]` directly and running ONLY `routed_idxs` at `guard_w`, with `probe_unrouted` active at `B = 1`), permanently eliminating mixed LoRA+`base_model` batch flips.
+2. **Restore `v2`'s proven Stage-A learning rate & repair regime:** `--repair-turns 3 --repair-temp 0.65` in `search_g1` (`10`/fam, ensuring `>= 4` solves in all `4/4` clusters), `train_g1 --max-steps 3 --lr 2.6e-4` (matching `v2`'s winning `lr`, `-258s`), `--guard-max-workers 6` (matching `v2`'s `+25.00 pp` guard!), and `--g2-per-family 7` (`-586s` in `search_stage_b`) -> measured `DEV ~6,716s <= 7,200.0s`.

@@ -1,0 +1,349 @@
+{
+  "format": "rwkv-clm-weight-compiler-round/served-r7",
+  "round_id": "served-r7",
+  "round_number": 7,
+  "generation": 2,
+  "campaign_id": "served-parent-20261121",
+  "campaign_ledger": "python/configs/served_parent_campaign_ledger.json",
+  "enforce_sample_parity": true,
+  "campaign": {
+    "campaign_id": "served-parent-20261121",
+    "ledger_path": "python/configs/served_parent_campaign_ledger.json",
+    "round_id": "served-r7",
+    "round_number": 7,
+    "enforce_sample_parity": true,
+    "cadence_every": 5
+  },
+  "cadence_hooks": {
+    "aa_control_every_n_rounds": 5,
+    "sealed_runtime_eval_every_n_rounds": 5,
+    "post_promotion_root_comparison": true
+  },
+  "claims": "Freshly preregistered served-parent campaign Round 7 — Generation-2 Recursive Self-Improvement (child_1 -> child_2) under Phase-2 statistical governance (with rust_parity_defer=true verified on both TRAIN and VAL): deterministic, gradient-free closed-form compositional compilation (no LLM and no gradient step; counterfactual simulator oracle targets from sim/plan_exec.py) of a Generation-2 role-routed ResidualHead(z0) W_total = W_1 + alpha * dW_2 over multi_root only (rank=8, alpha=1.0, ep_norm=none, target_type=v_minus_vc, orth_dw_k=1 canonical rank-1 defer<->wait orthogonalization, reweight_margin_floor=0.003, reweight_boost=10.0, max_frobenius_norm=null) on top of Generation-1 promoted parent child_1 (W_1 residual c9d32bb4... over frozen production-served policy projection 2e3ca8ce... under its real served action head bd792f45...). Solo states bypass the residual head (context_route returns None), guaranteeing exact 0.0 solo drift by construction; helper and Rust coordinator actor routes are also left strictly untouched. Compiles across a verified Gen-2 3-slot ladder (Slot 0 gen2-c3-w100-l015-r2-odw1 [w_ok=1.0, lam=0.15, rew=2], Slot 1 gen2-c1b-w015-l015-r3-odw1 [w_ok=0.15, lam=0.15, rew=3], Slot 2 gen2-c2-w015-l005-r3-odw1 [w_ok=0.15, lam=0.05, rew=3]) pooling all three verified child_1 served-space TRAIN multi captures (R4: 1787/101 CF, R5: 1798/156 CF, R6: 1744/83 CF) alongside Round 7's fresh 96-episode child_1 TRAIN capture within 1,800 dev worker-seconds (with full cache/{actions.sqlite,triton,inductor} sync across all 3 Spark hosts), under unified TRAIN/VAL sample parity (Python simulator, rules-table messaging, 2-4-agent teams across the 5 core categories plus harbor_shape). A VAL advance over child_1 yields a non-mutating Generation-2 candidate bundle attaching W_total via derive_candidate.",
+  "question": "Does a 3-slot ladder of closed-form gradient-free Generation-2 compositional multi_root-only ResidualHead(z0) edits (W_total = W_1 + dW_2, target_type=v_minus_vc, orth_dw_k=1, rank=8, routes=[multi_root], alpha=1.0, ep_norm=none, exact 0.0 solo drift: Slot 0 gen2-c3-w100-l015-r2-odw1, Slot 1 gen2-c1b-w015-l015-r3-odw1, Slot 2 gen2-c2-w015-l005-r3-odw1) compiled on top of Generation-1 promoted parent child_1 (c9d32bb4... over frozen served projection 2e3ca8ce... under real served action head bd792f45...) using pooled child_1 TRAIN captures (R4+R5+R6+R7) clear the TRAIN selection guardrails on 96 fresh scenarios and advance over child_1 under the Phase-2 stratified exact paired test (served-parent-20261121 linear alpha-spending budget, alpha_5=0.005, no_advance_streak=0/5) across 8x24 fresh VAL cohorts with rust_parity_defer=true verified?",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "parent": {
+    "path": "runs/coord/r2/best/bundle/policy",
+    "projection_json_sha256": "930e1240252a96c4b2915e330aef339c2592561d4652a9957df1f671a489e78e",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "residual_dir": "runs/weight-compiler-served/20261122-served-r6-candidate-bundle",
+    "residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+    "role": "Generation-1 promoted child_1 (R6 candidate-1 residual c9d32bb4 over production-served policy projection 2e3ca8ce; self-learned action head bd792f45; v2 bundle mapped to v3 text; inert LoRA verified)",
+    "accept_v2_text": true,
+    "accept_inert_lora": true,
+    "bundle": "runs/coord/r2/best/bundle",
+    "bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+    "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+    "action_head_file_sha256": "c7b9da0f9ce926c436cb57ddc56558f2d1e89d4038cb22db2bef7177ecf3ae7b"
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v47.json",
+    "sha256": "8aa13a19bc06b58e1050780cdd28413b4b82a5c7f075e252640a8f79d8e63212",
+    "pools": 364,
+    "normalized_parents": 13549,
+    "rule": "Exclude 100% of normalized_parent scenario identities from all 364 prior exposed pools (13549 IDs: v46 + sealed_served_r6_20261122 15 scenarios); never materialize VAL pools before selection freezes child_residual_sha256."
+  },
+  "pool": {
+    "train": 96,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "train_seed": 281577001,
+    "sample": {
+      "categories": {
+        "changed_question": 1.0,
+        "correction": 1.0,
+        "delayed_fact": 1.0,
+        "dependent": 1.5,
+        "harbor_shape": 1.0,
+        "no_comm": 1.0
+      },
+      "p_intervention": 0.5
+    }
+  },
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "sidecar": null,
+    "comm_sup_max_episodes": 0,
+    "latent_max_pairs": 0,
+    "rust_parity_defer": true,
+    "latent_co_capture_max_episodes": 0,
+    "counterfactual": {
+      "evaluator": "rwkv_clm_adapter.sim.plan_exec.evaluate_counterfactual_candidates",
+      "scope": "failed TRAIN multi decisions under child_1",
+      "window_ms": 5000,
+      "max_pendings": 512,
+      "max_events": 5000,
+      "rules_calls": 0,
+      "liveness_calls": 0,
+      "extra_model_forwards": 0
+    }
+  },
+  "compiler": {
+    "mode": "role_residual",
+    "format": "rwkv-clm-role-residual-compiler/1",
+    "implementation": "rwkv_clm_adapter.editgate.residual_compiler.compile_role_residual_head",
+    "candidate_slots": 3,
+    "routes": [
+      "multi_root"
+    ],
+    "rank": 8,
+    "alpha": 1.0,
+    "ep_norm": "none",
+    "target_type": "v_minus_vc",
+    "orth_dw_k": 1,
+    "reweight_margin_floor": 0.003,
+    "reweight_boost": 10.0,
+    "max_frobenius_norm": null,
+    "editable": [
+      "context_residual.multi_root"
+    ],
+    "frozen": [
+      "projection.safetensors",
+      "head.*",
+      "logit_scale",
+      "action_head.safetensors",
+      "context_residual.solo_bypass",
+      "context_residual.helper_bypass",
+      "context_residual.coordinator_bypass"
+    ],
+    "target_source": "counterfactual",
+    "target_source_rule": "Deterministic, gradient-free closed-form float64 compositional IRLS + truncated-SVD compilation (W_total = W_1 + alpha * dW_2 in pre-norm (I + W_1) z0 space) with canonical rank-1 defer<->wait orthogonalization (orth_dw_k=1, target_type=v_minus_vc, ep_norm=none, max_frobenius_norm=null; no LLM and no gradient step) of role-routed ResidualHead(z0) over multi_root only using child_1 simulator counterfactual branching targets (sim/plan_exec.py); solo, helper, and coordinator routes are bypassed for exact 0.0 drift by construction.",
+    "solo_step_change_scope": "parent_solo_success",
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "prior_solo_banks": [],
+    "prior_multi_captures": [
+      {
+        "name": "served-c1-capture-r4",
+        "path": "runs/weight-compiler-served/20261122-served-c1-capture-r4",
+        "expected_multi_decisions": 1787,
+        "expected_counterfactual_decisions": 101,
+        "all_decisions_sha256": "480912caff794de8ba33c5406dfd46c6603691b26aedd16984ea3d73ae78c38e",
+        "input_features_sha256": "dc6064081515bf0e5a622edb5c8abbb40162bb39ba7a494ee9a2f1f4c970e15f",
+        "capture_binding_sha256": "1c115014bbba6c4a8586bcd2808541cc5def668bb5d0df14722898258352ac29",
+        "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+        "parent_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+        "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+        "served_head_verified": true
+      },
+      {
+        "name": "served-c1-capture-r5",
+        "path": "runs/weight-compiler-served/20261122-served-c1-capture-r5",
+        "expected_multi_decisions": 1798,
+        "expected_counterfactual_decisions": 156,
+        "all_decisions_sha256": "dc742219656cfcefa051f62b1cab9967d0d82a6e5f4fbfce392068cfad9cd16f",
+        "input_features_sha256": "2c17b064c59ca1c7e5095403f3fdbc04e275089979f76cfd6b4fff55e95beb1b",
+        "capture_binding_sha256": "df452b73e07edcef3a11677c7b3cecac93c813a4b8956412434d1236f8679946",
+        "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+        "parent_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+        "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+        "served_head_verified": true
+      },
+      {
+        "name": "served-c1-capture-r6",
+        "path": "runs/weight-compiler-served/20261122-served-c1-capture-r6",
+        "expected_multi_decisions": 1744,
+        "expected_counterfactual_decisions": 83,
+        "all_decisions_sha256": "9860581e7688f7e4b104acc820ade8953b8dbca85ba18182e66879b06bd9a63b",
+        "input_features_sha256": "caf1aacfd4ea898c3f4a8258d967f32e432bf9da957a51ac080a932cee3358ad",
+        "capture_binding_sha256": "2acaf6c7d745191fe5033865be2034315767ee8671c3cf8002718ddae6021962",
+        "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+        "parent_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+        "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+        "served_head_verified": true
+      }
+    ],
+    "slot_configs": [
+      {
+        "slot": 0,
+        "name": "gen2-c3-w100-l015-r2-odw1",
+        "routes": [
+          "multi_root"
+        ],
+        "rank": 8,
+        "alpha": 1.0,
+        "ep_norm": "none",
+        "target_type": "v_minus_vc",
+        "w_ok": 1.0,
+        "ridge_lambda": 0.15,
+        "reweight_passes": 2,
+        "reweight_margin_floor": 0.003,
+        "reweight_boost": 10.0,
+        "orth_dw_k": 1,
+        "max_frobenius_norm": null
+      },
+      {
+        "slot": 1,
+        "name": "gen2-c1b-w015-l015-r3-odw1",
+        "routes": [
+          "multi_root"
+        ],
+        "rank": 8,
+        "alpha": 1.0,
+        "ep_norm": "none",
+        "target_type": "v_minus_vc",
+        "w_ok": 0.15,
+        "ridge_lambda": 0.15,
+        "reweight_passes": 3,
+        "reweight_margin_floor": 0.003,
+        "reweight_boost": 10.0,
+        "orth_dw_k": 1,
+        "max_frobenius_norm": null
+      },
+      {
+        "slot": 2,
+        "name": "gen2-c2-w015-l005-r3-odw1",
+        "routes": [
+          "multi_root"
+        ],
+        "rank": 8,
+        "alpha": 1.0,
+        "ep_norm": "none",
+        "target_type": "v_minus_vc",
+        "w_ok": 0.15,
+        "ridge_lambda": 0.05,
+        "reweight_passes": 3,
+        "reweight_margin_floor": 0.003,
+        "reweight_boost": 10.0,
+        "orth_dw_k": 1,
+        "max_frobenius_norm": null
+      }
+    ]
+  },
+  "selection": {
+    "data": "TRAIN only",
+    "minimum_multi_net_gains": 2,
+    "multi_loss_to_gain_ratio": 3,
+    "minimum_net_solo_gains": 0,
+    "maximum_paired_solo_losses": 0,
+    "maximum_cv_heldout_solo_succ_flips": 0,
+    "require_zero_refused_folds": true,
+    "require_zero_solo_trajectory_changes": true,
+    "maximum_protected_solo_change_fraction": 0.0,
+    "solo_step_change_scope": "parent_solo_success",
+    "conditional_maximum_paired_multi_losses": 1,
+    "conditional_multi_loss_minimum_net_gain": 3,
+    "maximum_multi_sign_p": 0.1
+  },
+  "oracle_provenance": {
+    "target_source": "counterfactual",
+    "checkpoint_origin": "Generation-1 promoted child_1 (c9d32bb4 over frozen production-served policy projection 2e3ca8ce under served action head bd792f45) + closed-form Generation-2 compositional role-routed ResidualHead(rank=8, routes=[multi_root], alpha=1.0, ep_norm=none, target_type=v_minus_vc, orth_dw_k=1) compiled from pooled child_1 R4 + R5 + R6 + R7 counterfactual branching targets (sim/plan_exec.py; no LLM, no gradient step)",
+    "rules_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, unified 2-4-agent TRAIN/VAL teams (5 core categories + harbor_shape)"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "slot_hosts": [
+      "gb10-node-2",
+      "gb10-node-1",
+      "gb10-node-3"
+    ],
+    "gpu_seconds_total": 1800,
+    "dev_worker_budget_s": 1800,
+    "val_worker_budget_s": 3600,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "network": "model workers network-isolated",
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "test_execution": false
+  },
+  "replication": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "run_kind": "experiment",
+    "round_id": "served-r7",
+    "campaign_id": "served-parent-20261121",
+    "campaign_ledger": "python/configs/served_parent_campaign_ledger.json",
+    "enforce_sample_parity": true,
+    "action_head_bundle": "runs/coord/r2/best/bundle",
+    "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+    "claims": "Served-parent campaign Round 7 VAL — Generation-2 Recursive Self-Improvement (child_1 -> child_2) under Phase-2 statistical governance (exact stratified paired test + linear alpha-spending budget, alpha=0.05 across 10 rounds, alpha_5=0.005, no_advance_streak=0/5; Python simulator, rules-table messaging, unified 2-4-agent teams including harbor_shape, with rust_parity_defer=true enforced and recorded in binding.json) evaluating a closed-form gradient-free Generation-2 compositional multi_root-only ResidualHead (W_total = W_1 + dW_2, rank=8, routes=[multi_root], alpha=1.0, ep_norm=none, target_type=v_minus_vc, orth_dw_k=1) against Generation-1 promoted parent child_1 (c9d32bb4...) on top of the frozen served parent projection (2e3ca8ce...) with exact 0.0 solo drift by construction. An advance yields a non-mutating Generation-2 candidate bundle attaching W_total via derive_candidate; the deployed bundle is never mutated.",
+    "question": "Does the served-r7 Generation-2 compiled compositional multi_root-only ResidualHead (child_2) clear the served-parent-20261121 stratified exact paired test (alpha_5=0.005) and solo retention gate over Generation-1 promoted parent child_1 (c9d32bb4... on top of frozen served projection 2e3ca8ce...) across 8x24 fresh VAL cohorts embedded with the real served action head (bd792f45...) under verified rust_parity_defer=true?",
+    "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "parent_residual_dir": "runs/weight-compiler-served/20261122-served-r6-candidate-bundle",
+    "parent_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+    "episodes_per_cohort": 24,
+    "cohort_seeds": [
+      281577201,
+      281577202,
+      281577203,
+      281577204,
+      281577205,
+      281577206,
+      281577207,
+      281577208
+    ],
+    "controller": {
+      "action": "argmax",
+      "batch_worlds": 1,
+      "communication": "rules",
+      "max_pendings": 256,
+      "rust_parity_defer": true,
+      "sidecar": null
+    },
+    "sample": {
+      "categories": {
+        "changed_question": 1.0,
+        "correction": 1.0,
+        "delayed_fact": 1.0,
+        "dependent": 1.5,
+        "harbor_shape": 1.0,
+        "no_comm": 1.0
+      },
+      "p_intervention": 0.5
+    },
+    "primary": {
+      "metric": "whole-task all_correct",
+      "primary_statistic": "stratified_exact",
+      "interval": "paired cohort mean Student-t95 (secondary diagnostic)",
+      "ci95_lower_bound": 0,
+      "minimum_net_gains": null,
+      "minimum_positive_cohorts": 4,
+      "maximum_negative_cohorts": 1,
+      "require_secondary_checks": false
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 1,
+      "minimum_net_solo_gains": 0,
+      "rule": "Zero net solo regression (solo_child >= solo_parent) with at most 1 paired solo loss across 192 fresh VAL episodes (structurally 0/0 under solo-bypassed role_residual)"
+    },
+    "oracle_provenance": {
+      "target_source": "counterfactual",
+      "checkpoint_origin": "Generation-1 promoted child_1 (c9d32bb4 over frozen production-served policy projection 2e3ca8ce under served action head bd792f45) + closed-form Generation-2 compositional role-routed ResidualHead(rank=8, routes=[multi_root], alpha=1.0, ep_norm=none, target_type=v_minus_vc, orth_dw_k=1) compiled from pooled child_1 R4 + R5 + R6 + R7 counterfactual branching targets (sim/plan_exec.py; no LLM, no gradient step)",
+      "rules_reference_rate": null,
+      "scope": "Python simulator, rules-table messaging, unified 2-4-agent TRAIN/VAL teams (5 core categories + harbor_shape)"
+    },
+    "cadence_hooks": {
+      "aa_control_every_n_rounds": 5,
+      "sealed_runtime_eval_every_n_rounds": 5,
+      "post_promotion_root_comparison": true
+    },
+    "execution": {
+      "host": "gb10-node-2",
+      "memory_max_gib": 48,
+      "model_worker_seconds_total": 3600,
+      "network": "model workers network-isolated",
+      "optimizer_updates": 0,
+      "production_promotion": false,
+      "retries": 0,
+      "services": "require idle GPU; never change serving services",
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "teacher_calls": 0,
+      "test_execution": false,
+      "threads": 2
+    },
+    "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+    "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, residual heads, raw outcomes and resource receipts in at least two digest-verified copies",
+    "failure": "Any missing cohort, source/checkpoint/residual mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching."
+  }
+}

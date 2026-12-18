@@ -1,0 +1,44 @@
+{
+    "id": "fd85a1ca-726e-4797-bad9-6b3083a53103",
+    "started_at": "2026-10-28T22:08:14.321685",
+    "updated_at": "2026-10-28T22:09:34.301794",
+    "finished_at": "2026-10-28T22:09:34.301794",
+    "n_total_trials": 6,
+    "stats": {
+        "n_completed_trials": 6,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "evals": {
+            "rwkv-clm-swarm-terminal__terminal-bench": {
+                "n_trials": 6,
+                "n_errors": 0,
+                "metrics": [
+                    {
+                        "mean": 0.0
+                    }
+                ],
+                "pass_at_k": {},
+                "reward_stats": {
+                    "reward": {
+                        "0.0": [
+                            "adaptive-rejection-sampler__Xrc8dWr",
+                            "db-wal-recovery__WjtBeup",
+                            "fix-git__CcDbtLB",
+                            "git-multibranch__4sVxZZN",
+                            "cancel-async-tasks__R5DeeNi",
+                            "large-scale-text-editing__XGWd8jR"
+                        ]
+                    }
+                },
+                "exception_stats": {}
+            }
+        },
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null
+    }
+}

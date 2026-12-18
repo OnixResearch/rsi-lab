@@ -1,0 +1,41 @@
+= Waves E3 & E4: Precedence-Aware Egglog `M = 3` Sleep Consolidation (`+38.9 pp`, `34/36`) & Blind Zero-Check Lockbox v5 Replication / Thinking-Cap Audit
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-e3, wave-e4, egglog, sleep-consolidation, precedence-pretty-printer, blind-lockbox, formal-equivalence, inkling2
+:updated: 2026-11-28
+
+== 1. Wave E3 — Precedence-Aware Egglog `M = 3` Sleep Consolidation Crushes Both Frozen Base & Matched `1-Form` (`+38.9 pp`, `p_1 = 6.10e-5`, `12/12` Retention)
+
+* **Commits & Verified Digest (`OnixResearch/rsi-lab`, `0` host-local paths/IPs):**
+  * Pre-GPU frozen `9fa32761` -> final evidence `4e9e8696` (`#![forbid(unsafe_code)]` `crates/rsi-runner/src/egglog_skills_v2.rs`, CLI `rsi-run egglog-skills-v2 --enable-experiment`).
+  * `runs/wave-e3/20261128-egglog-sleep-v2/WAVE_E3_EGGLOG_SLEEP_V2_RESULTS.json`: `sha256 = 7f35686d16d9248b258993414ef9af74c384a3fcd3bda3e28c1b3e117367639e`.
+* **Compute & Governance:** `gb10-node-1` (`NVIDIA GB10`), frozen `RWKV7-G1j-1.5B-20260831`, **`total_wall_secs = 1,005.75s <= 1,350.0s`** (`< 1,800s` dev cap), `regime = "sleep_consolidation"`, `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 6` (`0` base, `3` 1-form, `3` M=3, `0` Track 2), **`birth_max_abs_logit_diff = 0.0`**, **`post_reset_birth_max_abs_logit_diff = 0.0`**, `ground_truth_peeking = false`, `cross_arm_memoization = false`.
+* **Track 1 — Precedence-Aware Natural Pretty-Printer + Free CPU Egglog `M = 3` Sleep Consolidation (`24L -> 26L`, `N_eval = 36`, `12/12` Retention):**
+  * Replacing E2's fully-parenthesized printer with precedence-aware `format_dsl_body_natural` cut DEV-train parens **`-77.0%`** (`174 -> 40`) and slashed live `base_dev_val_nll` **`4.51x`** (`0.3933 -> 0.0871`, `-0.3062` nats), while CPU Egglog extracted **`33/33` (`100%`)** VM-verified equivalent natural forms in **`9.37 ms` CPU** (`0` GPU / `0` teacher calls).
+
+[cols="3,1,1,1,1,1",options="header"]
+|===
+| Arm (`24L -> 26L`, Matched `optimizer_updates = 3`) | First-Try (`/36`) | Battery Dispatch (`/12`) | Ref NLL | Retention (`/12`) | Eval Calls / Wall (`s`)
+| `arm_sleep_base_24l` (`0` updates) | `20/36` (55.6%) | `0/12` | `0.1103` | `12/12` (`0.5711`) | `64` / `147.2`
+| `arm_sleep_1form_natural_dev` (`3` updates) | `20/36` (55.6%) | `0/12` | `0.1179` | `12/12` (`0.5710`) | `64` / `142.4`
+| **`arm_sleep_egglog_multiform_natural_dev`** (`3` updates) | **`34/36` (94.4%)** | **`12/12` (100%)** | `0.1196` | **`12/12` (`0.5702`)** | **`50` / `122.3`**
+|===
+
+  * **Exact Paired Proofs:** `arm_sleep_egglog_multiform_natural_dev` beat BOTH frozen `base_24l` AND matched `arm_sleep_1form_natural_dev` by **`+38.9 pp` (`+14 / -0`, zero regressions, exact McNemar `p_1 = 6.10e-5`, `p_2 = 1.22e-4`)**, jumping `eval_grid_battery_dispatch` **`0/12 -> 12/12` (`100%`)**, improving `eval_cargo_vessel_tariff` `8/12 -> 10/12`, holding `eval_cloud_burst_invoice` `12/12`, improving retention NLL (`0.5711 -> 0.5702`), and cutting LLM calls `-21.9%` (`64 -> 50`).
+  * *Honest NLL Nuance:* Mean teacher-forced NLL on the single fixed `reference_dsl` string was `+0.0104` (`0.1196` vs `0.1093`, `t = +3.67`) because `M = 3` distributes probability mass across semantically equivalent `if/else <-> max <-> clamp` formulations rather than peaking on one spelling — which is precisely why executable unseen accuracy jumped `+14/-0`!
+* **Track 2 — 1-Shot Direct `Gen-6` Subroutine Calling (`N_eval = 36`, `180` Hidden VM Tests):**
+  * Adding 1 disjoint DEV example lifted both `gen5_flat_1shot` and `gen6_subroutine_1shot` to **`36/36` (`100%`, `180/180` VM tests)**, while honestly recording `gen6_lib_calls_invoked = 0` (proving frozen `1.5B` `RWKV-7` requires post-generation Egglog folding or weight consolidation to emit novel `eg_lib_k(...)` names). Post-generation Egglog compression across all `36/36` live programs cut **AST nodes `-8.18%`**, **VM bytecode `-48.51%`** (`1,608 -> 828`), and boosted **CPU VM speedup `1.417x`** with **`180/180` (`100%`) preservation**.
+
+== 2. Wave E4 — Blind Lockbox v5 Replication (`27/32` Egglog Formal, `2` Silent `Qwen3-8B` Bugs Caught) & Unconstrained `Inkling` Thinking Audit (Over-Budget Archive-Only `NO_ADVANCE`)
+
+* **Repositories & Commits:**
+  * `OnixResearch/environment-lab`: sealed `659f9903`, consumption archive `4472bdcf`, merged on `main` (`envlab-zero-chk-sym-lockbox-v5`, `4 x 8 = 32` stripped `expected == {}` tasks, `public_checks_per_prompt = 0`, `100%` disjoint from `v1..v4`, **`second_replay_refused_rc1 = true`, `rc = 1`**).
+  * `OnixResearch/rsi-lab`: frozen `f7c01e94`, evidence `d1c6e49a` (`crates/rsi-runner/src/egglog_equiv_v2.rs`, `WAVE_E4_EGGLOG_STRONG_PAIR_RESULTS.json` `sha256 = d24cfd2cae48eeaaaa397c495aae60d7d4205b0aa62dcf7076101be58c23fca6`, `0` host-local paths/IPs).
+* **Explicit Over-Budget Custody Disclosure (`AGENTS.md` §1):** **`total_gpu_wall_sec = 2,071.06s`** exceeded both the `1,450s` Wave E4 target and `1,800s` dev GPU cap (`Arm 1 = 213.8s`, `Arm 2 = 154.3s`, `Arm 3 = 453.6s`, `Arm 4 = 1,249.3s`) solely because Arm 4's unconstrained `/v1/chat/completions` thinking mode hit the `896`-token cap on `62/64` (`96.9%`) calls inside `<|content_thinking|>` before emitting code. Because single-use lockbox `v5` is permanently consumed and the verdict is **`NO_ADVANCE`** (`0.0` `α`, zero promotion), it is archived faithfully as a standalone over-budget negative.
+* **Key Findings:**
+  1. **Independent Replication + Catching Silent `Qwen3-8B` Bugs:** `arm_e4_egglog_nothink_pair` (`453.6s`) independently replicated Wave E1 even stronger on brand-new lockbox `v5`: **`27/32` (`84.38%`, `+27/-0` vs `0/32` raw, `4/4` cohorts, `p_1 = 7.45e-9`)**, **`27/27` formally proved by Egglog**, **`0` false consensus**, **`1.000` precision**, **`2` bugs caught beyond 12 fuzz probes** — while standalone `arm_e4_qwen3_single_py` (`30/32`, `6/8` on `plasma_coil_stabilizer`) emitted **`2` silent wrong accepted answers** (`0.750` precision on plasma coil), proving Egglog cross-checking protects against real `Qwen3-8B` silent bugs.
+  2. **Clean Negative on Unconstrained Thinking (`arm_e4_egglog_thinking_pair`: `2/32`, `NO_ADVANCE`, `0` false consensus, `1.000` precision):** `62/64` calls truncated inside `<|content_thinking|>` under `896` tokens, proving future thinking-enabled cross-checkers must use a **2-stage hard-capped thinking budget** (`<= 256` think tokens -> forced close tag -> `448` code tokens).
+
+== 3. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_e3_alpha_spent = 0.0`, `wave_e4_alpha_spent = 0.0`, production bundle untouched.

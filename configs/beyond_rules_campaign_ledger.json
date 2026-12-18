@@ -1,0 +1,132 @@
+{
+  "allowed_parent_sha256s": [
+    "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "0836057f13563c1276baf394bc8c13abca3db0e259b567983201985ce5149c95",
+    "5584fa80403a64cdc251a7d04a8959f17e3d778c7021d220afabb5ef116215e5"
+  ],
+  "alpha": 0.05,
+  "campaign_id": "beyond-rules-20261122",
+  "controller": {
+    "alpha": 0.05,
+    "history": [
+      {
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.005000000000000001,
+        "info_fraction": 0.1,
+        "remaining_alpha": 0.045,
+        "round_id": "beyond-rules-r1",
+        "round_number": 1
+      },
+      {
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.010000000000000002,
+        "info_fraction": 0.2,
+        "remaining_alpha": 0.04,
+        "round_id": "beyond-rules-r2b",
+        "round_number": 2
+      },
+      {
+        "alpha_k": 0.0049999999999999975,
+        "cumulative_spent": 0.015,
+        "info_fraction": 0.3,
+        "remaining_alpha": 0.035,
+        "round_id": "beyond-rules-r3b",
+        "round_number": 3
+      }
+    ],
+    "last_info_fraction": 0.3,
+    "max_rounds": 10,
+    "penalties": [],
+    "penalties_charged": 0.0,
+    "rounds_spent": 0.015,
+    "spending_fn": "linear",
+    "type": "AlphaSpendingBudget"
+  },
+  "current_promoted_sha256": "5584fa80403a64cdc251a7d04a8959f17e3d778c7021d220afabb5ef116215e5",
+  "error_control_mode": "alpha_spending",
+  "format": "rwkv-clm-campaign-ledger/1",
+  "gate_changes": [
+    {
+      "alpha_penalty": 0.0,
+      "effective_from_round": 1,
+      "lag_rounds": 0,
+      "proposed_at_round_count": 0,
+      "reason": "initial preregistered gate",
+      "rule": {
+        "alpha": 0.05,
+        "co_primary_endpoints": {
+          "solo_paired_losses_max": 0,
+          "vs_always_prefer_request_p1_lt": 0.005,
+          "vs_root_p_lt": 0.005,
+          "vs_rules_p1_lt": 0.005
+        },
+        "error_control_mode": "alpha_spending",
+        "max_rounds": 10,
+        "maximum_paired_solo_losses": 0,
+        "minimum_net_solo_gains": 0,
+        "primary_statistic": "stratified_exact",
+        "require_secondary_checks": false,
+        "secondary_ci95_lower_bound": 0.0,
+        "secondary_maximum_negative_cohorts": 1,
+        "secondary_minimum_positive_cohorts": 4,
+        "spending_fn": "linear",
+        "stop_after_no_advance_rounds": 5
+      },
+      "simulation_report": null,
+      "version": 0
+    }
+  ],
+  "max_rounds": 10,
+  "no_advance_streak": 0,
+  "root_checkpoint_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "rounds": [
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.005000000000000001,
+      "child_sha256": "0836057f13563c1276baf394bc8c13abca3db0e259b567983201985ce5149c95",
+      "no_advance_streak_after": 0,
+      "notes": "runs/weight-compiler-replication/20261122-beyond-rules-r1-val (plan_sha256=3e7cf47c, rust_parity_defer=true verified, pure-binary MC-Random M=8 rules_choice_calls=0 plan_exec_weights_used=0 symmetric contrastive role_residual rank=8 routes=[multi_root] target_type=v_minus_vc anchor_target=v_chosen_minus_z0 anchor_scope=ok_only w_ok=3.0 orth_dw_k=1 ridge_lambda=0.003 frob=102.75 child_residual_sha256=0836057f over frozen projection_sha256=2e3ca8ce): multi 74->140/192 (+86/-20 = +66 net, +34.38 pp, 8/8 pos, 0/8 neg, t95=[+30.32 pp, +38.43 pp], cmh_p=7.2528e-11, stratified_exact_p=3.0967e-11 << alpha_1=0.005); beats rules.py 96/192 (50.0%, +44/+22.92 pp, exact binomial p1=8.1823e-11 << 0.005) and always_prefer_request 96/192 (50.0%, +44/+22.92 pp, exact binomial p1=8.1823e-11 << 0.005); solo 146->146/192 (0/0, 192/192 ties, exact retention); ADVANCED (replicated); CandidateBundle runs/weight-compiler-beyond-rules/20261122-beyond-rules-r1-candidate-bundle (bundle_json_sha256=9ecd9f13, tree_sha256=1976e30f)",
+      "p_value": 3.0966910304015575e-11,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "passed_error_budget": true,
+      "promoted": true,
+      "round_id": "beyond-rules-r1",
+      "round_number": 1,
+      "train_net": 82.0,
+      "val_net": 66.0
+    },
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.005000000000000001,
+      "child_sha256": "2fa5c10e0aef71a880ea17e7df88657376e57632b1c95161cda9de972574a1ba",
+      "no_advance_streak_after": 1,
+      "notes": "runs/weight-compiler-replication/20261122-beyond-rules-r2b-val (plan_sha256=75b9da68, rust_parity_defer=true verified, pure-binary learner-continued binary_self_rollout rules_choice_calls=0 plan_exec_weights_used=0 mc_random_rollouts=0 Gen-2 compositional role_residual W_total=W_1+Delta_2 rank=8 routes=[multi_root] target_type=v_minus_vc anchor_target=v_chosen_minus_z0 anchor_scope=ok_only w_ok=3.0 orth_dw_k=1 ridge_lambda=0.01 max_delta_frobenius_norm=35.0 delta_frob=29.71 total_frob=93.84 child_residual_sha256=2fa5c10e over parent binary_child_1 0836057f): TRAIN 128 eps 90->103/128 (+15/-2=+13, 0/0 solo, 1203.47s<=1800s); VAL 16x24=384 eps (2256.32s<=3600s, 0 CacheMiss): multi 283->282/384 (+25/-26=-1 net, -0.26pp, 4/16 pos, 6/16 neg, 6/16 tie, t95=[-4.59pp,+4.06pp], cmh_p=0.5557, stratified_exact_p=0.6101 >> alpha_2=0.005); solo 281->281/384 (0/0, 384/384 ties, exact retention); rules.py 192/384 (50.0%, 384/384 solo), always_prefer_request 192/384 (50.0%, 384/384 solo); NOT_ESTABLISHED (no CandidateBundle built; CHAMPION stays binary_child_1 0836057f which independently replicated 283/384=73.70% on fresh N=384 VAL; no_advance_streak=1/5, remaining_alpha=0.040).",
+      "p_value": 0.6101160347234629,
+      "parent_sha256": "0836057f13563c1276baf394bc8c13abca3db0e259b567983201985ce5149c95",
+      "passed_error_budget": false,
+      "promoted": false,
+      "round_id": "beyond-rules-r2b",
+      "round_number": 2,
+      "train_net": 13.0,
+      "val_net": -1.0
+    },
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.0049999999999999975,
+      "child_sha256": "5584fa80403a64cdc251a7d04a8959f17e3d778c7021d220afabb5ef116215e5",
+      "no_advance_streak_after": 0,
+      "notes": "runs/weight-compiler-replication/20261123-beyond-rules-r3b-val (plan_sha256=6ab93f50, tree_sha256=3f1656b7, rust_parity_defer=true verified on 16/16 cohorts, pure-binary learner-continued binary_self_rollout rules_choice_calls=0 plan_exec_weights_used=0 mc_random_rollouts=0 Gen-2 zero-anchor additive-rank role_residual W_total=W_1+trunc(Delta_2,4) rank=12 additive_delta_rank=4 routes=[multi_root] target_type=v_minus_vc anchor_target=zero anchor_scope=ok_only w_ok=3.0 orth_dw_k=1 ridge_lambda=1e-4 max_delta_frobenius_norm=null delta_frob=88.46 total_frob=135.22 sum_truncation_err=2.19e-13 child_residual_sha256=5584fa80 over parent binary_child_1 0836057f): TRAIN 176 eps 127->155/176 (+31/-3=+28, 88.07%, 0/0 solo, 1427.01s<=1800s); VAL 16x24=384 eps (2363.16s<=3600s, 0 CacheMiss): multi 280->311/384 (72.92%->80.99%, +47/-16=+31 net, +8.07pp, 13/16 pos, 3/16 tie, 0/16 neg, t95=[+5.33pp,+10.82pp], cmh_p=4.6990e-05, stratified_exact_p=5.8528e-05 << alpha_3=0.005); beats rules.py 192/384 (50.0%, +119/+30.99pp, exact binomial p1=2.2193e-36 << 0.005) and always_prefer_request 192/384 (50.0%, +119/+30.99pp, exact binomial p1=2.2193e-36 << 0.005); solo 287->287/384 (0/0, 384/384 ties, exact 0.0 drift); ADVANCED (replicated, all 4 co-primary endpoints PASS); CandidateBundle runs/weight-compiler-beyond-rules/20261123-beyond-rules-r3b-candidate-bundle (bundle_json_sha256=4eb4909d, tree_sha256=d8d7ee18, rank=12, 2-host verified); no_advance_streak=0/5, remaining_alpha=0.035.",
+      "p_value": 5.852770815016151e-05,
+      "parent_sha256": "0836057f13563c1276baf394bc8c13abca3db0e259b567983201985ce5149c95",
+      "passed_error_budget": true,
+      "promoted": true,
+      "round_id": "beyond-rules-r3b",
+      "round_number": 3,
+      "train_net": 28.0,
+      "val_net": 31.0
+    }
+  ],
+  "status": "active",
+  "status_reason": null,
+  "stop_after_no_advance_rounds": 5
+}

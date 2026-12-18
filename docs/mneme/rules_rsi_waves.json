@@ -1,0 +1,1960 @@
+{
+  "format": "mneme.preserves-tagged-json",
+  "version": 1,
+  "value": {
+    "t": "dictionary",
+    "entries": [
+      {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "rsi-lab-waves"}},
+      {"t": "entry", "key": {"t": "symbol", "v": "version"}, "value": {"t": "string", "v": "1"}},
+      {"t": "entry", "key": {"t": "symbol", "v": "schema-version"}, "value": {"t": "int", "v": "3"}},
+      {
+        "t": "entry",
+        "key": {"t": "symbol", "v": "base-predicates"},
+        "value": {
+          "t": "dictionary",
+          "entries": [
+            {"t": "entry", "key": {"t": "symbol", "v": "assertion"}, "value": {"t": "int", "v": "4"}},
+            {"t": "entry", "key": {"t": "symbol", "v": "document"}, "value": {"t": "int", "v": "3"}},
+            {"t": "entry", "key": {"t": "symbol", "v": "entity"}, "value": {"t": "int", "v": "3"}},
+            {"t": "entry", "key": {"t": "symbol", "v": "evidence"}, "value": {"t": "int", "v": "2"}},
+            {"t": "entry", "key": {"t": "symbol", "v": "relation"}, "value": {"t": "int", "v": "3"}},
+            {"t": "entry", "key": {"t": "symbol", "v": "source"}, "value": {"t": "int", "v": "3"}}
+          ]
+        }
+      },
+      {
+        "t": "entry",
+        "key": {"t": "symbol", "v": "complete-predicates"},
+        "value": {
+          "t": "sequence",
+          "items": [
+            {"t": "string", "v": "assertion"},
+            {"t": "string", "v": "document"},
+            {"t": "string", "v": "entity"},
+            {"t": "string", "v": "evidence"},
+            {"t": "string", "v": "relation"},
+            {"t": "string", "v": "source"},
+            {"t": "string", "v": "has_verdict"}
+          ]
+        }
+      },
+      {
+        "t": "entry",
+        "key": {"t": "symbol", "v": "rules"},
+        "value": {
+          "t": "sequence",
+          "items": [
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "vault-document"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "vault_document"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Doc"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Path"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "document"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Doc"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Ent"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Path"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "bound-document"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "bound_document"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Doc"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Ent"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Path"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "document"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Doc"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Ent"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Path"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Ent"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Type"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "unbound-document"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "unbound_document"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Doc"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Path"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "document"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Doc"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "unbound"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Path"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-entity"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_entity"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-verdict"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_verdict"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Verdict"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "assertion"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "final-verdict"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Verdict"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-finding"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_finding"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Pred"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Val"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Source"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "assertion"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Pred"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Val"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "evidence"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Source"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "source"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Source"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Rev"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "string", "v": "retained"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-lineage-base"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_lineage"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Earlier"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Later"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "relation"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "precedes"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Earlier"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Later"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-lineage-step"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_lineage"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Earlier"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Later"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_lineage"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Earlier"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Mid"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "relation"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "precedes"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Mid"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Later"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-lineage-named"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_lineage_named"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "EarlierLabel"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "LaterLabel"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_lineage"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Earlier"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Later"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Earlier"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "EarlierLabel"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Later"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "LaterLabel"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-superseded"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_superseded"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "NewLabel"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "OldLabel"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "relation"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "supersedes"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "New"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Old"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "New"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "NewLabel"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Old"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "OldLabel"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-diagnosis"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_diagnosis"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "RootCause"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Source"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "assertion"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "root-cause"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "RootCause"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "evidence"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Source"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "source"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Source"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Rev"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "string", "v": "retained"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "has-verdict"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "has_verdict"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "assertion"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "final-verdict"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Verdict"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Assertion"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "dictionary",
+              "entries": [
+                {"t": "entry", "key": {"t": "symbol", "v": "id"}, "value": {"t": "string", "v": "wave-without-verdict"}},
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "head"},
+                  "value": {
+                    "t": "dictionary",
+                    "entries": [
+                      {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "wave_without_verdict"}},
+                      {
+                        "t": "entry",
+                        "key": {"t": "symbol", "v": "terms"},
+                        "value": {
+                          "t": "sequence",
+                          "items": [
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                              ]
+                            },
+                            {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "entry",
+                  "key": {"t": "symbol", "v": "body"},
+                  "value": {
+                    "t": "sequence",
+                    "items": [
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "positive"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "entity"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "constant"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "value"}, "value": {"t": "symbol", "v": "wave"}}
+                                        ]
+                                      },
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Label"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "dictionary",
+                        "entries": [
+                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "negative"}},
+                          {
+                            "t": "entry",
+                            "key": {"t": "symbol", "v": "atom"},
+                            "value": {
+                              "t": "dictionary",
+                              "entries": [
+                                {"t": "entry", "key": {"t": "symbol", "v": "predicate"}, "value": {"t": "string", "v": "has_verdict"}},
+                                {
+                                  "t": "entry",
+                                  "key": {"t": "symbol", "v": "terms"},
+                                  "value": {
+                                    "t": "sequence",
+                                    "items": [
+                                      {
+                                        "t": "dictionary",
+                                        "entries": [
+                                          {"t": "entry", "key": {"t": "symbol", "v": "kind"}, "value": {"t": "symbol", "v": "variable"}},
+                                          {"t": "entry", "key": {"t": "symbol", "v": "name"}, "value": {"t": "string", "v": "Wave"}}
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

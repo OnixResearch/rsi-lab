@@ -1,0 +1,85 @@
+= Wave V: Test-Time Sandboxed Program Synthesis (`Gen-4 -> Gen-5`) on Live `RWKV7-G1j-1.5B` & Second-Surface Sealed-Runtime Audit (`f5d0ef27` vs. `5c2461cf`)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-11-27
+* **Scope:** `project:rsi-lab` — Executed by a 3-worker RSI swarm (`@synth`, `@sealed`, `@skeptic` adversarial gate) across `gb10-node-2` (`NVIDIA GB10`) and `gb10-node-1` (`aarch64`). Strictly default-off (`--enable-experiment`), `0.0` existing-campaign `α` spent, `optimizer_updates = 0`, `teacher_calls = 0`, `0` campaign ledger / `VAL` / `lockbox` / production-bundle mutations.
+* **Target Provenance:** Pure binary environment verifier (`all_correct ∈ {0, 1}` for final grading; ZERO ground-truth `expected_answer` peeking during synthesis, self-verification, or `Gen-5` crystallization — type-enforced `prompt: &str`-only solver signatures). All DSL programs in Arms 3–5 were emitted live by 24-layer `RWKV7-G1j-1.5B` (`swarm-cuda`) from domain-neutral grammar instructions + 2 unrelated syntax examples (`rectangle perimeter`, `clamp`), compiled into sandboxed pure-Rust `SkillBytecodeProgram` VM bytecode (`DEFAULT_VM_MAX_FUEL`), and self-verified solely against 2 small public check-points included identically in every arm's prompt.
+* **Primary Artifacts:**
+  - Wave V Live GB10 Results: `runs/tts-synthesis/20261127-wave-v-tts/TTS_SYNTHESIS_RESULTS.json` (`sha256 = ae3c2e76b3e4372d24ebc133d5ca67a2e9b06851ee448e27c52c6cbc63eae4d6`, merged commit `8cddb6f2`).
+  - Second-Surface Sealed Runtime & Custody Audit: `runs/sealed-audit/20261127-f5d0ef27-prod-audit/SEALED_AUDIT_RESULTS.json` (`sha256 = 877d253f68770fbacb649f51962975f25e6cb144b2e687d975afc7b1c22013ad`).
+* **Verdicts:**
+  - Wave V: **`GO_GEN5_TTS_PROGRAM_SYNTHESIS_VERIFIED`** (independently `FINAL_APPROVE`d by `@skeptic`).
+  - Sealed Runtime Audit (`f5d0ef27` vs. `5c2461cf`): **`HOLD_FOR_BUNDLE_HYGIENE_AND_SEALED_RUNTIME_EVAL`** (runtime determinism + `0.0` solo drift PASS; honest P1 packaging catch on stray `prod_bench_rwkv7_32.json`).
+
+== 1. Problem & Hypothesis
+
+Wave U proved that scaling raw `128`-token greedy decoding from `1.5B` `RWKV7-G1j-1.5B` to `5.3×` larger `Qwen3-8B` still scored **`0/12`** zero-shot on strictly unseen multi-step arithmetic (`unseen_piecewise_tax_bracket`). Wave V tests whether shifting `RWKV7-G1j-1.5B` from **mental token arithmetic** to **test-time sandboxed bytecode program synthesis + public-check self-verification + online `Gen-4 -> Gen-5` guarded crystallization (pruned by live Mneme SQLite `WITH RECURSIVE`)** shatters that zero-shot ceiling under 100% prompt parity and zero ground-truth leakage.
+
+In parallel, per `AGENTS.md` §3.3 & §2.7, we audited our **Second Evaluation Surface** (`SwarmServerEngine` `sealed-eval aa-check` + `prod-bench`, `rsi-tools ratchet check --quick`, and `data/registry.jsonl` 2-host custody) comparing Wave N's promoted 3-task unified head **`binary_unified_2` (`f5d0ef27`, `rank = 29`)** against the frozen production served bundle **`runs/coord/r2/best/bundle` (`5c2461cf`)**.
+
+== 2. Pre-GPU Adversarial Audit Catches (`@skeptic` Gate Before Spending GPU Time)
+
+Before running a single live GPU call, `@skeptic` audited `crates/rsi-runner/src/tts_synthesis.rs` and blocked execution (`PRE_GPU_CHANGES_REQUESTED`) on **4 real P1 defects** that `@synth` fixed and re-verified (`4/4` release tests, `clippy --features cuda -D warnings`, CUDA build) prior to `PRE_GPU_APPROVE`:
+
+1. **P1-1 Register-Aliasing Compiler Bug:** `Stmt::Assign` evaluated `min`/`max`/`clamp` directly into `dst`, clobbering `dst` when live `RWKV-7` emitted self-updates like `net = max(0, net)` or `total = min(bill_cap, total)`. Fixed by evaluating RHS into a fresh temp register (`alloc_temp`) + `Mov { dst, src: r_tmp }` + unit tests.
+2. **P1-2 Non-Theatrical Mneme SQLite Pruning:** Removed same-task synthetic self-query (`let _ = mem.query_should_prune(...)`). First observed schema collision now records & retracts `unguarded_schema_reuse_<skill_id>` once; *subsequent* tasks with that schema genuinely query `WITH RECURSIVE` and branch on `PruneDecision` (`prioritize_newest_first`).
+3. **P1-3 Statistical Significance in `verdict`:** `GO_GEN5_TTS_PROGRAM_SYNTHESIS_VERIFIED` now requires exact one-sided McNemar `p < 0.05` against **both** `arm_rwkv7_raw_greedy` and `arm_qwen3_raw_greedy` on `unseen_3_families`, plus `false_cpu_hits == 0` and `base_skill_regressions == 0`.
+4. **P1-4 Full Write-Path Firewall:** Guarded both `cfg.run_root` and `args.out` via `assert_writable_skill_cache_dir` + `assert_writable_autonomous_loop_dir`.
+
+== 3. Wave V Live `NVIDIA GB10` Results (`N = 48`, `gb10-node-2`, `1,191.30s <= 1,800s`)
+
+Evaluation suite (`seed = 20261127500`, `100%` identical prompts across all 5 arms, `0` cross-arm LLM memoization): `36` strictly unseen multi-step tasks (`12` each: `unseen_piecewise_tax_bracket`, `unseen_tiered_shipping_tariff`, `unseen_segmented_energy_bill`) + `12` overlapping-schema adversarial probes (`4` each: `adversarial_tax_cliff`, `adversarial_shipping_discount`, `adversarial_energy_floor` — intentionally sharing identical parameter names/schemas with different underlying rules).
+
+[cols="3,1,1,1,1,1,1,1"]
+|===
+| Arm | Unseen (`N=36`) | Adversarial (`N=12`) | Total (`N=48`) | CPU Hits | False Hits | GPU Calls | Wall Time (`s`)
+
+| `arm_rwkv7_raw_greedy` (1.5B RWKV-7 raw 128-tok)
+| `2/36` (`5.56%`) | `2/12` (`16.67%`) | `4/48` (`8.33%`) | `0` | `0` | `48` RWKV-7 | `104.71s`
+
+| `arm_qwen3_raw_greedy` (5.3× larger Qwen3-8B raw 128-tok)
+| `3/36` (`8.33%`) | `1/12` (`8.33%`) | `4/48` (`8.33%`) | `0` | `0` | `48` Qwen3 | `1,026.00s`
+
+| `arm_rwkv7_tts_unverified_ablation` (1-shot DSL, NO guard/Mneme)
+| `36/36` (`100%`) | `0/12` (`0.0%`) | `36/48` (`75.00%`) | `45` | **`12`** | `3` RWKV-7 | `3.42s`
+
+| `arm_rwkv7_tts_verified_no_crystallize` (TTS + VM self-verify, no cache)
+| `36/36` (`100%`) | `12/12` (`100%`) | `48/48` (`100.0%`) | `0` | `0` | `48` RWKV-7 | `51.10s`
+
+| **`arm_rwkv7_tts_verified_gen5_crystallize`** (TTS + self-verify + Gen-5 + Mneme)
+| **`36/36` (`100%`)** | **`12/12` (`100%`)** | **`48/48` (`100.0%`)** | **`42`** (`2.10 ms`) | **`0`** | **`6` RWKV-7** | **`6.04s`**
+|===
+
+=== Exact Paired McNemar Tests & Speedups
+
+* **`gen5_crystallize` vs. `rwkv7_raw` (`N = 36` unseen):** **`+34/-0` (`+94.44 pp`, exact 1-sided `p = 5.82e-11`)**; overall `N = 48`: **`+44/-0` (`+91.67 pp`, `p = 5.68e-14`)**, **`17.3×`** faster (`6.04s` vs `104.71s`).
+* **`gen5_crystallize` vs. `qwen3_raw` (`N = 36` unseen):** **`+33/-0` (`+91.67 pp`, exact 1-sided `p = 1.16e-10`)**; overall `N = 48`: **`+44/-0` (`+91.67 pp`, `p = 5.68e-14`)** — **`1.5B` `RWKV7-G1j-1.5B` + `Gen-5` TTS beats `5.3×` larger `Qwen3-8B` by `+91.67 pp` while running `169.7×` faster (`6.04s` vs `1,026.00s`)!**
+* **`gen5_crystallize` vs. `unverified_ablation` (`N = 48`):** **`+12/-0` (`+25.00 pp`, `p = 2.44e-4`)**, eliminating **`12/12` (`100% -> 0%`)** silent false CPU hits on overlapping-schema adversarial probes.
+* **`gen5_crystallize` vs. `verified_no_crystallize` (`N = 48`):** Identical **`48/48` (`100%`)** accuracy (`+0/-0`, `p = 1.0`) with **`8.0×` fewer GPU calls (`6` vs `48`)** and **`8.46×` LLM wall speedup (`6.04s` vs `51.10s`)**.
+* **`Gen-4 -> Gen-5` Crystallization & Live Mneme SQLite (`mneme_tts_synthesis.sqlite3`):** `8 -> 14` skills (`6` newly crystallized pure-Rust bytecode skills `gen5_tts_skill_01..06`, `23–32` VM instructions, `42–52 us` compile time, `0` base-skill regressions); `18` inserts, `15` queries, **`3` retractions**, **`9` retracted unguarded-reuse descendants transitively blocked via `WITH RECURSIVE`** (holding guard rejections to `1` per schema instead of `4`).
+* **Honest Transparency Caveat:** On this seed, live `RWKV7-G1j-1.5B` emitted check-point-passing DSL on candidate `0` for all `6` unique schemas (`dead_ends_pruned = 0`); multi-candidate execution-guided repair (`K <= 4`) was verified in unit tests, while the public-check guard + Mneme SQLite retraction performed live work blocking all `12/12` adversarial false hits.
+
+== 4. Second-Surface Sealed Rust Runtime & Custody Audit (`gb10-node-1`, `f5d0ef27` vs. `5c2461cf`)
+
+Executed on `gb10-node-1` (`aarch64`, `systemd-run --user --scope -p MemoryMax=48G -p MemorySwapMax=0`, `CUDA_VISIBLE_DEVICES=""`, `32` trials):
+
+* **Live-Rust `SwarmServerEngine` Determinism & Solo Invariance (PASS):**
+  - `aa-check --memory rwkv7 --trials 32`: Prod `5c2461cf` (`0/32` flips, mean `0.5107 ms`, p95 `0.5017 ms`) and Cand `f5d0ef27` (`0/32` flips, mean `0.4990 ms`, p95 `0.5117 ms`) — both `max_score_diff = 0.0`, `deterministic_ok = true`.
+  - `prod-bench --memory rwkv7 --trials 32`: Cand `f5d0ef27` (`rank = 29`, `multi_root`) achieved **`0/32` flips**, mean **`0.4959 ms`** (p50 `0.4891`, p95 `0.4973`, `-0.0050 ms` vs Prod `0.5009 ms`), **`16/16` `solo_drift = 0.0`**, `16/16` routed probes `routed_norm_max_err = 2.811e-7 < 1e-4`, `all_checks_ok = true`.
+  - `prod-bench --memory gdn --trials 32`: Prod (`0/32`, mean `0.4284 ms`) and Cand (`0/32`, mean `0.4272 ms`, `solo_drift = 0.0`, `all_checks_ok = true`).
+* **Ratchet & 2-Host Custody Health:**
+  - `rsi-tools ratchet check --quick --offline` @ `db8c6cf0`: `ok = true`, `0` regressions (`bundle_json = 5c2461cf`, `tree = b83e684b`, `ordering_violations = 0`).
+  - `rsi-tools registry status`: `794` entries (`194.80 GB`), `0` unreplicated / missing / mismatch / stale; Wave N `3/3` entries verified bit-for-bit on `linux-host-b` + `gb10-node-1` (`1d666881`, `b69bb59d`, `924f0b71`).
+* **Honest Audit Findings (`HOLD_FOR_BUNDLE_HYGIENE_AND_SEALED_RUNTIME_EVAL`):**
+  - **P1 (Bundle Packaging Hygiene):** `rsi-tools candidate-bundle verify` **fails closed** on the archived `runs/continual-multitask/20261126-continual-multitask-r2-candidate-bundle` (`9` files) because `prod_bench_rwkv7_32.json` (`1,073` B, `fe9f1ab0`) was saved inside the bundle directory after derivation. All `6` source bundle files are bit-identical to `5c2461cf`, and a clean `8`-file scratch copy (`cae552f6`) passes `candidate-bundle verify`. Action: keep the registered Wave N archive untouched and derive a clean `8`-file `CandidateBundle` (storing bench receipts outside the bundle dir) before any production Harbor/Rust sealed-eval promotion.
+  - **P2 (Legacy `gb10-node-1` Replica Drift, non-blocking):** `rsi-tools registry verify --host gb10-node-1` passed `83/90` (`3/3` Wave N and all post-Oct-2026 entries ok); `7/90` legacy `2026-10-03` `runs/coord/*_20261003*` mismatches come from `source_snapshot/Cargo.lock` now skipped by `should_skip_rel` (`*.lock` in `crates/rsi-tools/src/custody.rs`).
+
+== 5. Active Campaign Ledger Status (`AGENTS.md` §2.8 — Unchanged, `0.0` `α` Spent)
+
+* `continual-multitask-20261125`: active, `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+* `epistemic-v2-sssm-20261125`: active, `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0`.
+* `self-repair-20261125`: active, `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0`.
+* `epistemic-foraging-20261124`: active, `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0`.
+* `beyond-rules-20261122`: active, `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0`.
+* `served-parent-20261121`: closed, `NO_ADVANCE`, `remaining_alpha = 0.025`, `no_advance_streak = 1`.

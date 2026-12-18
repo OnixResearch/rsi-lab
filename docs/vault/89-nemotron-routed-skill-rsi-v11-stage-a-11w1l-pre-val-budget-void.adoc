@@ -1,0 +1,35 @@
+= Vault Note 89: `Nemotron-RoutedSkill-RSI-v11` (`VOID_BUDGET_EXCEEDED` Pre-VAL by `234.8s` — Record Stage A `11W : 1L` [`+31.25 pp`, `p = 0.0032`], Clean 4/4 `data-lab` Stage B `SAT_OK`, & Stage B Pre-VAL Gate Pass)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 44
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `82fc0210` (`18/18` unit tests + `AGENTS.md` size-cap test `PASS`; `840` prior `v1–v10` EVALs excluded; executed end-to-end inside native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v11.ncl` with native `--data-dir`, `ne:PROMOTE`, and live `--progress jsonl` stderr streaming; invoking `OnixResearch/data-lab @ 2cb1f15` and `OnixResearch/environment-lab @ 63e9b8c`)
+* **Verdict:** **`VOID_BUDGET_EXCEEDED`** strictly pre-VAL (`dev_secs = 7,434.76s > 7,200.0s` — over by `234.76s` / `3.9 min` after ALL 4/4 clusters trained in both Stage A and Stage B; `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+* **Upstream Friction:** `OnixResearch/lattice @ 2c661898, e25965be` (verified cleanly across 8 executed stages with live `--progress jsonl`); `OnixResearch/dots-onixos @ 69de337` (doc-filter guard polish active); `OnixResearch/mneme` (`document import` still blocked by another session's Kiln claim `ec1f047d…`).
+
+== 1. Measured Receipts Across All DEV Stages (Aggregate Only — Zero `EVAL_CONFIRM` Peek)
+
+* **Anti-Starvation `search-g1` (`20`/fam = `80` tasks, `repair_turns = 3`, `repair_temp = 1.05`, `573.66s`):** Recovered **`33`** verified fixes across **all `4/4` clusters** (`distinct_ratio = 92.70%`, `0.0%` trunc, `0` think hits, `0` imbalance flags in `data-lab`).
+* **Stage A `train-and-gate-g1` (`11` steps × `4` clusters, `lr = 2.2e-4`, `kl_beta = 0.08`, `981.91s` train + `1,802.33s` gate):**
+  * **Record Stage-A `DEV_GUARD_32` (`B = 1` same-server parity):** `G0 = 15/32 (46.88%)` → **`G1 = 25/32 (78.13%)` — `11W : 1L` (`+10` net, `+31.25 pp`, `p1 = 0.003174`)**, admitted `[0, 1, 2]`, with **`0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits, `reload_max_diff = 0.0`** → **`CONTINUE`**!
+* **Stage B Search (`DEV_SEARCH_G2`, `14`/fam = `56` tasks, `repair_turns = 2`, `1,227.79s` cumulative):**
+  * **`SAT_OK` on ALL `4/4` clusters (`[0, 1, 2, 3]`):** `G1 → G2` recovered `24` fixes (`c0=8, c1=7, c2=4, c3=5`, `41/56` total, `0.0%` trunc, `0` think hits); `frozen_G0` recovered `24` fixes (`48/56` total, `0.99%` trunc).
+  * **Rust `data-lab @ 2cb1f15` (`nemotron-routed-skill-rsi-v11-stage-b`):** **`PASS` (`clean = true`, `0` warnings, `0` leaks, `0` cross-gen overlap, `0` within-gen dups, `0` teacher contamination, `0` family imbalance flags; `corpus_fp = 2bec01e19faf…`)**.
+* **Stage B Training (`12` adapters = `104` total steps, `8/10/8` steps × `4` clusters, `1,849.98s`):**
+  * All `4` `g2_c0..3` + `4` `frozen_c0..3` + `4` `placebo_c0..3` trained (`placebo_derangement_audit`: `deranged_frac = 1.0`, `exec_pass_rate = 0.0`, `0/41` CPU passes).
+* **Stage B Pre-VAL Gate (`gate_stage_b`, `999.09s`):**
+  * **PASSED (`>= 2` strictly upgraded clusters!):** `skillbank_g2` upgraded `c0 → g2_c0` (warm-started from `g1_c0`) and `c3 → g2_c3`, retaining `g1_c1` & `g1_c2`; `skillbank_frozen` admitted all `4/4` (`frozen_c0..3`); `skillbank_placebo_shuffled` wired `placebo_c0` & `placebo_c3` cleanly.
+  * Pre-VAL budget check (`dev_secs = 7,434.76s > 7,200.0s`) cleanly refused `EVAL_CONFIRM` (`VOID_BUDGET_EXCEEDED`, `val_secs = 0.0s`, `0` lockbox calls spent).
+
+== 2. Exact `-441s` Honest DEV Calibration for `v12`
+
+Because all `4/4` clusters cleared `>= 3` recoveries in both Stage A and Stage B (best-case scientific yield!), `v11` exceeded `7,200s` by only **`234.8s`**. Keeping `v11`'s entire winning Stage-A anti-starvation recipe (`20`/fam, `repair_turns = 3`, `kl_beta = 0.08`) intact, three small budget calibrations honestly trim **`~441s`** from `DEV`:
+
+1. `search_stage_b`: `--g2-per-family 12` (instead of `14`) → **`-180s`** (`1,228s → ~1,048s`; `v11` had `4–8` recoveries/cluster so `12`/fam preserves `>= 3` across all clusters).
+2. `train_stage_b`: `--g2-steps 7 --frozen-steps 8` (`placebo = 7`, `88` total steps vs `104`) → **`-211s`** (`1,850s → ~1,639s`).
+3. `train_g1`: `--max-steps 10 --lr 2.25e-4` (vs `11`) → **`-50s`** (`982s → ~932s`).
+
+Projected `v12` DEV = **`~6,990s <= 7,200s`** even with **4/4 clusters in both stages** (`~6,550s` for 3 clusters), putting `v12` cleanly inside `EVAL_CONFIRM` (`EVAL_TIER2_40`) + the 6-arm blind external `environment-lab` lockbox (`~6,312s <= 7,200s`).

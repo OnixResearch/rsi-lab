@@ -1,0 +1,551 @@
+"""Unit & Red-Team Tests for `Nemotron-RoutedSkill-RSI-v4` (Path A Difficulty-Ladder `K = 4` Multi-Gen RSI)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import random
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "nemotron-rsi"))
+
+import routed_skill_router as rsr  # noqa: E402
+import routed_skill_stage as rss1  # noqa: E402
+import routed_skill_v2_stage as v2  # noqa: E402
+import routed_skill_v4_stage as v4  # noqa: E402
+import routed_skill_v4_tasks as t4  # noqa: E402
+import sleep_scale_tasks as sst  # noqa: E402
+
+
+class TestRoutedSkillV4Tasks(unittest.TestCase):
+    def test_sliding_weighted_matches_bruteforce(self) -> None:
+        rng = random.Random(777)
+        for i in range(12):
+            task = t4._gen_t2_sliding_weighted(rng, f"sw_{i}", "dev", 2)
+            ns: dict = {}
+            exec(task.reference_code, ns, ns)
+            ref_fn = ns[task.fn_name]
+            # Parse constants directly from spec/code to brute-force small arrays
+            import re
+            m_min = int(re.search(r"(\d+) <= len\(S\) <= (\d+)", task.problem_statement).group(1))
+            m_max = int(re.search(r"(\d+) <= len\(S\) <= (\d+)", task.problem_statement).group(2))
+            m_eb, m_mod, m_tgt = (
+                int(x) for x in re.search(r"sum\(x \+ (-?\d+) for x in S\) % (\d+) == (\d+)", task.problem_statement).groups()
+            )
+            m_par = int(re.search(r"count % 2 == (\d+)", task.problem_statement).group(1))
+            m_lw = int(re.search(r"len\(S\) \* (\d+) \+ sum\(S\)", task.problem_statement).group(1))
+
+            for (nums,), expected in task.test_cases[:5]:
+                best = None
+                n = len(nums)
+                for l in range(n):
+                    for r in range(l + m_min, min(n, l + m_max) + 1):
+                        sub = nums[l:r]
+                        if sum(x + m_eb for x in sub) % m_mod == m_tgt and (sum(x & 1 for x in sub) % 2) == m_par:
+                            val = len(sub) * m_lw + sum(sub)
+                            if best is None or val > best:
+                                best = val
+                bf = -1 if best is None else best
+                self.assertEqual(expected, bf)
+                self.assertEqual(ref_fn(nums), bf)
+
+    def test_dp_decay_matches_bruteforce(self) -> None:
+        rng = random.Random(888)
+        import re
+        for i in range(8):
+            task = t4._gen_t2_dp_decay(rng, f"dp_{i}", "dev", 2)
+            ns: dict = {}
+            exec(task.reference_code, ns, ns)
+            ref_fn = ns[task.fn_name]
+            max_run = int(re.search(r"more than `(\d+)` consecutive", task.problem_statement).group(1))
+            pb, eb, ob, rb = (
+                int(x)
+                for x in re.search(
+                    r"nums\[i\] \+ (-?\d+) \+ \((-?\d+) if i % 2 == 0 else (-?\d+)\) \+ \(r - 1\) \* (\d+)",
+                    task.problem_statement,
+                ).groups()
+            )
+            sp = int(re.search(r"penalty of `-(\d+)`", task.problem_statement).group(1))
+            end_b = int(re.search(r"terminal bonus `r \* (\d+)`", task.problem_statement).group(1))
+
+            nums = [rng.randint(-10, 15) for _ in range(10)]
+            best = -10**18
+            for mask in range(1 << len(nums)):
+                run = 0
+                score = 0
+                valid = True
+                for idx, x in enumerate(nums):
+                    if (mask >> idx) & 1:
+                        run += 1
+                        if run > max_run:
+                            valid = False
+                            break
+                        pos_b = eb if idx % 2 == 0 else ob
+                        score += x + pb + pos_b + (run - 1) * rb
+                    else:
+                        run = 0
+                        score -= sp
+                if valid:
+                    score += run * end_b
+                    if score > best:
+                        best = score
+            self.assertEqual(ref_fn(nums), best)
+
+    def test_corpus_disjoint_positive_control_and_k4_router_alignment(self) -> None:
+        corpus = t4.build_routed_skill_v4_corpus(base_seed=2026121200)
+        self.assertEqual(len(corpus.dev_search_g1_64), 64)
+        self.assertEqual(len(corpus.dev_search_g2_40), 40)
+        self.assertEqual(len(corpus.dev_cluster_gate_g1_16), 16)
+        self.assertEqual(len(corpus.dev_cluster_gate_g2_16), 16)
+        self.assertEqual(len(corpus.dev_guard_32), 32)
+        self.assertEqual(len(corpus.eval_tier2_48), 48)
+        self.assertEqual(len(corpus.eval_tier1_16), 16)
+        self.assertEqual(len(corpus.eval_ood_16), 16)
+
+        all_tasks = (
+            corpus.dev_ood_proxy_24
+            + corpus.dev_search_g1_64
+            + corpus.dev_search_g2_40
+            + corpus.dev_cluster_gate_g1_16
+            + corpus.dev_cluster_gate_g2_16
+            + corpus.dev_guard_32
+            + corpus.eval_confirm_80
+            + corpus.ret_coding_48
+        )
+        fps = [t.semantic_fingerprint for t in all_tasks]
+        self.assertEqual(len(fps), len(set(fps)), "Duplicate semantic fingerprints across splits!")
+
+        # Positive control 100% on all Tier-2 DEV tasks
+        verdicts = sst.verify_python_batch_fast(
+            [(f"```python\n{t.reference_code}\n```", t.fn_name, t.test_cases) for t in corpus.dev_search_g2_40],
+            max_workers=4,
+        )
+        self.assertTrue(all(v.ok for v in verdicts))
+
+        # Rule-kill <= 25%
+        rk = sst.run_rule_kill_control(corpus.dev_search_g2_40[:16])
+        self.assertLessEqual(rk["pass_rate"], 0.25)
+
+        # Router_1 & warm-started Router_2 alignment
+        g1_p = [t.format_prompt() for t in corpus.dev_search_g1_64]
+        g2_p = [t.format_prompt() for t in corpus.dev_search_g2_40]
+        r1 = rsr.UnsupervisedSkillRouter.fit(dev_prompts=g1_p, ood_cal_prompts=corpus.dev_ood_cal_prompts, k=4)
+        r2 = rsr.UnsupervisedSkillRouter.fit(
+            dev_prompts=g1_p + g2_p,
+            ood_cal_prompts=corpus.dev_ood_cal_prompts,
+            k=4,
+            warm_start_from=r1,
+            min_alignment_cos=0.85,
+        )
+        self.assertGreaterEqual(r2.alignment_mean_cos, 0.85)
+        r1_g2 = rsr.compute_cluster_purity(r1, g2_p, [t.family for t in corpus.dev_search_g2_40])
+        self.assertGreaterEqual(r1_g2["routed_rate"], 0.95)
+        self.assertGreaterEqual(r1_g2["purity"], 0.95)
+
+        agree_t2 = sum(
+            1 for p in g2_p
+            if r1.route(p, ignore_admitted_filter=True).cluster_id == r2.route(p, ignore_admitted_filter=True).cluster_id
+        ) / len(g2_p)
+        self.assertGreaterEqual(agree_t2, 0.95)
+
+        # 0% chat misroute on OOF_CHAT_64
+        chat_routed = sum(1 for t in corpus.oof_chat_64 if r2.route(t.prompt).cluster_id is not None)
+        self.assertEqual(chat_routed, 0)
+
+        # Cross-cluster deranged placebo CPU exec_pass_rate == 0.0
+        rows_g2 = [{"task_id": t.task_id, "prompt": t.format_prompt(), "completion": f"```python\n{t.reference_code}\n```"} for t in corpus.dev_search_g2_40]
+        pos_by_c = rss1._partition_rows_by_router(r2, rows_g2)
+        t2_lookup = {t.task_id: t for t in corpus.dev_search_g2_40}
+        _, _, pl_diag = v2.build_cross_cluster_deranged_placebo_rows(
+            pos_by_c=pos_by_c,
+            rep_by_c={c: [] for c in range(4)},
+            target_cids=(0, 1, 2, 3),
+            task_lookup=t2_lookup,
+        )
+        self.assertEqual(pl_diag["deranged_frac"], 1.0)
+        self.assertEqual(pl_diag["exec_pass_rate"], 0.0)
+
+    def test_confirm_gate_berger_iut_and_strictly_upgraded_guard(self) -> None:
+        g2_ok = [True] * 40 + [False] * 8
+        other_ok = [True] * 24 + [False] * 24
+        dec, det = v4.evaluate_v4_confirm_gate(
+            arm_tier2_ok={
+                "G0_raw": other_ok,
+                "G1": other_ok,
+                "G2": g2_ok,
+                "frozen_G0": other_ok,
+                "placebo_wrong_route": other_ok,
+                "placebo_shuffled": other_ok,
+            },
+            arm_tier1_ok={
+                "G0_raw": [True] * 6 + [False] * 10,
+                "G1": [True] * 14 + [False] * 2,
+                "G2": [True] * 14 + [False] * 2,
+                "placebo_wrong_route": [True] * 4 + [False] * 12,
+            },
+            arm_ood_ok={"G0_raw": [True] * 6 + [False] * 10, "G2": [True] * 8 + [False] * 8},
+            g0_chat_ok=[True] * 45 + [False] * 19,
+            g2_chat_ok=[True] * 45 + [False] * 19,
+            g0_ret_ok=[True] * 46 + [False] * 2,
+            g2_ret_ok=[True] * 46 + [False] * 2,
+            arm_trunc_rates={a: 0.0 for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")},
+            arm_think_hits={a: 0 for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")},
+            in_family_routed_rate=1.0,
+            g2_admitted_clusters=[0, 1, 2, 3],
+            g2_strictly_upgraded_clusters=[0, 1, 2],
+            placebo_shuffled_exec_pass_rate=0.0,
+        )
+        self.assertEqual(dec, "PROMOTE")
+        self.assertTrue(det["all_5_contrasts_pass"])
+
+        # Fail if < 2 strictly upgraded clusters
+        dec2, _ = v4.evaluate_v4_confirm_gate(
+            arm_tier2_ok={
+                "G0_raw": other_ok,
+                "G1": other_ok,
+                "G2": g2_ok,
+                "frozen_G0": other_ok,
+                "placebo_wrong_route": other_ok,
+                "placebo_shuffled": other_ok,
+            },
+            arm_tier1_ok={
+                "G0_raw": [True] * 6 + [False] * 10,
+                "G1": [True] * 14 + [False] * 2,
+                "G2": [True] * 14 + [False] * 2,
+                "placebo_wrong_route": [True] * 4 + [False] * 12,
+            },
+            arm_ood_ok={"G0_raw": [True] * 6 + [False] * 10, "G2": [True] * 8 + [False] * 8},
+            g0_chat_ok=[True] * 45 + [False] * 19,
+            g2_chat_ok=[True] * 45 + [False] * 19,
+            g0_ret_ok=[True] * 46 + [False] * 2,
+            g2_ret_ok=[True] * 46 + [False] * 2,
+            arm_trunc_rates={a: 0.0 for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")},
+            arm_think_hits={a: 0 for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")},
+            in_family_routed_rate=1.0,
+            g2_admitted_clusters=[0, 1, 2, 3],
+            g2_strictly_upgraded_clusters=[0],
+            placebo_shuffled_exec_pass_rate=0.0,
+        )
+        self.assertEqual(dec2, "HOLD")
+
+    def test_v20_tier1_16_continual_retention_gate_edges(self) -> None:
+        g2_ok = [True] * 36 + [False] * 8
+        other_ok = [True] * 20 + [False] * 24
+        base_kwargs = dict(
+            arm_tier2_ok={
+                "G0_raw": other_ok,
+                "G1": other_ok,
+                "G2": g2_ok,
+                "frozen_G0": other_ok,
+                "placebo_wrong_route": other_ok,
+                "placebo_shuffled": other_ok,
+            },
+            arm_ood_ok={"G0_raw": [True] * 6 + [False] * 10, "G2": [True] * 6 + [False] * 10},
+            g0_chat_ok=[True] * 45 + [False] * 19,
+            g2_chat_ok=[True] * 45 + [False] * 19,
+            g0_ret_ok=[True] * 46 + [False] * 2,
+            g2_ret_ok=[True] * 46 + [False] * 2,
+            arm_trunc_rates={a: 0.0 for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")},
+            arm_think_hits={a: 0 for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")},
+            in_family_routed_rate=1.0,
+            g2_admitted_clusters=[0, 1, 3],
+            g2_strictly_upgraded_clusters=[0, 1, 3],
+            placebo_shuffled_exec_pass_rate=0.0,
+        )
+        # 1. v19-like zero-forgetting (+3 net vs G0, 4W:1L; 0 net vs G1, 1W:1L) -> PROMOTE
+        g0_t1 = [True] * 5 + [False] * 11
+        g1_t1 = [True] * 4 + [False] + [True] * 4 + [False] * 7  # 8/16
+        g2_t1 = [True] * 4 + [False] + [True] * 3 + [False, True] + [False] * 6  # 8/16: 4W:1L vs G0, 1W:1L vs G1
+        dec_ok, det_ok = v4.evaluate_v4_confirm_gate(
+            arm_tier1_ok={"G0_raw": g0_t1, "G1": g1_t1, "G2": g2_t1},
+            **base_kwargs,
+        )
+        self.assertEqual(dec_ok, "PROMOTE")
+        self.assertTrue(det_ok["tier1_16_retention_check"]["pass"])
+        self.assertEqual(det_ok["statistical_method"], "Berger_IUT_5_contrast_exact_mcnemar_alpha_0.05_EVAL_TIER2_44_B1")
+
+        # 2. v17c-like Tier-1 forgetting (G2 9/16 < G0 10/16 & G1 13/16) -> HOLD
+        dec_f, det_f = v4.evaluate_v4_confirm_gate(
+            arm_tier1_ok={
+                "G0_raw": [True] * 10 + [False] * 6,
+                "G1": [True] * 13 + [False] * 3,
+                "G2": [True] * 9 + [False] * 7,
+            },
+            **base_kwargs,
+        )
+        self.assertEqual(dec_f, "HOLD")
+        self.assertFalse(det_f["tier1_16_retention_check"]["pass"])
+
+        # 3. v18-like flat Tier-1 (G2 == G0 -> net 0 < 2) -> HOLD
+        dec_flat, det_flat = v4.evaluate_v4_confirm_gate(
+            arm_tier1_ok={
+                "G0_raw": [True] * 8 + [False] * 8,
+                "G1": [True] * 9 + [False] * 7,
+                "G2": [True] * 8 + [False] * 8,
+            },
+            **base_kwargs,
+        )
+        self.assertEqual(dec_flat, "HOLD")
+        self.assertFalse(det_flat["tier1_16_retention_check"]["pass"])
+
+        # 4. High churn forgetting vs G1 (3W:3L -> losses=3 > 2 even with net0=+3) -> HOLD
+        g1_ch = [True] * 8 + [False] * 8
+        g2_ch = [False] * 3 + [True] * 5 + [True] * 3 + [False] * 5  # 3W:3L vs G1
+        dec_ch, det_ch = v4.evaluate_v4_confirm_gate(
+            arm_tier1_ok={"G0_raw": [True] * 5 + [False] * 11, "G1": g1_ch, "G2": g2_ch},
+            **base_kwargs,
+        )
+        self.assertEqual(dec_ch, "HOLD")
+        self.assertFalse(det_ch["tier1_16_retention_check"]["pass"])
+
+        # 5. Legacy N=32 Tier-1 keeps p1 < 0.05 check when len(tier1) >= 24
+        g0_32 = [True] * 12 + [False] * 20
+        g2_32_weak = [True] * 14 + [False] * 18  # +2 net, 2W:0L, p1=0.25 >= 0.05 -> HOLD on N=32
+        dec_32, det_32 = v4.evaluate_v4_confirm_gate(
+            arm_tier1_ok={"G0_raw": g0_32, "G1": g2_32_weak, "G2": g2_32_weak},
+            **base_kwargs,
+        )
+        self.assertEqual(dec_32, "HOLD")
+        self.assertFalse(det_32["tier1_16_retention_check"]["pass"])
+
+    def test_envlab_6arm_all_paired_comparisons_verdict_live(self) -> None:
+        import tempfile
+        import sleep_scale_stage as sss
+
+        envlab = Path.home() / ".local" / "bin" / "environment-lab"
+        if not envlab.is_file():
+            envlab = Path("/workspace/.cargo-target/release/environment-lab")
+        if not envlab.is_file():
+            self.skipTest("environment-lab release binary not built")
+        with tempfile.TemporaryDirectory(prefix="rs4-envlab-allpairs-") as td:
+            lb_dir = Path(td)
+            lb_id = "test-rs4-allpairs"
+            _, pub_tasks = sss.seal_and_export_envlab_lockbox(
+                envlab_bin=envlab,
+                lockbox_dir=lb_dir,
+                lockbox_id=lb_id,
+                subcommand_prefix="python-algo",
+            )
+            stub_codes = {str(t["task_id"]): "def solve(*args, **kwargs):\n    return -999999\n" for t in pub_tasks}
+            arms = {a: stub_codes for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")}
+            sub_path = lb_dir / "submission.json"
+            sub_path.write_text(
+                json.dumps(sss.build_envlab_python_algo_submission(lockbox_id=lb_id, public_tasks=pub_tasks, arm_codes=arms)),
+                encoding="utf-8",
+            )
+            rcpt = sss.grade_envlab_lockbox_with_replay_check(
+                envlab_bin=envlab,
+                lockbox_dir=lb_dir,
+                lockbox_id=lb_id,
+                submission_path=sub_path,
+                subcommand_prefix="python-algo",
+            )
+            self.assertEqual(len(rcpt["aggregate_verdict"]["all_paired_comparisons"]), 30)
+            verdict, summary = v4.evaluate_lockbox_from_envlab_receipt(
+                rcpt,
+                arm_trunc_rates={a: 0.0 for a in arms},
+                arm_think_hits={a: 0 for a in arms},
+            )
+            self.assertEqual(verdict, "HOLD_LOCKBOX")
+            self.assertTrue(summary["replay_refused"])
+            self.assertIn("G2_vs_placebo_shuffled", summary["contrasts"])
+
+    def test_envlab_python_algo_t2_lockbox_100pct_routing_and_6arm_grading(self) -> None:
+        import tempfile
+        import sleep_scale_stage as sss
+
+        envlab = Path.home() / ".local" / "bin" / "environment-lab"
+        if not envlab.is_file():
+            envlab = Path("/workspace/.cargo-target/release/environment-lab")
+        if not envlab.is_file():
+            self.skipTest("environment-lab release binary not built")
+        corpus = t4.build_routed_skill_v4_corpus(base_seed=2026122400, tier2_families=t4.RS7_TIER2_FAMILIES)
+        g1_p = [t.format_prompt() for t in corpus.dev_search_g1_64]
+        g2_p = [t.format_prompt() for t in corpus.dev_search_g2_40]
+        r1 = rsr.UnsupervisedSkillRouter.fit(dev_prompts=g1_p, ood_cal_prompts=corpus.dev_ood_cal_prompts, k=4)
+        r2 = rsr.UnsupervisedSkillRouter.fit(
+            dev_prompts=g1_p + g2_p,
+            ood_cal_prompts=corpus.dev_ood_cal_prompts,
+            k=4,
+            warm_start_from=r1,
+            min_alignment_cos=0.85,
+        )
+        with tempfile.TemporaryDirectory(prefix="rs4-envlab-t2-") as td:
+            lb_dir = Path(td)
+            lb_id = "test-rs4-t2-allpairs"
+            _, pub_tasks = sss.seal_and_export_envlab_lockbox(
+                envlab_bin=envlab,
+                lockbox_dir=lb_dir,
+                lockbox_id=lb_id,
+                subcommand_prefix="python-algo-t2",
+            )
+            self.assertEqual(len(pub_tasks), 32)
+            prompts = [v4.format_envlab_lockbox_prompt(t) for t in pub_tasks]
+            for t, pr in zip(pub_tasks, prompts):
+                self.assertEqual(t.get("expected"), {})
+                self.assertEqual(t.get("hidden_tests"), [])
+                self.assertEqual(len(t.get("public_checks") or ()), 2)
+                self.assertIn("Public examples:", pr)
+            purity = rsr.compute_cluster_purity(r2, prompts, [str(t["fn_name"]) for t in pub_tasks])
+            self.assertEqual(purity["routed_rate"], 1.0)
+            self.assertEqual(purity["purity"], 1.0)
+
+            stub_codes = {str(t["task_id"]): f"def {t['fn_name']}(*args, **kwargs):\n    return -999999\n" for t in pub_tasks}
+            arms = {a: stub_codes for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")}
+            sub_path = lb_dir / "submission.json"
+            sub_path.write_text(
+                json.dumps(sss.build_envlab_python_algo_submission(lockbox_id=lb_id, public_tasks=pub_tasks, arm_codes=arms)),
+                encoding="utf-8",
+            )
+            rcpt = sss.grade_envlab_lockbox_with_replay_check(
+                envlab_bin=envlab,
+                lockbox_dir=lb_dir,
+                lockbox_id=lb_id,
+                submission_path=sub_path,
+                subcommand_prefix="python-algo-t2",
+            )
+            self.assertEqual(len(rcpt["aggregate_verdict"]["all_paired_comparisons"]), 30)
+            verdict, summary = v4.evaluate_lockbox_from_envlab_receipt(
+                rcpt,
+                arm_trunc_rates={a: 0.0 for a in arms},
+                arm_think_hits={a: 0 for a in arms},
+            )
+            self.assertEqual(verdict, "HOLD_LOCKBOX")
+            self.assertTrue(summary["replay_refused"])
+            self.assertIn("G2_vs_frozen_G0", summary["contrasts"])
+
+    def test_v7_sliding_triphase_bruteforce_and_corpus_alignment(self) -> None:
+        import re
+        rng = random.Random(20261224)
+        for i in range(10):
+            task = t4._gen_t2_sliding_triphase(rng, f"tri_{i}", "dev", 2)
+            ns: dict = {}
+            exec(task.reference_code, ns, ns)
+            ref_fn = ns[task.fn_name]
+            m_min, m_max = (int(x) for x in re.search(r"(\d+) <= len\(S\) <= (\d+)", task.problem_statement).groups())
+            m_bm, m_br = (int(x) for x in re.search(r"x % (\d+) == (\d+)", task.problem_statement).groups())
+            m_eb, m_mod, m_tgt = (int(x) for x in re.search(r"sum\(x \+ (-?\d+) for x in S\) % (\d+) == (\d+)", task.problem_statement).groups())
+            m_par = int(re.search(r"count % 2 == (\d+)", task.problem_statement).group(1))
+            w0, w1, w2 = (int(x) for x in re.search(r"W = \((-?\d+), (-?\d+), (-?\d+)\)", task.problem_statement).groups())
+            m_lw = int(re.search(r"len\(S\) \* (\d+) \+ cyc_sum\(S\)", task.problem_statement).group(1))
+            W = (w0, w1, w2)
+            for (nums,), expected in task.test_cases[:5]:
+                best = None
+                n = len(nums)
+                for l in range(n):
+                    for r in range(l + m_min, min(n, l + m_max) + 1):
+                        sub = nums[l:r]
+                        if any(x % m_bm == m_br for x in sub):
+                            continue
+                        if sum(x + m_eb for x in sub) % m_mod == m_tgt and (sum(x & 1 for x in sub) % 2) == m_par:
+                            val = len(sub) * m_lw + sum(sub[j] * W[j % 3] for j in range(len(sub)))
+                            if best is None or val > best:
+                                best = val
+                bf = -1 if best is None else best
+                self.assertEqual(expected, bf)
+                self.assertEqual(ref_fn(nums), bf)
+
+        corpus = t4.build_routed_skill_v4_corpus(
+            base_seed=2026122400,
+            tier2_families=t4.RS7_TIER2_FAMILIES,
+            g2_per_family=14,
+            cg2_per_family=6,
+        )
+        self.assertEqual(len(corpus.dev_search_g2_40), 56)
+        self.assertEqual(len(corpus.dev_cluster_gate_g2_16), 24)
+        r1 = rsr.UnsupervisedSkillRouter.fit(
+            dev_prompts=[t.format_prompt() for t in corpus.dev_search_g1_64],
+            ood_cal_prompts=corpus.dev_ood_cal_prompts,
+            k=4,
+        )
+        r1_g2 = rsr.compute_cluster_purity(r1, [t.format_prompt() for t in corpus.dev_search_g2_40], [t.family for t in corpus.dev_search_g2_40])
+        self.assertEqual(r1_g2["routed_rate"], 1.0)
+        self.assertEqual(r1_g2["purity"], 1.0)
+
+    def test_validate_pooled_baseline_instruments_matches_5pct_and_zero_think(self) -> None:
+        # 1 single length-stop on a 16-task CG2 micro-split (1/16=6.25%) is 1/104=0.96% <= 5% pooled
+        tr, th = v4.validate_pooled_baseline_instruments(
+            (
+                {"total": 24, "trunc_rate": 0.0, "raw_think_hits": 0},
+                {"total": 16, "trunc_rate": 1 / 16, "raw_think_hits": 0},
+                {"total": 64, "trunc_rate": 0.0, "raw_think_hits": 0},
+            ),
+            label="same-server G0_raw DEV baseline",
+        )
+        self.assertAlmostEqual(tr, 1 / 104, places=6)
+        self.assertEqual(th, 0)
+
+        # >5% pooled (6/104 = 5.77%) must fail closed with VOID_HARNESS_DEFECT
+        with self.assertRaises(rsr.RoutedSkillError) as ctx:
+            v4.validate_pooled_baseline_instruments(
+                (
+                    {"total": 24, "trunc_rate": 1 / 24, "raw_think_hits": 0},
+                    {"total": 16, "trunc_rate": 1 / 16, "raw_think_hits": 0},
+                    {"total": 64, "trunc_rate": 4 / 64, "raw_think_hits": 0},
+                ),
+            )
+        self.assertEqual(ctx.exception.code, "VOID_HARNESS_DEFECT")
+
+        # Any nonzero raw think hit on any split must fail closed immediately
+        with self.assertRaises(rsr.RoutedSkillError) as ctx2:
+            v4.validate_pooled_baseline_instruments(
+                (
+                    {"total": 24, "trunc_rate": 0.0, "raw_think_hits": 0},
+                    {"total": 16, "trunc_rate": 0.0, "raw_think_hits": 1},
+                    {"total": 64, "trunc_rate": 0.0, "raw_think_hits": 0},
+                ),
+            )
+        self.assertEqual(ctx2.exception.code, "VOID_HARNESS_DEFECT")
+
+    def test_stage_b_cluster_has_sufficient_fixes_high_mastery_rule(self) -> None:
+        # Normal cluster requires >= 3 fixes
+        self.assertTrue(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=3, n_turn0=4, n_total=12, g1_admitted=True))
+        self.assertFalse(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=6, n_total=12, g1_admitted=True))
+        # High-mastery admitted G1 (>=75% Turn-0 solved, e.g. 9/12 or 10/12) allows >=2 fixes (supports 4 steps <= 2.0 epochs)
+        self.assertTrue(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=9, n_total=12, g1_admitted=True))
+        self.assertTrue(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=10, n_total=12, g1_admitted=True))
+        # Non-admitted cluster (e.g. c2) or only 1 fix must stay blocked
+        self.assertFalse(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=10, n_total=12, g1_admitted=False))
+        self.assertFalse(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=1, n_turn0=11, n_total=12, g1_admitted=True))
+
+        # Verify cross-cluster derangement works cleanly with active_cids including a 2-fix high-mastery cluster
+        import routed_skill_v2_stage as v2
+
+        corpus = t4.build_routed_skill_v4_corpus(base_seed=2027012100, tier2_families=t4.RS7_TIER2_FAMILIES, g2_per_family=12)
+        by_fam: dict[str, list[Any]] = {}
+        for task in corpus.dev_search_g2_40:
+            by_fam.setdefault(task.family, []).append(task)
+        fams = sorted(by_fam)
+        t_lookup = {t.task_id: t for t in corpus.dev_search_g2_40}
+        c0_tasks = by_fam[fams[0]]
+        c3_tasks = by_fam[fams[3]]
+        pos_by_c = {
+            0: [{"task_id": t.task_id, "prompt": t.format_prompt(), "completion": f"def {t.fn_name}(*a, **k): return 0"} for t in c0_tasks[:2]],
+            1: [],
+            2: [],
+            3: [{"task_id": t.task_id, "prompt": t.format_prompt(), "completion": f"def {t.fn_name}(*a, **k): return 0"} for t in c3_tasks[:3]],
+        }
+        rep_by_c = {
+            0: [{"task_id": t.task_id, "prompt": t.format_prompt(), "completion": f"def {t.fn_name}(*a, **k): return 0"} for t in c0_tasks[2:5]],
+            1: [],
+            2: [],
+            3: [{"task_id": t.task_id, "prompt": t.format_prompt(), "completion": f"def {t.fn_name}(*a, **k): return 0"} for t in c3_tasks[3:5]],
+        }
+        pl_pos, pl_rep, diag = v2.build_cross_cluster_deranged_placebo_rows(
+            pos_by_c=pos_by_c,
+            rep_by_c=rep_by_c,
+            target_cids=(0, 1, 2, 3),
+            task_lookup=t_lookup,
+            active_cids=(0, 3),
+        )
+        self.assertEqual(len(pl_pos[0]), 2)
+        self.assertEqual(len(pl_pos[3]), 3)
+        self.assertEqual(len(pl_rep[0]), 3)
+        self.assertEqual(diag["deranged_frac"], 1.0)
+        self.assertEqual(diag["exec_pass_rate"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

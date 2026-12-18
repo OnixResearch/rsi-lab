@@ -1,0 +1,44 @@
+= Waves X3-c, Z1 & `research-lab`: Live `Inkling-2-Mini` Homoiconic `Gen-6` Lisp (`36/36`), `RWKV-7` Latent-Space Comms Collinearity Discovery & Cairn/Datalog/Egglog Vault Reconciler
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-11-28
+* **Scope:** `project:rsi-lab` & `OnixResearch/research-lab` — Strictly default-off (`0.0` existing-campaign `α` spent, `optimizer_updates = 0`, `teacher_calls = 0`, `0` campaign ledger / `VAL` / lockbox / production-bundle mutations).
+* **Primary Artifacts & Approvals (all independently audited by `@skepticw`):**
+  - **Wave X3-c (`WAVE_X3C_APPROVE`, `gb10-node-3`):** `runs/wave-x3/20261128-inkling2-lisp-gen6/INKLING2_LISP_GEN6_RESULTS.json` (`sha256 = a38e5f7a…`, `167.08s`, verdict **`GO_LISP_HIERARCHICAL_GEN6_VERIFIED`**).
+  - **Wave Z1 (`WAVE_Z1_FINAL_APPROVE`, `gb10-node-1`, merged `2c2a94c1`):** `crates/rsi-runner/src/latent_comms.rs`, `runs/latent-comms/20261127-wave-z1-latent/LATENT_COMMS_RESULTS.json` (`sha256 = 7ad8139a…`, `110.27s`, verdict **`LATENT_INTERFERENCE_NO_SIGNIFICANT_TRANSFER_OVER_SOLO`**).
+  - **`OnixResearch/research-lab @ 5bd675f` (`RESEARCH_LAB_APPROVE`):** Zero-dep `#![forbid(unsafe_code)]` Cairn + Mneme + Semi-Naive Datalog + Egglog E-Graph engine (`13/13` tests, `0` clippy warnings), `evidence/reconcile-20261127/RECONCILIATION_AND_HYPOTHESES.json` (`sha256 = a578770a…`).
+
+== 1. Wave X3-c — `Inkling-2-Mini` Conquers S-Expr Lisp `36/36` & Unlocks Live Homoiconic `Gen-5 -> Gen-6` Composition (`gb10-node-3`)
+
+Directly tested Wave X1's mechanistic hypothesis (`RWKV7-G1j-1.5B` scored `0/36` on S-expr Lisp vs `36/36` on Rust-DSL due to `O(1)` RNN paren-stack limits) by running `48`-pass looped-attention **`Inkling-2-Mini`** (`UD-Q4_K_M`, `37.43 tok/s`, `--temp 0 --seed 42`, `cache_prompt = false`, `Thinking effort: 0`) on Wave X1's exact `N = 36` suite (`12` S1 + `12` S2 8–9-param composite + `12` overlapping-schema adversarial probes):
+
+* `arm_inkling2_raw_160`: `23/36` (`63.9%`, `110.06s`; vs Wave X1 archived `RWKV-7` `3/36` [`2/1/0`] and `Qwen3-8B` `9/36` [`4/1/4`]).
+* `arm_inkling2_rust_dsl_flat`: **`36/36` (`100%`)**, `8` calls, `28` CPU hits, `28.75` mean code tokens, `20.39s`.
+* `arm_inkling2_sexpr_lisp_flat`: **`36/36` (`100%`)**, **`8` calls (`0` retries, `0%` unclosed parens!)**, `34.38` mean AST nodes, `22.50` code tokens, `19.47s`.
+* **`arm_inkling2_sexpr_lisp_hierarchical_gen6`:** **`36/36` (`100%`, `p = 1.221e-4` vs own raw 160)**, **`8` calls (`0` retries)**, **`24` live homoiconic subroutine calls** across `3` hierarchical Gen-6 skills (`skill_3 -> [skill_1]`, `skill_4 -> [skill_1, skill_2]` in `13` AST nodes = **`3.62×` AST compression** vs `47` flat, `skill_8 -> [skill_5, skill_6]`), **`1.44×` overall AST compression (`34.38 -> 23.88`)**, **`1.74×` code-token compression vs Rust-DSL (`28.75 -> 16.50`)**, **`0` false CPU hits**, **`0` base regressions**, and **fastest arm of all four (`17.14s` = `6.42×` faster than raw 160)**.
+* **Architectural Takeaway:** Synthesis syntax optimality is architecture-dependent — `RWKV-7` (`O(1)` recurrent state) excels at flat imperative infix (`Rust-DSL` `36/36` in `9.68s`), while looped-attention `Inkling-2-Mini` excels at homoiconic S-expr Lisp (`36/36`, `24` live `Gen-6` compositions, fastest & `1.74×` more compact than Rust-DSL).
+
+== 2. Wave Z1 — Live 24-Layer `RWKV7-G1j-1.5B` Latent-Space Multi-Agent Communication (`gb10-node-1`, `110.27s`)
+
+Evaluated `5` fair arms on `N = 48` disjoint private-info multi-agent tasks (`16` split KV routing + `16` split constraint intersection + `16` 3-agent `A -> B -> C` chain; `12/12/12/12` balanced labels = `25.0%` constant baseline; `33.33%` solo Bayes ceiling; `N_dev = 12` frozen sweep, `0%` overlap):
+
+* `arm_no_comm_solo_bound`: `13/48` (`27.1%`, `0` bytes, `68.2 ms/task`).
+* **`arm_text_comm_baseline`** (`<= 32` tok/hop): **`19/48` (`39.6%`, R1 `2/16 -> 9/16`)**, `95.7` B/task, `855.3 ms/task`.
+* `arm_latent_full_state_superposition` (`upper_half_wkv_only`, `α_s = 0.75`): `14/48` (`29.2%`, `p_1 = 0.50` vs solo, `6.59×` faster at `129.7 ms/task`).
+* `arm_latent_lowrank_delta_packet` (`rank = 2` BF16 SVD, `31.5×` smaller than full state): `11/48` (`22.9%`, `206.0 ms/task`).
+* `arm_latent_delta_rule_blackboard` (`#163`, `γ = 0.85, r = 2, α = 0.75`): `11/48` (`22.9%`, `276.5 ms/task`).
+* `diagnostic_full_context_ceiling` (ref): `18/48` (`37.5%`).
+* **Exact Mechanistic Discovery (`cos(ΔS_A, ΔS_B) ∈ [+0.7325, +0.8942]` across ALL 24 layers!):** Pretrained single-stream `RWKV7-G1j-1.5B` drives independent private documents along an ~`82%`-collinear shared format/recency-drift mode (`79.2%` of per-head energy in top-2 singular directions), drowning out orthogonal entity bindings on naive `S_0 + α_A ΔS_A + α_B ΔS_B` AND causing `#163` rank-2 erase-before-write to overwrite Agent A's collinear drift directions. Directly motivates **Wave Z2** (neutral-template drift subtraction `ΔS_sem = ΔS_A - ΔS_null` & orthogonal drift-subspace projection `P_⊥ ΔS_A`).
+
+== 3. `OnixResearch/research-lab @ 5bd675f` — Cairn + Mneme + Semi-Naive Datalog + Egglog Vault Reconciler
+
+Activated `OnixResearch/research-lab` with a zero-dependency `#![forbid(unsafe_code)]` pure-Rust reconciliation & hypothesis engine (`cairn status: valid = true`, `13/13` tests, `0` clippy warnings, bit-exact deterministic across 2 runs):
+
+* Ingested **`25`** `rsi-lab` vault notes (`00..24`), **`88`** sibling-lab evidence records, live `mneme` snapshot (`50` committed records), and `12` explicitly separated `org_repo_capability_catalog` pins.
+* **Semi-Naive Stratified Datalog (`259 -> 146 = 405` facts, `2` strata, `7` iterations):** Automatically flagged **`2` real active cross-lab contradictions** (`beyond_rules_r1_split_hygiene` vs `data-lab` non-crypto split audit blocker; `fast_weight_in_place_retraction_safety` vs `memory-lab` in-place fast-weight collateral damage), **`1` resolved temporal supersession** (Wave V bundle hold resolved by Wave X2), **`6` transitive retractions**, **`4` stale beliefs**, and **`43` ranked cross-lab failure-to-mechanism hypotheses**.
+* **Egglog E-Graph Saturation (`53` e-classes, `73` e-nodes, `3` iterations, `clean_fixpoint = true`):** Extracted **`8` minimum-cost hybrid RSI architectures** and generated **`5` live Cairn proposals** under `.cairn/changes/`.
+
+== 4. Active Campaign Ledger Status (`AGENTS.md` §2.8 — Unchanged, `0.0` `α` Spent)
+
+`continual-multitask-20261125` active `ADVANCE` (`f5d0ef27`, `α = 0.04`, streak `0/5`); `epistemic-v2-sssm-20261125` active `ADVANCE` (`af95950c`, `α = 0.035`, streak `0`); `self-repair-20261125` active `ADVANCE` (`ef30bf74`, `α = 0.045`, streak `0`); `epistemic-foraging-20261124` active `ADVANCE` (`46c04db5`, `α = 0.045`, streak `0`); `beyond-rules-20261122` active `ADVANCE` (`5584fa80`, `α = 0.035`, streak `0`); `served-parent-20261121` closed `NO_ADVANCE` (`α = 0.025`, streak `1`).

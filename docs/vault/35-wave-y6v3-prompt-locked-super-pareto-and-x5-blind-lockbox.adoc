@@ -1,0 +1,48 @@
+= Wave Y6-v3 & Wave X5 — Prompt-Locked Modular `E = 2` Super-Pareto Hybrid (`25/36`, `1.363×` Faster Than `Qwen3-8B`) & Blind Single-Use External Zero-Check Lockbox Falsification (`NO_ADVANCE`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-y6v3, wave-x5, prompt-locked, modular-experts, hybrid, environment-lab, blind-lockbox, zero-check, inkling-2-mini
+:updated: 2026-11-28
+
+This note records two strictly cap-compliant (`<= 1,800s` dev GPU cap), independently audited (`WAVE_Y6V3_FINAL_APPROVE` `#135`, `WAVE_X5_FINAL_APPROVE` `#131`), default-off (`0.0` existing-campaign `α`, `teacher_calls = 0`) Sprint-2 waves:
+
+1. **Wave Y6-v3 (`OnixResearch/rsi-lab @ f76512e4`):** First-class CUDA prompt-locked sparse expert gating + separate native routed `lm_head` deltas solving BOTH Wave Y6-v2 failure modes — producing ONE unified `26L` model (`19/36`, `12/12` retention) that beats every Track A arm AND pushes the `RWKV-7`/`Qwen3-8B` hybrid to **strict super-Pareto dominance over `Qwen3-8B` (`25/36` vs `24/36`, `1.363×` faster)**!
+2. **Wave X5 (`OnixResearch/environment-lab @ 4fc9ea2` + `OnixResearch/rsi-lab @ 4e1260ac`):** Blind single-use external `environment-lab` lockbox (`envlab-zero-chk-sym-lockbox-v1`, `0` public checks, `expected == {}`, `2nd replay refused rc = 1`) lifting zero-check blind synthesis **`0/32 -> 28/32` (`p = 3.73e-9`)** while delivering a high-value **`NO_ADVANCE`** falsification of *same-model* dual-language false-consensus independence (`4/8` correlated misinterpretations on nested `zchk_grid_battery_dispatch`).
+
+== 1. Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Active campaigns (unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125` (`α = 0.035`), `self-repair-20261125` (`α = 0.045`), `epistemic-foraging-20261124` (`α = 0.045`), `beyond-rules-20261122` (`α = 0.035`): all `ACTIVE`, streak `0/5`. `served-parent-20261121`: `CLOSED` (`5/5`).
+
+== 2. Wave Y6-v3 — Prompt-Locked `E = 2` Modular Composition & Super-Pareto `RWKV-7` + `Qwen3-8B` Hybrid
+
+* **Code & Artifact:** `crates/swarm-cuda/kernels/swarm_kernels.cu` (`rwkv7_scaled_residual_add_f32`, `rwkv7_row_scaled_residual_add_f32`), `crates/swarm-cuda/src/g1j_gpu.rs` (`set_expert_locked_gate`, `set_expert_locked_batch_gates`, `last_pre_expert_norm`), `crates/rsi-runner/src/hybrid_mix.rs` (`--v3-seq-locked`, `RoutedLmHeadDeltas`), `runs/wave-y6v3/20261128-hybrid-mix-v3/HYBRID_MIX_V3_RESULTS.json` (`sha256 = a62bf3ee…`, `61,267` B, `0` host-local paths, `gb10-node-2`, **`total_wall_sec = 1,143.21s <= 1,800s`** [`within_dev_gpu_cap = true`; `+43.21s` over `1,100s` stretch target honestly disclosed], `regime = "sleep_consolidation"`, `optimizer_updates = 6`, `birth_max_abs_logit_diff = 0.0`, `12/12` `0`-regression retention across all 6 arms).
+* **Verdict:** `TRACK_A_PROMPT_LOCKED_ROUTED_HEAD_UNIFIED_WIN_AND_TRACK_B_ACCELERATED_PARETO`.
+
+[cols="3,1,1,1,1,1,1",options="header"]
+|===
+| Track A Arm (`24L -> 26L RWKV7-G1j-1.5B`, `N = 36` + `12` Ret) | Loop A (`18`) | Branch B (`18`) | Total (`36`) | Mean NLL | Ret (`12`) | Wall (`s`)
+| `arm_base_24l` | `6/18` | `8/18` | `14/36` (`38.9%`) | `0.0870` | `12/12` | `19.1`
+| `arm_spec_a_only` / `arm_spec_b_only` | `12/18` / `10/18` | `6/18` / `6/18` | `18/36` / `16/36` | `0.0808` / `0.0728` | `12/12` | `20.4`
+| `arm_mix_ties_norm_bal` (Y6-v2 winner) | `9/18` | `6/18` | `15/36` (`41.7%`) | `0.0683` | `12/12` | `20.3`
+| `arm_mix_modular_prompt_locked_min_norm` | `12/18` | `7/18` | `19/36` (`52.8%`) | `0.0696` | `12/12` | `36.8`
+| **`arm_mix_modular_prompt_locked_routed_head`** | **`12/18`** | **`7/18`** | **`19/36` (`52.8%`)** | **`0.0692`** | **`12/12`** | `42.0`
+|===
+
+* **Mechanistic Verification:** Eliminated mid-loop `if` co-firing by **`115×`** (`locked_mean_gate_b_on_eval_a = 0.00185` vs Y6-v2's `0.213`, `A_on_A = 0.9857`, `A_on_B = 0.0001`, `B_on_B = 0.9999`, `on_ret = 2.82e-6`, `within_seq_gate_drift = 0.0`). `routed_head` strictly matched or beat every Track A arm (Loop A **`+6/-0`, `p_2 = 0.03125`**, NLL `t = -7.262`, and `30/36` NLL wins `t = -5.990` over `min_norm`).
+* **Track B — Strict Super-Pareto Dominance Over `Qwen3-8B` (`B = 1` Sequential, `0` Memoization, `0` GT Peeking):**
+  * `arm_hybrid_rwkv7_only`: `19/36` (`52.8%`, `62.5s`)
+  * `arm_hybrid_qwen3_only`: `24/36` (`66.7%`, `291.2s`)
+  * **`arm_hybrid_check_gated_router`:** **`25/36` (`69.4%`, `+1/-0` over `Qwen3-8B` alone = `104.2%` preservation, `+6/-0` `p_2 = 0.03125` over `RWKV-7`, `0` silent false passes, `17/36 = 47.2%` escalation rate) in `213.7s` (`1.363×` faster than `Qwen3-8B`, `-26.6%` wall saved!)**.
+
+== 3. Wave X5 — Blind Single-Use External Zero-Check Lockbox (`envlab-zero-chk-sym-lockbox-v1`)
+
+* **Commits & Sealed Custody:**
+  * `OnixResearch/environment-lab`: sealed `b21157af` -> consumed `4fc9ea2c` (`aggregate_verdict.json` `sha256 = 9e785a5a…`, `receipt.json` `sha256 = e6284098…`, **`2nd replay refused rc = 1`**, `0` forged claims).
+  * `OnixResearch/rsi-lab`: frozen `1470d493` -> results `4e1260ac`, `runs/wave-x5/20261128-blind-zero-chk-lockbox/WAVE_X5_BLIND_LOCKBOX_RESULTS.json` (`sha256 = fbe37563…`, `0` host-local paths, `gb10-node-3` `Inkling-2-Mini`, `max_new_tokens = 480` all 3 arms, **`total_gpu_wall_sec = 969.94s <= 1,250s`**).
+* **Live Blind Results (`4 × 8 = 32` Stripped `expected == {}` Tasks, `0` Public Checks, `0` Compile/Runtime Faults Across All `96` Synthesized Programs):**
+  * `arm_x5_raw_480`: `0/32` (`0.0%`, `278.3s`).
+  * `arm_x5_single_rust_bool_unverified`: **`29/32` (`90.6%`, `p = 1.863e-9` vs raw, `239.4s`)**.
+  * `arm_x5_dual_rust_py_diff_repair`: **`28/32` (`87.5%`, `+28/-0`, `4/4` cohorts pos, exact stratified `p = 3.725e-9` vs raw, `452.2s`)** — **`24/24` (`100%`)** on `zchk_thermal_reactor_governor`, `zchk_packet_token_shaper`, and `zchk_orbital_relay_window`.
+* **External Verdict: `NO_ADVANCE` (High-Value Scientific Falsification):** On `zchk_grid_battery_dispatch` (nested `if/else` inside `else` + post-branch update), **same-model (`Inkling-2-Mini`)** Rust-DSL and Python-AST made **`4/8` correlated identical spec-reading misinterpretations** on Round 0 (`false_consensus = 4`, `disagreements_caught = 0`), failing the strict `false_consensus == 0` external gate. Directly establishes that zero-check false-consensus elimination requires **cross-architecture / cross-model verification** (`Inkling-2-Mini` <-> `Qwen3-8B` / `RWKV-7`), not merely dual syntax from one model.

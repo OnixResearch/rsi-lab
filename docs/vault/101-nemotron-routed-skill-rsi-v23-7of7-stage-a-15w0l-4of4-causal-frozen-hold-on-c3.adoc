@@ -1,0 +1,31 @@
+= Vault Note 101: `Nemotron-RoutedSkill-RSI-v23` — `7/7` Stage-A Record (`15W:0L`, `+23.4 pp`, `p = 3.1e-5`), `4/4` Consecutive Causal `G2 > frozen_G0` (`p = 0.035`), & Clean `HOLD` on Un-Upgraded `c3` (`0` Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-08
+* **Sprint:** Sprint 56
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `63416edc` (`STAGE0_APPROVE`, `19/19` tests `PASS`, `1,680` unique prior `v1–v22` EVALs excluded); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v23.ncl`; `data-lab @ 2cb1f15`; Rising-Tide **`environment-lab @ 45e8dd6`** (`python-algo-t2` blind lockbox, `176/176` Rust tests `PASS`, `100%` E2E routing verified); archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD` (at `EVAL_CONFIRM_72`, `0` blind `python-algo-t2` lockbox calls spent)** — clean `lattice` completion (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 6,180.09s <= 7,200s` [`17.0 min` spare!], `val_secs = 3,848.09s <= 7,200s` [`55.9 min` lockbox headroom!], `cold_boot_secs = 0.0s`).
+* **Upstream Friction:** `OnixResearch/environment-lab`: legacy `python-algo` lacked Path-A `K = 4` Tier-2 tasks -> resolved upstream at `45e8dd6` (`main`, `176/176` tests, `0` clippy warnings, installed `~/.local/bin/environment-lab`).
+
+== 1. Measured Receipts (`7/7` Stage-A Record & `4/4` Causal `G2 > frozen_G0` Streak)
+
+1. **`7/7` Consecutive Stage-A Passes — All-Time Record `15W : 0L` (`DEV_GUARD_64`, `B = 1`):**
+   * `search_g1` (`80 = 20/fam`, `626.50s`): `41/80` Turn-0 + `23` recovered fixes (`distinct = 0.9085`, `0.0%` trunc, `0` think hits); `c3` recovered only `2` fixes (`< 3` floor → `g1_c3` not trained).
+   * `train_g1` (`960.67s`): `g1_c0 = 0.0628`, `g1_c1 = 0.1062`; `g1_c2 = 0.3447 > 0.25` rejected cleanly. `CG1 (24)` admitted **`[0, 1]`** (`c0: 1W:0L`, `c1: 2W:0L`).
+   * **`DEV_GUARD_64` (`1,878.92s`):** **`CONTINUE`** — **`15W : 0L` (`+15` net, `+23.44 pp`, `p1 = 0.000031`, ZERO losses!)**, `0` chat losses, `0` coding losses!
+2. **Stage B (`DEV_SEARCH_G2 = 44 [11/fam, 3 repair turns]`, `CG2 = 16 [warm G0 reuse]`, `dev_secs = 6,180.09s <= 7,200s`):**
+   * `search_stage_b` (`949.57s`): `SAT_OK` on `[0, 1, 3]` (`g2_recovered = [5, 3, 1, 6]`); `train_stage_b` (`1,508.98s`, `10` jobs): `g2_c0 = 0.038`, `g2_c1 = 0.179`, cold-started `g2_c3 = 0.191`.
+   * `gate_stage_b` (`255.45s`): Strictly upgraded **`[0, 1]`** only (cold-started `g2_c3` rejected on `CG2`, leaving `c3` unrouted in `G2`!).
+3. **Fresh Held-Out `EVAL_CONFIRM_72` (`1,680` Prior EVALs Excluded, Bit-Exact `B = 1`, `val_secs = 3,848.09s`):**
+   * `EVAL_TIER2_40`: `placebo_wrong_route = 10/40 (25.0%)`, `frozen_G0 = 14/40 (35.0%)`, `G0_raw = 15/40 (37.5%)`, `placebo_shuffled = 18/40 (45.0%)`, `G1 = 20/40 (50.0%)`, **`G2 = 20/40 (50.0%)`** (only `20/40` tasks routed with `[0, 1]` only!).
+   * **4th Consecutive Wave Passing Causal `G2 > frozen_G0` (`p < 0.05`):** **`7W : 1L` (`+6` net, `p1 = 0.0352` — PASS)**; `G2 > wrong_route = 12W:2L (p1 = 0.0065 — PASS)`; `G2 vs G0 = 7W:2L (p1 = 0.0898)`; `G2 vs G1 = 2W:2L (p1 = 0.6875)` because `G1` had already crushed `[0, 1]` and `c3` was absent from `G2` → clean **`HOLD`** preserving the blind `python-algo-t2` lockbox unspent!
+   * **Retention & Tier-1 Mastery Passed Cleanly:** `EVAL_TIER1_16`: `G0 8/16 → G1 12/16 → G2 11/16` (`3W:0L vs G0`, `0W:1L vs G1`, `pass = true`); `OOF_CHAT_64 = 0` losses; `RET_CODING_48 = 0` losses; `EVAL_OOD_16 = 7/16 → 7/16 (0 net)`; `0.0%` trunc; `0` think hits.
+
+== 2. Pooled 4-Wave Proof (`v17c + v19 + v22 + v23`, `160` Disjoint Tier-2 Tasks, Identical `2.6e-4 / 0.08` Recipe)
+
+* `G0_raw = 62/160 (38.8%)` → `frozen_G0 = 69/160 (43.1%)` → `placebo_shuffled = 78/160 (48.8%)` → `G1 = 81/160 (50.6%)` → **`G2 = 102/160 (63.8%, +25.0 pp)`** (`placebo_wrong_route = 44/160 [27.5%]`).
+* **ALL `5/5` Berger IUT Contrasts Hold at `p <= 0.0015`:** `G2 > G0: 49W:9L (p = 4.48e-8)`, `G2 > G1: 34W:13L (p = 0.00154)`, `G2 > frozen_G0: 43W:10L (p = 2.78e-6)`, `G2 > placebo_shuffled: 33W:9L (p = 0.000136)`, `G2 > wrong_route: 66W:8L (p = 9.04e-13)`.
+* **Exact `v24` Prescription (Zero Code Changes):** Raise **`--g1-per-family 20 → 22`** (`88` Stage-A search tasks, `+~60s` on `v23`'s `6,180s` DEV pace) so `c3` (`dp_decay`) does not dip below `3` Stage-A fixes, keeping `v23`'s fast `~6,240–6,850s` DEV + `~3,850s` VAL (`55+ min` lockbox headroom) to take a full `[0, 1, 3]` `PROMOTE` into `environment-lab @ 45e8dd6` `python-algo-t2`!

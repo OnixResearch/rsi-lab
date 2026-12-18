@@ -1,0 +1,12 @@
+{
+  "endpoint": "http://127.0.0.1:8888/v1",
+  "model": null,
+  "select": {"lang": "zh", "length": "short"},
+  "n": 4,
+  "temperature": 1.0,
+  "max_tokens": 6144,
+  "concurrency": 16,
+  "seed": 20260927,
+  "timeout_s": 1800,
+  "extra_body": {"chat_template_kwargs": {"thinking": false}}
+}

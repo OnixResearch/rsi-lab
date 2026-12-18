@@ -1,0 +1,46 @@
+= Wave Y5 + Y1 — Exact `0.0`-Drift Function-Preserving Parameter Growth (`24L -> 26L` + Sparse Expert) & Gated Symbolic → Neural Sleep Consolidation on Live `RWKV7-G1j-1.5B`
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-y5, wave-y1, parameter-growth, sparse-expert, sleep-consolidation, rwkv7, issue-149
+:updated: 2026-11-28
+
+This note records **Wave Y5 + Y1** (`OnixResearch/rsi-lab @ e7ac0258`, merging `73eeddb9`, independently audited `WAVE_Y5_Y1_FINAL_APPROVE`), executing live on `gb10-node-2` (`NVIDIA GB10`) under the prospective **Gated Symbolic → Neural Sleep Consolidation** amendment (`AGENTS.md` §1, default-off `--enable-experiment`, `regime = "sleep_consolidation"`, `alpha_spent = 0.0`, `teacher_calls = 0`).
+
+== 1. Governance, Custody & Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Code & Artifact:** `crates/rsi-runner/src/grow_consolidate.rs`, `crates/swarm-cuda`, `runs/wave-y5/20261128-grow-consolidate/GROW_CONSOLIDATE_RESULTS.json` (`sha256 = b56ea011bed817ebf521bac39528500cab2ab0f52bf269f3aecc2eada084f5af`, `19,557` B, `0` host-local paths, `total_wall_sec = 708.75s <= 1,800s`, `suite_digest_sha256 = 1d7f18e1619b4a06a1ba675f59feb924a63d29c374a3ddecb7c65ce62770cdac`).
+* **Split Hygiene (`0%` DEV/EVAL Overlap):**
+  * DEV consolidation pool: `N_dev = 16` (`12` train + `4` val across `dev_battery_drain_loop`, `dev_overtime_payroll`, `dev_tiered_loyalty_rebate`, `dev_warehouse_pallet_cost`) + `8` DEV retention anchors.
+  * Strictly unseen HELD-OUT evaluation pool: `N_eval = 36` (`12` each across 3 disjoint families: `eval_cloud_compute_bill`, `eval_freight_container_toll`, `eval_reservoir_flow_sim`, `2,316` target verified-DSL tokens) + `12` disjoint held-out retention probes (`dev_eval_family_overlap = 0`, `dev_eval_prompt_overlap = 0`, `dev_eval_param_signature_overlap = 0`, `dev_eval_retention_overlap = 0`).
+* **Active Campaign Ledger Status (`AGENTS.md` §2.8, unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125`: `ACTIVE`, `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `self-repair-20261125`: `ACTIVE`, `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `epistemic-foraging-20261124`: `ACTIVE`, `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`.
+  * `beyond-rules-20261122`: `ACTIVE`, `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`.
+  * `served-parent-20261121`: `CLOSED`, `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`.
+
+== 2. Live 4-Arm Results on `RWKV7-G1j-1.5B-20260831` (`gb10-node-2` `NVIDIA GB10`)
+
+* **Verdict:** `GROWTH_EXACT_ZERO_DRIFT_AND_SLEEP_CONSOLIDATION_IMPROVED_SYNTHESIS_AND_NLL`
+
+[cols="3,2,1,1,1,2,1,1",options="header"]
+|===
+| Arm | Architecture / Params | Opt Updates | First-Try (`36`) | Token-Mean NLL (PPL) | Task-Mean NLL vs Arm 1 (`t`, `95% CI`) | Retention (`12`) / Regs | Wall (`s`)
+| `arm_frozen_base_rwkv7` | `24L`, `0` experts (`1,527,404,544`) | `0` | `26/36` (`72.2%`) | `0.09299` (`1.0975`) | baseline (`0.09261`) | `12/12` / `0` (`0.57107`) | `113.23`
+| **`arm_grown_birth_invariance_check`** | **`26L` (`+2` @ `[12, 25]`), `1` expert (`1,633,390,593`, `+6.94%`)** | `0` | **`26/36` (`72.2%`)** | **`0.09299` (`1.0975`)** | **`Δ = 0.0` (`max_abs_logit_diff = 0.0`)** | **`12/12` / `0` (`0.57107`)** | `122.15`
+| **`arm_sleep_consolidated_prefix_state`** | `24L` + `12.98 MB` `Rwkv7G1jState` (`sleep_replay_4dsl_2ret_g100`) | **`0`** | **`36/36` (`100.0%`, `+10/-0`, `p_2 = 0.00195`)** | **`0.06397` (`1.0661`)** | **`Δ = -0.02773` (`36/36` imp, `t = -11.42`, `[-0.0327, -0.0228]`)** | **`11/12` / `1`** (`0.50335`) | **`86.98`**
+| **`arm_sleep_consolidated_grown_expert_head`** | **`26L` + active sparse expert (L25) + nullspace `lm_head` Δ** | **`3`** | **`30/36` (`83.3%`, `+4/-0`, `p_2 = 0.125`)** | **`0.06495` (`1.0671`)** | **`Δ = -0.02665` (`36/36` imp, `t = -14.36`, `[-0.0304, -0.0229]`)** | **`12/12` / `0` (`0.57108`, `+8.5e-6`)** | `113.08`
+|===
+
+All 4 arms reached `36/36` under `K <= 4` test-time verification, while first-try synthesis reduced LLM calls (`68 -> 48` on Arm 3, `68 -> 60` on Arm 4).
+
+== 3. Key Scientific Discoveries & Honest Tradeoffs
+
+1. **Exact Bit-for-Bit `0.0` Function-Preserving Parameter Growth (`Grow While RSI`):**
+   * Inserting `2` full identity-residual layers (`inserted_layer_indices = [12, 25]`, `24L -> 26L`) plus spawning a zero-value-initialized sparse `channel_mix` expert (`d_exp = 256` at layer `25`) added **`+105,986,049` physical parameters (`+6.94%`)** with **`birth_max_abs_logit_diff == 0.0`** across `16` live probe vectors (`1,048,576` logits), **`birth_max_abs_nll_diff == 0.0`**, and `48/48` bit-identical outputs (`36` synthesis + `12` retention).
+   * Also closed **`OnixResearch/rsi-lab#149`** with explicit Frobenius-norm active-LoRA auditing (`issue_149_lora_audit`) confirming non-inert weights (`expert_val_frobenius_norm = 0.00641`, `lm_head_delta_frobenius_norm = 0.00666`).
+2. **State-Space vs. Weight-Space Sleep Consolidation Tradeoff (Directly Measured Live):**
+   * **Arm 3 (State-Space Sleep Replay, `optimizer_updates = 0`):** Achieved the largest raw synthesis jump — **`26/36 -> 36/36` (`100%`, `+27.78 pp`, exact 2-sided McNemar `p_2 = 0.001953`, `eval_cloud_compute_bill` `2/12 -> 12/12`)**, cutting calls `68 -> 48` and wall `113.23s -> 86.98s` (`36/36` tasks NLL improved, `t = -11.42`). **Honest disclosure:** Despite passing `8/8` DEV retention, un-gated recurrent state replay caused **`1/12` held-out base-skill retention regression** (`11/12`), proving un-gated state prefixes can bleed across unrelated prompts.
+   * **Arm 4 (Grown Sparse Expert + Nullspace-Orthogonal `lm_head`, `optimizer_updates = 3`):** Combining the DEV-fitted expert router (`mean_gate = 0.908` on DEV synth vs `0.043` on DEV retention) with exact retention nullspace projection (`rank = 14` expert, `rank = 48` `lm_head`) achieved **`12/12` (`0` regressions, `Δretention_NLL = +8.5e-6` nats)** while lowering held-out verified-DSL NLL on **`36/36` (`100%`) strictly unseen tasks (`Δ = -0.02665`, `t = -14.36`, `95% CI [-0.0304, -0.0229]`)** and lifting first-try synthesis **`26/36 -> 30/36` (`+11.11 pp`, `eval_cloud_compute_bill` `2/12 -> 6/12`, `p_2 = 0.125` directional on binary pass count)**.
+3. **Actionable Follow-On (Wave Y6):** Directly motivates modular multi-expert (`E -> E+2`) routed specialist composition + orthogonal nullspace weight merging vs. Task Arithmetic / TIES, plus cross-family entropy-gated hybrid routing (`RWKV7-G1j-1.5B` + `Qwen3-8B`).

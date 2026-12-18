@@ -1,0 +1,43 @@
+= Wave X7 & Wave Y8: Zero-Indent Bullet Scope Isolation on Blind Lockbox v3, DEV Utility-Guided Top-k `E = 3` Routing & `arch-16` Tri-Pillar Pilot
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-x7, wave-y8, blind-lockbox, spec-ambiguity, modular-experts, tri-pillar, arch-16, falsification
+:updated: 2026-11-28
+
+== 1. Wave X7 — Controlled Root-Cause Isolation of X5/X6 False Consensus & Falsification of Bespoke `SPEC_IR`
+
+* **Repositories & Commits:**
+  * `OnixResearch/environment-lab`: pre-GPU sealed `78ced940`, single-use consumption archive `e81ef9cb`, merged & pushed to `main` at `1df3e0e` (`envlab-zero-chk-sym-lockbox-v3`, `4 x 8 = 32` stripped `expected == {}` tasks, `public_checks_per_prompt = 0`, `100%` disjoint from `v1`/`v2`).
+  * `OnixResearch/rsi-lab`: pre-GPU frozen `8a2ebd96`, evidence `568acd90` (`crates/rsi-runner/src/spec_canon_lockbox.rs`, CLI `rsi-run spec-canon-lockbox --enable-experiment`).
+* **Verified Digests & Single-Use Custody (`0` host-local paths/IPs):**
+  * `runs/wave-x7/20261128-spec-canon-zero-chk-lockbox/WAVE_X7_SPEC_CANON_RESULTS.json`: `sha256 = 8d0704d9cf414f8b5db1e74df7535f93718dbef912c0d0546a0fd13900f36c7d`
+  * `evidence/zero-chk-sym-lockbox-v3-consumption/aggregate_verdict.json`: `sha256 = d8b917a241b8bf9c22afd4da03cb62f09867a1baf81015bc31062050bdf1c556`
+  * `evidence/zero-chk-sym-lockbox-v3-consumption/receipt.json`: `sha256 = 21b92c9444a2f22034c67a8f8bc9c22c665b6d95f970a71bc055c785a3fdf245` (`lockbox_ledger.json` status `consumed`, **`second_replay_refused_rc1 = true`**, **`second_replay_exit_code = 1`**, `0` forged claims).
+* **Compute & Governance:** `gb10-node-3` (`NVIDIA GB10`), **`total_gpu_wall_sec = 1,253.02s <= 1,450s`** (`< 1,800s` dev GPU cap), `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 0`, `ground_truth_peeking = false`, `cross_arm_memoization = false`.
+
+[cols="3,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`max_new_tokens = 480`, `spec_max = 220`, `0` Public Checks) | Passed (`/32`) | Accepted | Abstained | False Consensus | Compile/Runtime Faults | Wrong Accepted
+| `arm_x7_raw_inkling_480` | `0/32` (0.0%) | `32` | `0` | `0` | `0 / 0` | `32`
+| `arm_x7_qwen3_single_py` | `26/32` (81.3%) | `32` | `0` | `0` | `0 / 0` | `6`
+| `arm_x7_x6_cross_model_direct` | `26/32` (81.3%) | `32` | `0` | `6` | `0 / 0` | `6`
+| **`arm_x7_cross_model_spec_canon`** | **`0/32` (0.0%)** | **`0`** | **`32`** | **`0`** | **`121 / 7`** | **`0`**
+|===
+
+* **Two High-Signal Discoveries (External Verdict: Honest `NO_ADVANCE`):**
+  1. **100% Controlled Root-Cause Isolation (`orbital_power_bus_dispatch` vs `thermal_storage_dispatch`):** On `zchk_v3_orbital_power_bus_dispatch` (logically *harder* than `v1`/`v2` — 4 priority levels, inner `If`/`Else`, outer loop-tail update, 3-way `FINAL` — with **preserved 2/4-space nested indentation**), BOTH `qwen3_single_py` and `x6_cross_model_direct` scored **`8/8` (`100%`, `0` false consensus)**, giving **`24/24` (`100%`, `0` false consensus)** across all well-delimited families. Conversely, `zchk_v3_thermal_storage_dispatch` (replicating `v1`/`v2`'s flat zero-indentation bullets caused by Rust `\<newline>` stripping) produced **`6/8` shared false consensus**. Wave X5/X6's false consensus was therefore syntactic scope ambiguity in stripped-indent prose, not nested stateful reasoning complexity.
+  2. **Clean Falsification of Bespoke OOD `SPEC_IR`:** Small frozen models suffered `121/128` compile faults emitting a bespoke `220`-tok `SPEC_IR` (safely failing closed with `32/32` abstentions, `0` false consensus, `0` wrong accepts), whereas native Rust-DSL and Python-AST compiled **`64/64` (`100%`)** — directly motivating **live Egglog E-Graph AST equivalence verification on native Rust-DSL <-> Python-AST** (Wave E1).
+
+== 2. Wave Y8 — DEV Utility-Guided Top-k `E = 3` Routing & `arch-16` Tri-Pillar Micro-Pilot
+
+* **Commits & Verified Digests (`OnixResearch/rsi-lab`, `0` host-local paths/IPs):**
+  * Pre-GPU frozen `3c6628ac` -> final evidence `703d8427` (`crates/rsi-runner/src/hybrid_mix_v5.rs`, CLI `rsi-run hybrid-mix-v5 --enable-experiment`).
+  * `runs/wave-y8/20261128-utility-topk-tri-pillar/WAVE_Y8_UTILITY_TOPK_RESULTS.json`: `sha256 = 4e962b8d80ac22969ddb2573b8e74baab5b51deb3173c0b4f1732ffe46ff6be8` (`68,097 B`).
+* **Compute & Governance:** `gb10-node-2` (`NVIDIA GB10`), **`total_wall_sec = 1,634.94s <= 1,800.0s`** (`within_dev_gpu_cap = true`; transparently logged `+184.94s` over `1,450s` stretch target; Track C = `47.82s <= 150s`), `regime = "sleep_consolidation"`, `alpha_spent = 0.0`, `teacher_calls = 0`, `total_optimizer_updates = 9` (`track_c_latent_optimizer_updates = 0`), **`birth_max_abs_logit_diff = 0.0`**, **`12/12` retention** (`on_ret = 9.95e-7`, `within_seq_gate_drift = 0.0`), `zero_eval_peeking_for_utility_matrix = true`, honest verdict **`WAVE_Y8_MIXED_OR_NEGATIVE_RECORDED`**.
+* **Track A (`N = 54 + 12` Ret):** `arm_y8_utility_topk_e3_routed_head` scored **`32/54`** (`59.3%`, best NLL `0.0617`, `12/12` ret) vs `arm_base_24l` (`26/54`, `+8/-2 p_2 = 0.1094`), `arm_y7_domain_exclusive_e3` (`33/54`, `+0/-1 p_2 = 1.0`), and `arm_spec_c_only` (`38/54`). *Diagnosis:* Strictly on DEV (`0` EVAL peeking), `ood_transfer_score` correctly ranked **`Spec C` #1 generalist (`0.964` vs `0.822`/`0.712`)**, but saturated `100%` `DEV_A`/`DEV_B` check rates + shared `dev_val`/`dev_train` families kept `Spec B` at `78.8%` weight (`78.8% B + 21.2% C`) — motivating true Leave-One-Family-Out (LOFO) specialist CV + non-saturated DEV suites.
+* **Track B (`N = 54`, Strict `B = 1` Sequential):** `arm_hybrid_check_gated_y8_router` confirmed Pareto dominance over `Qwen3-8B` (**`42/54 = 100.0%` acc preserved, `0` silent false passes, `1.602x` speedup `291.7s` vs `467.3s`**, `+10/-0 p_2 = 0.00195` vs `RWKV-7` alone).
+* **Track C (`arch-16` Tri-Pillar Micro-Pilot, `N = 24`, `47.8s <= 150s`):** Verified clean structural composition of `256 B` zero-label Layer-0 latent packets inside grown `26L` prompt-locked `E = 3` modular `RWKV-7` (`24/24` compile, `0` weight mutation, `0.0` gate drift, `27/120` hidden tests vs `2/120` solo `+11.5x`, `5/24` causal CF-swap exact matches), while isolating Stage-A-only single-token ridge (`dev_val_cos_acc = 0.25`, `1/24` exact) — directly solved by adding Wave Z8's `alpha_res = 0.0` + Stage-B RGE-Adam.
+
+== 3. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_x7_alpha_spent = 0.0`, `wave_y8_alpha_spent = 0.0`, production bundle untouched.

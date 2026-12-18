@@ -1,0 +1,30 @@
+= Cross-Vault Research Links (`x-bookmarks-mneme` <-> `rsi-lab-mneme`) & Next Experiments
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, mneme, cross-vault, literature, self-improvement-memory, self-repair, sssm, roadmap
+:updated: 2026-11-24
+
+This note links six primary papers stored in the companion `x-bookmarks-mneme` vault directly to verified `rsi-lab`, `mneme`, `memory-lab`, `environment-lab`, and `inference-lab` mechanisms, and records the concrete experiments derived from them.
+
+== 1. High-Signal Cross-Vault Paper Links
+
+[cols="2,2,3",options="header"]
+|===
+| Paper in `x-bookmarks-mneme` | Connected OnixResearch System | Concrete Mechanism / Experiment
+| `arXiv:2611.18856` — _Self-Improvement Memory Enables Continual Recursive Self-Improvement_ (SIM / CRSI) | `rsi-lab-mneme`, `mneme#83`, `docs/vault/` | Store recurring failure modes, rationales, predicted vs. observed outcomes, and commit SHAs in Mneme (`propose-consolidation` + `workspace-query`) so future waves inherit verified negative results (R2b overwrite, `#163` collateral flips, `#631` hindsight collapse) with clean retraction support.
+| `arXiv:2611.21885` — _Language Models Can Rewrite Their Own Weights_ | `rsi-lab` Wave E–J closed-form weight compiler | Gradient-free, training-free self-rewriting and **Damaged-Copy Self-Repair**: intentionally corrupt a copy of `binary_unified_1` (`0ac3ab47`) and verify whether our zero-LLM, zero-gradient pure-binary Rust compiler heals it back on fresh blind external lockboxes with `0` solo drift.
+| `arXiv:2611.05306` — _You Don't Need Long Context_ (Semantic State Space Models / SSSMs) | `RWKV-7` + `mneme#83` `workspace-query` + `memory-lab#21` | Frequent compaction (even one action per compact context) avoids `7x` late-token KV overhead; `RWKV-7` fast state + strict byte-bounded `mneme.global-workspace-bundle.v1` implements a concrete, retractable SSSM.
+| `arXiv:2611.21486` — _Differentiable Exact Learning_ (State-Tracking Controller + Unbounded Env) | Wave I `epistemic-foraging` (`25% -> 100%`) + `trace-lab` | Test extreme **horizon-length generalization** (train on 3–4-step foraging, evaluate on 10–15-step foraging) and verify extracted controller invariants against `trace-lab`.
+| `arXiv:2611.08977` — _Energy-Based Reasoners_ | Anti-Dark-Room stopping + `rsi-lab#181` margin gating | Explicit scalar energy / margin stopping signal to decide when to stop epistemic foraging and commit vs. escalate to a slow LLM (`EscalateSlowModel`).
+| `arXiv:2610.36848` — _Evolving Agent Teams_ & `arXiv:2605.15156` — _MeMo: Memory as a Model_ | Swarm + `crates/swarm-cuda` + `memory-lab#25` / `mneme#17` | Feed persistent learning documents + evolution history into a Spark-offloaded CUDA kernel optimization loop on our 14 `swarm-cuda` kernels; benchmark dedicated external memory-model routing alongside `mneme` (`#17` scaling).
+|===
+
+== 2. Prioritized Next Experimental Queue
+
+1. **Wave K (Immediate, 3-Spark offloaded):**
+   * **Damaged-Copy Self-Repair (`arXiv:2611.21885`):** Corrupt a copy of `binary_unified_1` (`0ac3ab47`, `rank=20`) so both Task A and Task B collapse, run our pure-binary, `0`-LLM, `0`-gradient pure-Rust compiler on TRAIN (`gb10-node-2`), and grade damaged vs. self-repaired copies on fresh blind single-use external lockboxes (`envlab-nontrivial-lockbox-v4` & `envlab-epistemic-foraging-lockbox-v3`).
+   * **Live Self-Improvement Memory (`SIM`, `arXiv:2611.18856`):** Add a lightweight structured `SIM` vault recording/query helper in `rsi-lab` wiring `docs/vault/*.adoc` + `mneme document import --scope project:rsi-lab`.
+2. **Wave L (Noisy Long-Horizon Epistemic Foraging v2 + Live `mneme` SSSM + Length Generalization):**
+   * Paraphrased/noisy observations (no discrete signature lookup), live `mneme` SQLite vault with mid-episode retractions, costly `EscalateSlowModel` action, and 3x–4x horizon-length generalization eval.
+3. **Wave M (`swarm-cuda` Kernel Evolution via Persistent SIM Log):**
+   * Optimize our 14 pure-CUDA RWKV7-G1j / Qwen3-8B kernels (`3.70 s/ep` -> `< 1.0 s/ep`) gated strictly by `0.9999` cosine parity on `gb10-node-2`.

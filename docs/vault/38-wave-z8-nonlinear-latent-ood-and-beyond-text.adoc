@@ -1,0 +1,54 @@
+= Wave Z8: Noise-Projected & Nonlinear Multi-Head Latent Telepathy Solving OOD Parity Generalization (`10/32 -> 29/32`) and Beating 2-Shot Structured Text Under Bandwidth Budgets
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z8, latent-telepathy, beyond-text, nonlinear-mlp, ood-generalization, rwkv7, filler-survival
+:updated: 2026-11-28
+
+== 1. Scope, Governance & Cryptographic Custody
+
+* **Repository & Commits (`OnixResearch/rsi-lab`):**
+  * Pre-GPU frozen code: `a2ae8d0d9da16a7965ea069f451f42d2774075dd` (`crates/rsi-runner/src/latent_nonlinear.rs`, CLI `rsi-run latent-nonlinear --enable-experiment`).
+  * Post-GPU evidence commit: `62bdd3d956da73fff9f057c5202c1f699f22c09e` (zero post-freeze code edits).
+* **Verified Artifact Digest (`0` host-local paths/IPs):**
+  * `runs/wave-z8/20261128-nonlinear-latent-bottleneck/WAVE_Z8_NONLINEAR_LATENT_RESULTS.json`: `sha256 = d0a14756264914e7548d5456954d876b228acaf610896a32d1f26d9c6a40d3a3` (`55,745 B`).
+* **Compute & Governance:** `gb10-node-1` (`NVIDIA GB10`), frozen 24-layer `RWKV7-G1j-1.5B-20260831`, **`total_wall_secs = 1,063.861s <= 1,100.0s`** (`< 1,800s` dev GPU cap; `52,260` GPU calls), `regime = "latent_telepathy"`, `alpha_spent = 0.0`, `teacher_calls = 0`, `zero_receiver_schema_labels = true`, `ground_truth_peeking = false`, `cross_arm_memoization = false`, exact `total_optimizer_updates = 3,185`.
+* **Scope Qualifier:** Standalone `latent_telepathy` live `RWKV7-G1j-1.5B` CUDA benchmark (`N = 32` Track A + `N = 48` Track B, `F = 32` filler, `0` schema labels), separate from Pure-Rust simulator VAL campaigns.
+
+== 2. Track A — Solving Wave Z7's Odd-Parity OOD Bottleneck (`10/32 -> 29/32 = 90.6%`)
+
+[cols="3,1,1,1,1",options="header"]
+|===
+| Arm (`N = 32` Disjoint Odd-Parity Tasks, `160` Hidden VM Tests, `0` Schema Labels) | OOD Exact (`/32`) | Hidden VM (`/160`) | CF-A / CF-B | Compose / E2E (`ms`)
+| `track_a_solo_no_comm` | `0/32` (0.0%) | `0/160` (0.0%) | `0 / 0` | `0.0 / 986.8`
+| `track_a_placebo_anchors` | `0/32` (0.0%) | `0/160` (0.0%) | `0 / 0` | `0.7 / 1010.3`
+| **`track_a_z7_linear_ridge_256b`** (w/ Z8 `alpha_res = 0.0` + `u_slot`-preserving `256 B` INT8) | **`29/32` (90.6%)** | **`147/160` (91.9%)** | `0 / 0` | `142.0 / 1154.4`
+| **`track_a_z8_nonlinear_mlp_256b`** (2L SiLU+LN+Res MLP, `256 B` INT8) | **`26/32` (81.2%)** | **`140/160` (87.5%)** | `0 / 0` | **`123.9 / 1112.2`**
+| `track_a_z8_cf_hop_a` (swap Hop-A dossier) | `0/32` orig | `20/160` orig | **`27/32` (84.4%)** / `0` | `124.1 / 1124.0`
+| `track_a_z8_cf_hop_b` (swap Hop-B dossier) | `0/32` orig | `14/160` orig | `0` / **`24/32` (75.0%)** | `124.0 / 1124.2`
+|===
+
+* **Root-Cause Mechanism Discovery:** Both arms shattered Wave Z7's `10/32` (`31.25%`) odd-parity ceiling (`+50.0 pp` to `+59.4 pp`), and **noise-projected linear ridge (`29/32`, `147/160`) edged out the 2-layer nonlinear MLP (`26/32`, `140/160`, NS `p_2 = 0.3750`)** — proving Wave Z7's OOD bottleneck was orthogonal out-of-subspace noise leakage (`alpha_res = 1.0` instead of `0.0`) + missing `u_slot` basis preservation in the `256 B` INT8 codec, NOT nonlinear entanglement. Once orthogonal noise is projected out, 24-layer `RWKV-7` states are already linearly decodable across odd-parity OOD at `90.6%` (`p_1 = 1.49e-8` vs solo/placebo; CF Hop-A `27/32` `p_1 = 7.45e-9`, CF Hop-B `24/32` `p_1 = 5.96e-8`).
+
+== 3. Track B — First Airtight Win Over Strong 2-Shot Structured Text on BOTH Accuracy AND Speed (`N = 48`, `384` Attrs, `240` VM Tests, `F = 32` Filler)
+
+[cols="3,1,1,1,1,1",options="header"]
+|===
+| Arm (`F = 32` Filler, `0` Schema Labels for Latent) | Attrs (`/384`) | Joint 8/8 VM (`/48`) | VM Tests (`/240`) | Tok / Wire | Compose / E2E (`ms`)
+| `solo_no_comm` | `99/384` (25.8%) | `0/48` (0.0%) | `1/240` | `0 / 0 B` | `0.0 / 181.2`
+| `placebo_anchors` | `95/384` (24.7%) | `0/48` (0.0%) | `2/240` | `0 / 256 B` | `0.7 / 212.9`
+| `text_fewshot_equal_16tok` | `230/384` (59.9%) | `0/48` (0.0%) | `2/240` | `16.0 / 59 B` | `269.8 / 451.1`
+| `text_fewshot_equal_32tok` | `312/384` (81.2%) | `3/48` (6.2%) | `15/240` | `32.0 / 105 B` | `518.1 / 700.2`
+| `text_fewshot_unlimited_64tok` | **`384/384` (100.0%)** | **`48/48` (100.0%)** | `240/240` | `40.0 / 132 B` | `657.4 / 839.9`
+| **`latent_z7_linear_ridge_256b`** (w/ `alpha_res = 0.0` + `PerSlotInt8Codec256B`) | **`347/384` (90.4%)** | **`16/48` (33.3%)** | `80/240` | `0 / 256 B` | `54.9 / 268.3`
+| **`latent_z8_nonlinear_mlp_256b`** | **`334/384` (87.0%)** | **`12/48` (25.0%)** | `61/240` | `0 / 256 B` | **`35.2 / 249.0`**
+| `latent_z8_cf_swap` (CF flip **`341/384 = 88.8%`**) | `15/384` orig | `0/48` orig | `2/240` | `0 / 256 B` | `35.0 / 249.3`
+|===
+
+* **Exact Paired Proofs (`latent_z8_nonlinear_mlp_256b`):**
+  * **Beats `text_fewshot_equal_16tok`:** attrs `334 vs 230` (`+126/-22`, **`p_1 = 3.24e-19`**), joint 8/8 VM `12 vs 0` (**`p_1 = 2.44e-4`**), **`7.66x` faster compose / `1.81x` faster E2E**.
+  * **Beats `text_fewshot_equal_32tok`:** attrs `334 vs 312` (`+47/-25`, **`p_1 = 6.39e-3`**), joint 8/8 VM `12 vs 3` (`4.0x`, **`p_1 = 1.76e-2`**), task perm `25+/6-` (**`p_1 = 7.00e-4`**), **`14.70x` faster compose / `2.81x` faster E2E** (while noise-projected linear ridge pushed to **`347/384 = 90.4%`** and **`16/48 = 33.3%`**, `5.3x` 32-tok text!).
+  * **Honest Pareto Tradeoff vs Unlimited `40`-Tok Text:** unlimited text hits `384/384` (`100%`) at `18.66x` slower compose (`657.4 ms` vs `35.2 ms`) and `3.37x` slower E2E (`839.9 ms` vs `249.0 ms`). Causal CF flip: **`341/384` (`88.8%`, `p_1 = 1.77e-67`)**.
+
+== 4. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_z8_alpha_spent = 0.0`, production bundle untouched.

@@ -1,0 +1,62 @@
+{
+  "note": "No-replay ablation of selflearn_smoke.json: identical except no replay rows (replay_batch 0); P and the action head are then trained on the corpus alone",
+  "seed": 0,
+  "device": "cuda",
+  "variant": "hybrid",
+  "candidate_template": "prose_v1",
+  "with_comm": false,
+  "lora": {
+    "last_n": 4,
+    "rank": 8,
+    "alpha": 16.0,
+    "tail_tokens": 64
+  },
+  "data": {
+    "corpus_dir": "",
+    "replay": {},
+    "stage_c_eval": "runs/stage_c/smoke_v5/episodes.jsonl",
+    "mimo_eval": "runs/data/mimo_route/full/episodes.jsonl"
+  },
+  "train": {
+    "rounds": 3,
+    "steps_per_round": 100,
+    "batch": 8,
+    "replay_batch": 0,
+    "lm_windows": 4,
+    "lm_window_tokens": 512,
+    "lm_context_tokens": 512,
+    "lambda_decision": 1.0,
+    "lambda_lm": 0.5,
+    "lambda_replay": 0.5,
+    "lr_lora": 0.0001,
+    "lr_head": 3e-05,
+    "lr_projection": 0.0003,
+    "weight_decay": 0.0,
+    "warmup": 20,
+    "max_grad_norm": 1.0,
+    "mined_share": 0.5,
+    "grad_tokens": 4096
+  },
+  "mine": {
+    "distractors": 7,
+    "pool_limit": null,
+    "decisions_limit": 1000
+  },
+  "eval": {
+    "corpus_test_limit": null,
+    "lm_test_windows": 64,
+    "stage_c": true,
+    "mimo": true,
+    "closed_loop": true,
+    "closed_loop_episodes": null,
+    "single_agent": true
+  },
+  "model": {
+    "ctx_dim": 256,
+    "key_dim": 128
+  },
+  "rollout": {
+    "batch_worlds": 16,
+    "max_pendings": 5000
+  }
+}

@@ -1,0 +1,66 @@
+= Wave W & Waves X2/X3-a: Blind External Lockbox `ADVANCE_BLIND_LOCKBOX` (`59/64`, Loop+Stateful `Gen-5` TTS), Clean 8-File `f5d0ef27` Bundle & Live `Inkling-2-Mini` on `NVIDIA GB10`
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-11-27
+* **Scope:** `project:rsi-lab` & `OnixResearch/environment-lab` — Strictly default-off (`--enable-experiment`), `0.0` existing-campaign `α` spent, `optimizer_updates = 0`, `teacher_calls = 0`, `0` campaign ledger / `VAL` / production-bundle mutations.
+* **Target Provenance:** Pure binary environment verifier (`all_correct ∈ {0, 1}` graded strictly externally by `OnixResearch/environment-lab @ 67fae46` on stripped `expected: {}` tasks; type-enforced `prompt: &str`-only solver signatures; zero ground-truth peeking; zero hardcoded formulas; 100% prompt parity across all 5 arms; zero cross-arm LLM memoization).
+* **Primary Artifacts & Commits:**
+  - `OnixResearch/environment-lab @ 67fae46` (sealed lockbox `envlab-tts-gen5-lockbox-v1`) -> `3e9acd0` (single-use consumption archived, `2nd replay refused rc = 1`).
+  - `OnixResearch/rsi-lab @ 236abda7` (Pre-Eval Freeze) -> `4402f08a` (Wave W evidence merged, `FINAL_APPROVE`d by `@skepticw`):
+    * `runs/wave-w/20261127-tts-gen5-run/TTS_GEN5_LOCKBOX_RESULTS.json` (`sha256 = bffcd3a1…`)
+    * `runs/wave-w/20261127-tts-gen5-run/graded_verdict/aggregate_verdict.json` (`sha256 = 10f6f282…`)
+    * `runs/wave-w/20261127-tts-gen5-run/graded_verdict/receipt.json` (`sha256 = 629be447…`)
+    * `runs/wave-w/20261127-tts-gen5-run/consumed_lockbox_ledger.json` (`sha256 = 5634cc3a…`, `status = "consumed"`)
+  - Wave X2 (`WAVE_X2_APPROVE`): `runs/wave-x2/20261127-inkling-and-bundle-hygiene/WAVE_X2_REPORT.json` (`sha256 = 1485afd3…`), clean 8-file `CandidateBundle` `runs/continual-multitask/20261127-continual-multitask-r2-clean-bundle` (`tree_sha256 = cae552f6…`).
+  - Wave X3-a (`WAVE_X3A_APPROVE`): `runs/wave-x2/20261127-inkling-and-bundle-hygiene/INKLING2_MINI_SMOKE.json` (`sha256 = 9a2a70c6…`).
+* **Verdicts:**
+  - Wave W: **`ADVANCE_BLIND_LOCKBOX`** (`59/64 = 92.19%`, `0` false CPU hits, `0` forged claims, `rc = 1` 2nd replay refused).
+  - Wave X2 Bundle Hygiene: **`PASS_P1_PACKAGING_HYGIENE_RESOLVED`**.
+  - Wave X3-a `Inkling-2-Mini`: **`GO_INKLING2_MINI_LIVE_GB10_VERIFIED`** (`31.18 tok/s` decode, bit-exact A/A determinism, `3/3` smoke pass).
+
+== 1. Wave W — Independent Blind Single-Use Lockbox (`envlab-tts-gen5-lockbox-v1`)
+
+Built and sealed `8 × 8 = 64` strictly stripped (`expected: {}`) tasks in `OnixResearch/environment-lab @ 67fae46` (`public_tasks.json = 3eaba550…`, `sealed_contracts.json = 26a55082…`) across **4 brand-new unseen families** (`12` each = `48` unseen) — including **2 iterative `for`-loop stateful/modular families** (`unseen_iterative_compound_reserve`, `unseen_modular_step_scheduler`), a brutal **7-param 3-tier piecewise family** (`unseen_progressive_royalty_tiers`), and `unseen_stepwise_freight_matrix` — plus **`16` overlapping-schema adversarial probes** (`4` per schema sharing identical parameter names with different rules).
+
+Extended `crates/rsi-runner/src/tts_synthesis.rs` with bounded `for` loops + `%` modulo (`checked_rem_euclid` in `skill_cache.rs`) + `crates/rsi-runner/src/tts_gen5_lockbox.rs`, passed `@skepticw` `PRE_FREEZE_APPROVE`, pushed Pre-Eval Freeze (`236abda7`), and consumed the lockbox ONCE live on `gb10-node-2` (`NVIDIA GB10`, `1,642.64s <= 1,800s`):
+
+[cols="3,1,1,1,1,1,1,1"]
+|===
+| Arm (`N = 64` stripped `expected: {}`) | Total (`N=64`) | Unseen (`N=48`) | Adv (`N=16`) | False CPU Hits | GPU Calls | Wall Time (`s`) | Exact `p_strat` (Candidate vs. Arm)
+
+| `arm_rwkv7_raw_greedy` (1.5B RWKV-7)
+| `1/64` (`1.56%`) | `1/48` | `0/16` | `0` | `64` RWKV-7 | `121.46s` | **`3.469e-18`** (`+58/-0`, `8/8` pos)
+
+| `arm_qwen3_raw_greedy` (`5.3×` larger Qwen3-8B)
+| `15/64` (`23.44%`) | `9/48` | `6/16` | `0` | `64` Qwen3 | `1,307.68s` | **`6.679e-13`** (`+45/-1`, `8/8` pos)
+
+| `arm_rwkv7_tts_unverified_ablation` (no guard/Mneme)
+| `20/64` (`31.25%`) | `12/48` | `8/16` | **`32`** | `4` RWKV-7 | `4.75s` | **`1.819e-12`** (`+39/-0`, `8/8` pos)
+
+| `arm_rwkv7_tts_verified_no_crystallize` (TTS + VM verify)
+| `52/64` (`81.25%`) | `38/48` | `14/16` | `0` | `114` RWKV-7 | `158.08s` | **`0.0078125`** (**`+7/-0`**, `4/8` pos)
+
+| **`arm_rwkv7_tts_verified_gen5_crystallize`** (TTS + Gen-5 + Mneme)
+| **`59/64` (`92.19%`)** | **`44/48` (`91.67%`)** | **`15/16` (`93.75%`)** | **`0`** | **`33` RWKV-7** | **`50.59s`** | — (`25.85×` faster than Qwen3-8B)
+|===
+
+=== Key Scientific Breakthroughs Closed by Wave W
+1. **Crystallization Boosted Raw Accuracy (`+7/-0`, `p_strat = 0.0078`), Not Just Speed:** On the brutal 7-param `unseen_progressive_royalty_tiers` family, solving from scratch succeeded only `2/12` times (`arm_rwkv7_tts_verified_no_crystallize`). Once `arm_rwkv7_tts_verified_gen5_crystallize` synthesized & verified the `51`-instruction `gen5_tts_skill_08` ONCE, it permanently crystallized the rare discovery and solved **all `7` subsequent tasks on CPU** (`2/12 -> 8/12`), simultaneously cutting GPU calls **`3.45×`** (`114 -> 33`) and LLM wall time **`3.13×`** (`158.08s -> 50.59s`).
+2. **`12/12` (`100%`) on Both Iterative `for`-Loop Families:** Both `unseen_iterative_compound_reserve` and `unseen_modular_step_scheduler` scored `0/12` on raw `RWKV-7` AND `0/12` on `5.3×` larger raw `Qwen3-8B`, yet hit `12/12` (`1` GPU synthesis + `11` CPU hits) under `Gen-5` loop synthesis.
+3. **Real Live Execution-Guided Repair & Mneme Pruning:** Unlike Wave V (`dead_ends_pruned = 0`), Wave W's harder blind tasks genuinely exercised multi-candidate repair & live Mneme SQLite: **`dead_ends_pruned = 18`**, **`sqlite_retractions = 4`**, **`retracted_descendants_blocked = 50`** via `WITH RECURSIVE`, `8` newly crystallized `Gen-5` skills (`8 -> 16` total, `0` base regressions), `0` false CPU hits (vs `32` in unverified ablation), `0` forged claims, and **`second_replay_refused = true` (`rc = 1`)**.
+
+== 2. Wave X2 — Clean 8-File `CandidateBundle` (`f5d0ef27`) Hygiene Resolution (`gb10-node-3`)
+
+* Derived a clean `8`-file `CandidateBundle` for Wave N's promoted 3-task unified head `binary_unified_2` (`f5d0ef27`, `rank = 29`, `routes = ["multi_root"]`) at `runs/continual-multitask/20261127-continual-multitask-r2-clean-bundle` (`tree_sha256 = cae552f6…`, leaving both production `runs/coord/r2/best/bundle` `5c2461cf` and archived Wave N `b69bb59d` untouched).
+* **`rsi-tools candidate-bundle verify` PASSED** both pre-bench and post-bench; external `sealed-eval prod-bench --trials 32` receipts (`runs/continual-multitask/20261127-continual-multitask-r2-clean-bundle-bench/`, `tree_sha256 = ce045476…`) confirmed **`0/32` A/A flips, `16/16` `solo_drift = 0.0`, `norm_max_err = 2.8114e-7`** on both `rwkv7` (`0.5021 ms` mean) and `gdn` (`0.4273 ms` mean).
+
+== 3. Wave X3-a — Live `thinkingmachines/Inkling-2-Mini` Bring-Up on `gb10-node-3` (`NVIDIA GB10`)
+
+* Staged full `20.19 GB` `thinkingmachines/Inkling-2-Mini` (`sha = c9d02830`, Apache-2.0, `15/15` files bit-exact verified, `26.4B` total / `3.4B` active, `24` physical layers with middle `12` looped `3×` = `48` logical layer passes/tok, `128` routed experts top-8, `NVFP4/MXFP8`) AND `unsloth/Inkling-2-Mini-GGUF` `UD-Q4_K_M` (`16.61 GB`, `sha256 = 78fcedcf…`) on `gb10-node-3`.
+* Compiled mainline `llama.cpp` (`8e23278`, `llama_model_inkling2_loop`, `-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=121` `sm_121a`) against existing Driver `580.173.02` / CUDA `13.0` without touching `deepseek-mesh-llm.service`.
+* Live GB10 deterministic smoke test (`--temp 0 --seed 42`, `cache_n = 0`): **`31.18 tok/s`** weighted decode (`30.66–31.26 tok/s` across `1,100` tokens), **`530.62 tok/s`** peak prompt eval, **`exact_match = true`** bit-identical A/A repeat, and **`3/3` PASS** (sanity arithmetic `400`, raw piecewise tax bracket `10300`, and pure 5-line DSL synthesis passing `3/3` test inputs).
+
+== 4. Active Campaign Ledger Status (`AGENTS.md` §2.8 — Unchanged, `0.0` `α` Spent)
+
+`continual-multitask-20261125` active `ADVANCE` (`f5d0ef27`, `α = 0.04`, streak `0/5`); `epistemic-v2-sssm-20261125` active `ADVANCE` (`af95950c`, `α = 0.035`, streak `0`); `self-repair-20261125` active `ADVANCE` (`ef30bf74`, `α = 0.045`, streak `0`); `epistemic-foraging-20261124` active `ADVANCE` (`46c04db5`, `α = 0.045`, streak `0`); `beyond-rules-20261122` active `ADVANCE` (`5584fa80`, `α = 0.035`, streak `0`); `served-parent-20261121` closed `NO_ADVANCE` (`α = 0.025`, streak `1`).

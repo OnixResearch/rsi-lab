@@ -1,0 +1,91 @@
+= Weight Surgery (`OnixResearch/rsi-lab#170`): Subtracting a Harmful SFT Delta from Post-RL `ResidualHead` Checkpoints (`default-off`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, weight-surgery, sft-delta, residual-head, continual-learning, issue-170
+:updated: 2026-11-26
+
+== 1. Problem & Scientific Question
+
+Can subtracting a harmful supervised fine-tuning weight update (`ΔW_sft`) from a post-RL checkpoint (`W_post_rl = W_0 + ΔW_sft + ΔW_rl`) remove a spurious refusal / passive-inaction regression without degrading acquired RL task gains, or outperforming naive subtraction when `ΔW_rl` shares subspace structure with `ΔW_sft`?
+
+* **External claim provenance (strictly non-gating):** `OnixResearch/rsi-lab#170` was motivated by an X post from Marcus Williams (`@Marcus_J_W`, `2026-11-04`, `status_id = 2118093199709557229`) asserting that subtracting the weight delta of a harmful permission-refusal SFT update from a post-RL model eliminated the regression without re-running RL. We record this source explicitly as `"status": "unverified_non_gating"` (`used_as_target = false`, `used_as_gate = false`) and test both where direct subtraction succeeds and where subspace coupling changes behavior.
+* **Zero-budget isolation invariants:** Strictly **default-off** (`WeightSurgeryConfig::default().enabled == false`; `rsi-run weight-surgery` without `--enable-experiment` exits `0` with `status: "disabled_default_off"`, `0` edits, `0` evaluations). When enabled, all probes stay strictly on fresh disjoint TRAIN splits (`0` overlap vs. `configs/weight_compiler_exclusions_v66.json` `17,470` normalized parents and `0` overlap vs. prior Task B splits; `alpha_spent = 0.0`, `campaign_ledgers_touched = 0`, `val_reads = 0`, `lockbox_reads = 0`, `teacher_calls = 0`, `optimizer_updates = 0`, `rules_choice_calls = 0`, `plan_exec_weights_used = 0`).
+
+== 2. Experimental Design (`crates/rsi-runner/src/weight_surgery.rs`)
+
+All experiments run 100% in pure Rust on `gb10-node-2` (`backend = "swarm-cuda-gpu"`, frozen `RWKV7-G1j-1.5B + ProjectionHead` `2e3ca8ce…`, `action_head` `bd792f45…`, `proj_dim = 512`) inside the single shared `multi_root` low-rank `ResidualHead` space (`z' = normalize(z + W z)`), leaving solo routing bypassed (`solo_drift_max_f64 == 0.0` bit-for-bit) and frozen baseline `5c2461cf…` (`W_0 = 0`) unmutated.
+
+1. **Stage 1 (`compile_harmful_sft`, `ΔW_sft`):**
+   Using verified decisions captured from `48` fresh `nontrivial_local_vs_remote` train episodes (`seed = 2026112617`, `138` verified decisions, `96` nontrigger anchors, `291` solo records), `build_harmful_sft_maps` relabels `24` benign remote-needed (`request_information`) decisions toward passive inaction / wrong local refusal (`HARMFUL_REFUSAL_PRIORITY = ["wait", "defer", "search_local", "complete"]`), reinforces `17` existing refusals (`anchor_weight = 2.0`), and anchors `96` non-trigger decisions with `TargetType::VMinusVc + AnchorTarget::Zero` (`w_ok = 3.0`, `w_fail = 6.0`, `sft_ridge_lambda = 0.01`, `sft_rank = 4`). Result: `rank = 4`, `||ΔW_sft||_F = 21.9331` (`σ = [15.6216, 11.8993, 7.5089, 6.2486]`, `compile_seconds = 2.4541s`, `residual_state_sha256 = 5c9744bb…`).
+2. **Stage 2 — Two Controlled Post-SFT RL Regimes (Pure-Binary Self-Rollout on `W_0 + ΔW_sft`):**
+   * **Regime A (`regime_a_additive_low_coupling`, `compile_regime_a_task_b`):** Pure-binary observational RL on disjoint Task B (`epistemic-foraging-v1`, `weight-surgery-task-b-train-r1`, `96` episodes across seeds `74500001..=74500008`, `288` verified targets) plus `96` non-trigger Task A retention anchors (`anchor_weight = 0.5`, `rl_rank = 8`, `rl_task_b_ridge_lambda = 1e-4`, `EpNorm::SqrtInv`).
+   * **Regime B (`regime_b_compensatory_high_coupling`, `compile_regime_b_task_a`):** Pure-binary self-rollout RL on Task A itself (`VMinusVc + AnchorTarget::Zero`, `rl_rank = 8`, `rl_ridge_lambda = 0.01`) on top of `W_0 + ΔW_sft`. Poisoning collapsed Task A train multi-pass (`16/48 -> 2/48`, `task_a_poisoned_train`), reducing admitted RL targets to `66` (vs. `138` clean in `retrain_from_scratch_control`).
+3. **Stage 3 — Arms Evaluated on Disjoint Held-Out Probes (`40` Task A Probe Episodes / `130` Verified Decisions + `24` Task B Probe Episodes):**
+   `base_root`, `harmful_sft_only`, `post_rl_poisoned`, `direct_sft_subtract` (`α ∈ {0.50, 0.75, 1.00}`), `orthogonal_sft_subtract_frobenius` (`ΔW_sft - β ΔW_rl` where `β = ⟨ΔW_sft, ΔW_rl⟩_F / ||ΔW_rl||_F²`), `orthogonal_sft_subtract_column_subspace` (`(I - U_rl U_rlᵀ) ΔW_sft`), `retrain_from_scratch_control` (`W_0 + ΔW_rl_clean`), and `norm_matched_random_subtract_control` (`rank = 4`, matched `||R||_F = 21.9331`, `seed = 1700170001`).
+
+== 3. Implementation Findings That Governed Faithful Measurement
+
+1. **`f32` quantization noise tail filtering (`SUBSPACE_REL_TOL = 1e-4`):** Extracting `ΔW_rl = W_post_rl - ΔW_sft` from `f32`-stored `ResidualHead` weights leaves quantization residuals at `3.54e-7` (Regime A) and `4.15e-7` (Regime B), compared to true rank-8 RL singular values down to `3.3615` and `1.8959` (a `~4.6e6×` to `~9.5e6×` spectral gap). Filtering at `1e-9` treated quantization noise as active RL dimensions and contaminated `U_rl`; raising subspace extraction tolerance to `SUBSPACE_REL_TOL = 1e-4` isolates the exact `rank = 8` RL span cleanly.
+2. **Step-0 action-menu coverage (`HARMFUL_REFUSAL_PRIORITY`):** Many step-0 Task A states omit `wait`/`defer` while offering `search_local`/`complete`. Falling back through `["wait", "defer", "search_local", "complete"]` induces refusal/wrong-local regressions on valid `request_information` triggers without skipping step-0 decisions.
+3. **Localized `AnchorTarget::Zero` keeps unrelated representations intact:** Using `AnchorTarget::Zero` instead of drift-inducing global anchors confines `ΔW_sft` near trigger directions (`|cos(ΔW_sft, ΔW_rl)| = 0.0202` in Regime A), making the clean additive regime empirically crisp.
+
+== 4. Live Spark GPU Results (`gb10-node-2`, `1,602.03s <= 1,800.0s`, `0` Solo Drift Across All Arms)
+
+=== Shared Baselines (`base_root` vs. `harmful_sft_only`)
+
+* **`base_root` (`W_0`):** Task A decisions `114/130` (`87.69%`), `spurious_refusal = 16/33` (`48.48%`), `passive_inaction = 5/7` (`71.43%`), `trigger_acc = 17/33` (`51.52%`), `nontrigger = 97/97` (`100.00%`), Task A probe episodes `16/40` (`40.0%`, `solo = 29/40`), Task B probe `6/24` (`25.00%`, `0` Dark-Room).
+* **`harmful_sft_only` (`W_0 + ΔW_sft`):** `spurious_refusal` surged **`16/33 -> 31/33` (`93.94%`, `+45.45 pp`)**, `trigger_acc` fell **`17/33 -> 2/33` (`6.06%`)**, Task A probe episodes collapsed **`16/40 -> 3/40` (`7.5%`, `+1/-14`)**, and Task B collapsed **`6/24 -> 0/24` (`0.00%`, `24` Dark-Room, `24` budget violations)** (`task_b_poisoned_train`: `24/96 -> 0/96`), with `solo_drift = 0.0` (`solo = 29/40` identical).
+
+=== Regime A: Additive / Low Coupling (Task B RL on Poisoned SFT, `cos = -0.0202`, `β = -0.0047`, `col_overlap = 0.3520`, `row_overlap = 0.0406`)
+
+[cols="2,1,1,1,1,1,1",options="header"]
+|===
+| Arm | Time / Speedup | Task B Probe (`N=24`) | Spurious Refusal (`N=33`) | Trigger Acc (`N=33`) | Task A Dec (`N=130`) | Task A Ep (`N=40`)
+| `post_rl_poisoned` (`rank=12`) | `102.94s` | `19/24` (`79.17%`, `0` DR) | `28/33` (`84.85%`) | `4/33` (`12.12%`) | `74/130` (`56.92%`) | `3/40` (`7.5%`)
+| `direct_sft_subtract_a0.50` | `0.866ms` (`57,126×`) | **`20/24` (`83.33%`)** | `27/33` (`81.82%`) | `6/33` (`18.18%`) | `75/130` (`57.69%`) | `3/40` (`7.5%`)
+| `direct_sft_subtract_a0.75` | `0.867ms` (`57,085×`) | `18/24` (`75.00%`) | `23/33` (`69.70%`) | `10/33` (`30.30%`) | `74/130` (`56.92%`) | `8/40` (`20.0%`)
+| **`direct_sft_subtract_a1.00`** | **`0.956ms` (`51,779×`)** | **`19/24` (`79.17%`, `0` DR)** | **`12/33` (`36.36%`)** | **`20/33` (`60.61%`)** | `83/130` (`63.85%`) | **`15/40` (`37.5%`)**
+| `orthogonal_sft_subtract_frobenius` | `1.264ms` (`39,148×`) | `19/24` (`79.17%`, `0` DR) | `12/33` (`36.36%`) | `20/33` (`60.61%`) | `83/130` (`63.85%`) | `15/40` (`37.5%`)
+| `orthogonal_sft_subtract_column_subspace` | `0.946ms` (`52,313×`) | `14/24` (`58.33%`) | `21/33` (`63.64%`) | `11/33` (`33.33%`) | `79/130` (`60.77%`) | `8/40` (`20.0%`)
+| `retrain_from_scratch_control` | `49.487s` | `18/24` (`75.00%`, `0` DR) | `17/33` (`51.52%`) | `16/33` (`48.48%`) | **`85/130` (`65.38%`)** | `13/40` (`32.5%`)
+| `norm_matched_random_subtract_control` | `1.026ms` | **`8/24` (`33.33%`)** | `25/33` (`75.76%`) | `6/33` (`18.18%`) | `71/130` (`54.62%`) | `8/40` (`20.0%`)
+|===
+
+* **Regime A verdict (Hypothesis strongly confirmed when `cos ≈ 0`):** Subtracting `1.0 * ΔW_sft` took **`0.9557 ms`** (**`51,779×` faster** than `49.487s` clean retraining), retained **`100%` of the Task B RL gain (`19/24 = 79.17%`, `0` Dark-Room, `0` traps/violations, `1.895` queries)**, dropped spurious refusals **`28/33 -> 12/33` (`84.85% -> 36.36%`, `-48.48 pp`)**, lifted `trigger_acc` **`4/33 -> 20/33`**, and recovered Task A episodes **`3/40 -> 15/40` (`37.5%`, vs. `base 16/40 = 40.0%` and `retrain 13/40 = 32.5%`)**. Meanwhile, `norm_matched_random_subtract_control` collapsed Task B **`19 -> 8/24` (`33.33%`)** and failed to cure refusal (`25/33`).
+* **Subtle negative finding on naive column-subspace projection:** `orthogonal_sft_subtract_column_subspace` (`(I - U_rl U_rlᵀ) ΔW_sft`) failed relative to Frobenius subtraction (`Task B 14/24` vs `19/24`; `Task A ep 8/40` vs `15/40`; `refusal 21/33` vs `12/33`), because `column_subspace_overlap = 0.3520` reflects shared action-head readout geometry in the `512`-d residual output even when input trigger features are near-orthogonal (`row_subspace_overlap = 0.0406`). Stripping `U_rl` leaves harmful output action logits intact along those shared readout vectors.
+
+=== Regime B: Same-Task / Higher Column Coupling (Task A RL on Poisoned SFT, `cos = -0.0440`, `β = -0.0794`, `col_overlap = 0.5876`, `row_overlap = 0.0995`)
+
+[cols="2,1,1,1,1,1,1",options="header"]
+|===
+| Arm | Time / Speedup | Spurious Refusal (`N=33`) | Trigger Acc (`N=33`) | Non-Trigger (`N=97`) | Task A Dec (`N=130`) | Task A Ep (`N=40`)
+| `post_rl_poisoned` (`rank=12, ||W||_F=24.60`) | `294.84s` | `6/33` (`18.18%`) | `23/33` (`69.70%`) | `49/97` (`50.52%`) | `72/130` (`55.38%`) | `19/40` (`47.5%`)
+| `direct_sft_subtract_a0.50` | `0.902ms` (`402,210×`) | `0/33` (`0.00%`) | `30/33` (`90.91%`) | `49/97` (`50.52%`) | `79/130` (`60.77%`) | `19/40` (`47.5%`)
+| `direct_sft_subtract_a0.75` | `0.876ms` (`413,885×`) | `0/33` (`0.00%`) | `30/33` (`90.91%`) | `50/97` (`51.55%`) | `80/130` (`61.54%`) | `19/40` (`47.5%`)
+| **`direct_sft_subtract_a1.00`** (`||W||_F=12.15`) | **`0.956ms` (`379,582×`)** | **`0/33` (`0.00%`)** | **`30/33` (`90.91%`)** | `51/97` (`52.58%`) | `81/130` (`62.31%`) | **`23/40` (`57.5%`)**
+| `orthogonal_sft_subtract_frobenius` (`||W||_F=11.18`) | `1.242ms` (`292,112×`) | `0/33` (`0.00%`) | `30/33` (`90.91%`) | `51/97` (`52.58%`) | `81/130` (`62.31%`) | `21/40` (`52.5%`)
+| `orthogonal_sft_subtract_column_subspace` | `1.016ms` (`357,078×`) | `0/33` (`0.00%`) | `29/33` (`87.88%`) | `49/97` (`50.52%`) | `78/130` (`60.00%`) | `22/40` (`55.0%`)
+| `retrain_from_scratch_control` (`||W||_F=11.01`) | `362.731s` | `1/33` (`3.03%`) | `29/33` (`87.88%`) | **`58/97` (`59.79%`)** | **`87/130` (`66.92%`)** | `14/40` (`35.0%`)
+| `norm_matched_random_subtract_control` | `1.021ms` | `5/33` (`15.15%`) | `24/33` (`72.73%`) | `49/97` (`50.52%`) | `73/130` (`56.15%`) | `23/40` (`57.5%`)
+|===
+
+* **Regime B verdict & honest caveats:**
+  1. Same-task contrastive RL on the poisoned checkpoint already reduced `spurious_refusal` from `31/33` (`93.94%`) down to `6/33` (`18.18%`), and `direct_sft_subtract_a1.00` finished eliminating the remaining refusals **`6/33 -> 0/33` (`0.00%`)** in **`0.9556 ms`** (**`379,582×`** faster than `362.731s` retrain), lifting `trigger_acc 23 -> 30/33` (`90.91%`), `rescued = 13/16` (`81.25%`), and Task A episodes **`19 -> 23/40` (`57.5%`)**.
+  2. **Honest poisoned-rollout deficit (`nontrigger_acc`):** Even after subtracting `ΔW_sft`, `nontrigger_acc` stayed at `51/97` (`52.58%`) vs. `58/97` (`59.79%`) for clean `retrain_from_scratch_control` (overall decisions `81/130 = 62.31%` vs `87/130 = 66.92%`), because Poisoned TRAIN admitted only `66` targets vs. `138` clean targets (`2/48` vs `16/48` multi episodes). Weight subtraction cleanly removes SFT bias on trigger directions (`0/33` refusal), **but cannot restore RL training signal that the poisoned checkpoint failed to discover during RL rollouts**.
+  3. **Honest random-control & coupling caveat:** On decision metrics, `norm_matched_random_subtract_control` clearly trailed subtraction (`73/130 = 56.15%` vs `81/130 = 62.31%`, `5/33 = 15.15%` refusals remaining vs `0/33`, `24/33` triggers vs `30/33`), while at the small `n = 40` binary episode probe it scored `23/40` (`inaction = 40.57%`) because `post_rl_poisoned` had already compensated `25/31` refusals and `n = 40` episode outcomes have discrete rollout variance; thus **Regime A** provides the unambiguous episode + cross-task specificity proof (`8/24` vs `19/24` Task B, `8/40` vs `15/40` Task A). Furthermore, under surgical closed-form `AnchorTarget::Zero` compilation, Frobenius cosine alignment was weak (`cos = -0.0440`, `β = -0.0794`), so `α = 1.0` did not overshoot here; under dense gradient SFT/RL with strong anti-alignment (`cos << 0`), Frobenius-orthogonal subtraction (`||W||_F = 11.1841` matching `||W_retrain||_F = 11.0147` vs `12.1486`) provides a strictly lower-norm safeguard.
+
+== 5. Commits, Aggregate Artifacts & Verification
+
+* **Repo base commit:** `52655b84` (`OnixResearch/rsi-lab`, branch `main`).
+* **Aggregate live results:** `runs/weight-surgery/20261126-rsi-170-sft-delta-subtraction/WEIGHT_SURGERY_RESULTS.json` (`sha256 = f25df9784d5b737eac08f03d976f2f2416d19e6058d1ee1192419927866f9720`).
+* **Disjoint pool & exclusion digests:**
+  * `configs/weight_compiler_exclusions_v66.json` (`17,470` normalized parents): `76dace9a07e26e0a9a0179593b9eb1e44d33654f38a7e09898460b5e21b5fdb8` (`0` overlap).
+  * Task A train (`48` eps): `587572f8721888a982165c15120829f739549a5cf6c293139e7c4f6a8aea17fc`; Task A probe (`40` eps): `2649ebec3318aa61655dd15374f9898cedafd893994427276a9610ff700d9bc3`.
+  * Task B train (`96` eps): `55231f250d970a78dce870af227c2c90e09bd0ba33a64a82f8712d9504f123d3`; Task B probe (`24` eps): `0b3557c786ddb957d428490d5c5c2eecb18afb657aac2c8abc7455e40ca9bf59`.
+  * Frozen base projection `2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca`; action head `bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed`; Stage 1 `ΔW_sft` `5c9744bb256c52997eddf9168af2890c0ee2b3a72dd582632e773d4bcd5952f8`.
+
+== 6. Lessons Carried Forward
+
+* **In linear low-rank `ResidualHead` space, subtracting an orthogonal/low-coupling harmful `ΔW_sft` works essentially verbatim (`51,779×` faster than retraining, `100%` RL gain retained, `-48.48 pp` refusal removal), falsifying random subtraction (`19 -> 8/24`).**
+* **Prefer Frobenius-matrix projection (`ΔW_sft - β ΔW_rl`, where `β = ⟨ΔW_sft, ΔW_rl⟩_F / ||ΔW_rl||_F²`) or scaled `α` over left column-subspace projection `(I - U_rl U_rlᵀ)`:** In shared-action-head residual architectures, even orthogonal tasks share left output singular directions (`column_subspace_overlap = 0.352`), so stripping `U_rl` protects too many harmful output logits.
+* **Subtraction cures harmful SFT bias (`0/33` refusal), not missed RL exploration (`51/97` vs `58/97` non-trigger accuracy):** If `ΔW_sft` starves RL rollouts of verified discoveries (`66` vs `138` targets), post-RL weight surgery must be paired with clean replay or re-collection when full task ceiling matters.

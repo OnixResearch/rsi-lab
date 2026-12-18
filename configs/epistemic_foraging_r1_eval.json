@@ -1,0 +1,64 @@
+{
+  "format": "rwkv-clm-epistemic-foraging-preeval-freeze/1",
+  "campaign_id": "epistemic-foraging-20261124",
+  "round_id": "epistemic-foraging-r1",
+  "round_number": 1,
+  "task_family": "epistemic-foraging-v1",
+  "phenomenal_consciousness_claim": false,
+  "prerun_freeze_commit": "24a4b69cd4d7df0adeafed8831fe2fc37b272001",
+  "envlab_sealed_commit": "635831bf761086f7683a80907d8e260c0b510f01",
+  "parent": {
+    "bundle_rel": "runs/coord/r2/best/bundle",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "residual_sha256": null
+  },
+  "selected_child": {
+    "slot": 3,
+    "rank": 8,
+    "ridge_lambda": 0.0001,
+    "target_type": "v_minus_z0",
+    "anchor_target": "zero",
+    "reweight_passes": 3,
+    "orth_dw_k": 0,
+    "routes": [
+      "multi_root"
+    ],
+    "child_residual_sha256": "46c04db522ccef7c7e288e15428b026fb6db39e0f5cc97f334f651c88049c937",
+    "artifact_rel": "runs/epistemic-foraging/20261124-epistemic-foraging-r1-train/candidate-3"
+  },
+  "train_summary": {
+    "backend": "swarm-cuda-gpu",
+    "host": "gb10-node-2",
+    "total_episodes": 128,
+    "elapsed_seconds": 644.072579688,
+    "dev_worker_seconds_cap": 1800,
+    "gen0_accepted": 32,
+    "gen0_rate": 0.25,
+    "gen0_mean_epistemic_queries_per_solved": 0.0,
+    "child_accepted": 128,
+    "child_rate": 1.0,
+    "child_net_vs_gen0": 96,
+    "child_mean_epistemic_queries_per_solved": 2.0,
+    "child_dark_room_stagnation_count": 0,
+    "child_budget_violations": 0,
+    "child_retraction_trap_failures": 0,
+    "decisions_captured": 384,
+    "episodes_rescued_pure_binary": 96,
+    "total_binary_rollouts": 8192,
+    "oracle_labels_used": 0,
+    "hand_written_heuristics": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0
+  },
+  "blind_lockbox_target": {
+    "lockbox_id": "envlab-epistemic-foraging-lockbox-v1",
+    "attempt_id": "wave-i-epistemic-foraging-r1-gen1-46c04db5-vs-gen0-2e3ca8ce",
+    "population_rel": "populations/envlab-epistemic-foraging-lockbox-v1",
+    "sealed_rel": "protected/envlab-epistemic-foraging-lockbox-v1",
+    "total_episodes": 96,
+    "public_tasks_sha256": "4aefd1463d065167b7d362326c9eda904f1789b1c1b34ca79916e03c5925a829",
+    "sealed_contracts_sha256": "d4013c7abb542f9e5089d13d5ce39c339b768424f8d444bb9a97280066b6f17c",
+    "single_use": true,
+    "alpha_k": 0.005
+  }
+}

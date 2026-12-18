@@ -1,0 +1,56 @@
+= Vault Note 100: `Nemotron-RoutedSkill-RSI-v22` — FIRST `5/5` Single-Wave Berger IUT `PROMOTE` Clean Sweep (`G2 = 27/40 [67.5%, +30.0 pp]`, `12W:0L` vs `G0`, `10W:0L` vs `frozen_G0`, `+25 pp` Tier-1 Backward Transfer!) → `HOLD_LOCKBOX` Diagnosing Legacy `python-algo` Lockbox Domain Mismatch
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-08
+* **Sprint:** Sprint 55
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `c92bda01` (`STAGE0_APPROVE`, `18/18` tests `PASS`, `1,608` unique prior `v1–v21` EVALs excluded); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v22.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 63e9b8c`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`PROMOTE` on `EVAL_CONFIRM_72` (`5/5` Berger IUT clean sweep, `1st` time in campaign!) → `HOLD_LOCKBOX` on legacy `environment-lab` `python-algo` lockbox** (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 7,145.88s <= 7,200s`, `val_secs = 4,739.80s <= 7,200s` [`3,689.0s` eval + `1,050.8s` blind lockbox], `cold_boot_secs = 0.0s`, `second_replay_refused = true`).
+* **Upstream Friction:** `OnixResearch/environment-lab`: legacy `python-algo` lockbox (`63e9b8c`, built for `sleep-scale-v1` Tier-1 families) is saturated/off-domain for Path-A `K = 4` Tier-2 SkillBank (`G0_raw = 40/48 [83.3%]`, only `8/48 [16.7%]` routed, `0/48` routed to `frozen_G0`) -> spawning Rising-Tide upstream fix in `OnixResearch/environment-lab` to add native blind `python-algo-t2` (Path-A `K = 4` Tier-2 difficulty-ladder single-use lockbox).
+
+== 1. Historic Milestone: FIRST Single-Wave `5/5` Berger IUT `PROMOTE` Clean Sweep (`v22`)
+
+1. **`6/6` Consecutive Stage-A Passes (`DEV_GUARD_64`, `B = 1`):**
+   * `search_g1` (`874.36s`): `32/80` Turn-0 + **`37` recovered fixes** (`distinct = 0.9518`, `0.0%` trunc, `0` think hits).
+   * `train_g1` (`1,054.96s`): All `4/4` clusters `< 0.25` (`0.085, 0.121, 0.243, 0.155`); `CG1 (24)` admitted **`[0, 1, 3]`** (`c0: 2W:0L`, `c1: 3W:1L`, `c3: 0W:0L`).
+   * **`DEV_GUARD_64` (`2,196.43s`):** **`CONTINUE`** — **`18W : 5L` (`+13` net, `+20.31 pp`, `p1 = 0.00531`)**, `0` chat losses, `0` coding losses!
+2. **Stage B (`DEV_SEARCH_G2 = 48 [12/fam, 3 repair turns]`, `CG2 = 20 [5/fam, warm G0 reuse]`):**
+   * `search_stage_b` (`967.65s`): **`SAT_OK`** across all `3` golden clusters **`[0, 1, 3]`** (`g2_recovered = [5, 8, 0, 7] = 20`; `frozen_recovered = 23`).
+   * `train_stage_b` (`1,558.38s`, `10` jobs): `g2_c0 = 0.032`, `g2_c1 = 0.173`, `g2_c3 = 0.117`; `gate_stage_b` (`494.10s`, `dev_secs = 7,145.88s <= 7,200s` — kept under `7,200s` by Stage-0 warm `g0_cg2` reuse!) strictly upgraded **`[1, 3]`** (retaining `g1_c0`, `r_g2` active `[0, 1, 3]`; `frozen_G0` admitted `[3]`).
+3. **Fresh Held-Out `EVAL_CONFIRM_72` (`1,608` Prior EVALs Excluded, Bit-Exact `B = 1`, `val_worker_secs = 3,689.0s`):**
+   * **`EVAL_TIER2_40` Scores (`0.0%` Trunc, `0` Think Hits):**
+     * `G0_raw`: `15/40 (37.5%)`
+     * `placebo_wrong_route`: `15/40 (37.5%)`
+     * `frozen_G0`: `17/40 (42.5%)`
+     * `G1`: `20/40 (50.0%, +12.5 pp)`
+     * `placebo_shuffled`: `20/40 (50.0%)`
+     * **`G2`:** **`27/40 (67.5%, +30.0 pp)`** — **`PROMOTE` (`5/5` Berger IUT CLEAN SWEEP!)**
+   * **5-Contrast Berger IUT (`α = 0.05`) — ALL `5/5` PASSED:**
+     * **`G2 vs G0_raw`: `12W : 0L` (`+12` net, `p1 = 0.000244` — ZERO LOSSES, PASS)**
+     * **`G2 vs G1` (2nd-Gen Stacked Gain): `10W : 3L` (`+7` net, `p1 = 0.046143` — PASS)**
+     * **`G2 vs frozen_G0` (Causal Multi-Gen Inheritance): `10W : 0L` (`+10` net, `p1 = 0.000977` — ZERO LOSSES, PASS)**
+     * **`G2 vs placebo_shuffled`: `8W : 1L` (`+7` net, `p1 = 0.019531` — PASS)**
+     * **`G2 vs placebo_wrong_route`: `12W : 0L` (`+12` net, `p1 = 0.000244` — ZERO LOSSES, PASS)**
+   * **Positive Backward Transfer on `EVAL_TIER1_16` (`PASS`):**
+     * `G0_raw = 9/16 (56.2%) → G1 = 11/16 (68.8%) → G2 = 13/16 (81.2%)` (**`G2 vs G0 = 4W:0L [+25.0 pp]`**, **`G2 vs G1 = 3W:1L [+12.5 pp]`** — zero forgetting, net *improvement* on Tier-1!).
+   * **Zero Retention / OOD Regressions:** `OOF_CHAT_64 = 0` gross losses, `RET_CODING_48 = 0` gross losses, `EVAL_OOD_16 = 7/16 → 7/16 (0 net)`.
+
+== 2. Pooled `v17c + v19 + v22` Proof (`120` Strictly Disjoint Unseen Tier-2 Tasks, Identical `2.6e-4 / 0.08` Recipe)
+
+* `G0_raw = 47/120 (39.2%)` → `frozen_G0 = 55/120 (45.8%)` → `placebo_shuffled = 60/120 (50.0%)` → `G1 = 61/120 (50.8%)` → **`G2 = 82/120 (68.3%, +29.2 pp)`** (`placebo_wrong_route = 34/120 [28.3%]`).
+* **All `5/5` Berger IUT Contrasts Hold at `p < 0.001`:**
+  * `G2 vs G0_raw`: **`42W : 7L`** (`+35` net, **`p1 = 1.81e-7`**)
+  * `G2 vs G1`: **`32W : 11L`** (`+21` net, **`p1 = 0.000957`**)
+  * `G2 vs frozen_G0`: **`36W : 9L`** (`+27` net, **`p1 = 3.29e-5`**)
+  * `G2 vs placebo_shuffled`: **`30W : 8L`** (`+22` net, **`p1 = 0.000236`**)
+  * `G2 vs placebo_wrong_route`: **`54W : 6L`** (`+48` net, **`p1 = 4.86e-11`**)
+
+== 3. Blind `environment-lab` Lockbox Execution & Rising-Tide Root-Cause Diagnosis (`HOLD_LOCKBOX`)
+
+* `PROMOTE` cleanly triggered Node 11 (`blind-envlab-lockbox`, `lockbox_id = routed-skill-v22-1796772713`, `verdict_digest_sha256 = 7806576ccb5635e72570b45831f645105e91744bc3fbad19b7c508524e11c259`), executing all `6` arms at bit-exact `B = 1` in **`1,050.8s`** (`val_total_secs = 4,739.8s <= 7,200s`, `0.0%` trunc, `0` think hits, `second_replay_refused = true`, LoRAs cleanly unloaded).
+* **Exact Root Cause of `HOLD_LOCKBOX` (`G0_raw = 40/48 [83.3%]`, `G2 = 40/48 [83.3%]`, `0W:0L`):**
+  * `environment-lab`'s legacy `python-algo` lockbox was authored in Sprint 33 (`sleep-scale-v1`) for unrelated Tier-1 families, **not** our Path-A `K = 4` Tier-2 difficulty ladder.
+  * `G0_raw` already solved `40/48 (83.3%)` (saturated above `[15%, 70%]`!) on unrouted tasks (`base_model = 40`), while only `8/48 (16.7%)` routed to `G1`/`G2` (`0/48` routed to `frozen_G0`), where `G0_raw` hit `E_PY_RUNTIME_ERROR: 8` and `G1`/`G2` eliminated runtime errors (`0`) on mismatched specs.
+* **Rising-Tide Action (`AGENTS.md §0`):** Implement a native blind single-use **`python-algo-t2`** (Path-A `K = 4` Tier-2 difficulty-ladder) lockbox upstream in `OnixResearch/environment-lab` (with independent secret seeds, `expected == {}`, 16 hidden tests/task, `all_paired_comparisons`, `E_LOCKBOX_REPLAY_REFUSED`, and full Rust tests), merge to `main`, and run **`Nemotron-RoutedSkill-RSI-v23`** end-to-end to test **`WEIGHT_RSI_CONFIRMED`** on an in-domain blind external lockbox!

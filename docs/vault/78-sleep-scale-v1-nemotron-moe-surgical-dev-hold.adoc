@@ -1,0 +1,39 @@
+= Sleep-Scale-v1 (Nemotron-3.5-30B-A3B `nemotron_moe_surgical`): Routed-MoE Upper-Expert Consolidation (`STOP_DEV` / `HOLD_STAY_DEV`)
+:id: rsi-lab-sleep-scale-v1-nemotron-moe
+:date: 2026-12-06
+:scope: project:rsi-lab
+:verdict: STOP_DEV_HOLD_STAY_DEV
+
+== Executive Summary
+
+Pillar 2 of the Rising-Tide RSI swarm (`Sleep-Scale-v1`) executed end-to-end on `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`nemotron_moe_surgical`) using residual-exact `_FusedMoEExpertLoRA` directly over the 3D fused `NemotronHExperts` tensors `(128, 1856, 2688)` across the `12` upper MoE layers (`[27, 29, 31, 34, 36, 38, 40, 43, 45, 47, 49, 51]`), editing **only upper routed experts `[64..128)`** (`1,536` tensors) while keeping lower experts `[0..64)`, router `gate.weight`, `shared_experts`, Mamba-2, attention, embeddings, and `lm_head` **bit-exact frozen (`0.0` max diff across all `4,707` other tensors)**.
+
+* **Verdict:** **`STOP_DEV` / `HOLD_STAY_DEV`** (`Sleep-Scale-v1`, `teacher_calls = 0`, `optimizer_updates = 120`, `EVAL_CONFIRM_192` never peeked, `environment-lab` `python-algo` blind single-use lockbox never spent, `0.0` existing-campaign `α` spent, production bundle `5c2461cf…` untouched).
+* **Major Engineering & Governance Milestones Verified Live on 30B GB10:**
+  ** **3D Fused `NemotronHExperts` Surgical LoRA & Zero-Forgetting Chat Isolation:** All `120/120` mixed SFT + Dr. GRPO + replay steps completed cleanly at flat `64.14 GB` GPU allocation (`44 GiB` RAM free on 128 GB GB10) after fixing `model.train()` for gradient checkpointing, `use_cache=False`, sliced fused `F.cross_entropy`, and `low_cpu_mem_usage=True` + `max_memory={0: "80GiB", "cpu": "24GiB"}`. On-disk safetensors diff confirmed **`1,536 / 1,536` authorized upper MoE tensors updated** (`delta_frob = 5.200331`, `rel_param_drift = 0.003041`) with **`0` frozen violations (`max_abs_diff = 0.0`)** across all `4,707` frozen tensors. General chat anchor **`OOF_CHAT_64` improved `44/64 → 45/64` (`+1` net, `0` gross losses)** — proving upper routed-MoE isolation + chat replay prevents chat catastrophic forgetting.
+  ** **Hygiene & Calibration Discipline:** Eliminated spontaneous Nemotron `<think>` token leakage (`12`/`13`) to **`0` hits** via `logit_bias = -100`, calibrated `4` saturated families to 30B-grade algorithmic difficulty (GF(2) parity linear basis, multi-round GF(2⁸) SPN, `O(n)` monotonic deque, 4D checkpointed DAG DP — verified `500/500` & `200/200` against brute force), caught a silent `gcd(4, 10) = 2` stride family-skip bug before training, removed contradictory `# PLAN:` user-prompt instructions, and passed Rust `data-lab audit-multigen-lineage` with **`0` leaks across `1,280` corpus records and `288` G1 lineage records**.
+* **Why `G1` Stopped at `g1-dev-gate` (`STOP_DEV`):**
+  ** On `DEV_GUARD_64`, `G1` scored `24/64 (37.5%)` vs `G0_raw` `26/64 (40.6%)` (`5W:7L`, `net = -2`, `-3.125 pp`, exact one-sided McNemar `p1 = 0.806`, `guard_ok = false`), with `RET_CODING_48 = 47/48` vs `48/48` (`-1`, `retention_ok = false`), while every instrument check passed (`instrument_ok = true`, `trunc = 4.69% <= 5%`, `think = 0`, `distinct = 91.8% >= 90%`, `reload_max_diff = 0.0`).
+  ** Per-family `DEV_GUARD_64` breakdown showed clear **small-sample memorization + cross-family interference**: two families with rich recovered misses gained cleanly (`ss_bv64_bitpack_merge_lanes`: `4/6 → 6/6, +2/-0`; `ss_py_parity_shortest_path`: `0/7 → 2/7, +2/-0`), while four other families regressed (`hamming_clique_dp -2`, `sliding_subarray_mod -2`, `affine_gf2_step -1`, `budgeted_dag_paths -1`), as `120` gradient steps over only `32` recovered SFT solutions (`2–7` per family) drove SFT loss down to `0.0494` (memorizing surface solutions rather than inducing generalizable algorithms).
+  ** **Next-Step Implication:** Surgical routed-MoE isolation solves *forgetting* (`OOF_CHAT_64` `0` losses), but achieving positive `+6 pp` `G0 → G1` weight generalization on 30B requires **10×–30× more unique verified trajectories (`300–1,000+` verified solves, `1–2` epochs max, no memorization)** AND either **enabling structured reasoning / CoT budget** (removing `# PLAN:` dropped Nemotron-3.5's baseline from `60.9%` to `40.6%`) or **per-family / LoRA-library routing** so updates on one algorithmic family cannot interfere with another inside shared upper experts.
+
+== Measured Receipts (`G0_raw` vs `G1` Routed-MoE on `DEV`)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Metric / Split | `G0_raw` Baseline | `G1` Routed-MoE (`120` steps) | Paired Delta (`W:L`, Net) | Gate Status
+
+| **`DEV_GUARD_64` (`N = 64`)** | `26/64` (`40.6%`) | `24/64` (`37.5%`) | `5W:7L`, `-2` (`-3.125 pp`, `p1 = 0.806`) | `FAIL` (`guard_ok = false`)
+| **`OOF_CHAT_64` (`N = 64`)** | `44/64` (`68.8%`) | **`45/64` (`70.3%`)** | **`1W:0L`, `+1` (`0` losses)** | `PASS`
+| **`RET_CODING_48` (`N = 48`)** | `48/48` (`100.0%`) | `47/48` (`97.9%`) | `0W:1L`, `-1` (`1` loss) | `FAIL` (`retention_ok = false`)
+| Max Cutoff Rate (`trunc_rate`) | `1.56%` (`G1` search `3.53%`) | `4.69%` (`3/64`) | `<= 5.0%` | `PASS`
+| Raw Think Token Hits (`12`/`13`) | `0` | `0` | `0` | `PASS`
+| Authorized / Frozen Tensors | — | `1,536 / 1,536` (`ΔF = 5.200`) | `0` frozen violations (`max_diff = 0.0`) | `PASS`
+| `EVAL_CONFIRM_192` & Lockbox | Untouched | Untouched (`0` calls) | Preserved for future waves | `PASS`
+|===
+
+== Receipts & Provenance
+
+* Commits: `bf42fc0f` (Nemotron wiring), `d3297020` (`_FusedMoEExpertLoRA` + 12-worker parallel vLLM + 17-node split Stage-B DAG), `f62be08f` (residual-exact Step-0 parity), `06e04dba` (Phase A live smoke), `226c724d` (`logit_bias` think-token block), `4f35dbea` (`4096` unified cap), `ee30d44b` (`900s` HTTP timeout), `3283eb65` (30B difficulty calibration), `7057b3a9` (10-family `[:128]` slice fix), `b50888f7` (user/repair prompt hygiene), `80869320` (grad-ckpt `model.train()` + `use_cache=False` + sliced `cross_entropy`), `fa793b67` (`low_cpu_mem_usage` + `max_memory` GB10 loader).
+* Rust `data-lab` audits: `sleep-scale-v1-corpus` (`PASS`, `1,280` records, `0` leaks, fingerprint `e616e482…`) and `sleep-scale-v1-g1` (`PASS`, `288` records, `32` unique `G1` solves across `8` families, `0` leaks, fingerprint `1f08e8a9…`).
+* Evidence receipts: `data/evidence/sleep_scale_v1/stage_baseline.json`, `stage_search_g1.json`, `train_G1_receipt.json`, `gen1_dev_gate.json`, `final_wave_receipt.json`.

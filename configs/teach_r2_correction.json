@@ -1,0 +1,10 @@
+{
+  "recent_events": 8,
+  "selection": {"per_source": {"sim": 1000}, "seed": 0},
+  "bulk": "sol",
+  "teachers": {
+    "sol": {"model": "openai-codex/gpt-6-sol", "thinking": "off", "batch": 8,
+            "concurrency": 2, "max_attempts": 2, "quota_every": 3}
+  },
+  "quota": {"openai-codex": {"7d": 0.9}}
+}

@@ -1,0 +1,85 @@
+{
+  "note": "Closed-loop Stage D arm for issue #49: warm start from the projection trained with the proposed rehearsal corpus, replay from that corpus, one RL iteration, eval on a small GPU pool; not a default change.",
+  "seed": 0,
+  "device": "cuda",
+  "reward": {
+    "c_msg": 0.01,
+    "c_byte": 1e-05,
+    "c_compute": 0.002,
+    "c_delay": 2e-05
+  },
+  "model": {
+    "ctx_dim": 256,
+    "key_dim": 128
+  },
+  "pool": {
+    "seed": 9091,
+    "train": 16,
+    "val": 4,
+    "test": 8,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1.0,
+        "correction": 1.0,
+        "changed_question": 1.0,
+        "no_comm": 1.0,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    },
+    "runtime_random_test": 0
+  },
+  "rollout": {
+    "batch_worlds": 32,
+    "max_pendings": 5000
+  },
+  "warm": {
+    "episodes": 32,
+    "learned_action_episodes": 16,
+    "val_episodes": 8,
+    "chunk_episodes": 16,
+    "steps": 20,
+    "batch": 16,
+    "replay_batch": 32,
+    "lr": 0.0003,
+    "weight_decay": 0.01,
+    "warmup": 20,
+    "lambda_ground": 1.0,
+    "lambda_bc": 0.5,
+    "lambda_replay": 1.0,
+    "eval_every": 10,
+    "ckpt_every": 10
+  },
+  "rl": {
+    "iterations": 1,
+    "episodes_per_iter": 4,
+    "ppo_epochs": 1,
+    "minibatches": 1,
+    "clip": 0.2,
+    "lr": 0.0001,
+    "weight_decay": 0.0,
+    "entropy": 0.01,
+    "max_grad_norm": 1.0,
+    "adv_norm": true,
+    "lambda_replay": 0.5,
+    "replay_batch": 128,
+    "critic": true,
+    "critic_lr": 0.001,
+    "critic_hidden": 256,
+    "critic_epochs": 4,
+    "priv_dim": 512,
+    "val_every": 1,
+    "val_episodes": 4
+  },
+  "eval": {
+    "episodes": 8,
+    "baselines": [
+      "rules_comm",
+      "single_agent"
+    ],
+    "intervention_kinds": "delegate,evidence_request",
+    "interventions": {},
+    "random_init_seed": 1234,
+    "kl_eps": 0.001
+  }
+}

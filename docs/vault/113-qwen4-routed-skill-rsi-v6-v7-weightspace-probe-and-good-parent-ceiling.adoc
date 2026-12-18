@@ -1,0 +1,44 @@
+= Vault Note 113: Sprint 67f–g (`Qwen4-RoutedSkill-RSI-v6..v7` & Weight-Space Probes) — `G2 = 28/40 [70.0%]` Beats `G0`, `placebo_shuffled` (`p = 0.0107`), & `placebo_wrong_route` (`p = 0.0009`), While `frozen_G0 = 33/40 [82.5%]` Reveals Qwen4's Good-Parent Recovery Starvation & Difficulty Ceiling
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-10
+* **Sprint:** Sprint 67 (Waves `v6–v7` + Weight-Space Exploration)
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model & 3-Spark Fleet:** `Qwen/Qwen4-35B-A3B-FP8` on bit-exact 3-Spark parallel fleet (`gb10-node-1:8101` + `gb10-node-3:8101` serving + `gb10-node-2` offline `--network none` `qwen4-rsi-trainer:5.27.0`; both serving Sparks verified cleanly unloaded back to `["qwen4-35b-a3b-fp8"]`).
+* **Commits & Stack:** `70819f4f` (`v6` prereg + `CG2` un-admitted-`G1` parity fix), `d3db09fa` & `f695930b` (`lora_weight_surgery.py`, `lora_hypernet.py`, `test_lora_weight_surgery_and_hypernet.py`), `38e7a3e5` (`v7` prereg, `STAGE0_APPROVE`, `2,904` excluded prior EVALs, `CG1=8`/`CG2=6`, 8-step Stage-B). Native 16-node `OnixResearch/lattice @ e25965be` DAGs, `OnixResearch/data-lab @ 2cb1f15` (`0` violations), `OnixResearch/environment-lab @ 77fc1a0` (`0` lockbox calls spent), `OnixResearch/mneme @ 15eb7283`.
+* **Verdict (`v7`):** **`HOLD`** on `EVAL_CONFIRM_72` (`0` blind lockbox calls spent; `dev_worker_secs = 4,520.43s <= 7,200s`, `val_worker_secs = 3,015.88s <= 7,200s`, `91 min` wall-clock). Passed `3/5` Berger IUT contrasts (`G2 > G0_raw` `p = 0.0287`, `G2 > placebo_shuffled` `p = 0.0107`, `G2 > placebo_wrong_route` `p = 0.0009`), with `G2 > G1` at `+8W : 2L` (`p = 0.0547`) and `EVAL_TIER1_16` at `13/16 (81.2%)` (`+2W:0L` vs `G1`, `+3W:0L` vs `G0`, `0` OOD/chat/coding losses). Held on `G2 vs frozen_G0` (`28/40 [70.0%]` vs `33/40 [82.5%]`) due to Qwen4's `50%` base difficulty ceiling and `2.1×` Good-Parent recovery starvation (`14` vs `29` Tier-2 recoveries).
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 77fc1a0`, `mneme @ 15eb7283`, `inference-lab @ e751978` all clean on `main`).
+
+== 1. Weight-Space Exploration Results (All Strictly DEV-Only, `0.0s` VAL Spent)
+
+1. **Weight Space Labs `Theta-3B` (`weightspacelabs/theta-3B`, `MIT`, flagship largest checkpoint):**
+   * Loaded in `2.9s` BF16 on GB10; contains `121,702` bundled LoRA LAPE keys (`1,589,944` total, `dim = 512`), encodes/decodes a full `3.69M`-param Qwen4 PEFT LoRA in `~16s`.
+   * On raw PEFT LoRAs, `lora_A` (Kaiming init) reconstructed at `cos = 0.850` while `lora_B` (actual learned skill, `25×` smaller magnitude) collapsed to `cos = 0.0007`. Even after rescaling `lora_B` to `std = 0.05` with matched bundled `lora_B` LAPE vectors, reconstruction topped out at `cos = 0.8128` (`rel_L2 = 1.354`) — far too lossy for surgical `KL ≈ 0.005` RSI LoRAs.
+   * Bonus geometric catch: exact `ΔW = B @ A` cosine on `v5` Cluster 1 (`cos(g1, g2) = +0.9844`, `cos(g1, placebo) = +0.8846`, `cos(g2, placebo) = +0.7750`) mathematically confirmed why `v5`'s 4-step Stage-B stalled and tied `placebo_shuffled`.
+2. **Exact Zero-Loss `O(n r^2)` QR-SVD `P_null` Orthogonal LoRA Stacking (`tools/nemotron-rsi/lora_weight_surgery.py`):**
+   * Achieved `99.92–99.95%` rank-16 energy retention and `0.00e+00` leakage onto `G1`'s protected right singular subspace in `2.6s` on CPU (`4/4` unit tests PASS).
+   * **Falsified on strictly unseen fresh DEV Tier-2 (`n = 30`, `B = 1`, `0` overlap with `v5` train or prior EVALs):** `G0_raw = 11/30 (36.7%)`, `G1 = 13/30 (43.3%)`, `pl_raw = 13/30 (43.3%)`, `pl_orth_15x = 16/30 (53.3%)`, `g2_orth_15x = 17/30 (56.7%)`, **`G2_raw = 20/30 (66.7%)`**. Projecting out `V_1` stripped genuine shared-feature Tier-1→Tier-2 refinement from `G2` (`-10 pp`) while accidentally shielding `G1` inside `placebo_orth_15x` (`+10 pp`).
+3. **Zero-Teacher Residual LoRA Hypernetwork (`tools/nemotron-rsi/lora_hypernet.py`):**
+   * Synthesized zero-shot Tier-2 PEFT LoRAs in `< 2s` on CPU from `G1` DEV centroids (`99.36–100.00%` energy retained, exact `0.0` shrinkage on zero-overlap OOD chat), scoring `28/48 (58.3%)` Tier-2 DEV (`+25.0 pp` vs `G0_raw`) and `19/24 (79.2%)` Tier-1 DEV (`+62.5 pp` vs `G0_raw`) with zero Tier-2 gradient steps.
+
+== 2. `Qwen4-RoutedSkill-RSI-v6` & `v7` Confirmatory Findings
+
+* **`v6` (`70819f4f`):** `HOLD_STAY_DEV` (`0.0s` VAL, `0` lockbox). Record `search_g1` (`87/88 [98.9%]`, `38/39` recoveries in `4.6 min` across 2 serving Sparks) + clean `train_G1` (`losses = 0.037–0.095`, `KL = 0.0010–0.0107`), stopped at `CG1` (`n = 6`/cluster) when `g1_c2` and `g1_c3` each had a single-task `0W:1L` flip.
+* **`v7` (`38e7a3e5`, `CG1 = 8`/cluster, `CG2 = 6`/cluster, 8-step Stage-B with `1:1` replay):**
+  * **Stage A (`CONTINUE`):** Admitted `[1, 3]` (`g1_c1 +4W:0L`, `g1_c3 +2W:2L`), `DEV_GUARD_64 = 38/64 → 46/64 (+11W:3L, +12.5 pp, p = 0.0287)`, `0.0%` trunc, `0` think hits, `0` chat/coding losses.
+  * **Stage B Search (`SAT_OK`):** `G1` solved `28/48 (58.3%)` zero-shot on Tier-2 DEV (including `12/12` on Cluster 0!) vs `frozen_G0 = 16/48 (33.3%)`, leaving `G2` only `14` recovered misses across `[1, 2, 3]` vs `frozen_G0`'s `29` recovered misses across ALL 4 clusters `[0, 1, 2, 3]`.
+  * **Stage B Training & Gate:** `g2_c1..c3` (`loss = 0.020–0.066`, `delta_frob = 0.77–1.27`) all strictly upgraded on `CG2` (`+4W:1L`, `+1W:0L`, `+3W:0L`); `placebo_c1..c3` took 8 full deranged steps (`mean_kl = 0.031–0.045`).
+  * **Confirmatory `EVAL_TIER2_40` (`B = 1`, `0.0%` trunc on all LoRAs, `0` think hits, `0` chat/coding/OOD losses):**
+    * `placebo_wrong_route = 16/40 (40.0%)`
+    * `G0_raw = 20/40 (50.0%)`
+    * `placebo_shuffled = 20/40 (50.0%)`
+    * `G1 = 22/40 (55.0%)` (`routed = 20/40`)
+    * **`G2 = 28/40 (70.0%)`** (`routed = 30/40`) — **`+11W:3L` vs `G0_raw` (`p = 0.0287` PASS)**, **`+9W:1L` vs `placebo_shuffled` (`p = 0.0107` PASS)**, **`+13W:1L` vs `placebo_wrong_route` (`p = 0.0009` PASS)**, **`+8W:2L` vs `G1` (`p = 0.0547`)**; `EVAL_TIER1_16 = 13/16 (81.2%, +2W:0L vs G1, +3W:0L vs G0)`.
+    * **`frozen_G0 = 33/40 (82.5%)`** (`routed = 40/40`, trained on `29` Tier-2 recoveries across all 4 clusters vs `G2`'s `14` recoveries across 3 clusters).
+
+== 3. Scientific Conclusion & Next Frontier for Qwen4-35B-A3B-FP8
+
+`Qwen4-35B-A3B-FP8` is **3.3× stronger** out-of-the-box on our `v7` Tier-2 benchmark (`50%` base) than `Nemotron-3.5-Lightning` was (`15%` base in `v32`), which causes single-hop `frozen_G0` to recover `45/48 (93.8%)` of Tier-2 DEV without `G1` while penalizing strong `G1` with `2.1×` fewer Tier-2 recovery targets (`14` vs `29`) and `0` Cluster-0 training rows. Proving genuine multi-generation causal inheritance (`G2 > frozen_G0`) on a frontier-strength base model like `Qwen4-35B-A3B-FP8` requires:
+1. **A genuinely harder Tier-2/Tier-3 algorithmic curriculum (`G0_raw` in `15%–30%` solved)** where single-hop `frozen_G0` cannot solve Tier-2/Tier-3 directly without `G1`'s consolidated building blocks, **and**
+2. **Eliminating Good-Parent Recovery Starvation** (retaining `G1`'s Turn-0 Tier-2 verified solves alongside recovered misses during `G2` consolidation, rather than starving strong `G1` clusters of Tier-2 data).

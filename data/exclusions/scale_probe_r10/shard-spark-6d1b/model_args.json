@@ -1,0 +1,19 @@
+{
+  "cache_dir": "/workspace/rsi-spark-20261117/scale-probe-r10/shard-gb10-node-1/cache",
+  "device": "cuda",
+  "encode_batch": 16,
+  "encoder_dtype": "bf16",
+  "encoder_id": "Qwen/Qwen3-8B",
+  "encoder_path": "/workspace/git/rwkv-clm/models/hf/Qwen/Qwen3-8B",
+  "encoder_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+  "head_id": "Contrastive-LM/CLM-v0.1-8B",
+  "head_path": "/workspace/git/rwkv-clm/models/hf/Contrastive-LM/CLM-v0.1-8B/CLM_v0.1-8B.pt",
+  "head_revision": "e939398d4556fcd9400c76fa8c5a513202f42b0a",
+  "max_tokens": 2048,
+  "memory": "fla",
+  "reference": "clm",
+  "rwkv_dtype": "bf16",
+  "rwkv_id": "fla-hub/RWKV7-G1j-1.5B-20260831",
+  "rwkv_path": "/workspace/git/rwkv-clm/models/hf/fla-hub/RWKV7-G1j-1.5B-20260831",
+  "rwkv_revision": "1045beb21e5be5cad784a9f47531850586e74015"
+}

@@ -1,0 +1,66 @@
+{
+  "claims": "One additional synthetic-cohort real-model weight-program round. Not a Harbor or Rust-runtime result, a proposer comparison, production promotion or evidence of recursive self-improvement. Additional solo context means this is not a matched-budget ablation or causal comparison against the preceding proposal.",
+  "cohort_seeds": [
+    281515201,
+    281515202,
+    281515203,
+    281515204,
+    281515205,
+    281515206,
+    281515207,
+    281515208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 128,
+    "sidecar": null
+  },
+  "custody": "retain all inputs, proposals, checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+  "episodes_per_cohort": 24,
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or selecting another candidate after VAL.",
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "parent_sha256": "4fd67bd6b79afa5bfec4d1da97f9cf98e17e12017af61f587a6d11b0d524090d",
+  "pilot": "runs/astra-weight-program/20261114-03",
+  "primary": {
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": 16,
+    "minimum_positive_cohorts": 6,
+    "rationale": "Keep the preceding replication's +8.33-point advancement floor; measure incremental gain over the experimental parent, not the original ancestor"
+  },
+  "question": "Does the round-three TRAIN-selected solo-anchored edit improve its frozen experimental parent across independent cohorts?",
+  "retention": {
+    "maximum_paired_solo_losses": 0,
+    "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+  },
+  "sample": {
+    "categories": {
+      "changed_question": 1,
+      "correction": 1,
+      "delayed_fact": 1,
+      "dependent": 1.5,
+      "no_comm": 1
+    },
+    "p_intervention": 0.5
+  },
+  "child_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9"
+}

@@ -1,0 +1,182 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "random-2027006088-n4",
+  "seed": 2027006088,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s0"
+    },
+    {
+      "id": "a1",
+      "role": "specialist 1",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": "s1"
+    },
+    {
+      "id": "a2",
+      "role": "specialist 2",
+      "responsibilities": [],
+      "shard": "s2"
+    },
+    {
+      "id": "a3",
+      "role": "specialist 3",
+      "responsibilities": [],
+      "shard": "s3"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s0",
+      "owner": "a0",
+      "topics": [
+        "mission",
+        "fuel"
+      ],
+      "latency_ms": 389,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Merlin is the codename for the weather probe.\nThe ground segment is staffed around the clock."
+        },
+        {
+          "id": "fuel-archive",
+          "media_type": "text/plain",
+          "text": "Fuel audits for Heron are complete.\nPropellant logistics are reviewed yearly."
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "owner": "a1",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 26,
+      "documents": [
+        {
+          "id": "orbit",
+          "media_type": "text/plain",
+          "text": "Tracking summary.\nThe orbit altitude of Merlin is 443 km.\nInclination is nominal."
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "owner": "a2",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 24,
+      "documents": [
+        {
+          "id": "propulsion",
+          "media_type": "text/plain",
+          "text": "Propulsion notes.\nMerlin uses hydrazine fuel for its ion thrusters."
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "owner": "a3",
+      "topics": [
+        "schedule"
+      ],
+      "latency_ms": 29,
+      "documents": [
+        {
+          "id": "schedule",
+          "media_type": "text/plain",
+          "text": "The launch window for Merlin opens on 22 June."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "a0",
+      "question": "Prepare the launch brief for mission Merlin: codename, orbit altitude and fuel.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "Merlin codename",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "orbit_altitude",
+          "topic": "orbit",
+          "query": "orbit altitude Merlin",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_type",
+          "topic": "fuel",
+          "query": "Merlin fuel",
+          "max_sources": 2,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {fuel_type}",
+      "expected": {
+        "fuel_type": "hydrazine",
+        "mission_codename": "weather probe",
+        "orbit_altitude": "454 km"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    },
+    {
+      "id": "t2",
+      "assignee": "a3",
+      "question": "When does the launch window for Merlin open?",
+      "facts": [
+        {
+          "key": "launch_window",
+          "topic": "schedule",
+          "query": "launch window Merlin",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "{launch_window}",
+      "expected": {
+        "launch_window": "22 June"
+      },
+      "communication_useful": false,
+      "assign_at_start": true
+    }
+  ],
+  "events": [
+    {
+      "trigger": {
+        "type": "evidence_fetched",
+        "agent": "a0",
+        "fact": "orbit_altitude"
+      },
+      "action": {
+        "type": "update_document",
+        "shard": "s1",
+        "doc": "orbit",
+        "text": "Tracking summary (revised).\nThe orbit altitude of Merlin is now 454 km after the trim burn.\nInclination is nominal."
+      }
+    }
+  ],
+  "timeout_ms": 20000
+}

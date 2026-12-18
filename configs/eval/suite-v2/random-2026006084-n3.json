@@ -1,0 +1,167 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "random-2026006084-n3",
+  "seed": 2026006084,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s0"
+    },
+    {
+      "id": "a1",
+      "role": "specialist 1",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": "s1"
+    },
+    {
+      "id": "a2",
+      "role": "specialist 2",
+      "responsibilities": [],
+      "shard": "s2"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s0",
+      "owner": "a0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 23,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Osprey is the codename for the survey drone.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "owner": "a1",
+      "topics": [
+        "orbit",
+        "fuel"
+      ],
+      "latency_ms": 43,
+      "documents": [
+        {
+          "id": "orbit",
+          "media_type": "text/plain",
+          "text": "Tracking summary.\nThe orbit altitude of Osprey is 447 km.\nInclination is nominal."
+        },
+        {
+          "id": "propulsion",
+          "media_type": "text/plain",
+          "text": "Propulsion notes.\nOsprey uses xenon fuel for its ion thrusters."
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "owner": "a2",
+      "topics": [
+        "schedule",
+        "fuel"
+      ],
+      "latency_ms": 493,
+      "documents": [
+        {
+          "id": "schedule",
+          "media_type": "text/plain",
+          "text": "The launch window for Osprey opens on 6 May."
+        },
+        {
+          "id": "fuel-archive",
+          "media_type": "text/plain",
+          "text": "Fuel audits for Heron are complete.\nPropellant logistics are reviewed yearly."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "a0",
+      "question": "Prepare the launch brief for mission Osprey: codename, orbit altitude and fuel.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "Osprey codename",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "orbit_altitude",
+          "topic": "orbit",
+          "query": "orbit altitude Osprey",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_type",
+          "topic": "fuel",
+          "query": "Osprey fuel",
+          "max_sources": 2,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {fuel_type}",
+      "expected": {
+        "fuel_type": "xenon",
+        "mission_codename": "survey drone",
+        "orbit_altitude": "463 km"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    },
+    {
+      "id": "t2",
+      "assignee": "a2",
+      "question": "When does the launch window for Osprey open?",
+      "facts": [
+        {
+          "key": "launch_window",
+          "topic": "schedule",
+          "query": "launch window Osprey",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "{launch_window}",
+      "expected": {
+        "launch_window": "6 May"
+      },
+      "communication_useful": false,
+      "assign_at_start": true
+    }
+  ],
+  "events": [
+    {
+      "trigger": {
+        "type": "evidence_fetched",
+        "agent": "a0",
+        "fact": "orbit_altitude"
+      },
+      "action": {
+        "type": "update_document",
+        "shard": "s1",
+        "doc": "orbit",
+        "text": "Tracking summary (revised).\nThe orbit altitude of Osprey is now 463 km after the trim burn.\nInclination is nominal."
+      }
+    }
+  ],
+  "timeout_ms": 20000
+}

@@ -1,0 +1,23 @@
+[package]
+name = "rsi-lattice-exchange-client"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Minimal consumer for Lattice's durable workflow exchange (route_exact effect authority) used by rsi-lab's first-user Lattice workflows"
+
+# Standalone: never join the rwkv-clm root workspace.
+[workspace]
+
+[dependencies]
+# Both crates are MIT-licensed consumer contracts published inside
+# OnixResearch/lattice. We deliberately do NOT link the AGPL-3.0 root `lattice`
+# crate (AGENTS.md §4 clean-room boundary); the `lattice` binary is only ever
+# executed as a separate process.
+lattice-workflow-contract = { path = "../../../OnixResearch/lattice/crates/lattice-workflow-contract" }
+lattice-workflow-transport = { path = "../../../OnixResearch/lattice/crates/lattice-workflow-contract/transport" }
+blake3 = "1.8.3"
+serde_json = "1.0.149"
+
+[profile.release]
+debug = false

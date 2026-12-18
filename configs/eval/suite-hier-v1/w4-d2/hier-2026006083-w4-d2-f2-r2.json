@@ -1,0 +1,218 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "hier-2026006083-w4-d2-f2-r2",
+  "seed": 2026006083,
+  "agents": [
+    {
+      "id": "c0",
+      "role": "root coordinator",
+      "actor": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s-c0"
+    },
+    {
+      "id": "c1",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c0",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": null
+    },
+    {
+      "id": "c2",
+      "role": "team coordinator",
+      "actor": "coordinator",
+      "supervisor": "c0",
+      "responsibilities": [
+        "fuel"
+      ],
+      "shard": null
+    },
+    {
+      "id": "w0",
+      "role": "orbit worker (clone 0)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w0"
+    },
+    {
+      "id": "w1",
+      "role": "fuel worker (clone 0)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w1"
+    },
+    {
+      "id": "w2",
+      "role": "orbit worker (clone 1)",
+      "supervisor": "c1",
+      "responsibilities": [],
+      "shard": "s-w2"
+    },
+    {
+      "id": "w3",
+      "role": "fuel worker (clone 1)",
+      "supervisor": "c2",
+      "responsibilities": [],
+      "shard": "s-w3"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-c0",
+      "owner": "c0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 23,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Kestrel is the codename for the survey drone.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s-w0",
+      "owner": "w0",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 53,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Kestrel is 1584 units.\nThe orbit lead of Kestrel is Eli Novak on duty."
+        },
+        {
+          "id": "orbit-signoff",
+          "media_type": "text/plain",
+          "text": "Eli Novak gives the orbit signoff at 863 hours.\nAna Ruiz gives the orbit signoff at 870 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w1",
+      "owner": "w1",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 31,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Kestrel is 8739 units.\nThe fuel lead of Kestrel is Eli Novak on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w2",
+      "owner": "w2",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 27,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Kestrel is 1584 units.\nThe orbit lead of Kestrel is Eli Novak on duty."
+        },
+        {
+          "id": "orbit-signoff",
+          "media_type": "text/plain",
+          "text": "Eli Novak gives the orbit signoff at 863 hours.\nAna Ruiz gives the orbit signoff at 870 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w3",
+      "owner": "w3",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 896,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Kestrel is 8739 units.\nThe fuel lead of Kestrel is Eli Novak on duty."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "c0",
+      "question": "Compile the status report for mission Kestrel: codename, readings, leads and sign-offs.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "Kestrel codename",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "orbit_reading",
+          "topic": "orbit",
+          "query": "Kestrel orbit reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_reading",
+          "topic": "fuel",
+          "query": "Kestrel fuel reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_lead",
+          "topic": "fuel",
+          "query": "Kestrel fuel lead",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "lead of Kestrel is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "orbit_signoff",
+          "topic": "orbit",
+          "query": "{fuel_lead} orbit signoff",
+          "max_sources": 1,
+          "needs": [
+            "fuel_lead"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Report: {mission_codename} | {orbit_reading} | {fuel_reading} | {fuel_lead} | {orbit_signoff}",
+      "expected": {
+        "fuel_lead": "Eli Novak",
+        "fuel_reading": "8739 units",
+        "mission_codename": "survey drone",
+        "orbit_reading": "1584 units",
+        "orbit_signoff": "at 863 hours"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    }
+  ],
+  "events": [],
+  "timeout_ms": 30000
+}

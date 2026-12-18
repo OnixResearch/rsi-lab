@@ -1,0 +1,29 @@
+//! Pure-Rust tooling and zero-teacher weight-compiler math ported from Python:
+//! - [`custody`]: bit-for-bit `registry.py` parallel tree digests, `registry.jsonl` status, and safe artifact freeze validation.
+//! - [`ablation`]: Student-t95 (`df = n - 1`), 5-arm causal ablation matrix (`#100`), and shared-pool root-to-tip lineage evaluator (`#115`).
+//! - [`gate`]: Option A Compounding RSI Gate evaluating 5 clauses across 8x24 VAL cohorts with Student-t95 and SHA-256 receipts.
+//! - [`planning`]: strict typed planning contract & hyphenated task ID parser (`#135`) plus typed Plan IR validation.
+//! - [`safetensors`]: dependency-free `safetensors` v1 reader/writer with SHA-256 verification.
+//! - [`projection`]: native `float32`/`float64` `Projection.head` forward pass & checkpoint verification.
+//! - [`gdn`]: pure-Rust Gated DeltaNet recurrent state working-memory & multi-agent packed-read verification.
+//! - [`qp`]: zero-teacher (`optimizer_updates = 0`, `teacher_calls = 0`) `float64` orthonormal nullspace projection,
+//!   Cholesky whitening, and FISTA box-constrained dual QP solver with adaptive restart and exact trust-region bisection.
+//! - [`trace`]: causal ordering, monotonic per-agent timestamps, and paired baseline-vs-candidate trace diff audits.
+//! - [`round`]: pure-Rust zero-teacher weight-compiler round orchestrator (`RoundConfig`, `RoundReport`, candidate sweep, Option A gate).
+
+pub mod ablation;
+pub mod compiler;
+pub mod counterfactual;
+pub mod custody;
+pub mod gate;
+pub mod gdn;
+pub mod planning;
+pub mod projection;
+pub mod qp;
+pub mod ratchet;
+pub mod round;
+pub mod safetensors;
+pub mod strategy;
+pub mod trace;
+pub mod vjp;
+pub mod world;

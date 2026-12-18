@@ -1,0 +1,37 @@
+= Vault Note 83: `Nemotron-RoutedSkill-RSI-v5` (`STOP_DEV` / `HOLD_STAY_DEV` — Discovery of Cross-Server `--enable-lora` Punica-Kernel Drift & Same-Server `7W:1L` `14`-Step `G1` Proof)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-06
+* **Sprint:** Sprint 38
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits:** Freeze `dd9e2ef3` (`10/10` tests PASS, `100%` positive control, `0.0%` rule-kill, `100%` `K = 4` router purity & `96.8%` centroid cosine alignment, `0%` chat false-route, `368` prior `v1–v4` EVAL fingerprints excluded, Rust `data-lab` `PASS` with `0` leaks on corpus `175e2b48…` and `G1` lineage `6b9709d4…`)
+* **Verdict:** Binding **`STOP_DEV` (`HOLD_STAY_DEV`)** (`dev_secs = 4,192.05s <= 7,200s`, `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+
+== 1. What Happened & Root-Cause Discovery
+
+`Nemotron-RoutedSkill-RSI-v5` upgraded Path A with `14`-step `G1` training, bit-exact `B = 1` `DEV_GUARD_32`, and symmetric `repair_temp = 0.85` from Step 1.
+
+* **Stage-A Receipts:** `baseline` on `gb10-node-1` (`1,045.01s`, non-LoRA vLLM) scored `DEV_GUARD_32 = 20/32 (62.5%)`, `CG1 = 9/16 (56.2%)`, `CG2 = 6/16 (37.5%)`, `OOF_CHAT_64 = 49/64`, `RET_CODING_48 = 48/48`, `0.0%` trunc. `search-g1` (`827.55s`) solved `28/64` Turn-0 + recovered `22` misses (`91.4%` distinct, `1.7%` trunc, `0` think hits, Rust `data-lab` `PASS`), with Clusters `0` (`7` misses) and `1` (`11` misses) clearing `>= 3` (`c2: 2`, `c3: 2`). `train_g1` (`865.74s`, `28` steps: `14` × `2` clusters, `epochs = 0.875`, `ΔF = 1.40–1.49`, `step0_diff = 0.0`) jumped `CG1` **`4W:0L`** on `c1` (`0W:0L` on `c0`) → admitted `[0, 1]` with **`0` chat/coding losses**, `0.0%` trunc, and `0` think hits.
+* **Cross-Server `--enable-lora` Drift Caused False `STOP_DEV`:** Comparing `G0_raw` from `gb10-node-1:8101` (vLLM *without* `--enable-lora`) against `G1` from `gb10-node-2:8102` (vLLM *with* `--enable-lora`) scored **`4W : 3L` (`p1 = 0.50`, `STOP_DEV`)** — even though **both trained clusters went `4W : 0L`** (`bitpack 6/8 → 8/8`, `parity 5/8 → 7/8`) while **all `3` losses (`0W : 3L`) occurred on the two *untrained* clusters (`dp` `4/8 → 3/8`, `sliding` `5/8 → 3/8`) that routed to untouched `base_model`!**
+
+== 2. Same-Server `B = 1` Verification on `gb10-node-2:8102` (Strictly DEV)
+
+Before stopping `nemotron-fork` (zero `EVAL_CONFIRM` or lockbox access), we ran `G0_raw` (`router = None`) on the **exact same `gb10-node-2:8102` `--enable-lora` server at `B = 1`** and paired it against the already-saved `G1` `DEV_GUARD_32` outputs:
+
+|===
+| Tier-1 Family (`DEV_GUARD_32`, `B = 1`, Same Server `gb10-node-2:8102`) | Trained? | `G0_a0a0` | `G1_a0a0` | Fixed : Broken
+
+| `ss_bv64_bitpack_merge_lanes` (Cluster `0`) | **Yes (`14` steps)** | `5/8` | **`8/8` (`100%`)** | **`3W : 0L`**
+| `ss_py_parity_shortest_path` (Cluster `1`) | **Yes (`14` steps)** | `4/8` | **`7/8` (`87.5%`)** | **`4W : 1L`**
+| `ss_py_dp_forbid_run` (Cluster `3`) | No (`base_model`) | `3/8` | `3/8` | **`0W : 0L` (bit-exact)**
+| `ss_py_sliding_subarray_mod` (Cluster `2`) | No (`base_model`) | `3/8` | `3/8` | **`0W : 0L` (bit-exact)**
+| **Total (`N = 32`)** | **2/4 clusters** | **`15/32` (`46.9%`)** | **`21/32` (`65.6%`)** | **`7W : 1L` (`+18.75 pp`, `p1 = 0.0352`)**
+|===
+
+This establishes a hard serving-parity law for `Nemotron-3.5` vLLM: **`--enable-lora` Punica-aware GEMM kernels shift `base_model` outputs vs non-LoRA vLLM (`5/32` flips even at `B = 1`), whereas same-server `--enable-lora` `B = 1` evaluation is `100.0%` bit-exact (`0W : 0L` on all `16/16` unrouted prompts).**
+
+== 3. Next Wave (`Nemotron-RoutedSkill-RSI-v6`)
+
+Eliminate cross-server baseline drift permanently (and save `~750s` DEV budget!) by removing the separate `gb10-node-1` baseline stage and evaluating **BOTH `G0_raw` and `G1`/`G2` directly on the exact same `gb10-node-2:8102` `--enable-lora` server** in `train-and-gate-g1` (`B = 1` `DEV_GUARD_32` + `B = 1` retention) and `eval-stage-b` (`B = 1` `EVAL_CONFIRM` + `B = 1` retention), plus `repair_turns = 3` in `search-g1` (`+~60s`) so `3–4` clusters cleanly clear `>= 3` recoveries.

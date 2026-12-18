@@ -1,0 +1,38 @@
+= Vault Note 119 — Sprint 72b: `Qwen4-RoutedSkill-RSI-v13` Early Stage-A `VOID_HARNESS_DEFECT` (`search_g1` `trunc = 6/116 [5.17%]` at `repair_temp = 1.25`; `0.0s` VAL, `0` Lockbox)
+:date: 2026-12-15
+:wave: Qwen4-RoutedSkill-RSI-v13
+:verdict: VOID_HARNESS_DEFECT
+:regime: sleep_consolidation
+:upstream_friction: none
+
+== Summary
+
+`Qwen4-RoutedSkill-RSI-v13` (pre-VAL freeze `a86482ed`, `base_seed = 2027031300`, `STAGE0_APPROVE`, `47` excluded prior EVAL manifests / `3,408` excluded fingerprints, `0` overlaps across all `60` prior EVAL manifests) ran through the 16-node typed Lattice Nickel DAG (`workflows/qwen4-routed-skill-rsi-v13.ncl`) on the 3-Spark DGX GB10 parallel fleet and aborted cleanly at **Node 1 (`search-g1-and-datalab`)** after `9` minutes (`956.06s` DEV worker-secs) with **`[VOID_HARNESS_DEFECT] search_g1 trunc=0.051724 think=0 distinct=1.0`**, spending **`0.0s` VAL** and **`0` blind `python-algo-t4` lockbox calls** (`0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+
+Incumbent `vllm_dsv41` was cleanly restored across all three Sparks (`gb10-node-1`, `gb10-node-2`, `gb10-node-3`) immediately upon completion.
+
+== Measured Node-1 DEV Receipt (`0.0s` VAL / `0` Lockbox)
+
+[cols="2,1,2,1", options="header"]
+|===
+| Metric | `v13` Measured | Threshold | Status
+| `search_g1` `total_tasks` / `total_calls` | `48` Tier-3 tasks / `116` calls | `3` repair turns at `repair_temp = 1.25` | —
+| `g0_solved_count` / `recovered_misses_count` | `17/48` Turn-0 / `16` recovered | — | —
+| `trunc_rate` (raw token IDs) | **`6 / 116 (5.1724%)`** | `<= 5.0%` (`AGENTS.md §6.2`) | **FAIL (`VOID_HARNESS_DEFECT`, +1 call over cap)**
+| `raw_think_hits` / `distinct_ratio` | `0` / `1.000` | `0` / `>= 0.90` | PASS
+| Budget Ledger | `DEV = 956.06s` (`wall = 536.52s`); **`VAL = 0.0s`**; **`lockbox_calls = 0`** | `DEV <= 7,200s`, `VAL <= 7,200s` | PASS
+|===
+
+== Root-Cause Finding & Next-Wave Action (`v14`)
+
+Across `v11–v13` on `Qwen/Qwen4-35B-A3B-FP8`, `--repair-temp 1.25` exhibited high truncation variance during multi-turn DEV repair search (`0.92%` in `v12` vs `5.17%` in `v13` — 1 call over the strict `<= 5.0%` instrument cap, which also depressed recoveries from `24 -> 16`). Note that `repetition_penalty = 1.05` (`v10b`) already proved harmful for Qwen4 repair search (`trunc 2.42% -> 7.38%`), so standard unified decode (`rep_pen = 1.0`) must be kept intact.
+
+**Next step (`Qwen4-RoutedSkill-RSI-v14`):** Lower `--repair-temp` from `1.25` to **`0.95`** (retaining `>= 90%` candidate distinctness while curbing high-temperature runaway loops and preserving `rep_pen = 1.0`) while keeping `v13`'s `STAGE0_APPROVE` `DEV_GUARD_40` (`--guard-per-family 10`) + `pos_all_solved = true` Cluster-1 parity + stabilized Arm-C (`15` steps / `lr = 2.6e-4` / `kl = 0.035`) + `EVAL_TIER4_24` + `6`-cohort `python-algo-t4` blind lockbox unchanged.
+
+== Artifacts & Governance Footer
+
+* **Pre-VAL Freeze Commit:** `a86482ed`
+* **Workflow DAG:** `workflows/qwen4-routed-skill-rsi-v13.ncl`
+* **Preregistration:** `docs/prereg/qwen4-routed-skill-rsi-v13.md`
+* **Aggregate Receipts:** `data/evidence/qwen4_routed_skill_rsi_v13/{stage_search_g1,budget_ledger,corpus_summary}.json`
+* **Campaign Ledger (`§2.8`):** `sleep_consolidation` / `VOID_HARNESS_DEFECT` (Node 1 DEV, `0.0s` VAL, `0` lockbox) | remaining existing-campaign `α` unchanged (`0.0` spent) | `no_advance_streak` unchanged | `Upstream Friction: none`

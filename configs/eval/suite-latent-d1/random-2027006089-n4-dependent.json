@@ -1,0 +1,240 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "random-2027006089-n4-dependent",
+  "seed": 2027006089,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s0"
+    },
+    {
+      "id": "a1",
+      "role": "specialist 1",
+      "responsibilities": [
+        "orbit"
+      ],
+      "shard": "s1"
+    },
+    {
+      "id": "a2",
+      "role": "specialist 2",
+      "responsibilities": [],
+      "shard": "s2"
+    },
+    {
+      "id": "a3",
+      "role": "specialist 3",
+      "responsibilities": [],
+      "shard": "s3"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s0",
+      "owner": "a0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 16,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Osprey is the codename for the relay satellite.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s1",
+      "owner": "a1",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 37,
+      "documents": [
+        {
+          "id": "orbit",
+          "media_type": "text/plain",
+          "text": "Tracking summary.\nThe orbit altitude of Osprey is 405 km.\nInclination is nominal."
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "owner": "a2",
+      "topics": [
+        "schedule",
+        "fuel"
+      ],
+      "latency_ms": 574,
+      "documents": [
+        {
+          "id": "schedule",
+          "media_type": "text/plain",
+          "text": "The launch window for Osprey opens on 16 May."
+        },
+        {
+          "id": "fuel-archive",
+          "media_type": "text/plain",
+          "text": "Fuel audits for Heron are complete.\nPropellant logistics are reviewed yearly."
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "owner": "a3",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 29,
+      "documents": [
+        {
+          "id": "propulsion",
+          "media_type": "text/plain",
+          "text": "Propulsion notes.\nOsprey uses xenon fuel for its ion thrusters."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "a0",
+      "question": "Prepare the launch brief for the relay satellite: mission codename, orbit altitude and fuel.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "codename relay satellite",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "Mission ",
+            "before": " is"
+          }
+        },
+        {
+          "key": "orbit_altitude",
+          "topic": "orbit",
+          "query": "orbit altitude {mission_codename}",
+          "max_sources": 1,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        },
+        {
+          "key": "fuel_type",
+          "topic": "fuel",
+          "query": "{mission_codename} fuel",
+          "max_sources": 2,
+          "needs": [
+            "mission_codename"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {fuel_type}",
+      "expected": {
+        "fuel_type": "xenon",
+        "mission_codename": "Osprey",
+        "orbit_altitude": "421 km"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    },
+    {
+      "id": "t2",
+      "assignee": "a2",
+      "question": "When does the launch window for Osprey open?",
+      "facts": [
+        {
+          "key": "launch_window",
+          "topic": "schedule",
+          "query": "launch window Osprey",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        }
+      ],
+      "answer_template": "{launch_window}",
+      "expected": {
+        "launch_window": "16 May"
+      },
+      "communication_useful": false,
+      "assign_at_start": true
+    }
+  ],
+  "events": [
+    {
+      "trigger": {
+        "type": "evidence_fetched",
+        "agent": "a0",
+        "fact": "orbit_altitude"
+      },
+      "action": {
+        "type": "update_document",
+        "shard": "s1",
+        "doc": "orbit",
+        "text": "Tracking summary (revised).\nThe orbit altitude of Osprey is now 421 km after the trim burn.\nInclination is nominal."
+      }
+    },
+    {
+      "trigger": {
+        "type": "fact_known",
+        "agent": "a0",
+        "fact": "mission_codename"
+      },
+      "action": {
+        "type": "update_task",
+        "task": "t1",
+        "question": "Changed: give the codename, orbit altitude and launch window instead.",
+        "facts": [
+          {
+            "key": "mission_codename",
+            "topic": "mission",
+            "query": "codename relay satellite",
+            "max_sources": 1,
+            "needs": [],
+            "value": {
+              "after": "Mission ",
+              "before": " is"
+            }
+          },
+          {
+            "key": "orbit_altitude",
+            "topic": "orbit",
+            "query": "orbit altitude {mission_codename}",
+            "max_sources": 1,
+            "needs": [
+              "mission_codename"
+            ],
+            "value": null
+          },
+          {
+            "key": "launch_window",
+            "topic": "schedule",
+            "query": "launch window {mission_codename}",
+            "max_sources": 1,
+            "needs": [
+              "mission_codename"
+            ],
+            "value": null
+          }
+        ],
+        "answer_template": "Brief: {mission_codename} | {orbit_altitude} | {launch_window}",
+        "expected": {
+          "launch_window": "16 May",
+          "mission_codename": "Osprey",
+          "orbit_altitude": "421 km"
+        }
+      }
+    }
+  ],
+  "timeout_ms": 20000
+}

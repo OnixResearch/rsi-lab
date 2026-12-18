@@ -1,0 +1,119 @@
+{
+  "format": "rwkv-clm-sleep-protocol/1",
+  "issue": "https://github.com/OnixResearch/rwkv-clm/issues/4",
+  "label": "Sleep-inspired, not a reproduction",
+  "initial_checkpoint_sha256": "REPLACE_WITH_THE_COMMON_INITIAL_CHECKPOINT_SHA256_BEFORE_A_RUN",
+  "arms": {
+    "order": [
+      "frozen_baseline",
+      "explicit_retrieval",
+      "replay_only",
+      "consolidation_candidate"
+    ],
+    "replay_only": {
+      "objective": "sequential adaptation plus a fixed-budget TRAIN replay pool, no new consolidation objective",
+      "parameters": "frozen base weights; projection/head trainable exactly as selflearn",
+      "synthetic_rows": 0,
+      "compute_s": 3600
+    },
+    "consolidation_candidate": {
+      "objective": "an isolated, explicitly specified adapter/head objective that distils authorized earlier experience while the new phase is learned",
+      "distills": "candidate-action distributions over the earlier phases' authorized TRAIN rows, selected by source identity; not token-level KD",
+      "sample_selection": "round-robin over earlier-phase source identities, disjoint from the selection cohort; the same rows the replay-only arm may use",
+      "candidate_action_kl_is_not_token_kd": true,
+      "parameters": "frozen base weights; the same projection/head as replay-only",
+      "synthetic_rows": 0,
+      "compute_s": 3600,
+      "capacity_matched_ablation": true
+    },
+    "frozen_baseline": {
+      "updates": 0,
+      "retrieval": false
+    },
+    "explicit_retrieval": {
+      "updates": 0,
+      "retrieval": "bounded, current, authorized source-memory reads only"
+    }
+  },
+  "schedule": {
+    "A": {
+      "task_family": "family-A",
+      "source_manifest_sha256": "REPLACE_WITH_MANIFEST_SHA256",
+      "trainable": [
+        "projection"
+      ],
+      "candidate_set": "top4",
+      "exposure": 1200,
+      "stopping_rule": "validation accuracy plateaus for three evaluations"
+    },
+    "B": {
+      "task_family": "family-B",
+      "source_manifest_sha256": "REPLACE_WITH_MANIFEST_SHA256",
+      "trainable": [
+        "projection"
+      ],
+      "candidate_set": "top4",
+      "exposure": 1200,
+      "stopping_rule": "validation accuracy plateaus for three evaluations"
+    },
+    "C": {
+      "task_family": "family-C",
+      "source_manifest_sha256": "REPLACE_WITH_MANIFEST_SHA256",
+      "trainable": [
+        "projection"
+      ],
+      "candidate_set": "top4",
+      "exposure": 1200,
+      "stopping_rule": "validation accuracy plateaus for three evaluations"
+    }
+  },
+  "budgets": {
+    "replay_rows": 5000,
+    "updates": 4000,
+    "wall_clock_s": 21600
+  },
+  "seeds": {
+    "development": [
+      2026110101,
+      2026110102,
+      2026110103
+    ],
+    "selection": [
+      2026110201,
+      2026110202,
+      2026110203
+    ],
+    "final": [
+      2026110301,
+      2026110302,
+      2026110303
+    ]
+  },
+  "gates": {
+    "decision_accuracy": {
+      "min_acquisition": 0.05,
+      "max_worst_forgetting": 0.3
+    },
+    "closed_loop_success": {
+      "min_acquisition": 0.05,
+      "max_worst_forgetting": 0.3
+    }
+  },
+  "preregistered_targets": {
+    "decision_accuracy": 0.6,
+    "closed_loop_success": 0.4
+  },
+  "reset_before_every_episode": [
+    "recurrent state",
+    "inboxes",
+    "temporary context",
+    "mutable caches"
+  ],
+  "unauthorized_by_this_protocol": [
+    "backbone retraining",
+    "live deployment",
+    "automatic promotion",
+    "new authority mechanism",
+    "compute spending"
+  ]
+}

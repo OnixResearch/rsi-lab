@@ -1,0 +1,63 @@
+= Sprint 17 — Strict `<= 64 B` Typed-Wire Heterogeneous Repair Swarm (`Wave U1-Typed`), Decisive `72`-Anchor `P_null` Retention Kill-Switch (`Wave W2`: `KEEP_PNULL` & `LORA_BEATS_ALGEBRAIC`), and DEV-Only `L1/L2/L3` Futility Ladder (`Wave C7-Dev`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, sprint17, wave-u1-typed, wave-w2, wave-c7-dev, pure-rust, cuda, noble-lang, typed-wire, counterexample-repair, heterogeneous-swarm, pnull-killswitch, retention-audit, futility-gate
+:updated: 2026-11-30
+
+== 1. Overview & Strict Governance Custody
+
+Sprint 17 executed **three decisive 100% Pure-Rust + CUDA (+ mainline `llama-server` for `Inkling-2-Mini`) GPU waves** across the 3-Spark DGX GB10 cluster (`gb10-node-3`, `gb10-node-2`, `gb10-node-1`), pinning `OnixResearch/noble-lang @ 9b6a8d76` strictly read-only (`git archive 9b6a8d76`, `noble_repo_writes = 0`), enforcing fail-closed runtime GPU-cap `bail!` (`<= 1,620s < 1,650s < 1,800s`) inside every runner, spending `0` external lockboxes and `0.0` existing-campaign `α`, and passing independent zero-loophole line-by-line adversarial `FINAL_APPROVE` from `auditor14` (`#384`, `#386`, `#388`).
+
+Sprint 17 locked in **three load-bearing engineering findings**:
+
+1. **Main Deliverable (`Wave U1-Typed`):** On `64` fresh paraphrased 3-input 4-stage compositions (`32` unseen families, strict `<= 64 B` hard wire cap, `0` prompt truncation, `125` hidden spec-oracle vectors strictly outside the repair loop), heterogeneous `Qwen3-8B + Inkling-2-Mini` counterexample-directed repair (`arm_b_hetero_scouts_repair`) reached **`56/64 (87.5%)` tasks / `24/32 (75.0%)` strict families** (`0` parse fails, `0` lowering fails, `0` hidden spec overfitting, `54 B` max wire), crushing rules-only (`28/64`, `p_2 = 4.26e-6`), crushing single-scout `Qwen3-8B` repair (`14/64`, **`p_2 = 4.55e-13`**, `3.56×` higher verified tasks/GPU-s), AND crushing blind hetero retry (`45/64`, **`p_2 = 7.39e-3`**, cluster `12 vs 2` `p_2 = 1.29e-2`, `1.79×` higher verified tasks/GPU-s).
+2. **`P_null` & Weight-Editing Kill-Switch (`Wave W2` — `KEEP_PNULL` & `LORA_BEATS_ALGEBRAIC`):** Scaling `P_null` from `8` anchors (`Z16-C`) to **`72` diverse anchors** and comparing against **equal-norm unprojected LoRA (`||ΔW||_F = 3.94091`, `rel_norm_diff = 3.30e-7`)** on a **brand-new `48`-probe fresh sealed retention audit** proved `arm_2_pnull_projected_lora` hit **`64/64` tasks** with **`0` sealed-audit losses (`23/23` kept, `+5` gained)** vs **`16` sealed-audit losses (`7/23` kept, `p_2 = 4.01e-5`)** for equal-norm unprojected LoRA (`0/12` & `0/32` legacy collapse vs `12/12` & `32/32`), AND beat closed-form gradient-informed algebraic edit (`44/64`, `0` sealed losses) by **`+20/64` (`p_2 = 1.91e-6`)** at matched total wall cost (`663.1s` vs `654.3s`).
+3. **DEV Futility Gate (`Wave C7-Dev` — `FAIL_CLOSE_NOBLE_1B5_SLEEP_LINE`, `0` External Lockboxes Wasted):** Fixing C6's `80`-step under-training (`grad_accum = 4`, `100` steps, live `noble-stepper` `134,528` checks / `0` leaked arenas, real BF16 `weights_sha256`) cleared Clauses 1–3 (`100%` positive control, `G0` DevEval `32/32` & `28/32`, `FixedWakeProbe` `2->3->5` & `2->6->7 / 16`, breaking above zero on `L2` 2-edit `0->2` greedy / `0->5` & `0->3` Wake while mapping a clean `0/16` cliff on `L3`), and honestly failed Clause 4 (`0/2` seeds: Seed 0 `G1 3/24 < frozen_G0 4/24` on `Forge-2`; Seed 1 beat frozen `G0` on BOTH `Forge-2` `9 vs 7` & `Forge-3` `7 vs 3` yet leaked `-2/-3` untouched `Ret32` losses under `8`-anchor `P_null`), saving an external lockbox.
+
+== 2. Wave `U1-Typed` — Strict `<= 64 B` Typed-Wire Heterogeneous Repair Swarm (`gb10-node-3`)
+
+* **Artifacts & Custody:** Merge commit `c67bd801` (pre-GPU freeze `cfe60bdb`, evidence `cfcaf8f0`, `crates/rsi-runner/src/typed_swarm_u1.rs`, `data/evidence/wave_u1_typed_swarm.json` `sha256 = d60ee2e702e395fd8f0312db721dd501cd60128cf9404e2d80fd7ff655f29825`, `1,502.46s < 1,620s` bail cap, `optimizer_updates = 0`, `teacher_calls = 0`, `0` warnings, `6/6` tests PASS, `0` leaks).
+* **Pre-GPU Verification & Firewall:** `64/64 (100%)` oracle-record lowering via live `noble-stepper @ 9b6a8d76` (`128/128` BV64 vectors, `0` leaked arenas); `4/4` oversized (`65..128 B`), `8/8` malformed, and `3/3` invalid semantic adversarial records rejected fail-closed (`max_accepted_wire_bytes_all_arms = 54 B <= 64 B`, `accepted_oversized_all_arms = 0`); `64/64` full-`{spec}` tokenization survival verified live on both scouts (`0` truncation, eliminating Z16-C's `384`-token bug); `125` hidden spec-oracle vectors strictly outside the repair loop (`0` `hidden_spec_fail` across all arms).
+* **Matched-Budget Shootout (`N = 64` Tasks / `32` Unseen Families):**
+  * `arm_0_rules_only_parser` (`0` GPU, `0.13s` CPU): `28/64 (43.8%)` tasks, `8/32 (25.0%)` strict families (`0/0/36/0` fails).
+  * `arm_a_single_qwen3_repair` (`392.39s` GPU): `14/64 (21.9%)` tasks, `4/32 (12.5%)` strict families (`2/5/43/0` fails, `0.0357` tasks/GPU-s).
+  * **`arm_b_hetero_scouts_repair` (`Q -> I -> I`, `440.40s` charged GPU across both models):** **`56/64 (87.5%)` tasks, `24/32 (75.0%)` strict families (`0/0/8/0` fails, `+46` second-scout wins, `0.1272` verified tasks/GPU-s, `0.0545` families/GPU-s)**.
+  * `arm_c_hetero_scouts_blind_retry` (`Q -> I -> I`, `633.05s` charged GPU): `45/64 (70.3%)` tasks, `19/32 (59.4%)` strict families (`0/0/19/0` fails, `+35` second-scout wins, `0.0711` verified tasks/GPU-s).
+  * `arm_d_single_inkling_repair`: cleanly `skipped_budget_guard` (`1,502.3s >= 1,200s` guard).
+* **Exact Paired McNemar `p_2` & Strict Pre-Registered Verdict:**
+  * **A vs B (Multi-Scout):** Task `56 vs 14` (`+42/-0`, **`p_2 = 4.55e-13`**); Family strict `24 vs 4` (`+20/-0`, **`p_2 = 1.91e-6`**); Cluster `27 vs 0` (**`p_2 = 1.49e-8`**); **`3.56×`** higher verified tasks/GPU-s.
+  * **B vs C (Counterexample Repair vs Blind Retry):** Task `56 vs 45` (`+13/-2`, **`p_2 = 7.39e-3`**); Cluster `12 vs 2` (**`p_2 = 1.29e-2`**); Family strict `24 vs 19` (`+7/-2`, `p_2 = 0.1797`); **`1.79×`** higher verified tasks/GPU-s.
+  * **B vs Rules-Only:** Task `56 vs 28` (`+33/-5`, **`p_2 = 4.26e-6`**); Family strict `24 vs 8` (`+17/-1`, **`p_2 = 1.45e-4`**).
+  * **Pre-Registered Verdict (`NO_ADVANCE_INVESTIGATE`, zero gate loosening):** Clauses `(a)`, `(c)`, and `(d)` PASS; Clause `(b)` missed strictly by `2` families (`24/32 < 26/32`, despite `56/64 >= 52/64` tasks and `0` parse fails; all `8` remaining misses were single-variant misses across `8` distinct families).
+
+== 3. Wave `W2` — Bounded Weight-Editing & `72`-Anchor `P_null` Retention Kill-Switch (`gb10-node-2`)
+
+* **Artifacts & Custody:** Merge commit `607ff27f` (pre-GPU freeze `6e8eb497`, evidence `878eefe2`, `crates/rsi-runner/src/weight_edit_killswitch_w2.rs`, `data/evidence/wave_w2_pnull_killswitch.json` `sha256 = 68490d91cff0540395e7f1f4afed7e71b827c68359bfee42e20a42953ee6b1e9`, `1,470.26s < 1,620s` bail cap, `teacher_calls = 0`, `0` warnings, `8/8` tests PASS, `0` leaks, `base_restore_exact = true`).
+* **Design:** `RegVM64` (`160` DEV train + `24` DEV-VAL + `64` fresh held-out executable tasks, `128` BV64 vectors/task), **`72`-anchor `P_null` SVD basis** (`L12–L23` + `lm_head`, mean rank `~8%` of `2,048`), brand-new **`96`-probe retention suite** (`48` dev-select / `48` fresh sealed audit opened strictly in Phase 2 after all 5 snapshots were frozen & real BF16 `weights_sha256` hashed), and exact BF16 norm match between `arm_2` (`||ΔW||_F = 3.94091260`) and `arm_3_matched` (`3.94091391`, `rel_norm_diff = 3.30e-7 < 1e-4`).
+* **4-Arm Results (`kept / gained / lost` on Fresh Sealed `48`-Probe Audit):**
+  * `arm_0_frozen_base` (`0` upd, `19.2s`): `6/64` tasks, `sealed_audit_48` `23/48` (`23/0/0`), legacy `12/12` & `32/32`.
+  * `arm_1_algebraic_closed_form_edit` (`0` iterative upd, `654.3s`, `||ΔW||_F = 0.1473`, `dev_val_nll = 0.0663`): **`44/64` tasks** (`p_2 = 7.28e-12` vs base), **`sealed_audit_48` `23/48` (`23/0/0`, `0` lost)**, legacy `12/12` (`0` lost) & `31/32` (`1` lost).
+  * **`arm_2_pnull_projected_lora` (`64` upd, `663.1s`, `||ΔW||_F = 3.9409`, `dev_val_nll = 0.0019`):** **`64/64` tasks** (`p_2 = 6.94e-18` vs base; **`+20/64` vs `arm_1` `p_2 = 1.91e-6`**), **`sealed_audit_48` `28/48` (`23` kept / `+5` gained / `0` LOST!)**, `dev_select_48` `22/48` (`20/2/1`), legacy **`12/12` (`0` lost) & `32/32` (`0` lost)**.
+  * `arm_3_unprojected_lora_matched_norm` (`64` upd, `606.0s`, **identical `||ΔW||_F = 3.9409`**): `64/64` tasks, **`sealed_audit_48` collapsed to `10/48` (`7` kept / `3` gained / `16` LOST!! `arm_2 vs arm_3` `p_2 = 4.01e-5`)**, `dev_select_48` `6/48` (`15` lost), legacy **`0/12` (`12` lost) & `0/32` (`32` lost)** (raw unrescaled `||ΔW||_F = 4.1307`: `9/48`, `16` lost).
+* **Pre-Registered Kill-Switch Verdicts:** **`KEEP_PNULL`** (`arm_2` `0` sealed losses vs `16` losses in equal-norm unprojected LoRA) and **`LORA_BEATS_ALGEBRAIC`** (`64/64` vs `44/64`, `p_2 = 1.91e-6`, matched total cost `663.1s` vs `654.3s`).
+
+== 4. Wave `C7-Dev` — DEV-Only `L1/L2/L3` Difficulty Ladder & 4-Clause Futility Gate (`gb10-node-1`)
+
+* **Artifacts & Custody:** Merge commit `7bbc19c4` (pre-GPU freeze `ebfb6e12`, evidence `b07e49c9`, `crates/rsi-runner/src/noble_dev_futility_c7.rs`, `data/evidence/wave_c7_noble_dev_futility.json` `sha256 = 9aa2f5a5d585bfd944e6e72f711bb2c59862eaeb8b0d4eaff766e965901e7bdc`, `1,527.67s < 1,620s` bail cap, `0` external lockboxes spent, `environment-lab` untouched, `0` warnings, `8/8` tests PASS, `0` leaks).
+* **Results (`2` Full Seeds, `grad_accum = 4`, `100` `G0` steps, `78` live `noble-stepper` `eval-batch` calls / `134,528` checks / `0` leaked arenas, `9` distinct real BF16 `weights_sha256`):**
+  * **Clause 1 (Positive Control & Live Parity):** **PASS** (`64/64`, `8,192/8,192`, `0/4` negative tamper rejected).
+  * **Clause 2 (`G0` In-Dist Greedy `DevEval >= 8/32`):** **PASS (`2/2`: `32/32`, `28/32`)**.
+  * **Clause 3 (`FixedWakeProbe` Wake `> 0` & Rising `G2 > G0`):** **PASS (`2/2`: `2->3->5`, `2->6->7 / 16`)**.
+  * **Difficulty Cliff Mapped:** `L1` (`1`-edit) climbed `6->8` & `2->9 / 16` greedy (`8->10` & `8->14` Wake); **`L2` (`2`-edit) broke above zero** (`0->2` greedy in both seeds, `0->5` & `0->3` Wake); **`L3` (`>= 3`-edit) stayed `0/16` across `G0..G2`**.
+  * **Clause 4 (Producer `G1 > G0` on `F2` & `G2 > G0` on `F3` + `0` Untouched `Ret32` Losses):** **FAIL (`0/2`)** — Seed 0 `G1 3/24 < frozen_G0 4/24` on `Forge-2` (`G2 6/24 > 1/24` on `Forge-3`); Seed 1 beat frozen `G0` on BOTH `Forge-2` (`9 vs 7`) and `Forge-3` (`7 vs 3`) yet suffered `2, 2, 3` untouched `Ret32` losses under `8`-anchor `P_null` -> **`FAIL_CLOSE_NOBLE_1B5_SLEEP_LINE`** (preserving external lockbox cleanly).
+
+== 5. Mandatory Campaign Ledger Status (`AGENTS.md` §2.8)
+
+All Sprint 17 waves ran strictly under default-off experimental regimes (`--enable-experiment`, `campaign_alpha_spent = 0.0`, `teacher_calls = 0`, `0` protected-file mutations):
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`
+* `epistemic-v2-sssm-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`af95950c`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `self-repair-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`ef30bf74`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `epistemic-foraging-20261124`: `ACTIVE`, latest verdict `ADVANCE` (`46c04db5`), `remaining_alpha = 0.045`, `no_advance_streak = 0/5`
+* `beyond-rules-20261122`: `ACTIVE`, latest verdict `ADVANCE` (`5584fa80`), `remaining_alpha = 0.035`, `no_advance_streak = 0/5`
+* `served-parent-20261121`: `CLOSED`, `STOP / NO_ADVANCE`, `remaining_alpha = 0.015`, `no_advance_streak = 5/5`

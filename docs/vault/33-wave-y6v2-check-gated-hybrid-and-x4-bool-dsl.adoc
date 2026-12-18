@@ -1,0 +1,45 @@
+= Wave Y6-v2 & Wave X4 — Pareto-Dominating Check-Gated Cross-Family Hybrid (`RWKV-7` + `Qwen3-8B`), Contrastive `E = 2` Norm-Balanced Mixing & Pure-Rust DSL Boolean Upgrade (`&&`/`||`/`!`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-y6v2, wave-x4, hybrid, model-mixing, ties, contrastive-router, boolean-dsl, zero-check, inkling-2-mini
+:updated: 2026-11-28
+
+This note records two strictly cap-compliant (`<= 1,800s` dev GPU cap), independently audited (`WAVE_Y6V2_FINAL_APPROVE` `#119`, `WAVE_X4_FINAL_APPROVE` `#115`), default-off (`0.0` existing-campaign `α`, `teacher_calls = 0`) waves closing the exact root causes diagnosed in Wave Y6 and Wave X3-f.
+
+== 1. Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Active campaigns (unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125` (`α = 0.035`), `self-repair-20261125` (`α = 0.045`), `epistemic-foraging-20261124` (`α = 0.045`), `beyond-rules-20261122` (`α = 0.035`): all `ACTIVE`, streak `0/5`. `served-parent-20261121`: `CLOSED` (`5/5`).
+
+== 2. Wave Y6-v2 — Norm-Balanced Mixing, Contrastive LOFO `E = 2` Routers & Pure Check-Failure Hybrid
+
+* **Commit & Artifact:** `OnixResearch/rsi-lab @ 823b131e` (merging `2ad6e955`), `crates/rsi-runner/src/hybrid_mix.rs` (`--v2-normalized`), `runs/wave-y6v2/20261128-hybrid-mix-v2/HYBRID_MIX_V2_RESULTS.json` (`sha256 = 6ac016a2b86c655c895e0cb707e7b766d079369c36d16b63a9469e3eaa51b06d`, `66,546` B, `0` host-local paths, `gb10-node-2` `NVIDIA GB10`, **`total_wall_sec = 1,184.03s <= 1,800s`** [`within_dev_gpu_cap = true`, `-797.24s` / `-40.2%` vs Wave Y6; `+84.03s` over `1,100s` stretch target honestly disclosed], `regime = "sleep_consolidation"`, `optimizer_updates = 6`, `birth_max_abs_logit_diff = 0.0`, `12/12` `0`-regression retention across all 6 arms).
+* **Verdict:** `TRACK_A_NORM_BAL_WINS_AND_TRACK_B_CHECK_GATED_PARETO_DOMINATES`.
+
+=== Track A — Equal-Frobenius-Norm Balancing & Contrastive LOFO Routers (`N = 36` Unseen + `12` Ret)
+* **Norm Balancing Verified Exact:** `lm_head` ratio **`7.95× -> 1.00×`** (`target = 0.00503`), `expert_val` ratio **`1.55× -> 1.00×`**.
+* **Contrastive LOFO Exclusivity:** Flipped `router_cos` **`+0.8335 -> -0.8362`**, yielding near-perfect 0-perturbation prefill EVAL gates (**`A_on_A = 0.9548`, `B_on_A = 0.0115`, `A_on_B = 0.0016`, `B_on_B = 0.9983`, `on_ret = 0.0001`**).
+* **Results:**
+  * **`arm_mix_ties_norm_bal`** (`k=0.6, s=0.85`): lifted TIES **`12/36 -> 15/36`** (`9/18` Loops, beating frozen 24L base `14/36`, `36/36` NLL wins `t = -12.83`, `12/12` retention, `20.3s` via Wave Y3 batched CUDA!).
+  * `arm_mix_modular_contrastive_e2_norm_bal` (`12/36`, `12/12` retention, `t = -2.82`) cleanly isolated the remaining two failure modes: geometric-mean upscaling amplified `spec_a`'s shared `lm_head` delta `2.82×`, and mid-loop `if` tokens lifted Expert B's token-level gate `0.011 -> 0.213` — motivating sequence-locked prompt-level routing + `min(||A||, ||B||)` scaling.
+
+=== Track B — Pure Public-Check-Failure Escalation Pareto-Dominates `Qwen3-8B`
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`N = 36`, `B = 1` Sequential, `0` Memoization) | Loop A (`18`) | Branch B (`18`) | Total (`36`) | Calls (`R/Q`) | Esc Rate | Silent False Pass | Wall (`s`)
+| `arm_hybrid_rwkv7_only` | `6/18` | `6/18` | `12/36` (`33.3%`) | `36 / 0` | `0.0%` | `0` | `60.3`
+| `arm_hybrid_qwen3_only` | `18/18` | `6/18` | `24/36` (`66.7%`) | `0 / 36` | `100.0%` | — | `292.0`
+| **`arm_hybrid_check_gated_router`** | **`18/18`** | **`6/18`** | **`24/36` (`66.7%`)** | **`36 / 24`** | **`66.7%`** | **`0`** | **`259.9` (`1.123×` faster)**
+|===
+
+* **Pareto Dominance Achieved:** Preserved **`100.0%`** of `Qwen3-8B`'s accuracy (`+12/-0` vs `RWKV-7`, `p_2 = 4.88e-4`), `0` silent false passes, `0` uncertainty-only escalations, and **`1.123×` wall-clock speedup (`-11.0%` wall)** over `Qwen3-8B` alone!
+
+== 3. Wave X4 — Pure-Rust DSL Boolean Upgrade (`&&`/`||`/`!`) & Cap-Compliant Zero-Check Benchmark
+
+* **Commit & Artifact:** `OnixResearch/rsi-lab @ d4206d65` (`46768de3`), `crates/rsi-runner/src/tts_synthesis.rs`, `crates/rsi-runner/examples/rust_dsl_vm_eval.rs`, `scripts/wave_x4_sym_runner.py`, `runs/wave-x4/20261128-sym-bool-zero-chk/WAVE_X4_SYM_RESULTS.json` (`sha256 = 8979c636aae22189eb43f7a2c0f2307049f03927169d2d7e350562861d813c22`, `21,262` B, `0` host-local paths, `gb10-node-3` `Inkling-2-Mini`, **`total_wall_sec = 1,342.94s <= 1,800s`** [`within_dev_gpu_cap = true`; `+142.94s` over `1,200s` stretch target honestly disclosed], exact `max_new_tokens = 384` parity across all 4 arms).
+* **Pure-Rust Compiler Upgrade Verified:** Short-circuit `&&`, `||`, unary `!` (`and`/`or`/`not`, `true`/`false`, parenthesized compound conditions) compiled directly into existing VM opcodes with `0` clippy warnings, `6/6` `tts_synthesis` + `6/6` `lisp_composition` tests, and **`32/32` (`256/256` probes)** pre-GPU dual expressibility.
+* **Live `N = 32` Zero-Check Results (`16` Hard + `16` Ultra-Hard, `0` Public Checks):**
+  * `arm_x4_raw_384`: `4/32` (`4/16` hard, `0/16` ultra).
+  * `arm_x4_single_rust_bool_unverified` / `arm_x4_single_py_unverified` / **`arm_x4_dual_rust_py_diff_repair`**: **`16/32` (`16/16 = 100.0%` hard, `0/16` ultra)** — beating `raw_384` by **`+12/-0` (`p_1 = 2.44e-4`, `p_2 = 4.88e-4`)** with **`0/32` false consensus (`100.0%` precision on all `16` accepted tasks)**.
+  * **Clean Mechanistic Isolation:** Under `max_new_tokens = 384`, **both** `single_rust_bool` (`cerr = 16`) and `single_py` (`cerr = 16`) truncated mid-function on `x3f_ultra_16` (whereas Python solved `8/8` at `448` tokens in Wave X3-f), isolating a strict `>= 448`-token generation floor on `x3f_ultra_16` while confirming `16/16` clean fail-closed abstention (`0` false consensus).

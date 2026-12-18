@@ -1,0 +1,45 @@
+= Wave J & Cross-Lab Findings: Continual Multi-Task Stacking (`binary_unified_1`) & Fast-Weight Plasticity Limits
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:campaign: continual-multitask-20261124
+:tags: rsi-lab, continual-learning, zero-forgetting, plasticity, mneme, memory-lab, inference-lab, wave-j
+:updated: 2026-11-24
+
+== 1. Wave J: True Continual Multi-Task Stacking Without Catastrophic Forgetting (`7ce700d6` / `6befdeeb`)
+
+=== Experimental Design
+* **Starting Parent:** `binary_child_2` (`5584fa80`, `rank = 12` — `81.77%` on Task A `nontrivial_local_vs_remote`, but **`0/96 (0.00%)`** with `96/96` Dark-Room stagnation on unseen Task B `epistemic-foraging-v1`).
+* **Strict Continual Constraint (Zero Task-ID Routing Hack):** Compiled Task B (`N = 128` fresh TRAIN, seeds `44500001..=44500008`, `0` oracle/rules/teacher/gradients) onto the **exact same single shared `multi_root` matrix** via lossless additive-rank SVD: `W_unified = W_taskA(rank=12) + trunc(ΔW_taskB, additive_delta_rank=8)` -> **`binary_unified_1` (`0ac3ab47`, `rank = 20`, `task_id_routing = false`)**, anchored strictly on Task A's saved **TRAIN-only** `20261123-beyond-rules-r3b` passing multi-agent states (`0` Task A VAL reads, exact `solo_drift == 0.0`).
+* **Pre-Eval Freeze (`5a3073bd`):** Pinned `0ac3ab47` and `CandidateBundle 237a42ef` on `origin/main` *strictly before* consuming two brand-new single-use blind external lockboxes in parallel across all 3 DGX Sparks (`gb10-node-2`, `gb10-node-1`, `gb10-node-3`).
+
+=== Dual Blind External Lockbox Results (Exact Same Single `.safetensors` File `0ac3ab47`)
+1. **Task A Retention (`envlab-nontrivial-lockbox-v3`, `N = 192`, stripped `expected: {}`, `0` forged, 2nd replay refused `rc = 1`):**
+   * `binary_child_2` (`5584fa80`) -> **`binary_unified_1` (`0ac3ab47`)**: **`150 -> 152/192` (`78.12% -> 79.17%`, `+3/-1 = +2`, `0/8` negative cohorts)** — **zero catastrophic forgetting** (slight `+1.04 pp` net positive transfer; `remote_needed 68 -> 69/96`, `local_needed 82 -> 83/96`).
+   * Beat `rules.py` (`152` vs `96/192`, `p = 1.13e-10`) and `always_prefer_request` (`152` vs `96/192`, `p = 4.16e-8`).
+   * Solo retention: exact **`150 -> 150/192` (`+0/-0`, `192/192` ties)**.
+2. **Task B Acquisition (`envlab-epistemic-foraging-lockbox-v2`, `N = 96`, stripped `expected: {}`, `0` forged, 2nd replay refused `rc = 1`):**
+   * `binary_child_2` (`5584fa80`) -> **`binary_unified_1` (`0ac3ab47`)**: **`0 -> 89/96` (`0.00% -> 92.71%`, `+89/-0`, `8/8` positive cohorts, McNemar & stratified exact `p = 1.62e-27 << α₁ = 0.005`)**.
+   * Beat `blind_commit_baseline` (`89` vs `24/96`, `+65/-0`, `p = 2.71e-20`).
+   * Eliminated `96/96` Dark-Room stagnation down to **`0/96`**, with **`0/96` retraction traps**, **`0/96` budget violations**, and **`2.0000` mean queries/solved**.
+3. **Live-Rust `prod-bench` (`CandidateBundle 237a42ef`, `rank = 20`):** `32/32` A/A `0` flips (`0.0` diff), **`0.493 ms` p50 (`0.506 ms` p95)**, `16/16` solo `0.0` drift.
+
+== 2. Why Unconstrained Fast-Weight Plasticity Fails & Why `mneme` Is the Complementary Half
+
+Across `rsi-lab`, `memory-lab`, `mneme`, and `inference-lab`, four independent experiments converged on the same architectural principle (**Complementary Learning Systems**):
+
+* **`rsi-lab#163` & `#181` (`f707f124`, `6387e89c`, zero-`α` TRAIN diagnostics):**
+  * Unanchored FP32 erase-before-write delta-rule updates (`#163`, inspired by `MemTensor/MemT-1.0-Pro`) caused **`+253` collateral flips** on already-solved `binary_child_2` multi-agent decisions (`oos_net = -259` vs `-15` parent).
+  * Adding zero-initialized logit-margin gating + `ok_multi` anchoring (`#181`, `sg181-ok10-m0.25-g0.25`) cut those collateral flips by **`92.5%`** (down to `+19`, `oos_net = -30`), proving *why* unanchored plasticity fails — while still trailing `binary_child_2`, so **`0` campaign `α` was spent** (`remaining_alpha = 0.035` preserved).
+* **`OnixResearch/memory-lab#25` (`0d7866a0`, `71/71` tests):**
+  * Benchmarked zero-initialized Titans/TTT fast-weight sidecars (`6.9e-17` scalar reference parity) against `mneme`-style retractable memory and a **Hybrid CLS** arm across Stage 1–3 diagnostics:
+    * Pure fast-weight sidecar passed Stage 1 (`8/8` post-flush recall, `0/8` when clamped to `Gate = 0`), but collapsed under distractors (`6/6 -> 5/6 -> 0/6` at `k = 100` distractors with `6/6` anchor flips) and failed selective retraction (`2/4` compliance, `2` transitive derived leaks, `1` collateral neighbor flip).
+    * **Hybrid CLS** held `6/6` stability–plasticity and `4/4` retraction compliance (`0` collateral flips) while cutting slow-store hops **`>13x`** (`14..24` vs `24..324`) compared to pure `mneme`.
+* **`OnixResearch/mneme#83` (`0157eb23`, `102/102` `mneme-cli` tests):**
+  * Implemented the opt-in narrow Global-Workspace read port (`mneme memory workspace-query` -> `mneme.global-workspace-bundle.v1`, strict UTF-8 `max_bytes` & `max_items`, `0` retracted/provisional leaks with cycle-safe transitive `evidence.ancestry` checks, active `conflict_flags` & `recent_retraction_flags`) and atomic `#71`-compliant provisional consolidation (`propose -> validate -> promote | reject`).
+* **`OnixResearch/inference-lab#96` (`bc69d2a3`, `151/151` tests):**
+  * Added activation-injection anomaly detection sweeps (Lindsey et al.), SAE refusal-boilerplate vs. truthfulness disentanglement controls (Berg et al. `arXiv:2510.24797`, demonstrating generic refusal/factual confounding), and a non-circularity guard rejecting objective-wired "valence trade-off" tests.
+
+== 3. Next Frontier (Wave K Blueprint)
+
+1. Build `epistemic-foraging-v2`: paraphrased/noisy observations (no discrete signature table), conflicting active claims & mid-episode retractions inside a **live `mneme` SQLite vault**, longer horizons (`10–15` steps), and a costly **`EscalateSlowModel`** action under a strict cost/latency budget.
+2. Prove multi-generation continuous-embedding improvement (`Gen-0 -> Gen-1 -> Gen-2`) with zero forgetting of `binary_unified_1`'s existing skills, bridging directly into real repo-repair verification (`environment-lab` `native-repair` / `formal-git`).

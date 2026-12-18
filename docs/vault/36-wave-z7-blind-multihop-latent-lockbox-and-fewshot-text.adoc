@@ -1,0 +1,45 @@
+= Wave Z7: Blind Single-Use External Lockbox for Multi-Hop Latent Telepathy, FP16 Hop-2 Ablation & Fair 2-Shot Structured Text Baseline
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z7, latent-telepathy, blind-lockbox, environment-lab, fp16-codec, fewshot-text, rwkv7, falsification
+:updated: 2026-11-28
+
+== 1. Scope, Governance & Cryptographic Custody
+
+* **External Lockbox Repository:** `OnixResearch/environment-lab` (sealed pre-GPU `a346a7b0`, single-use consumption archive `0ebeeed5`, merged to `main` at `ff6f7ec`), lockbox ID `envlab-latent-multihop-lockbox-v1` (`4 cohorts x 8 = 32` strictly odd-parity unseen 3-agent multi-hop noisy-dossier Rust-DSL tasks, `160` hidden VM tests, `expected == {}` on `32/32`, `0%` overlap with even-parity DEV split and Wave Z6 `eval_suite_sha256`).
+* **Runner Repository:** `OnixResearch/rsi-lab` (`crates/rsi-runner/src/latent_multihop_lockbox.rs`, CLI `rsi-run latent-multihop-lockbox --enable-experiment`; pre-GPU freeze `0740aca5`, evidence commit `fa4c5675`).
+* **Verified Artifact Digests (`0` host-local paths or IPs):**
+  * `runs/wave-z7/20261128-blind-latent-lockbox/WAVE_Z7_BLIND_LOCKBOX_RESULTS.json`: `sha256 = 6809ddacd786b5b940d12c86fd3bad96e8d7ca4b50c4c14fd95f832fcfff6c19`
+  * `public_tasks.json`: `sha256 = 4cf38a8541a1c2a7a66ca8d31b9014c5e27709be53f219c896bef9a605b87d13` (`expected == {}` on `32/32`)
+  * `evidence/latent-multihop-lockbox-v1-consumption/aggregate_verdict.json`: `sha256 = 652c1ccc1b7b00b6e9e16ac32cb81ca68f7362ff763918ff3da811fba50e1176`
+  * `evidence/latent-multihop-lockbox-v1-consumption/receipt.json`: `sha256 = 376082eeecddf4775fa5da660b8d867589408499223b2400bf50e6ed792d0142` (`lockbox_ledger.json` status `consumed`, **`second_replay_refused = true`**, **`second_replay_exit_code = 1`**)
+* **Governance & Compute:** `gb10-node-1` (`NVIDIA GB10`), frozen `RWKV7-G1j-1.5B-20260831`, `total_wall_secs = 546.51s <= 1,100s` (`< 1,800s` dev GPU cap), `regime = "latent_telepathy"`, `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 160` (`0` Stage A + `80` INT8 + `80` FP16), `zero_receiver_schema_labels = true`, `ground_truth_peeking = false`, `cross_arm_memoization = false`.
+* **Scope Qualifier:** Standalone blind single-use external `environment-lab` lockbox (`envlab-latent-multihop-lockbox-v1`, 3-agent multi-hop Rust-DSL synthesis, `RWKV7-G1j-1.5B`), separate from Pure-Rust simulator VAL campaigns.
+
+== 2. Blind 8-Arm Results (`N = 32` Odd-Parity Tasks, `160` Hidden VM Tests)
+
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`RWKV7-G1j-1.5B`, `0` Schema Labels) | Exact (`/32`) | Hidden Tests (`/160`) | CF-A / CF-B | Wire (`H1+H2`) | Compose (`ms`) | E2E (`ms`) | Hop-2 Quant L2
+| `solo_no_comm` | `0/32` (0.0%) | `0/160` (0.0%) | `0 / 0` | `0 B` | `0.0` | `961.1` | `0.0000`
+| `placebo_anchors` | `0/32` (0.0%) | `0/160` (0.0%) | `0 / 0` | `256 B` | `0.6` | `1015.4` | `0.0000`
+| `text_zeroshot_32tok` | `0/32` (0.0%) | `0/160` (0.0%) | `0 / 0` | `28.1 B` (`12.9` tok) | `266.1` | `1268.7` | `0.0000`
+| **`text_fewshot_structured_32tok`** | **`32/32` (100.0%)** | **`160/160` (100.0%)** | `0 / 0` | `39.0 B` (`18.0` tok) | `346.0` | `1334.8` | `0.0000`
+| `latent_relay_int8_256b` | `10/32` (31.3%) | `79/160` (49.4%) | `0 / 0` | `384 B` | `141.5` | `1161.8` | `0.0069`
+| `latent_relay_fp16_512b` | `10/32` (31.3%) | `79/160` (49.4%) | `0 / 0` | `640 B` | **`141.3`** | **`1161.8`** | **`0.00015`**
+| `latent_relay_cf_hop_a` | `0/32` orig | `23/160` orig | **`8/32` / `0/32`** | `384 B` | `141.5` | `1155.3` | `0.0071`
+| `latent_relay_cf_hop_b` | `0/32` orig | `21/160` orig | **`0/32` / `8/32`** | `384 B` | `141.6` | `1150.0` | `0.0071`
+|===
+
+== 3. Three High-Signal Scientific Findings (Including Two Clean Falsifications)
+
+1. **Fair 2-Shot Structured Text Falsifies Wave Z6's Zero-Shot Text Accuracy Claim (`0/32 -> 32/32`):**
+   Providing frozen `RWKV7-G1j-1.5B` with 2 disjoint `key=val` worked examples on both hops lifted English text accuracy from `0/32` (`text_zeroshot_32tok`) to **`32/32` (`160/160` hidden tests, `p = 2.33e-10`)** in `39.0 B` (`18.0` tokens), strictly outperforming current zero-label linear-ridge latent accuracy (`10/32`, `0` wins vs `22` losses, `p_2 = 4.77e-7`; `text_fewshot_verdict = FEWSHOT_TEXT_HIGHER_ACCURACY`). Wave Z6's `26/32 vs 0/32` accuracy supremacy over text was therefore an artifact of an under-prompted zero-shot text baseline.
+2. **Hop-2 Wire Quantization Is NOT the Ceiling (`FP16 512 B` == `INT8 256 B` at `10/32`):**
+   Upgrading Hop-2 to lossless IEEE-754 FP16 (`MultiHopFp16Codec`, `512 B`, rank `64`) reduced Hop-2 quantization L2 error by **`>4,500x`** vs Wave Z6 (`0.680 -> 0.00015`), yet `latent_relay_fp16_512b` and `latent_relay_int8_256b` produced **identical `10/32` (`79/160`, `0` discordant pairs, `p = 1.0`)**. The actual bottleneck is out-of-distribution generalization of Stage A/B's 2-hop linear ridge + 204-parameter RGE-Adam bridge from even-parity DEV tuples to disjoint odd-parity lockbox tuples (`dev_val` step-0 CE jumped to `0.403`, `best_step = 0` for both codecs), motivating nonlinear / full-backprop or multi-head compositional latent encoders rather than wider wire precision.
+3. **Genuine Blind Causal Multi-Hop Zero-Label Transfer & `2.44x` Compose Speedup Verified:**
+   Even on the 100% blind odd-parity lockbox (`0` text tokens, `0` schema labels, `expected == {}`), zero-label latent telepathy cleared `solo_no_comm`, `placebo_anchors`, and `text_zeroshot_32tok` across all `4/4` cohorts (`10/32` vs `0/32`, `p_strat = 9.77e-4`; `79/160` vs `0/160` hidden VM tests, `p_1 = 1.65e-24`), passed independent dual-hop causal counterfactual swaps (`8/32` Hop-A and `8/32` Hop-B exact flips vs `0/32` placebo, `p_strat = 3.91e-3`, `0/32` cross-hop bleed, `0/32` orig when swapped), and composed **`2.44x` faster** than 2-shot structured text (`141.3 ms` vs `346.0 ms`, `1.15x` end-to-end speedup). External grader verdict: **`ADVANCE_BLIND_LOCKBOX`** with **`FEWSHOT_TEXT_HIGHER_ACCURACY`**.
+
+== 4. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_z7_alpha_spent = 0.0`, production bundle untouched.

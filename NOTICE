@@ -1,0 +1,39 @@
+rsi-lab (rwkv-clm)
+Copyright (c) 2026 rsi-lab contributors
+
+This project is dual-licensed under either of
+
+  * the MIT License (LICENSE-MIT or https://opensource.org/licenses/MIT), or
+  * the Apache License, Version 2.0 (LICENSE-APACHE or
+    https://www.apache.org/licenses/LICENSE-2.0)
+
+at your option (SPDX-License-Identifier: MIT OR Apache-2.0). This applies to
+the Rust workspace (Cargo.toml), the Python adapter (python/pyproject.toml) and
+the Harbor harness (tools/harbor/pyproject.toml).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this work by you, as defined in the Apache-2.0 license, shall
+be dual licensed as above, without any additional terms or conditions.
+
+Third-party components
+----------------------
+
+This repository does not vendor third-party source code. Dependencies are
+fetched at build time and remain under their own licenses, including:
+
+  * NVIDIA CUDA / cuDNN / NCCL and other NVIDIA runtime wheels pulled in by the
+    `cuda` extra are proprietary and governed by the NVIDIA software license
+    agreements (EULA) shipped with them.
+  * certifi (Python) and webpki-roots (Rust) are under MPL-2.0.
+  * ring and aws-lc (aws-lc-rs / aws-lc-sys) are under ISC / OpenSSL-style
+    licenses (plus Apache-2.0 for parts of aws-lc).
+  * Upstream model weights and tokenizers (e.g. RWKV, Qwen) are not part of this
+    repository and keep their own licenses and terms of use.
+
+Clean-room boundary
+-------------------
+
+External AGPL-3.0 projects are used only as clean-room architectural
+references. No AGPL-3.0 code is copied, translated, vendored or linked into this
+repository. Services that may be AGPL-licensed are reached only as separate
+processes over documented wire protocols (see docs/ARCHITECTURE.md).

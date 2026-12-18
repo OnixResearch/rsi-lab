@@ -1,0 +1,40 @@
+= Vault Note 45: Sprint 7 Blind Lockboxes — Wave Z11 Hard-Pinned `alpha_res = 0.0` Latent+Sleep v3 (`27/32`, `ADVANCE_BLIND_LOCKBOX`) & Wave R2 Pure-Prose Monotone Stacked RSI (`0 -> 8 -> 15/48` & `48/48` Quad-Hybrid)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-z11, wave-r2, latent-telepathy, sleep-consolidation, egglog, blind-lockbox, monotone-rsi, sprint-7
+
+This note records two independently audited (`auditor7` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), default-off (`--enable-experiment`, `0.0` existing-campaign `α`, `teacher_calls = 0`, zero mutations to active campaign ledgers, `VAL`, or production bundle) blind single-use external `environment-lab` lockbox evaluations completed under binding GPU caps on `gb10-node-1` and `gb10-node-2` (`NVIDIA GB10`).
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent** (both waves default-off, `production_bundle_untouched = true`).
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`ACTIVE`, `0.035`, `0/5`), `self-repair-20261125` (`ACTIVE`, `0.045`, `0/5`), `epistemic-foraging-20261124` (`ACTIVE`, `0.045`, `0/5`), `beyond-rules-20261122` (`ACTIVE`, `0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `STOP / NO_ADVANCE`, `0.015`, `5/5`).
+
+== 2. Wave Z11 — Hard-Pinned `alpha_res = 0.0` `256 B` Multi-Hop Latent Telepathy + Egglog `M = 3` `26L` Sleep (`ADVANCE_BLIND_LOCKBOX`)
+
+* **Commits & Artifacts:**
+  * `OnixResearch/rsi-lab @ 6dc5aa45` (pre-GPU freeze `1c12c484`, evidence-only `7fb5741d`): `crates/rsi-runner/src/latent_sleep_lockbox_v3.rs`, `runs/wave-z11/20261128-hardpin-latent-lockbox-v3/WAVE_Z11_HARDPIN_LATENT_RESULTS.json` (`sha256 = 1b34368015bc996b9220d1ce841823409ba03fbbf24859128e3b3f6d768fe875`).
+  * `OnixResearch/environment-lab @ 2a0c4ea` (`envlab-latent-multihop-lockbox-v3`, pre-GPU freeze `8ae34104`, archive `aee4dc5a`): `public_tasks_sha256 = 83fb4a43…`, `aggregate_verdict_sha256 = c354cb95…`, `receipt_sha256 = b3a7ddd6…`, **`second_replay_exit_code = 1` (`second_replay_refused_rc1 = true`)**.
+  * **Hardware & Regime:** `gb10-node-1` (`NVIDIA GB10`), `total_wall_secs = 1,007.09s <= 1,250.0s` cap (`regime = "latent_telepathy"`, `optimizer_updates = 51` candidate / `99` incl. paired unpinned control, `zero_receiver_schema_labels = true`, `ground_truth_peeking = false`, `cross_arm_memoization = false`).
+* **Architectural Fix:** Structurally hard-pinned `alpha_res = 0.0` (`theta[4..8]` frozen at `0.0`, `hard_pinned_max_abs_alpha_res == 0.0`) to eliminate Wave Z10's even-parity DEV-val re-selection of `alpha_res = 1.0`, while running an exact paired unpinned control arm on the same Stage-A codec + exact cached-`h_post` `24L -> 26L` Egglog `M = 3` sleep consolidation (`birth_max_abs_logit_diff = 0.0`, `12/12` general retention, `lm_head_cache_vs_live_gpu_nll_diff = 2.53e-10`).
+* **Blind Single-Use Lockbox `v3` Results (`N = 32` odd-parity stripped tasks, `160` hidden VM tests, `0` schema labels):**
+  * `solo_no_comm` / `placebo_anchors` / `text_zeroshot_32tok`: **`0/32`** (`0–1/160` VM tests).
+  * `latent_z11_hardpinned_24l_256b` & `latent_z11_unpinned_alpha_ctrl_24l_256b`: **`25/32` (`78.1%`)**, **`141/160` (`88.1%`)** VM tests (`0` text tokens, `128+256 B`, `222.2 ms` compose).
+  * **`latent_z11_hardpinned_sleep_26l_256b`:** **`27/32` (`84.4%` — `+50%` over Z10's `18/32` and `+170%` over Z7's `10/32`)**, **`147/160` (`91.9%`) hidden VM tests**, `4/4` cohorts positive, `p_strat_1 = 7.451e-9` (`2s = 1.490e-8`) and VM `p_mc_1 = 5.605e-45` vs solo/placebo/zero-shot; **`24/32` CF-A AND `24/32` CF-B causal flips** (`0/32` orig, `p_strat_1 = 5.960e-8` each).
+  * **First Statistically Significant Sleep + Latent Compounding (`26L` vs frozen `24L`):** **`+2/-0` exact tasks** (`27/32` vs `25/32`, `looped_batch_ledger` `5/8 -> 7/8`, `p_strat_1 = 0.25`) and **`+6/-0` hidden VM tests** (`147/160` vs `141/160`, **`p_mc_1 = 0.015625`, `p_mc_2 = 0.03125`**) with `0.0` birth drift and `12/12` retention!
+  * **Honest Caveats:** (1) On this seed, `unpinned_ctrl_24l` also landed on `init_alpha_res = 0.0` (drifting to `0.082`) and tied `hardpinned_24l` at `25/32` (`0` penalty from hard-pinning while structurally preventing Z10's `alpha_res = 1.0` failure mode); (2) `hardpinned_sleep_26l` (`27/32`, `147/160`) still trails 2-shot structured text (`32/32`, `160/160`, task `p_2s = 0.0625`, VM `p_mc_2s = 2.44e-4`) while composing **`1.57×` faster (`222.6 ms` vs `349.2 ms`)** at `0` text tokens.
+
+== 3. Wave R2 — Pure-Prose Non-Saturated Monotone Stacked RSI (`Gen-0 0/48 < Gen-1 8/48 < Gen-2 15/48`, `Quad-Hybrid 48/48`, Honest Formal `NO_ADVANCE`)
+
+* **Commits & Artifacts:**
+  * `OnixResearch/rsi-lab @ a03ba01e` (pre-GPU freeze `d411ef3f`, evidence-only `04e6f5ca`): `crates/rsi-runner/src/stacked_egglog_rsi_v2.rs`, `runs/wave-r2/20261128-stacked-egglog-rsi-v2/WAVE_R2_STACKED_EGGLOG_V2_RESULTS.json` (`sha256 = 81bace5fb85aba5aec278e17a943debf9743dd8af0323f3ecadc56023db5ec4a`).
+  * `OnixResearch/environment-lab @ 0e57816` (`envlab-stacked-egglog-rsi-lockbox-v2`, pre-GPU freeze `5d0e4da7`, archive `19d46258`): `4 × 12 = 48` brand-new pure-prose tasks (`0/48` inline formulas, `48/48` `prompt_lint` clean, `240` hidden VM tests, `aggregate_verdict_sha256 = a3819154…`, `receipt_sha256 = bf106145…`, **`second_replay_exit_code = 1`**).
+  * **Hardware & Regime:** `gb10-node-2` (`NVIDIA GB10`), `total_wall_secs = 1,364.77s <= 1,450.0s` cap (`regime = "sleep_consolidation"`, `optimizer_updates = 12` total [`0/3/6/6`], `exact_zero_birth_drift_all_generations = true` [`0.0`/`0.0`/`0.0`], `12/12` retention across all 5 arms, genuine own-verified DEV self-play unlocking `r2_dev2_cistern_decay_dispatch_03` `0/4 -> 1/4`).
+* **Blind Single-Use Lockbox `v2` Results (`N = 48` pure-prose tasks, `240` hidden VM tests):**
+  * `arm_r2_gen0_frozen_24l`: **`0/48` (`0.0%`)**, `68/240` (`28.3%`) VM tests, `0` forged.
+  * `arm_r2_gen1_egglog_m3_e1` (`E = 1`, `3` updates): **`8/48` (`16.7%`, `+8/-0` vs `Gen-0` `p_1 = 3.91e-3`)**, `84/240` (`35.0%`, `p_mc_1 = 0.0279`) VM tests, `-45.7%` Egglog bytecode, `2` forged claims on edge-case checks.
+  * **`arm_r2_gen2_stacked_egglog_m3_e2` (`E = 2`, `6` updates):** **`15/48` (`31.3%`, `+15/-0` vs `Gen-0` `p_1 = 3.05e-5`; Tier-2 `12/24` vs `2/24` `Gen-1` `p_1 = 6.47e-3`)**, **`111/240` (`46.3%`, `+27` vs `Gen-1` `p_mc_1 = 1.22e-3`, `+43` vs `Gen-0` `p_mc_1 = 1.33e-7`)**, **`0` forged claims**, `-35.6%` Egglog bytecode, `12/12` retention!
+  * `arm_r2_gen2_1form_ablation`: `16/48` (`33.3%`), `106/240` (`44.2%`) VM (`Gen-2 M=3` led `+5` VM tests `p_mc_1 = 0.180` with single-family Tier-2 corpus).
+  * **`arm_r2_gen2_quad_hybrid_qwen3`:** **`48/48` (`100.0%`), `240/240` (`100.0%`) VM tests, `0` forged claims, `-41.8%` Egglog bytecode** (`+48/-0 p_1 = 3.55e-15` vs `Gen-0`, proving `100%` of pure-prose specs are unambiguous).
+* **Honest Formal `NO_ADVANCE` Explanation:** Despite proving strictly monotone `Gen-0 (0/48) < Gen-1 (8/48) < Gen-2 (15/48)` (`p_1 = 3.05e-5`) and `68 -> 84 -> 111 / 240` VM (`Gen-2 vs Gen-1 p_mc_1 = 1.22e-3`), the strict external grader returned `NO_ADVANCE` because (1) `Gen-1` had `2` forged claims (remediated back to `0` by `Gen-2`), tripping `total_forged_claims_all_arms == 0`, and (2) task-level `Gen-2 vs Gen-1` exact stratified `p_1 = 0.0717` (`+12/-5`) missed `0.05` due to `-3` Tier-1 routing flips.

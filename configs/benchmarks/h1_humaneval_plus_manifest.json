@@ -1,0 +1,507 @@
+{
+  "archive_filename": "HumanEvalPlus.jsonl.gz",
+  "archive_sha256": "272720b90ac375502c8ed23cd791c2a93dfb22a911641a494da74a426c09f101",
+  "format": "rwkv-clm-h1-external-benchmark-manifest/1",
+  "full164_filename": "humaneval_plus_full164.jsonl",
+  "full164_jsonl_sha256": "25cd860f96a90d93bf37f7a906f56c925dd562ab51729ecdc2a805ac469b3649",
+  "hard48_count": 48,
+  "hard48_filename": "humaneval_plus_hard48.jsonl",
+  "hard48_jsonl_sha256": "a4c9be14db88f5efdb003ccf8a84a261f103b8c1a37e4b419f24fecc0eb06303",
+  "hard48_tasks": [
+    {
+      "ast_nodes": 224,
+      "base_tests": 10,
+      "complexity_score": 436,
+      "control_branches": 10,
+      "entry_point": "prime_fib",
+      "plus_tests": 2,
+      "solution_lines": 33,
+      "task_id": "HumanEval/39"
+    },
+    {
+      "ast_nodes": 216,
+      "base_tests": 10,
+      "complexity_score": 328,
+      "control_branches": 8,
+      "entry_point": "minPath",
+      "plus_tests": 189,
+      "solution_lines": 12,
+      "task_id": "HumanEval/129"
+    },
+    {
+      "ast_nodes": 119,
+      "base_tests": 6,
+      "complexity_score": 327,
+      "control_branches": 12,
+      "entry_point": "numerical_letter_grade",
+      "plus_tests": 1000,
+      "solution_lines": 28,
+      "task_id": "HumanEval/81"
+    },
+    {
+      "ast_nodes": 128,
+      "base_tests": 5,
+      "complexity_score": 304,
+      "control_branches": 10,
+      "entry_point": "by_length",
+      "plus_tests": 999,
+      "solution_lines": 24,
+      "task_id": "HumanEval/105"
+    },
+    {
+      "ast_nodes": 164,
+      "base_tests": 16,
+      "complexity_score": 240,
+      "control_branches": 5,
+      "entry_point": "valid_date",
+      "plus_tests": 985,
+      "solution_lines": 9,
+      "task_id": "HumanEval/124"
+    },
+    {
+      "ast_nodes": 132,
+      "base_tests": 4,
+      "complexity_score": 228,
+      "control_branches": 6,
+      "entry_point": "is_multiply_prime",
+      "plus_tests": 93,
+      "solution_lines": 12,
+      "task_id": "HumanEval/75"
+    },
+    {
+      "ast_nodes": 189,
+      "base_tests": 100,
+      "complexity_score": 217,
+      "control_branches": 2,
+      "entry_point": "decode_cyclic",
+      "plus_tests": 999,
+      "solution_lines": 3,
+      "task_id": "HumanEval/38"
+    },
+    {
+      "ast_nodes": 113,
+      "base_tests": 8,
+      "complexity_score": 205,
+      "control_branches": 6,
+      "entry_point": "histogram",
+      "plus_tests": 655,
+      "solution_lines": 11,
+      "task_id": "HumanEval/111"
+    },
+    {
+      "ast_nodes": 99,
+      "base_tests": 14,
+      "complexity_score": 203,
+      "control_branches": 6,
+      "entry_point": "is_nested",
+      "plus_tests": 1000,
+      "solution_lines": 14,
+      "task_id": "HumanEval/132"
+    },
+    {
+      "ast_nodes": 105,
+      "base_tests": 4,
+      "complexity_score": 197,
+      "control_branches": 5,
+      "entry_point": "fib4",
+      "plus_tests": 132,
+      "solution_lines": 13,
+      "task_id": "HumanEval/46"
+    },
+    {
+      "ast_nodes": 115,
+      "base_tests": 4,
+      "complexity_score": 195,
+      "control_branches": 5,
+      "entry_point": "f",
+      "plus_tests": 104,
+      "solution_lines": 10,
+      "task_id": "HumanEval/106"
+    },
+    {
+      "ast_nodes": 119,
+      "base_tests": 5,
+      "complexity_score": 187,
+      "control_branches": 3,
+      "entry_point": "encode",
+      "plus_tests": 1000,
+      "solution_lines": 11,
+      "task_id": "HumanEval/93"
+    },
+    {
+      "ast_nodes": 97,
+      "base_tests": 4,
+      "complexity_score": 181,
+      "control_branches": 6,
+      "entry_point": "separate_paren_groups",
+      "plus_tests": 83,
+      "solution_lines": 9,
+      "task_id": "HumanEval/1"
+    },
+    {
+      "ast_nodes": 94,
+      "base_tests": 10,
+      "complexity_score": 178,
+      "control_branches": 6,
+      "entry_point": "is_simple_power",
+      "plus_tests": 897,
+      "solution_lines": 9,
+      "task_id": "HumanEval/76"
+    },
+    {
+      "ast_nodes": 97,
+      "base_tests": 9,
+      "complexity_score": 177,
+      "control_branches": 5,
+      "entry_point": "Strongest_Extension",
+      "plus_tests": 194,
+      "solution_lines": 10,
+      "task_id": "HumanEval/153"
+    },
+    {
+      "ast_nodes": 107,
+      "base_tests": 10,
+      "complexity_score": 175,
+      "control_branches": 4,
+      "entry_point": "tri",
+      "plus_tests": 115,
+      "solution_lines": 9,
+      "task_id": "HumanEval/130"
+    },
+    {
+      "ast_nodes": 100,
+      "base_tests": 5,
+      "complexity_score": 172,
+      "control_branches": 5,
+      "entry_point": "largest_prime_factor",
+      "plus_tests": 174,
+      "solution_lines": 8,
+      "task_id": "HumanEval/59"
+    },
+    {
+      "ast_nodes": 98,
+      "base_tests": 26,
+      "complexity_score": 170,
+      "control_branches": 5,
+      "entry_point": "file_name_check",
+      "plus_tests": 1000,
+      "solution_lines": 8,
+      "task_id": "HumanEval/141"
+    },
+    {
+      "ast_nodes": 90,
+      "base_tests": 14,
+      "complexity_score": 170,
+      "control_branches": 5,
+      "entry_point": "check_dict_case",
+      "plus_tests": 510,
+      "solution_lines": 10,
+      "task_id": "HumanEval/95"
+    },
+    {
+      "ast_nodes": 127,
+      "base_tests": 14,
+      "complexity_score": 163,
+      "control_branches": 0,
+      "entry_point": "int_to_mini_roman",
+      "plus_tests": 206,
+      "solution_lines": 9,
+      "task_id": "HumanEval/156"
+    },
+    {
+      "ast_nodes": 91,
+      "base_tests": 8,
+      "complexity_score": 163,
+      "control_branches": 3,
+      "entry_point": "factorize",
+      "plus_tests": 138,
+      "solution_lines": 12,
+      "task_id": "HumanEval/25"
+    },
+    {
+      "ast_nodes": 104,
+      "base_tests": 8,
+      "complexity_score": 160,
+      "control_branches": 2,
+      "entry_point": "count_nums",
+      "plus_tests": 1000,
+      "solution_lines": 10,
+      "task_id": "HumanEval/108"
+    },
+    {
+      "ast_nodes": 117,
+      "base_tests": 8,
+      "complexity_score": 153,
+      "control_branches": 2,
+      "entry_point": "intersection",
+      "plus_tests": 580,
+      "solution_lines": 5,
+      "task_id": "HumanEval/127"
+    },
+    {
+      "ast_nodes": 91,
+      "base_tests": 12,
+      "complexity_score": 151,
+      "control_branches": 4,
+      "entry_point": "match_parens",
+      "plus_tests": 648,
+      "solution_lines": 7,
+      "task_id": "HumanEval/119"
+    },
+    {
+      "ast_nodes": 99,
+      "base_tests": 5,
+      "complexity_score": 151,
+      "control_branches": 2,
+      "entry_point": "find_closest_elements",
+      "plus_tests": 1000,
+      "solution_lines": 9,
+      "task_id": "HumanEval/20"
+    },
+    {
+      "ast_nodes": 95,
+      "base_tests": 3,
+      "complexity_score": 151,
+      "control_branches": 3,
+      "entry_point": "parse_nested_parens",
+      "plus_tests": 66,
+      "solution_lines": 8,
+      "task_id": "HumanEval/6"
+    },
+    {
+      "ast_nodes": 79,
+      "base_tests": 25,
+      "complexity_score": 151,
+      "control_branches": 4,
+      "entry_point": "search",
+      "plus_tests": 1000,
+      "solution_lines": 10,
+      "task_id": "HumanEval/69"
+    },
+    {
+      "ast_nodes": 99,
+      "base_tests": 9,
+      "complexity_score": 151,
+      "control_branches": 2,
+      "entry_point": "strange_sort_list",
+      "plus_tests": 975,
+      "solution_lines": 9,
+      "task_id": "HumanEval/70"
+    },
+    {
+      "ast_nodes": 90,
+      "base_tests": 8,
+      "complexity_score": 150,
+      "control_branches": 4,
+      "entry_point": "split_words",
+      "plus_tests": 804,
+      "solution_lines": 7,
+      "task_id": "HumanEval/125"
+    },
+    {
+      "ast_nodes": 91,
+      "base_tests": 9,
+      "complexity_score": 147,
+      "control_branches": 4,
+      "entry_point": "triples_sum_to_zero",
+      "plus_tests": 979,
+      "solution_lines": 6,
+      "task_id": "HumanEval/40"
+    },
+    {
+      "ast_nodes": 85,
+      "base_tests": 7,
+      "complexity_score": 141,
+      "control_branches": 3,
+      "entry_point": "fibfib",
+      "plus_tests": 63,
+      "solution_lines": 8,
+      "task_id": "HumanEval/63"
+    },
+    {
+      "ast_nodes": 92,
+      "base_tests": 6,
+      "complexity_score": 140,
+      "control_branches": 1,
+      "entry_point": "order_by_points",
+      "plus_tests": 1000,
+      "solution_lines": 10,
+      "task_id": "HumanEval/145"
+    },
+    {
+      "ast_nodes": 101,
+      "base_tests": 8,
+      "complexity_score": 137,
+      "control_branches": 1,
+      "entry_point": "sort_array",
+      "plus_tests": 722,
+      "solution_lines": 7,
+      "task_id": "HumanEval/116"
+    },
+    {
+      "ast_nodes": 92,
+      "base_tests": 8,
+      "complexity_score": 136,
+      "control_branches": 3,
+      "entry_point": "is_happy",
+      "plus_tests": 941,
+      "solution_lines": 5,
+      "task_id": "HumanEval/80"
+    },
+    {
+      "ast_nodes": 95,
+      "base_tests": 9,
+      "complexity_score": 135,
+      "control_branches": 2,
+      "entry_point": "skjkasdkd",
+      "plus_tests": 1000,
+      "solution_lines": 6,
+      "task_id": "HumanEval/94"
+    },
+    {
+      "ast_nodes": 98,
+      "base_tests": 11,
+      "complexity_score": 134,
+      "control_branches": 2,
+      "entry_point": "bf",
+      "plus_tests": 971,
+      "solution_lines": 5,
+      "task_id": "HumanEval/148"
+    },
+    {
+      "ast_nodes": 75,
+      "base_tests": 10,
+      "complexity_score": 131,
+      "control_branches": 3,
+      "entry_point": "count_up_to",
+      "plus_tests": 180,
+      "solution_lines": 8,
+      "task_id": "HumanEval/96"
+    },
+    {
+      "ast_nodes": 74,
+      "base_tests": 8,
+      "complexity_score": 130,
+      "control_branches": 3,
+      "entry_point": "even_odd_palindrome",
+      "plus_tests": 169,
+      "solution_lines": 8,
+      "task_id": "HumanEval/107"
+    },
+    {
+      "ast_nodes": 80,
+      "base_tests": 4,
+      "complexity_score": 128,
+      "control_branches": 3,
+      "entry_point": "get_odd_collatz",
+      "plus_tests": 139,
+      "solution_lines": 6,
+      "task_id": "HumanEval/123"
+    },
+    {
+      "ast_nodes": 84,
+      "base_tests": 8,
+      "complexity_score": 128,
+      "control_branches": 3,
+      "entry_point": "monotonic",
+      "plus_tests": 971,
+      "solution_lines": 5,
+      "task_id": "HumanEval/57"
+    },
+    {
+      "ast_nodes": 67,
+      "base_tests": 11,
+      "complexity_score": 127,
+      "control_branches": 3,
+      "entry_point": "sum_squares",
+      "plus_tests": 997,
+      "solution_lines": 9,
+      "task_id": "HumanEval/142"
+    },
+    {
+      "ast_nodes": 71,
+      "base_tests": 5,
+      "complexity_score": 127,
+      "control_branches": 4,
+      "entry_point": "parse_music",
+      "plus_tests": 215,
+      "solution_lines": 6,
+      "task_id": "HumanEval/17"
+    },
+    {
+      "ast_nodes": 83,
+      "base_tests": 5,
+      "complexity_score": 127,
+      "control_branches": 2,
+      "entry_point": "circular_shift",
+      "plus_tests": 982,
+      "solution_lines": 7,
+      "task_id": "HumanEval/65"
+    },
+    {
+      "ast_nodes": 86,
+      "base_tests": 13,
+      "complexity_score": 126,
+      "control_branches": 2,
+      "entry_point": "get_closest_vowel",
+      "plus_tests": 1000,
+      "solution_lines": 6,
+      "task_id": "HumanEval/118"
+    },
+    {
+      "ast_nodes": 86,
+      "base_tests": 7,
+      "complexity_score": 126,
+      "control_branches": 2,
+      "entry_point": "sorted_list_sum",
+      "plus_tests": 979,
+      "solution_lines": 6,
+      "task_id": "HumanEval/149"
+    },
+    {
+      "ast_nodes": 81,
+      "base_tests": 5,
+      "complexity_score": 125,
+      "control_branches": 3,
+      "entry_point": "make_palindrome",
+      "plus_tests": 780,
+      "solution_lines": 5,
+      "task_id": "HumanEval/10"
+    },
+    {
+      "ast_nodes": 61,
+      "base_tests": 6,
+      "complexity_score": 125,
+      "control_branches": 4,
+      "entry_point": "cycpattern_check",
+      "plus_tests": 1000,
+      "solution_lines": 8,
+      "task_id": "HumanEval/154"
+    },
+    {
+      "ast_nodes": 72,
+      "base_tests": 12,
+      "complexity_score": 124,
+      "control_branches": 3,
+      "entry_point": "minSubArraySum",
+      "plus_tests": 1000,
+      "solution_lines": 7,
+      "task_id": "HumanEval/114"
+    }
+  ],
+  "hard48_total_base_tests": 516,
+  "hard48_total_plus_tests": 30636,
+  "release_tag": "v0.1.10",
+  "selection_rule": {
+    "excluded_task_ids": [
+      "HumanEval/32"
+    ],
+    "formula": "ast_nodes + 8 * control_branches + 4 * solution_lines",
+    "min_total_tests": 10,
+    "require_exact_atol_zero": true,
+    "tie_breaker": "task_id_asc"
+  },
+  "source_repo": "evalplus/humanevalplus_release",
+  "source_url": "https://github.com/evalplus/humanevalplus_release/releases/download/v0.1.10/HumanEvalPlus.jsonl.gz",
+  "total_upstream_tasks": 164
+}

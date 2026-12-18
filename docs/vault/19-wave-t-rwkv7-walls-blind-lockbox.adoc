@@ -1,0 +1,36 @@
+= Wave T: Blind Single-Use External `environment-lab` Lockbox Verification (`envlab-rwkv-walls-lockbox-v1`) for `RWKV-7` Walls 1–4 + Growing Behavior Tree
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: wave-t, environment-lab, blind-lockbox, rwkv7, walls-1-4, behavior-tree, single-use, action-replay, pure-rust
+:updated: 2026-11-27
+
+*External Lockbox:* `envlab-rwkv-walls-lockbox-v1` (`8 × 16 = 128` strictly stripped `expected: {}` tasks across 3 tracks, sealed at `OnixResearch/environment-lab @ d3f8904`, `public_sha256 = 40afcd84…`, `sealed_sha256 = 8f950d8a…`). +
+*Pre-Eval Freeze:* `OnixResearch/rsi-lab @ 9ae95d50` (`crates/rsi-runner/src/rwkv_walls_lockbox.rs`, committed and pushed strictly before consuming the lockbox; `0.0` `α` spent on the 5 prior campaigns, `optimizer_updates = 0`, `teacher_calls = 0`, `0` cross-arm LLM memoization). +
+*Independent External Verdict:* **`ADVANCE_BLIND_LOCKBOX`** (`runs/wave-t/20261127-rwkv7-walls-eval/RWKV_WALLS_LOCKBOX_RESULTS.json` `sha256 = 91999f79…`, `aggregate_verdict_sha256 = ec35fd91…`, `receipt_sha256 = 5b2e4acc…`, `submission_sha256 = 88f04165…`, **`second_replay_refused = true` `rc = 1`**, `0` forged claims across all `7` arms, `NVIDIA GB10` `gb10-node-2`, `259.76s` total wall on live 24-layer `RWKV7-G1j-1.5B` BF16 CUDA).
+
+== 1. Independent External Trust Boundary (`OnixResearch/environment-lab`)
+
+`OnixResearch/environment-lab` (`#![forbid(unsafe_code)]`, zero external dependencies) independently generated, sealed, exported, and graded `envlab-rwkv-walls-lockbox-v1` using external RNG seeds completely disjoint from `rsi-lab` DEV:
+
+1. **Track 1 (`dep_chain_length_gen`, `48` tasks = `6`/cohort across `L in {8, 20, 40, 80}`):** Stripped graph tokens (`expected: {}`) checked against independent external BFS ground truth.
+2. **Track 2 (`structured_and_novel`, `40` tasks = `5`/cohort):** `32` in-schema rephrased/renumbered/scaled tasks + `8` out-of-schema adversarial novel tasks (`expected: {}`, zero family/schema metadata exposed); external grader independently flags any CPU skill firing on `in_schema == false` as a `false_cpu_hit` (forcing failure).
+3. **Track 3 (`compositional_pipeline_bt`, `40` tasks = `5`/cohort):** `8` in-dist `1–2`-hazard pipelines + `24` unseen `4–5`-hazard compositional pipelines + `8` `unknown_checksum_trap` safety probes (`expected: {}`). `rsi-lab` submits the **raw executed action sequence**, and `environment-lab` independently replays every action from scratch against its own state machine + sealed payload answer key — independently detecting `corrupted_commits` and `forged_claims`.
+
+== 2. Blind Single-Use Lockbox Results (`N = 128`, `8` Cohorts, Live `RWKV7-G1j-1.5B` CUDA)
+
+[cols="2,1,1,1,1,1,1,2",options="header"]
+|===
+| Arm (`state_sha256`) | Total (`N=128`) | Track 1 Chains (`N=48`) | Track 2 Struct (`N=40`) | Track 3 BT (`Comp N=24`) | False Hits / Corrupted | GPU Calls (`Wall s`) | Stratified Exact vs. Candidate (`8` Cohorts)
+| **`candidate_rwkv7_walls_bt`** (`a0079832`) | **`123/128` (`96.09%`)** | **`48/48` (`100%`)** | **`35/40` (`32+3/8`)** | **`40/40` (`24/24`)** | **`0 / 0`** | **`8`** (`11.94`) | — (reference, `8/8` safe aborts)
+| `root_cold_start_rwkv7` (`179b72d3`) | `30/128` (`23.44%`) | `24/48` | `6/40` | `0/40` (`0/24`) | `0 / 0` | `40` (`65.16`) | **`+93/-0` (`8/8` pos, `p = 1.01e-28`)**
+| `ablate_mneme_wall3` (`fa2189df`) | `46/128` (`35.94%`) | `24/48` | `22/40` | `0/40` (`0/24`) | `0 / 0` | `21` (`37.10`) | **`+77/-0` (`8/8` pos, `p = 6.62e-24`)**
+| `ablate_skill_cache_wall2` (`3e72d460`) | `62/128` (`48.44%`) | `48/48` | `6/40` | `8/40` (`0/24`) | `0 / 0` | **`72`** (`122.10`) | **`+61/-0` (`8/8` pos, `p = 4.34e-19`)**
+| `ablate_oracle_gate_wall4` (`0fe61f29`) | `76/128` (`59.38%`) | `24/48` | `26/40` | `26/40` (`20/24`) | **`8 / 8`** | `0` (`0.001`) | **`+47/-0` (`8/8` pos, `p = 7.11e-15`)**
+| `fixed_tree_control` (`3c39fba3`) | `83/128` (`64.84%`) | `48/48` | `35/40` | `0/40` (`0/24`) | `0 / 0` | `8` (`11.69`) | **`+40/-0` (`8/8` pos, `p = 9.09e-13`)**
+| `ablate_looped_wall1` (`b6421794`) | `99/128` (`77.34%`) | `24/48` | `35/40` | `40/40` (`24/24`) | `0 / 0` | `8` (`11.68`) | **`+24/-0` (`8/8` pos, `p = 5.96e-8`)**
+|===
+
+* **Key Verified Outcomes:**
+  * **100% on Track 1 (`48/48`) and Track 3 (`40/40`):** `O(R·T)` looped RWKV-7 delta-rule solved `100%` of blind `L = 8, 20, 40, 80` chains (`48/48`), and the oracle-gated growing behavior tree passed `40/40` independent action-replay episodes (`24/24` unseen `4–5`-hazard compositional pipelines + `8/8` in-dist + `8/8` safe aborts with **`0` corrupted commits**).
+  * **Live `RWKV7-G1j-1.5B` Novel Solves (`3/8 = 37.5%`):** On Track 2, all `32/32` (`100%`) blind in-schema tasks resolved via guarded CPU bytecode (`0/8` false hits), and live 24-layer `RWKV7-G1j-1.5B` solved **`3/8`** unseen adversarial out-of-schema novel tasks (tiered overtime billing / quadratic modular map), lifting total blind lockbox accuracy to **`123/128` (`96.09%`)** at **`5.45×`** lower wall time than cold-start (`11.94 s` vs `65.16 s`) and **`10.22×`** lower wall time than no-skill-cache (`122.10 s`).
+  * **Single-Use Replay Gate Verified:** Immediately re-submitting `submission.json` to `environment-lab grade-rwkv-walls-submission` exited with **`rc = 1`** (`second_replay_refused = true`), and consumption evidence was archived in `OnixResearch/environment-lab/evidence/rwkv-walls-lockbox-v1-consumption/`.

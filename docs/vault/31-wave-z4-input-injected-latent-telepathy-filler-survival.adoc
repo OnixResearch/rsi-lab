@@ -1,0 +1,50 @@
+= Wave Z4 — Pure-Rust/CUDA Layer-0 Input-Injected Latent Telepathy (`87.5%` `F=0`, `77.6%` `F=32`, `74.0%` `F=128`, `p = 4.48e-44` — Solving Issue `#16` Filler Decay!)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z4, latent-telepathy, input-injection, filler-survival, rwkv7, swarm-cuda, rge-adam
+:updated: 2026-11-28
+
+This note records **Wave Z4** (`OnixResearch/rsi-lab @ 2de6814b`, merging `43134262`, independently audited `PRE_GPU_APPROVE` `#101` and `WAVE_Z4_FINAL_APPROVE` `#103`), executing live on `gb10-node-1` (`NVIDIA GB10`) under the prospective **Gradient-Trained Input-Injected Latent-Space Telepathy** amendment (`AGENTS.md` §1 `52dee0ab`, default-off `--enable-experiment`, `regime = "latent_telepathy"`, `alpha_spent = 0.0`, `teacher_calls = 0`).
+
+== 1. Governance, Custody & Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Code & Artifact:**
+  * `crates/swarm-cuda/src/g1j_gpu.rs`: First-class Layer-0 soft-embedding injection (`ingest_soft_embeddings`, `embed_token_f32`, `mean_embedding_norm`, GPU-resident slot helpers) passing live CUDA bit-exact parity (`test_ingest_soft_embeddings_bit_exact_parity_with_discrete_tokens`) against discrete tokens.
+  * `crates/rsi-runner/src/latent_telepathy.rs`, `rsi-run latent-telepathy [--enable-experiment]`, `runs/wave-z4/20261128-latent-telepathy/LATENT_TELEPATHY_Z4_RESULTS.json` (`sha256 = 75850de47cddc15e9f97b66a585881e7c91fd9d7ff544b9c6435f1cd17858d47`, `35,783` B, `0` host-local paths/IPs, `eval_suite_sha256 = 8ac4d202…`).
+* **Wall-Clock & Split Integrity:** **`total_wall_secs = 1,001.10s <= 1,050s`** (`within_gpu_wall_cap = true`, `25,826` GPU calls). `N_dev_train = 192`, `N_dev_val = 24`, `N_eval = 48` unseen missions × `4` independent 8-way private attributes (`sector`, `clearance`, `routing_port`, `hazard_code`, chance `12.5%`) = **`192` held-out queries per filler level (`F ∈ {0, 32, 128}`)**; `0` mission/signature/depot overlap, `0` filler target-word leaks, `0/4` shared attributes on every counterfactual pair, `ground_truth_peeking = false`, `cross_arm_memoization = false`.
+* **Active Campaign Ledger Status (`AGENTS.md` §2.8, unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125` (`α = 0.035`), `self-repair-20261125` (`α = 0.045`), `epistemic-foraging-20261124` (`α = 0.045`), `beyond-rules-20261122` (`α = 0.035`): all `ACTIVE`, streak `0/5`. `served-parent-20261121`: `CLOSED` (`5/5`).
+
+== 2. Live 9-Arm Held-Out Results (`N_eval = 48` × `4` = `192` Queries per `F`, `gb10-node-1` GB10)
+
+[cols="3,1,1,1,1,2,1,1",options="header"]
+|===
+| Arm (`RWKV7-G1j-1.5B`, Chance = `12.5%`) | Opt Upd | `F=0` (`192`) | `F=32` (`192`) | `F=128` (`192`) | CF Flip (`F0/32/128`) | Comm Tok / Wire B | Compose / Ingest ms
+| `arm_none` | `0` | `24` (`12.5%`) | `24` (`12.5%`) | `24` (`12.5%`) | `9.9 / 9.9 / 9.9%` | `0 / 0 B` | `0.0 / 4.7`
+| `arm_placebo_k4` (norm-matched random) | `0` | `24` (`12.5%`) | `24` (`12.5%`) | `24` (`12.5%`) | `9.4 / 9.4 / 9.9%` | `0 / 16,384 B` | `0.1 / 35.1`
+| `arm_placebo_stage_b_anchors` (leakage ctrl) | `109` | `19` (`9.9%`) | `22` (`11.5%`) | `24` (`12.5%`) | `13.5 / 9.4 / 9.9%` | `0 / 16,384 B` | `0.4 / 36.3`
+| `arm_text_equal_budget_4tok` (`<= 4` tok) | `0` | `24` (`12.5%`) | `24` (`12.5%`) | `24` (`12.5%`) | `9.9 / 9.9 / 9.9%` | `3.04 / 4.3 B` | `62.6 / 5.4`
+| `arm_text_unlimited_oracle` (`39` tok) | `0` | `192` (`100.0%`) | `192` (`100.0%`) | `192` (`100.0%`) | `0.0 / 0.0 / 0.0%` | `39.0 / 158.5 B` | `0.0 / 5.9`
+| `arm_z4_ridge_input_k4` (Stage A) | `0` | **`140` (`72.9%`)** | **`117` (`60.9%`)** | **`109` (`56.8%`)** | `2.6 / 4.7 / 5.2%` | `0 / 16,384 B` | `29.1 / 35.5`
+| `arm_z4_ridge_counterfactual` | `0` | `10` (`5.2%`) | `11` (`5.7%`) | `13` (`6.8%`) | **`69.8 / 62.0 / 56.8%`** | `0 / 16,384 B` | `29.1 / 35.4`
+| **`arm_z4_trained_filler_robust_k4`** (Stage B) | **`109`** | **`168` (`87.5%`)** | **`149` (`77.6%`)** | **`142` (`74.0%`)** | `1.6 / 2.1 / 3.1%` | **`0 / 16,384 B`** | **`29.7 / 36.8`**
+| **`arm_z4_trained_counterfactual`** | **`109`** | `6` (`3.1%`) | `7` (`3.6%`) | `9` (`4.7%`) | **`87.5 / 76.0 / 71.9%`** | `0 / 16,384 B` | `29.8 / 36.7`
+|===
+
+== 3. Exact Paired McNemar Verification (`0` Losses Across Every Contrast!)
+
+* **`trained` vs `none` / `placebo_k4` / `text_equal_budget_4tok` (`12.5%`):**
+  * `F = 0`: **`+144/-0`** (`+75.0 pp`, `p_1 = 4.48e-44`; vs `placebo_stage_b_anchors`: **`+149/-0`**, `p_1 = 1.40e-45`).
+  * `F = 32`: **`+125/-0`** (`+65.1 pp`, `p_1 = 2.35e-38`; vs `placebo_stage_b_anchors`: **`+127/-0`**, `p_1 = 5.88e-39`).
+  * `F = 128`: **`+118/-0`** (`+61.5 pp`, `p_1 = 3.01e-36`).
+* **Stage B Live Filler-Survival Optimization vs. Stage A Ridge (`109` RGE-Adam steps, `best_step = 80`, `176` params, `R = 2` rehearsal):**
+  * `F = 0`: **`+28/-0`** (`+14.6 pp`, `p_1 = 3.73e-9`), CE `0.762 -> 0.484`.
+  * `F = 32`: **`+32/-0`** (`+16.7 pp`, `p_1 = 2.33e-10`), CE `1.222 -> 0.640`.
+  * `F = 128`: **`+33/-0`** (`+17.2 pp`, `p_1 = 1.16e-10`), CE `1.306 -> 0.738`.
+* **Causal Counterfactual Swap (`trained_cf_flip` vs `none`):** `F = 0` **`+149/-0`** (`87.5%`, `p_1 = 1.40e-45`), `F = 32` **`+127/-0`** (`76.0%`, `p_1 = 5.88e-39`), `F = 128` **`+119/-0`** (`71.9%`, `p_1 = 1.50e-36`).
+
+== 4. Breakthrough Takeaways & Honest Scope Qualification
+
+1. **Shattered Issue `#16`'s Long-Stream Filler Decay (`+49.5 pp` at `F = 32`, `+50.0 pp` at `F = 128`!):** Whereas Issue `#16`'s single-fact `k = 2` map collapsed `79.2% -> 28.1% (F=32) -> 24.0% (F=128)`, Wave Z4's live CUDA RGE-Adam filler-survival training + persistent memory anchors + `R = 2` rehearsal achieved **`87.5% (F=0) -> 77.6% (F=32) -> 74.0% (F=128)`** across **4 simultaneous private attributes** (`F = 128` per-attribute: `sector 100.0%`, `hazard_code 95.8%`, `clearance 56.3%`, `routing_port 43.8%`), while `arm_placebo_stage_b_anchors` stayed at pure chance (`9.9/11.5/12.5%`, proving zero anchor leakage).
+2. **Equal-Slot Victory vs. Wire-Byte Qualification (Honest Scope):** Under an **equal `4`-slot budget**, `k = 4` continuous BF16 thoughts (`0` text tokens, `29.7 ms` compose) crushed `<= 4`-token English text (`87.5/77.6/74.0%` vs `12.5%`, where frozen 1.5B spent its 4 tokens on boilerplate). In raw wire bytes, however, `4 × 2048` BF16 vectors cost `16,384 B` vs `158.5 B` for verbatim `39`-token unlimited text (`100.0%`), motivating **Wave Z5**: low-rank quantized (`128–512 B`) input-injected thought codecs + multi-agent RSI task coupling where latent state conveys continuous uncertainty/search traces that exceed discrete text.

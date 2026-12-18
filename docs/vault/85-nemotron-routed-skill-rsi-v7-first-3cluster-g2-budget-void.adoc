@@ -1,0 +1,41 @@
+= Vault Note 85: `Nemotron-RoutedSkill-RSI-v7` (`VOID_BUDGET_EXCEEDED` — First Full `G0 → G1 → G2` 3-Cluster Upgrade & Monotonic `B = 1` Ladder on Strictly-DEV Gate)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 40
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `bf8ae06b` + pre-train symmetric `repair_temp = 1.05` amendment `a32abe6d` (`12/12` tests PASS; `528` prior `v1–v6` EVALs excluded; executed end-to-end inside native `lattice` DAG `workflows/nemotron-routed-skill-rsi-v7.ncl` invoking `OnixResearch/data-lab @ 2cb1f15` and `OnixResearch/environment-lab @ 63e9b8c`)
+* **Verdict:** Honest **`VOID_BUDGET_EXCEEDED`** (`dev_secs = 8,257.77s > 7,200.0s`, including `507.33s` pre-train `distinct = 0.8983` retry charged honestly, triggered **strictly before** `EVAL_CONFIRM` -> `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+
+== 1. Scientific Breakthrough: Every Single DEV Gate Passed End-to-End
+
+`Nemotron-RoutedSkill-RSI-v7` replaced the saturated `rs4_t2_sliding_weighted` family with `rs7_t2_sliding_triphase` and expanded `DEV_SEARCH_G2` to `14/fam` (`56` tasks) with symmetric `repair_temp = 1.05`. Every scientific DEV gate cleared on the first try:
+
+* **Stage A (`CONTINUE`):** `search-g1` (`710.52s`) achieved `distinct_ratio = 99.07%` (`0.0%` trunc, `0` think hits, `data-lab` `PASS`), `train_g1` (`1,174.46s`, `52` steps across `4` clusters) admitted `[0, 1, 3]`, and same-server bit-exact `B = 1` **`DEV_GUARD_32` jumped `17/32 (53.1%) → 23/32 (71.9%)` (`7W : 1L`, `+18.75 pp`, `p1 = 0.0352`)** with **`0` chat/coding losses**, `0.0%` trunc, and `DEV_CLUSTER_GATE_G2 = 6/16 (37.5%)`.
+* **Stage B Search (`SAT_OK = true`, `1,162.05s` cumulative across 2 Sparks):** On `DEV_SEARCH_G2 (56 = 14/fam)`:
+  * `frozen_G0`: `17/56 (30.4%)` Turn-0 + `26` rec = `43/56 (76.8%)` total (`0.0%` trunc).
+  * **`G1`: `30/56 (53.6%)` Turn-0 (`+23.2 pp` over `frozen_G0`!) + `20` rec = `50/56 (89.3%)` total** (`c0: 10+4=14/14`, `c1: 9+5=14/14`, `c2: 8+2=10/14`, `c3: 3+9=12/14`, `0.0%` trunc).
+  * Rust `data-lab @ 2cb1f15` returned **`PASS` (`passed = true, clean = true`, `0` warnings, `0` leaks, `0` imbalance flags)** across `G1`, `G2`, and `ControlArm frozen_G0`.
+* **Stage B Training (`1,757.00s`, `96` steps) & Pre-VAL `DEV_CLUSTER_GATE_G2` (`1,030.37s`):**
+  * **All `3/3` `G1`-admitted clusters strictly upgraded (`g2_c0`, `g2_c1`, `g2_c3`)** on `DEV_CLUSTER_GATE_G2` (`net_vs_g0 >= 0` & `net_vs_g1 >= 0`), `frozen_G0` admitted `[1, 2, 3]`, and `placebo_shuffled` (`placebo_c0/c1/c3`, warm-started from `g1_c0/c1/c3`) passed `placebo_derangement_audit` with **`deranged_frac = 1.0`, `exec_pass_rate = 0.0` (`0/40`)**.
+  * Hard budget check fired `VOID_BUDGET_EXCEEDED` (`8,257.77s > 7,200.0s`) strictly BEFORE `EVAL_CONFIRM` (`0.0s` `VAL`, `0` blind lockbox calls).
+
+== 2. Post-Void Strictly-DEV `B = 1` Diagnostic (`DEV_CLUSTER_GATE_G2`, `12` Tasks of Upgraded Clusters `[0, 1, 3]`)
+
+Before stopping `nemotron-fork` (zero `EVAL_CONFIRM` or lockbox access), we ran a bit-exact `B = 1` diagnostic on the `12` strictly-DEV `DEV_CLUSTER_GATE_G2` tasks belonging to `[0, 1, 3]`:
+
+|===
+| Arm (`DEV_CLUSTER_GATE_G2` Upgraded Clusters, `N = 12`, Bit-Exact `B = 1`) | Passed | Rate | `G2` vs Arm (`W:L`, Net)
+
+| `G0_raw` (Base 30B) | `3/12` | `25.0%` | **`5W : 1L` (`+4`, `+33.3 pp`)**
+| `placebo_shuffled` (Warm-started `G1` + deranged Tier-2) | `4/12` | `33.3%` | **`5W : 2L` (`+3`, `+25.0 pp`)**
+| `G1` (Gen-1 SkillBank) | `6/12` | `50.0%` | **`3W : 2L` (`+1`, `+8.3 pp`)**
+| `frozen_G0` (12-step cold from `G0`) | `6/12` | `50.0%` | **`4W : 3L` (`+1`, `+8.3 pp`)**
+| **`G2` (8-step warm-started from `G1`)** | **`7/12`** | **`58.3%`** | **Beats EVERY control arm (`0.0%` trunc)**
+|===
+
+Two decisive calibration discoveries from `v7` directly set `v8`:
+1. **`G2` was starved relative to `frozen_G0` (`8` vs `12` steps):** `g2_c3` (`9` Tier-2 recoveries) only saw `4/9` (`0.44` epochs, `loss = 0.242`) while `frozen_c3` (`12` steps) hit `loss = 0.085`. Raising `G2` & `placebo` from `8 → 11` steps (`lr = 2.5e-4`) vs `frozen_G0 = 13` steps unlocks `G2`'s full headroom while keeping `frozen_G0` un-handicapped.
+2. **Exact GB10 `DEV` & `VAL` Budget Calibration (`13.5 s/step`, `14.26 s/prompt` `B = 1` Tier-2):** Starting at `repair_temp = 1.05` (no `507s` retry), using `repair_turns = 2` on `search_g1` & `search_stage_b`, `12`-step `G1`, `DEV_GUARD_24` (`6`/fam), `EVAL_TIER2_40` (`10`/fam), and same-server `B = 1` retention parity brings `v8` cleanly inside **`DEV ≈ 6,490s <= 7,200s`** and **`VAL ≈ 6,312s <= 7,200s` (including the 6-arm blind lockbox!)**.

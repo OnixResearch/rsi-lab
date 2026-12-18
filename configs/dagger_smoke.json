@@ -1,0 +1,18 @@
+{
+  "note": "GPU smoke: fla RWKV-7 G1j-1.5B features, CLM-v0.1-8B action vectors (cached by stage-d-embed), Stage D smoke pool (256 train / 32 val / 64 + 16 held-out test episodes), Stage C v5 hybrid projection as round 0; rules communication in collection and eval (learned_comm off: no Stage D RL needed)",
+  "seed": 0,
+  "device": "cuda",
+  "reward": {"c_msg": 0.01, "c_byte": 1e-05, "c_compute": 0.002, "c_delay": 2e-05},
+  "model": {"ctx_dim": 256, "key_dim": 128},
+  "rollout": {"batch_worlds": 16, "max_pendings": 5000},
+  "collect": {"rounds": 3, "episodes_per_round": 128, "chunk_episodes": 32, "beta_p": 0.5, "comm": "rules",
+              "continuation": "rules", "max_points_per_episode": 8, "branch_cap": 400, "trivial_keep": 0.35,
+              "hard_negative_prob": 0.6, "branch_horizon_ms": 10000, "branch_max_events": 20000, "tau": 0.05,
+              "weights": {"w_msg": 0.01, "w_bytes": 1e-05, "w_steps": 0.002, "w_time": 2e-05, "w_compute": 0.0},
+              "label_workers": 8},
+  "train": {"steps": 600, "batch": 128, "lr": 0.0005, "weight_decay": 0.01, "warmup": 50, "width": 1536, "depth": 3,
+            "lambda_kl": 0.0, "lambda_align": 0.0, "eval_every": 100, "ckpt_every": 100},
+  "select": "final",
+  "eval": {"episodes": null, "single_agent": true, "learned_comm": false, "heldout_points_per_episode": 4,
+           "own_points_per_episode": 4, "branch_cap": 400}
+}

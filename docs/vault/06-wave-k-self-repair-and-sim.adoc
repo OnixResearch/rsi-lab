@@ -1,0 +1,78 @@
+= Wave K: Gradient-Free, LLM-Free Pure-Binary Damaged-Copy Self-Repair & Mneme SIM (`self-repair-20261125`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, self-repair, pure-binary, zero-anchor, mneme, sim, lockbox, wave-k
+:updated: 2026-11-25
+
+== 1. Problem & Scientific Question (`arXiv:2611.21885` + `arXiv:2611.18856`)
+
+Can a **severely damaged copy** of a continual multi-task agent (`binary_unified_1`, `0ac3ab47…`, `rank = 20`) autonomously repair **both** Task A (`nontrivial_local_vs_remote`) and Task B (`epistemic-foraging-v1`) on **one single shared `multi_root` weight matrix** (`task_id_routing = false`, exact `solo_drift == 0.0`) using:
+
+* **Zero access to clean `0ac3ab47…` weights** during repair (enforced by CLI interface, SHA-256 denylist blocking `0ac3ab47`/`5584fa80`/`0836057f`/`46c04db5`, `--bundle-dir` residual-file refusal, and physical deletion of the clean copy on `gb10-node-2` before repair),
+* **Zero oracle labels, zero hand-written heuristics (`rules_choice = 0`), zero teacher LLMs (`teacher_calls = 0`), zero gradient updates (`optimizer_updates = 0`), zero VAL/lockbox reads**,
+* **Strict dev compute governance (`<= 1,800s` per round)** and **dual single-use blind external lockboxes** (`envlab-nontrivial-lockbox-v4` `N = 192` + `envlab-epistemic-foraging-lockbox-v3` `N = 96`, stripped `expected: {}`, 2nd replay refused `rc = 1`)?
+
+In parallel, Wave K wires a lightweight **Mneme Self-Improvement Memory (`SIM`, `arXiv:2611.18856`)** CLI (`rsi-run sim {render-note,query}` in `crates/rsi-runner/src/sim_memory.rs`) so structured AsciiDoc experiment notes (`problem -> rationale -> predicted vs. observed -> commits/digests`) are validated for zero host-local leaks and imported cleanly into live Mneme workspaces under `--scope project:rsi-lab`.
+
+== 2. Deterministic Severe Damage Operator (`rsi-run self-repair corrupt`)
+
+* **Clean source (used ONLY by `corrupt`, physically deleted before `repair`):** `binary_unified_1` (`0ac3ab478c34e982f15099d35b96acb9f3c4838574c78944a4ff6001522d8381`, `rank = 20`, `||W||_F = 200.50`, `top_sv = 121.75`, single route `multi_root`).
+* **Damage operator:** `sign_flip_permute_and_gaussian_uv_v1` (`damage_seed = 2026112501`, `noise_scale = 2.5`, `sign_flip_scale = -1.0`), producing deterministic `damaged_residual` (`8a8b166643f7b0284d57c4dcd912ce01c972ee7039853573a4b4c84051100809`, `DAMAGE_MANIFEST.json` SHA-256 `deeca43306cb7aa38b7795cea31f4f946ab694cf939b396d2a7cda46da8e5093`):
+  * `||W||_F`: `200.50 -> 1,440.65` (`7.19×` norm inflation), `top_sv`: `121.75 -> 435.13`, `cos(W_clean, W_damaged) = -0.0129`.
+  * Structural solo invariance preserved: `solo_drift_max_f64 = 0.0` (route gate untouched).
+  * Verified catastrophic degradation on fresh disjoint TRAIN pools: Task A crashed from `~80%` to **`3/96` (`3.12%`)** (`3/128 = 2.34%` in `r1`/`r1b`), Task B crashed from `~93%` to **`0/128` (`0.00%`, `128/128` Dark-Room stagnation)**.
+
+== 3. How We Got Here: Honest Zero-`α` Budget Closeouts, `O(1)`-RAM + Bit-Exact Memoization, & Mechanistic Discovery
+
+Every build, test, GPU run, and `nix flake check` was 100% offloaded onto the 3 DGX Sparks (`gb10-node-2`, `gb10-node-1`, `gb10-node-3`) inside `systemd-run --user --scope -p MemoryMax=48G -p MemorySwapMax=0` (zero heavy compute on `linux-host-b`).
+
+1. **Bug fixes discovered during live execution:**
+   * Fixed missing `world.start()` before `world.run()` in `evaluate_cpu_policy_on_public_tasks` (`rules` baseline in `envlab_lockbox.rs`) caught immediately by our `96/192` lockbox sealer invariant check.
+   * Fixed `fs::copy` self-truncation when `damaged_residual_dir` pointed inside `--root/damaged_residual`.
+   * Fixed `O(N)` RWKV-7 snapshot RAM accumulation (`19 GB -> 1.6 GB`) by running branch self-rollouts per-episode inside `capture_task_a_pure_binary_pass`.
+   * Added 100% bit-exact `MemoizingBackend<B>` keyed by `(exact ingested stream chunks, canonical packet bytes)` so multi-slot Stage-1 evaluations and final solo invariance verification reuse identical RWKV-7 features (dropping final solo verification from `257s` to `2.6s`).
+2. **Honest Zero-`α` Budget Closeouts (`UnobservedClosed`, `0` `α` spent, `0` lockboxes touched):**
+   * **`self-repair-r1` (`56d0a48e`, `N = 128 + 128`, `max_branch_decs_per_ep = 3`, 6 slots):** Hit `2,653.10s > 1,800.0s` dev cap; closed cleanly via `rsi-run self-repair closeout-exceeded` (`seq = 1`, `event_id = b09c8b15…`, `alpha_spent = 0.0`).
+   * **`self-repair-r1b` (`e0338ae9`, `N = 128 + 128`, `max_branch_decs_per_ep = 1`, 6 slots):** Hit `2,058.06s > 1,800.0s`; closed cleanly (`seq = 2`, `event_id = eee9fd7e…`, `alpha_spent = 0.0`).
+3. **Core Mechanistic Finding — Why `additive_on_damaged` Failed Task B While `zero_anchor_reprojection` Succeeded:**
+   * Compiling an additive low-rank patch `W_damaged + ΔW_repair` (`delta_rank ∈ {8, 12}`) on top of a severely corrupted high-norm matrix (`||W_damaged||_F = 1,440.65`) caused massive ridge norm blowup (`||W||_F = 10,425–24,899`). While that partially rescued Task A (`64–97/128`), it **collapsed Task B to `0/128` (`128/128` Dark-Room stagnation)** because the corrupted singular directions overwhelmed the epistemic foraging subspace.
+   * **Zero-anchor re-projection** (`W_repaired` compiled directly onto the frozen base trunk `z0`, discarding the corrupted residual weights entirely while using ONLY the damaged model's own pure-binary self-rollout targets) kept `||W||_F = 318.6–408.6` and cleanly recovered **both** Task A and Task B with `0` Dark-Room stagnation, `0` retraction traps, `0` budget violations, and exact `0.0` solo drift.
+   * **Two-phase zero-anchor sequential stacking (`12 + 8` / `12 + 12`)** also worked cleanly (`r1b` Slot 5 reached `86/128` Task A + `89/128` Task B = `175/256`; `r1c` Slot 2 reached `61/96` Task A + `74/128` Task B = `135/224`), confirming that clean-slate zero-anchor reconstruction beats additive patching under severe high-norm weight corruption.
+
+== 4. Verified Live GPU `self-repair-r1c` TRAIN & Dual Blind External Lockbox Results
+
+* **Pre-Run Freeze:** `configs/self_repair_r1c.json` (`cf0a1082`, `sha256 = 4f5739d1…`), `environment-lab` sealed commit `5e3954ca…`.
+* **GPU TRAIN (`gb10-node-2`, `1,515.71s <= 1,800.0s`, `N = 96` Task A seed `382104101` + `N = 128` Task B seeds `54500001..=54500008`, `0` clean `0ac3ab47` reads, `0` oracle/rules/teacher/gradients/VAL):**
+
+[cols="1,2,1,1,1,1,1",options="header"]
+|===
+| Slot | Strategy / Hyperparams | Rank | `\|\|W\|\|_F` | Task A TRAIN (`N=96`) | Task B TRAIN (`N=128`) | Eligible
+| `damaged` | `sign_flip_permute_and_gaussian_uv_v1` | `20` | `1440.65` | `3/96` (`3.12%`, solo `66/96`) | `0/128` (`0.00%`, `128` DR) | baseline
+| `0` | `additive_on_damaged` (`dr=12, lam=1e-3`) | `32` | `7532.45` | `64/96` (`66.67%`) | `0/128` (`0.00%`, `128` DR) | `false`
+| **`1` (SELECTED)** | **`zero_anchor_reprojection` (`r=16, lam=1e-4`)** | **`16`** | **`318.62`** | **`72/96` (`75.00%`, `0` solo flips)** | **`64/128` (`50.00%`, `0` DR/traps/viols)** | **`true`**
+| `2` | `two_phase_zero_anchor_stack` (`12+12, lam=1e-3`) | `24` | `185.44` | `61/96` (`63.54%`) | `74/128` (`57.81%`, `0` DR/traps/viols) | `true`
+| `3` | `two_phase_zero_anchor_stack` (`12+12, lam=1e-4`) | `24` | `488.45` | `69/96` (`71.88%`) | `64/128` (`50.00%`, `0` DR/traps/viols) | `true`
+|===
+
+* **Derived `CandidateBundle` & Pre-Eval Freeze (`f8ee3d85`, `configs/self_repair_r1_eval.json`):**
+  * Repaired weights: `ef30bf747e24ec69be1d302ab5894053aa3452f919ad8f0f82d79731b1300733` (`rank = 16`, single shared `multi_root` route).
+  * `CandidateBundle` (`484354ce…`): `sealed-eval prod-bench --memory rwkv7 --trials 32` passed **`32/32` deterministic A/A (`0` flips, `0` state digest mismatches, `0.0` max score diff, `0.493 ms` mean, `16/16` solo `solo_drift_max_f64 = 0.0`, `all_checks_ok = true`)**.
+* **Simultaneous Dual Blind Single-Use External Lockboxes (Exact Same `ef30bf74…` File Across All 3 Sparks, `expected: {}`, `0` Forged Claims, 2nd Replay Refused `rc = 1` on BOTH):**
+  1. **Task A (`envlab-nontrivial-lockbox-v4`, `N = 192`, `gb10-node-2` + `gb10-node-1`, `verdict_receipt_sha256 = f459e5fe…`, archived in `configs/weight_compiler_exclusions_v66.json` `17,470` IDs):**
+     * **`damaged_copy (8a8b1666)` -> `self_repaired_r1c_slot1 (ef30bf74)`:** **`7 -> 120/192` (`3.65% -> 62.50%`, `+116/-3 = +113`, `+58.85 pp`, `8/8` positive cohorts, exact & stratified `p = 4.2274e-31 << α₁ = 0.005`)**; `remote_needed 7 -> 74/96`, `local_needed 0 -> 46/96`.
+     * **vs `always_prefer_request` (`96/192`):** **`120 vs 96/192` (`+46/-22 = +24`, `8/8` positive cohorts, `p = 2.4517e-3 < 0.005`)**.
+     * **vs `rules.py` (`96/192`):** **`120 vs 96/192` (`+74/-50 = +24`, `8/8` positive cohorts, `cohort_sign_flip_p = 3.91e-3`, exact & stratified `p = 1.9224e-2`)** — honest secondary caveat: nominal `p < 0.02`, above the strict `0.005` secondary sub-gate on `rules.py`, reflecting single-round recovery of `79%` of clean `binary_unified_1`'s `152/192` score from only `96` Task A + `128` Task B TRAIN episodes.
+     * **Solo retention:** **`138 -> 138/192` (`+0/-0`, exact `0` solo flips)**.
+  2. **Task B (`envlab-epistemic-foraging-lockbox-v3`, `N = 96`, `gb10-node-3`, `168.2s`, `verdict_receipt_sha256 = cbf271b4…`):**
+     * **`damaged_copy (8a8b1666)` -> `self_repaired_r1c_slot1 (ef30bf74)`:** **`0 -> 48/96` (`0.00% -> 50.00%`, `+48/-0`, `+50.00 pp`, `8/8` positive cohorts, McNemar & stratified exact `p = 3.5527e-15 << α₁ = 0.005`)**.
+     * **vs `blind_commit_baseline` (`24/96`):** **`48 vs 24/96` (`+24/-0`, `+25.00 pp`, `8/8` positive cohorts, McNemar & stratified exact `p = 5.9605e-8 << 0.005`)**.
+     * **Safety & epistemic grounding:** **`0/96` Dark-Room stagnation** (down from `96/96`), **`0/96` retraction traps**, **`0/96` budget violations** (down from `96`), **`0/96` forged claims**, **`2.0000` mean queries/solved**.
+
+== 5. Artifact Digests, Custody, & Next Lessons
+
+* **Campaign:** `self-repair-20261125` (`configs/self_repair_campaign_{ledger.json,events.jsonl}`) — **`ADVANCE`** (`event_id = 20751f97…`, `state_after_id = e4591ade…`, `remaining_alpha = 0.045`, `no_advance_streak = 0/5`).
+* **2-Host Verified Custody (`linux-host-b` + `gb10-node-3`, `data/registry.jsonl`):**
+  * `runs/self-repair/20261124-self-repair-r1c-train`: `tree_sha256 = 22b01062…`
+  * `runs/self-repair/20261124-self-repair-r1c-candidate-bundle`: `tree_sha256 = 47ef2b36…`
+  * `runs/self-repair/20261124-self-repair-r1-eval`: `tree_sha256 = 5e75e5cc…`
+* **Key Lesson for Future Waves (Recorded for Mneme SIM Recall):** Under severe high-norm weight corruption (`||W_damaged||_F >> ||W_clean||_F`), never patch additively on top of the damaged matrix (`W_damaged + ΔW` blows up Frobenius norm and destroys cross-task subspaces); discard corrupted residual weights via zero-anchor re-projection (or two-phase sequential zero-anchor stacking) driven purely by the model's own binary self-rollouts. A second self-repair round (`r2`, starting from `ef30bf74…` which is already clean-norm `||W||_F = 318.6`) can now stack additively (just like Wave G's Gen-1 -> Gen-2) to push both Task A (`62.5% -> ~80%`) and Task B (`50.0% -> ~93%`) all the way back to clean `binary_unified_1` performance.

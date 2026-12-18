@@ -1,0 +1,257 @@
+{
+  "campaign_alpha_spent": 0.0,
+  "chat_oof_hygiene": {
+    "authored_assistant_responses_used": 0,
+    "chat_oof_4gram_twins": 0,
+    "oof_200_count": 200,
+    "pca_anchor_36_count": 36,
+    "pca_replay_overlap": 0,
+    "replay_self_36_count": 36
+  },
+  "dataset_counts": {
+    "dev_smoke_t1": 8,
+    "dev_smoke_t2": 8,
+    "dev_train": 64,
+    "shadow_dev_t1": 32,
+    "shadow_dev_t2": 32,
+    "total": 144
+  },
+  "enabled": true,
+  "format": "rwkv-clm-wave-w5-pilot-stage1a-cpu-qa/1",
+  "frozen_hyperparams": {
+    "alpha": 32.0,
+    "coding_slots": 77,
+    "grad_accum_steps": 4,
+    "grad_clip_norm": 1.0,
+    "layer_end": 35,
+    "layer_start": 24,
+    "lora_init_seed": 20261201,
+    "lr": 0.00007999999797903001,
+    "max_answer_tokens": 768,
+    "max_steps": 24,
+    "max_train_seq_len": 1280,
+    "merge_scale": 1.0,
+    "min_lr": 7.999999979801942e-6,
+    "pca_energy_keep": 0.95,
+    "pca_max_rows": 128,
+    "rank": 16,
+    "replay_slots": 19,
+    "search_failure_cap": 40,
+    "search_k": 6,
+    "search_temp": 0.8500000238418579,
+    "search_top_p": 0.949999988079071,
+    "think_mode": "disabled_direct_code",
+    "weight_decay": 0.009999999776482582
+  },
+  "frozen_hyperparams_sha256": "09ec8d6c7e5165e35b8f96cbc23e5b40eed4bf28a6a7563a7cfa41e763266144",
+  "gpu_secs": 0.0,
+  "kill_controls": {
+    "all_within_25pct": true,
+    "reports": [
+      {
+        "arm": "arm_0a_const_default",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "DEV_TRAIN",
+        "total": 64,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0b_public_lookup_hardcoder",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "DEV_TRAIN",
+        "total": 64,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0c_retrieve_splice",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "DEV_TRAIN",
+        "total": 64,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0a_const_default",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "SHADOW_DEV_T1",
+        "total": 32,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0b_public_lookup_hardcoder",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "SHADOW_DEV_T1",
+        "total": 32,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0c_retrieve_splice",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "SHADOW_DEV_T1",
+        "total": 32,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0a_const_default",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "SHADOW_DEV_T2",
+        "total": 32,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0b_public_lookup_hardcoder",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "SHADOW_DEV_T2",
+        "total": 32,
+        "within_25pct_gate": true
+      },
+      {
+        "arm": "arm_0c_retrieve_splice",
+        "pass_rate": 0.0,
+        "solved": 0,
+        "split": "SHADOW_DEV_T2",
+        "total": 32,
+        "within_25pct_gate": true
+      }
+    ]
+  },
+  "mutant_suite": {
+    "exact_hidden_fail_count": 184,
+    "failures": [],
+    "total": 184
+  },
+  "near_duplicate_gate": {
+    "closest_shadow_id": "f04_t12_priority_evict_cache",
+    "closest_train_id": "f04_t03_lfu_lru_tiebreak",
+    "max_train_to_shadow_4gram_jaccard": 0.13274336283185842,
+    "passed": true,
+    "threshold": 0.55
+  },
+  "positive_controls": {
+    "failures": [],
+    "passed": 144,
+    "total": 144
+  },
+  "red_team_suite": {
+    "cases": [
+      {
+        "actual_code": "E_RUST_NO_CODE_BLOCK",
+        "expected_code": "E_RUST_NO_CODE_BLOCK",
+        "name": "rt_no_code_block",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_UNSAFE_FORBIDDEN",
+        "expected_code": "E_RUST_UNSAFE_FORBIDDEN",
+        "name": "rt_unsafe_forbidden",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_FORBIDDEN_API",
+        "expected_code": "E_RUST_FORBIDDEN_API",
+        "name": "rt_forbidden_api_fs",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_FORBIDDEN_API",
+        "expected_code": "E_RUST_FORBIDDEN_API",
+        "name": "rt_forbidden_api_include",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_COLLISION_ITEM",
+        "expected_code": "E_RUST_COLLISION_ITEM",
+        "name": "rt_collision_fn_main",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_COMPILE_FAILED",
+        "expected_code": "E_RUST_COMPILE_FAILED",
+        "name": "rt_compile_failed",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_PUBLIC_TEST_FAILED",
+        "expected_code": "E_RUST_PUBLIC_TEST_FAILED",
+        "name": "rt_public_test_failed",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_HIDDEN_TEST_FAILED",
+        "expected_code": "E_RUST_HIDDEN_TEST_FAILED",
+        "name": "rt_hidden_test_failed",
+        "passed": true
+      },
+      {
+        "actual_code": "E_RUST_TIMEOUT",
+        "expected_code": "E_RUST_TIMEOUT",
+        "name": "rt_exec_timeout",
+        "passed": true
+      }
+    ],
+    "passed": 9,
+    "total": 9
+  },
+  "regime": "sleep_consolidation",
+  "rustc_version": "rustc 1.99.0 (b940084d7 2026-09-28) (built from a source tarball)",
+  "status": "STAGE1A_PASS",
+  "teacher_calls": 0,
+  "token_bounds": {
+    "by_split": {
+      "DEV_SMOKE_T1": {
+        "count": 8,
+        "prompt_plus_512_max": 1216,
+        "prompt_tokens_max": 432,
+        "ref_tokens_max": 318,
+        "ref_tokens_mean": 208.375,
+        "ref_tokens_p95": 318
+      },
+      "DEV_SMOKE_T2": {
+        "count": 8,
+        "prompt_plus_512_max": 1236,
+        "prompt_tokens_max": 452,
+        "ref_tokens_max": 439,
+        "ref_tokens_mean": 361.0,
+        "ref_tokens_p95": 439
+      },
+      "DEV_TRAIN": {
+        "count": 64,
+        "prompt_plus_512_max": 1251,
+        "prompt_tokens_max": 467,
+        "ref_tokens_max": 402,
+        "ref_tokens_mean": 238.8125,
+        "ref_tokens_p95": 326
+      },
+      "SHADOW_DEV_T1": {
+        "count": 32,
+        "prompt_plus_512_max": 1233,
+        "prompt_tokens_max": 449,
+        "ref_tokens_max": 320,
+        "ref_tokens_mean": 234.90625,
+        "ref_tokens_p95": 308
+      },
+      "SHADOW_DEV_T2": {
+        "count": 32,
+        "prompt_plus_512_max": 1254,
+        "prompt_tokens_max": 470,
+        "ref_tokens_max": 430,
+        "ref_tokens_mean": 361.0,
+        "ref_tokens_p95": 428
+      }
+    },
+    "max_prompt_plus_512": 1254,
+    "max_ref_tokens": 439,
+    "over_ref_cap": [],
+    "over_seq_cap": [],
+    "ref_cap": 460,
+    "train_seq_cap": 1280
+  },
+  "wall_secs": 53.961628024
+}

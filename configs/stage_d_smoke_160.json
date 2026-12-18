@@ -1,0 +1,92 @@
+{
+  "device": "cuda",
+  "eval": {
+    "baselines": [
+      "rules_comm",
+      "no_comm",
+      "single_agent",
+      "no_payload",
+      "all_payload"
+    ],
+    "episodes": null,
+    "intervention_kinds": "delegate,evidence_request",
+    "interventions": {
+      "delay": "delay:{kinds}:2000",
+      "remove": "drop:{kinds}:1.0",
+      "shuffle": "shuffle:{kinds}:500"
+    },
+    "kl_eps": 0.001,
+    "random_init_seed": 1234
+  },
+  "model": {
+    "ctx_dim": 256,
+    "key_dim": 128
+  },
+  "note": "Stage D smoke pool for the two-round sidecar DAgger campaign: 144 test + 16 runtime-random = 160 evaluated episodes per condition; same sample recipe and seed 0 otherwise",
+  "pool": {
+    "runtime_random_test": 16,
+    "sample": {
+      "categories": {
+        "changed_question": 1.0,
+        "correction": 1.0,
+        "delayed_fact": 1.0,
+        "dependent": 1.5,
+        "no_comm": 1.0
+      },
+      "p_intervention": 0.5
+    },
+    "seed": 2026120701,
+    "test": 144,
+    "train": 256,
+    "val": 32
+  },
+  "reward": {
+    "c_byte": 1e-05,
+    "c_compute": 0.002,
+    "c_delay": 2e-05,
+    "c_msg": 0.01
+  },
+  "rl": {
+    "adv_norm": true,
+    "clip": 0.2,
+    "critic": true,
+    "critic_epochs": 4,
+    "critic_hidden": 256,
+    "critic_lr": 0.001,
+    "entropy": 0.01,
+    "episodes_per_iter": 32,
+    "iterations": 16,
+    "lambda_replay": 0.5,
+    "lr": 0.0001,
+    "max_grad_norm": 1.0,
+    "minibatches": 4,
+    "ppo_epochs": 4,
+    "priv_dim": 512,
+    "replay_batch": 128,
+    "val_episodes": 32,
+    "val_every": 4,
+    "weight_decay": 0.0
+  },
+  "rollout": {
+    "batch_worlds": 32,
+    "max_pendings": 5000
+  },
+  "seed": 0,
+  "warm": {
+    "batch": 64,
+    "chunk_episodes": 64,
+    "ckpt_every": 50,
+    "episodes": 256,
+    "eval_every": 50,
+    "lambda_bc": 0.5,
+    "lambda_ground": 1.0,
+    "lambda_replay": 1.0,
+    "learned_action_episodes": 128,
+    "lr": 0.0003,
+    "replay_batch": 128,
+    "steps": 300,
+    "val_episodes": 32,
+    "warmup": 20,
+    "weight_decay": 0.01
+  }
+}

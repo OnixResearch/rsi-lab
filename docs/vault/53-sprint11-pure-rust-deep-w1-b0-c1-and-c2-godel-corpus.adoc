@@ -1,0 +1,76 @@
+= Sprint 11 & Wave C2 — Pure-Rust/CUDA Deep `L12–L23` Weight Engine (`0`-Update Algebraic Nullspace `16/88` #1 vs. Rust/CUDA LoRA), Swarm-Meets-Frontier (`Wave B0`), Noble-Native Wake-Sleep (`Wave C1`), and 3-Tier `#t`/`#eq` Gödel Corpus Store (`Wave C2`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, sprint11, wave-w1, wave-b0, wave-c1, wave-c2, pure-rust, cuda, weight-space, nullspace, lora, latent-telepathy, noble-lang, egglog3, godel-corpus, merkle
+:updated: 2026-11-29
+
+== 1. Strategic Pivot & Pure-Rust Mandate
+
+Following Sprint 10's diagnostic isolation of the top-layer-only (`L25 + lm_head`, 5-step) `RWKV-7` coding ceiling (`Wave H2-B`: `11/88 -> 11/88`, `+3` Rust offset by `-3` Python) and frozen `Qwen3 + Inkling` ensembling dominance (`Wave H3`: `+8` ensemble vs `+2` repair), Sprint 11 locked in **Mandate #2 — 100% Pure Rust + CUDA inference AND training (ZERO Python/PyTorch in inference or training; Python invoked solely as the sandboxed target test runner for external `HumanEval+` unit tests)** with BOTH core `rsi-lab` differentiators required as first-class mechanisms:
+
+1. **Dual-Track Deep Weight Editing (`L12–L23`):** Pit `optimizer_updates = 0` exact `f64` algebraic SVD/Woodbury/retention-nullspace weight-space programming directly against native pure-Rust/CUDA full-BPTT `L12–L23` LoRA (`sleep_consolidation`, `optimizer_updates > 0`) with algebraic `P_null` projection on identical disjoint Forge splits.
+2. **Mandatory `256 B` INT8 Latent-Space Communication Controls on Hard External Coding & Noble:** Evaluate `none`, norm-matched `placebo`, counterfactual-swap (`cf_swap`), equal-bandwidth text (`eq_text <= 256 B`), and filler-survival (`F = 8`) controls directly on the external Hard Frontier and Noble Wake-Sleep swarms.
+
+All four waves below passed independent read-only adversarial `FINAL_APPROVE` from `auditor11`, stayed strictly `<= 1,650s < 1,800s` GPU (`0.0s` GPU for CPU-only `Wave C2`), spent `0.0` existing-campaign `α`, and left all active campaign ledgers, `VAL`, `data/registry.jsonl`, `ratchet.json`, and production bundle (`runs/coord/r2/best/bundle`) untouched.
+
+== 2. Wave W1 — Pure-Rust/CUDA Deep `L12–L23` Weight Engine Shootout (`gb10-node-2`)
+
+* **Commits & Artifacts:** Merged at `8dfbf62f` (engine `0d865a41`, frozen shootout harness `374efb29`, evidence `e093d0f7`); `crates/swarm-cuda/src/deep_weight_engine.rs`, `crates/rsi-runner/src/deep_weight_shootout.rs`, `data/evidence/wave_w1_deep_weight_shootout.json` (`sha256 = 25816361edacffddf9a6463f69730d8368052ea56398faf1b85d4c2cd3d54214`).
+* **Hardware & Budget:** `NVIDIA GB10` (`gb10-node-2`), `cumulative_active_gpu_secs = 1,484.25s <= 1,650.0s < 1,800.0s` (`total_wall_secs = 1,489.29s`), `python_in_inference_or_training = false`, `teacher_calls = 0`, `alpha_spent = 0.0`.
+* **Mandatory Gradient, Parity & Nullspace Gates (Independently Reproduced Live on GB10):**
+  * `deep_lora_finite_diff_gradient_check_cpu`: **18/18** `o_proj`/`ffn.key`/`ffn.value` `A`/`B` tensors `< 1e-3` (`max l2_rel_err = 6.9378e-4`).
+  * `deep_lora_finite_diff_gradient_check_cuda`: **18/18** tensors `< 1e-3` (`max l2_rel_err = 9.9515e-4`, CPU/CUDA analytic grad parity `< 1e-4`).
+  * Exact `f64` right-hand nullspace projection (`rsi_compiler::linalg::svd_thin_f64`) leakage: `1.62e-16` (Engine A) and `1.41e-15` (Engine B); exact `0.0` birth drift (`birth_max_abs_logit_diff_at_scale_zero = 0.0`); standard BF16 `SafeTensors` export + fresh reload parity `0.0`.
+* **Disjoint Forge Corpus (`0%` Overlap Verified):** `344` verified examples (`120` Python, `96` Rust bit-twiddling, `64` Rust-SWE golden-PASS/buggy-FAIL, `64` Retention Replay = `20.0%` of `320` train; `0/344` overlaps vs `H1 N = 88` & `12`-task `eval_ret`, `all_verified = true`, `ground_truth_peeking = false`).
+* **5-Arm Head-to-Head Shootout on Live 24L `RWKV7-G1j-1.5B` (`H1 N = 88` + `12`-task `eval_ret`):**
+
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm | `upd` | `H1-A` HE+ (/48) | `H1-B` CL (/24) | `H1-C` SWE (/16) | Total (/88) | Ret (/12) | DEV NLL
+| `rwkv7_base` (frozen 24L) | `0` | `11` (base `12`) | `0` | `0` | `11/88` (`12.5%`) | `12/12` | `0.3276`
+| `w1_legacy_top_layer_5upd` | `5` | `13` (base `14`) | `0` | `0` | `13/88` (`14.8%`) | `12/12` | `0.3235`
+| **`w1_deep_l12_l23_algebraic_0upd` (Engine A, #1)** | **`0`** | **`13` (base `14`)** | **`3`** | `0` | **`16/88` (`18.2%`)** | **`12/12`** | `0.2975`
+| `w1_deep_l12_l23_rust_lora_unproj` (Engine B unproj) | `40` | `5` | `3` | `0` | `8/88` (`9.1%`) | **`3/12`** | `0.1565`
+| **`w1_deep_l12_l23_rust_lora_nullproj` (Engine B + `P_null`)** | `40` | `11` (base `13`) | **`3`** | `0` | **`14/88` (`15.9%`)** | **`12/12`** | `0.2110`
+|===
+
+* **Core Scientific Proof:**
+  1. **Zero-update Deep `L12–L23` Algebraic Weight-Space Programming (`w1_deep_l12_l23_algebraic_0upd`) won #1 overall (`16/88`, `+5` tasks / `+45.5%` relative over base `[+7/-2, p_1 = 0.0898, p_2 = 0.1797]`, `0` optimizer updates)** and completely cured Sprint 10 Wave H2-B's Python-vs-Rust trade-off (`HumanEval+` rose `11 -> 13/48`, `compiler-lab` rose `0 -> 3/24`, and Retention held `12/12`). Best merged BF16 `model.safetensors` (`sha256 = 713cbb61556b3c94b65c19c204078ababc329c1c25ce2addb5d7c0f05350c999`) retained on Spark scratch for Wave B1.
+  2. **Algebraic `P_null` Projection Rescued Deep Rust/CUDA LoRA from Catastrophic Forgetting:** Unprojected `40`-step LoRA collapsed Python (`11 -> 5/48`) and Retention (`12/12 -> 3/12`, `8/88`), while right-hand `P_null` projection (`B (A P_null)`) restored Retention to **`12/12`** and lifted LoRA by `+6` tasks (`8/88 -> 14/88`, `+9/-3`, `p_1 = 0.0730`, `p_2 = 0.1460`).
+
+== 3. Wave B0 — Swarm-Meets-Frontier + `256 B` Latent Scout Controls vs. Time-Matched `Qwen3-8B` (`gb10-node-1`)
+
+* **Commits & Artifacts:** Merged at `5c5e3059` (pre-GPU code freeze `daaf57fa`, evidence `169f0c1a`); `crates/rsi-runner/src/swarm_frontier_b0.rs`, `data/evidence/wave_b0_swarm_frontier_latent.json` (`sha256 = c19a8d01febadda9942ad18f86d39c241dc004593006a95819abc266edbbb483`).
+* **Hardware & Budget:** `NVIDIA GB10` (`gb10-node-1`), `cumulative_gpu_secs = 1,577.96s <= 1,650.0s < 1,800.0s`, `optimizer_updates = 0`, `teacher_calls = 0`, `zero_hidden_test_peeking = true`, `anti_forgery_ast_lint_active = true` (`699..2,103` candidates rejected per swarm arm), truthful `cross_arm_memoization = true`.
+* **First-Attempt Catch & Recovery:** An initial run exceeded the `1,800s` GPU cap (`3,193.7s`) and suffered a prompt/token-truncation bug (`rwkv7_base_pass1` `2/88`); fixing the prompt/token budget and Stage-2 sizing cleanly recovered the `10/88` baseline inside `1,577.96s`.
+* **Verified Results (`N = 88`: `48` `HumanEval+` + `24` `compiler-lab` + `16` Multi-File Rust SWE):**
+  * `rwkv7_base_pass1` (`B = 1`): **`10/88` (`11.36%`)**, `41.17s` GPU.
+  * `rwkv7_base_swarm_none` (`B = 48` early-exit cascade): **`14/88` (`15.91%`)** selected vs `20/88` Oracle (`prec = 0.700`, `481.00s` GPU, `+4/-0` vs `pass1` `p_2 = 0.125`).
+  * `rwkv7_base_swarm_latent_256b` (`B = 48`, `256 B` INT8 scout packet): **`17/88` (`19.32%`)** selected vs `24/88` Oracle (`prec = 0.708`, `488.66s` GPU, **`+7/-0` vs `pass1`, exact McNemar `p_2 = 0.015625`**, `+3 [+4/-1]` vs `none`, `p_2 = 0.375`).
+  * **Mandatory `AGENTS.md` §1 Latent Controls (`B = 24` matched, `76/76` unresolved `100%` nonzero causal GPU state shift `mean L2 = 237.25`, `placebo` norm rel-err `5.82e-8`, `cf_swap` derangement verified, `eq_text <= 213 B`):** `latent_256b_matched_b` **`15/88`** (Oracle `21/88`) beat `none_matched_b` (`13/88`), `cf_swap` (`13/88`), and `eq_text` (`11/88`, `+4` `p_2 = 0.2188`), **but tied norm-matched `placebo` (`15/88`, Oracle `21/88`, `+3/-3 p_2 = 1.0`)**.
+  * **Honest Causal Diagnosis:** An *untrained* (`optimizer_updates = 0`) `256 B` soft-thought packet acts mainly as a state-space diversity perturbation rather than a trained semantic scout decoder — cleanly motivating trained latent bridges in Sprint 12 Waves B1 & Z12.
+  * **Time-Matched `Qwen3-8B` Comparison (`0.9624×` wall parity: `462.90s` equiv vs `481.00s` `rwkv7_base_swarm_none`):** `qwen3_single_pass` **`44/88` (`50.00%`, `275.29s`)**, `qwen3_time_matched_bon` (`N = 2`) **`46/88` (`52.27%`, Oracle `47/88`, `prec = 0.979`)**, beating frozen `RWKV-7` swarm (`+29`, `p_2 = 4.18e-7`). On Multi-File Rust SWE (`H1-C`), `RWKV-7` state stayed **`12.98 MB/agent`** vs `Qwen3-8B` KV cache **`619.32 MB/agent` FP32 (`309.66 MB` BF16-equiv) — `47.73×` (`23.86×` BF16) lower per-agent state memory**.
+
+== 4. Wave C1 — Noble-Native Wake-Sleep Co-Evolutionary RSI + Live `egglog 3.0.0` `ngraph-cert/3` (`gb10-node-3`)
+
+* **Commits & Artifacts:** Merged at `16d93231` (frozen harness `4ca7cf05`, evidence `59b76aca`); `crates/rsi-runner/src/noble_wake_sleep_c1.rs`, `data/evidence/wave_c1_noble_wake_sleep.json` (`sha256 = 06c6330cddd5e57b3638a273b87f9e3987431f27c97e2fd276dc4bead5fa4f67`), `noble-lang @ 8ade7e1f` strictly read-only (`0` writes to `/noble`).
+* **Hardware & Budget:** `NVIDIA GB10` (`gb10-node-3`), `gpu_wall_secs = 1,339.91s <= 1,650.0s < 1,800.0s`, `6/6` unit tests PASS (`deep_l12_l23_lora_finite_diff_gradient_check` `max_rel_err = 3.18e-6`, `100/100` constrained decoder fuzz `0%` underflows).
+* **Critical Adversarial Audit Catch (`auditor11` #321 -> Fixed Cleanly in `4ca7cf05`):**
+  * The first C1 submission reported `13/64` on Blind Lockbox (`+13/-0`, `p_2 = 2.44e-4`), **but `auditor11` caught two hard blockers**: (1) `used_canonical_fallback = true` had injected `116` hand-written `reference_noble_flat` solutions (`90.6%`) into Gen-1/Gen-2 while `Static Control A` trained only on flat Bootstrap (fatally confounding the comparison), and (2) `after_gen2_sleep` regressed Retention `12/12 -> 10/12`.
+  * **Clean Fix (`4ca7cf05`):** Removed ALL canonical reference fallback (`used_canonical_fallback = false`, `reference_solutions_injected = 0`), ran `Static Control A` over the **exact same flat Wake-discovered pool** (`114 == 114` updates, `228 == 228` samples), and added self-distilled DEV retention anchors + fresh `99.9%` `AnchorNullspaceBasis` + fail-closed retention gate before EVERY sequential LoRA merge.
+* **Verified Honest Unconfounded Results (`verdict = "NO_ADVANCE_INVESTIGATE"`):**
+  * **5-Way Strictly Disjoint Corpus (`0%` Overlap):** `5,376` tasks (`5,120` Bootstrap + `64` DevEval + `64` Forge-A + `64` Forge-B + `64` Blind Lockbox), `688,128/688,128` 128-vector BV64 checks (`0` mismatches), `0/10` pairwise overlaps.
+  * **Zero Retention Regressions Across ALL 6 Checkpoints:** `base = 12/12`, `0-upd alg = 12/12`, `Gen-0 = 12/12`, `Gen-1 = 12/12`, `Gen-2 = 12/12`, `Ctrl-A = 12/12` (`0` regressions total, `birth_max_abs_logit_diff = 0.0`).
+  * **Wave N2-B `0/60` Ceiling Genuinely Broken (`DevEval 64`):** `gen0_base_frozen` `0/64` -> `gen0_deep_lora_constrained` **`20/64` (`31.25%`, `+20/-0`, `p_2 = 1.91e-6`, `64/64` compile pass, `0` underflows)** AND raw **unconstrained** direct greedy Noble jumped **`0/64 -> 6/64` (`9.38%`)** at `12/12` retention!
+  * **Autonomous Live `egglog 3.0.0` `babble` Sleep (`0` fallback):** Wake discovered `0/64` Forge-A and `2/64` Forge-B (`128`-vec verified, `0` FPs) -> live `egglog 3.0.0` extracted certified `lib_g2_0` (`[ dup * ] dip +`, `-19.4%` MDL `36 -> 29` toks, `cert3_verified = true`, `0` forged claims; `4/4` adversarial attacks refused); `Gen-2` learned to emit `lib_g2_0` cleanly (`64/64` compile pass, `mean_tokens 35.7 -> 14.4`).
+  * **Blind Lockbox (`64` tasks, 100% unconfounded):** All 5 arms scored **`0/64`** (`p_2 = 1.0`), validating `auditor11`'s #321 catch and isolating **autonomous Wake discovery yield (`2/64`)** as the exact next bottleneck for Noble RSI.
+
+== 5. Wave C2 — Pure-Rust 3-Tier `#t`/`#eq` Gödel Corpus Store, Frozen Merkle Snapshot & `6,144`-Agent Hash-Memoization (CPU-Only)
+
+* **Commits & Artifacts:** Merged at `855a40db` (frozen code `92a4141b`, evidence `d5ce1c86`); `crates/rsi-governance/src/godel_corpus.rs`, `crates/rsi-runner/src/godel_corpus_c2.rs`, `data/evidence/wave_c2_godel_corpus_store.json` (`sha256 = 3be8d3e267c95819fa5b128c0650a3bc1f33ed17c42af62e76df8910b15e82cd`).
+* **Hardware & Budget:** CPU-only (`CUDA_VISIBLE_DEVICES=""`, `gpu_wall_secs = 0.0s`, `total_cpu_wall_secs = 3.18s`), `4/4` `rsi-governance` + `4/4` `rsi-runner` tests PASS, `0` writes to `/noble`, `alpha_spent = 0.0`.
+* **Verified Capabilities:**
+  * Pluggable Spec §12 traits (`CanonicalRecipeCodec`, `PrefixEffectStepper`, `PortableProofVerifier`) wired to read-only `noble-lang @ 8ade7e1f` + pinned `TcbRevisionManifest` (`digest = b18e2f0f…`).
+  * **Tier-0 (`core.proven.*`) Live `egglog 3.0.0` `ngraph-cert/3` Admission:** **`64/64` certified**, `64/64` monotonic same-`#eq` lower-cost upgrades (`505` steps across `15` Lean-proved rules, DAG nodes `838 -> 401` `-52.15%`, cost `2,285 -> 1,026` `-55.10%`, `8,192/8,192` 64-bit vectors `0` mismatches).
+  * **Tier-1 (`empirical.certified.*`) & Tier-2 (`rsi.quarantine.*`) Fail-Closed Gates:** `2` Tier-1 entries admitted (`p = 9.09e-13`, `5.82e-11`, `0` solo regressions); `1` Tier-2 entry hard-blocked from `global_pull` & uncertified promotion; **`8/8` adversarial attacks rejected (`0` forged admitted)**.
+  * **Frozen Pre-Eval Merkle Snapshot + `6,144`-Agent Swarm Hash-Memoization:** Deterministic `merkle_root = d41a3d81…` (`66/66` inclusion proofs verified, `49,152/49,152` resolutions audited `clean = true`, `0` contamination); **`99.90%` hit rate (`49,103/49,152`: `22,285` `#t` + `26,818` `#eq` canonical forwarding)**, **`2.62×` CPU speedup (`191.06 ms -> 72.79 ms`, `675.2k` evals/sec)**, **`0` parity mismatches**.

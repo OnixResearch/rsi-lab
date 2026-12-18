@@ -1,0 +1,39 @@
+= Vault Note 92: `Nemotron-RoutedSkill-RSI-v14` (`STOP_DEV` / `HOLD_STAY_DEV` — Balanced `grad_accum = 2` Crushed `c0 + c1` at `7W : 0L` [`0` Losses!], Unconverged `c2` [`loss = 0.385`] Caused All `3` Losses)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-07
+* **Sprint:** Sprint 47
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Commits & Stack:** Freeze `f419f3c2` + pre-train `repair_temp = 1.15` amendment `af0468a7` (`18/18` unit tests + `AGENTS.md` size-cap test `PASS`; `1,080` prior `v1–v13` EVALs excluded; native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v14.ncl`; archived via `OnixResearch/mneme @ 15eb7283` `--from-file`)
+* **Verdict:** Binding **`STOP_DEV` (`HOLD_STAY_DEV`)** cleanly gated by `lattice` (`run_id: 0`, `16/16` nodes, `completed = 6`, `0` failures; `dev_secs = 4,075.02s <= 7,200s` on `v14b` [+ `695.98s` initial pre-train `distinct = 0.8931` halt preserved on disk in `routed_skill_rsi_v14`], `val_secs = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls spent)
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `mneme @ 15eb7283`, `dots-onixos @ 69de337`, `data-lab @ 2cb1f15`, `environment-lab @ 63e9b8c` all clean on `main`).
+
+== 1. Measured Stage-A Receipts (`v14b`, Aggregate Only)
+
+* **`search-g1` (`20`/fam = `80` tasks, `repair_turns = 3`, `repair_temp = 1.15`, `881.21s`):** Recovered **`29`** verified fixes across **all `4/4` clusters** (`c0=7`, `c1=12`, `c2=6`, `c3=4`; `distinct_ratio = 92.98%`, `0.58%` trunc, `0` think hits).
+* **`train_g1` (`6` steps × `grad_accum = 2` balanced `[pos + replay]` pairs, `lr = 2.6e-4`, `kl_beta = 0.08`, `1,047.87s`):**
+  * `g1_c0` (`bitpack`): `pos=7, rep=13, steps=6, epochs=0.60, final_loss=0.0678, kl=0.0212, ΔF=1.044`
+  * `g1_c1` (`parity`): `pos=12, rep=8, steps=6, epochs=0.60, final_loss=0.1416, kl=0.0202, ΔF=1.034`
+  * `g1_c2` (`sliding`): `pos=6, rep=6, steps=6, epochs=1.00, final_loss=0.3853, kl=0.0069, ΔF=0.923` *(unconverged!)*
+  * `g1_c3` (`dp_forbid_run`): `pos=4, rep=7, steps=6, epochs=1.09, final_loss=0.1325, kl=0.0193, ΔF=1.095`
+* **`DEV_CLUSTER_GATE_G1 (16)` & `DEV_GUARD_32` (`8`/fam, Same-Server Bit-Exact `B = 1`):**
+  * `CG1` admitted `[0, 1, 2]` (`c0: 0W:0L`, `c1: 1W:0L`, `c2: 0W:0L`, `c3: 0W:2L` rejected).
+  * `DEV_GUARD_32` per-family results (**`grad_accum = 2` crushed converged clusters with ZERO losses!**):
+    * `ss_bv64_bitpack_merge_lanes` (`g1_c0`, `loss = 0.068`): `6/8 → 8/8` (**`2W : 0L`, `100%`!**)
+    * `ss_py_parity_shortest_path` (`g1_c1`, `loss = 0.142`): `1/8 → 6/8` (**`5W : 0L`!**)
+    * `ss_py_dp_forbid_run` (`c3`, unrouted): `2/8 → 2/8` (`0W : 0L` bit-exact)
+    * `ss_py_sliding_subarray_mod` (`g1_c2`, **`loss = 0.385`**): `3/8 → 1/8` (**`1W : 3L`** — accounted for **100% of losses**!)
+  * **Overall `DEV_GUARD_32`:** `12/32 (37.5%) → 17/32 (53.1%)` (`8W : 3L`, `+5` net, `+15.63 pp`, `p1 = 0.1133`, **`0` chat losses, `0` coding losses, `3.57%` trunc, `0` think hits**; also `g0_tier2_gate_rate = 2/16 [12.5%] < 15%` by 1 task).
+  * Without the unconverged `loss = 0.385` `g1_c2` adapter sneaking through `CG1` on a `0W:0L` tie, `c0 + c1` alone delivered **`7W : 0L` (`+21.9 pp`, `p1 = 0.0078`)**!
+
+== 2. Cross-Wave Convergence Discovery (`v11–v14b`) & Next Step (`v15`)
+
+Across four consecutive waves (`v11`, `v12`, `v13`, `v14b`), **`final_loss <= 0.25`** cleanly separated generalizing adapters from regressing ones with **100% precision**:
+* `v11`: `c0 (0.047), c1 (0.052), c2 (0.136)` all `<= 0.25` → **`11W : 1L`**
+* `v12`: `c2 (0.336) > 0.25` → regressed `1W : 2L` on `CG1`
+* `v13`: `c1 (0.252) > 0.25`, `c2 (0.254) > 0.25` → regressed `0W : 2L` and `0W : 3L`
+* `v14b`: `c0 (0.068)` → **`2W : 0L`**, `c1 (0.142)` → **`5W : 0L`**, `c2 (0.385) > 0.25` → **`1W : 3L`**!
+
+**Clean Fix for `v15`:** Keep **`grad_accum = 2`** (`6` steps Stage A, `3/4/3` steps Stage B, `lr = 2.6e-4, kl_beta = 0.08`, `repair_temp = 1.15`) and add an explicit **pre-eval training-convergence admission guard (`final_loss <= 0.25`)** inside `train-and-gate-g1` so unconverged `loss > 0.25` adapters are rejected automatically instead of slipping through a `0W:0L` tie on `CG1`.

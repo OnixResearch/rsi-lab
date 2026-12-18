@@ -1,0 +1,155 @@
+{
+  "campaign_alpha_spent": 0.0,
+  "dev_smoke_eval_with_discovered": {
+    "admitted_rules": [
+      {
+        "rule": "(or (add (add (xor ?v0 ?v1) ?v2) (shl (and ?v0 ?v1) 1)) ?v3) => (or (add (add (xor ?v0 ?v1) ?v2) (mul (and ?v0 ?v1) 2)) ?v3)",
+        "rule_id": "6831e46e62a3f467442958579edb9ec0ed681d0c0b59550960a4b3a312193596",
+        "tactic": "grind"
+      },
+      {
+        "rule": "(or (add (add (xor ?v0 ?v1) ?v2) (shl (and ?v0 ?v1) 1)) ?v3) => (or (add (xor ?v0 ?v1) (add ?v2 (shl (and ?v0 ?v1) 1))) ?v3)",
+        "rule_id": "cccc85d7c1fa88cab0b6b449f7fe851accb8441c811788dbd65ad218df74895d",
+        "tactic": "grind"
+      },
+      {
+        "rule": "(or (add (add (xor ?v0 ?v1) ?v2) (shl (and ?v0 ?v1) 1)) ?v3) => (or (add (add (xor ?v0 ?v1) ?v2) (add (and ?v0 ?v1) (and ?v0 ?v1))) ?v3)",
+        "rule_id": "d22a066df147169befc1c4e3749af30326c0f60959851d629a6d22dcd477bae6",
+        "tactic": "grind"
+      }
+    ],
+    "geomean_i_x86_reduction": 1.0,
+    "solve_rate": 0.0
+  },
+  "discovery_stats": {
+    "answer_length_stop_rate": 0.0,
+    "answer_length_stops": 0,
+    "arm_name": "dev_smoke_inkling",
+    "distinct_canonical_ast_rules": 14,
+    "distinct_raw_outputs_per_task_rate": 1.0,
+    "extracted_rules": 23,
+    "gpu_wall_secs": 16.886100092,
+    "proposals_total": 24,
+    "proved_rules_attempts": 4,
+    "rejected_schema_or_guard": 8,
+    "rejected_timeout": 0,
+    "rejected_unsound": 11,
+    "think_length_stop_rate": 0.0,
+    "think_length_stops": 0,
+    "unique_proved_rules": 3
+  },
+  "enable_experiment": true,
+  "format": "rwkv-clm-ssa-rewrite-rsi-k2/1",
+  "gpu_wall_secs": 16.886100092,
+  "inkling_telemetry": {
+    "answer_length_stops": 0,
+    "answer_tokens": 1365,
+    "calls": 24,
+    "client_wall_ms": 333299.57954899996,
+    "prompt_tokens": 3599,
+    "server_decode_ms": 232542.71,
+    "server_prompt_ms": 63621.474,
+    "think_length_stops": 0,
+    "thought_tokens": 0
+  },
+  "optimizer_updates": 0,
+  "phase": "stage1b_gpu_smoke",
+  "projected_s8_gpu_worker_secs": 1260.8288068693334,
+  "projected_s8_proposals": 1792,
+  "python_in_inference_or_training": false,
+  "rsilab_commit": "unpinned",
+  "sample_completions": [
+    {
+      "answer_stop_reason": "eos",
+      "answer_tokens": 58,
+      "attempt_idx": 0,
+      "raw_output_preview": "Note: Simplify using xor/and structure.\n<rhs>\n(or (add (xor ?v0 ?v1) (add ?v2 (shl (and ?v0 ?v1) 1))) ?v3)\n",
+      "task_id": "k2_smoke_f1_c0_t0",
+      "think_stop_reason": "eos",
+      "thought_tokens": 0,
+      "wall_ms": 13946.770193
+    },
+    {
+      "answer_stop_reason": "eos",
+      "answer_tokens": 62,
+      "attempt_idx": 1,
+      "raw_output_preview": "Note: Adding x then doubling the AND term simplifies the OR.\n<rhs>\n(or (add (add (xor ?v0 ?v1) ?v2) (shl (and ?v0 ?v1) 1)) ?v3)\n",
+      "task_id": "k2_smoke_f1_c0_t0",
+      "think_stop_reason": "eos",
+      "thought_tokens": 0,
+      "wall_ms": 14972.434651
+    },
+    {
+      "answer_stop_reason": "eos",
+      "answer_tokens": 69,
+      "attempt_idx": 0,
+      "raw_output_preview": "Note: Cancels v1, simplifies shl-and into doubling.\n<rhs>\n(or (add (xor ?v0 ?v1) ?v2 (add (and ?v0 ?v1) (and ?v0 ?v1))) ?v3)\n",
+      "task_id": "k2_smoke_f1_c0_t1",
+      "think_stop_reason": "eos",
+      "thought_tokens": 0,
+      "wall_ms": 16774.040314
+    },
+    {
+      "answer_stop_reason": "eos",
+      "answer_tokens": 52,
+      "attempt_idx": 1,
+      "raw_output_preview": "Note: Cancels the xor, then simplifies the expression.\n<rhs>\n(or (add ?v0 ?v2 (shl (and ?v0 ?v1) 1) ?v3))\n",
+      "task_id": "k2_smoke_f1_c0_t1",
+      "think_stop_reason": "eos",
+      "thought_tokens": 0,
+      "wall_ms": 12405.216801
+    },
+    {
+      "answer_stop_reason": "eos",
+      "answer_tokens": 56,
+      "attempt_idx": 0,
+      "raw_output_preview": "Note: Cancels added terms and simplifies shifts.\n<rhs>\n(or (add (xor ?v0 ?v1) ?v2 (mul (and ?v0 ?v1) 2)) ?v3)\n",
+      "task_id": "k2_smoke_f1_c0_t2",
+      "think_stop_reason": "eos",
+      "thought_tokens": 0,
+      "wall_ms": 13700.351214999999
+    },
+    {
+      "answer_stop_reason": "eos",
+      "answer_tokens": 65,
+      "attempt_idx": 1,
+      "raw_output_preview": "Note: XOR plus product-shift simplifies to sum of XOR and AND.\n<rhs>\n(or (add (xor ?v0 ?v1) (add ?v2 (shl (and ?v0 ?v1) 1))) ?v3)\n",
+      "task_id": "k2_smoke_f1_c0_t2",
+      "think_stop_reason": "eos",
+      "thought_tokens": 0,
+      "wall_ms": 16095.366441
+    }
+  ],
+  "secs_per_proposal": 0.7035875038333333,
+  "selected_proposer": {
+    "max_answer_tokens": 512,
+    "max_think_tokens": 512,
+    "model_name": "Inkling-2-Mini-UD-Q4_K_M.gguf (26.4B total / 3.4B active MoE, llama-server CUDA)",
+    "model_weights_sha256": "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae",
+    "parallel_slots": 24,
+    "temperature": 0.6,
+    "top_p": 0.95
+  },
+  "stage1b_clauses": {
+    "answer_length_stop_le_5pct": true,
+    "distinct_raw_outputs_ge_90pct": true,
+    "projected_s8_lt_1560s": true,
+    "smoke_gpu_le_90s": true,
+    "think_length_stop_le_5pct": true
+  },
+  "stage1b_gate_verdict": "STAGE1B_PASS",
+  "teacher_calls": 0,
+  "tool_digests": {
+    "clang_sha256": "47821ec4cdaed6598657ef20b70321b3507e44efc79cc437753cba1f4d7df430",
+    "lean_bin_sha256": "f494cd9b0cbe5b85fe87ab98e31b4b1d2b3857db19db4acbfd5eb0c0af39380c",
+    "llvm_llc_sha256": "659ca0fa9f28da0189e0dfbf86ad9fa2a81bbe512ea86b4aa84f0507bce49313",
+    "llvm_objdump_sha256": "7475a3798e985f4d1d7d0ba892aa8cff98f3d0dc903dba0fa779cc60d6ab6868",
+    "llvm_opt_sha256": "30767a7252a91bd7010649bedceed6460ef706a21aba43e1c9758d2876f36022",
+    "noble_commit": "692e78b3bc324aee1e897c64e3636148098b2cea",
+    "noble_gpu_lower_sha256": "adaf02e6221d6bd2707934e929b3cd8df069894c07ed898d16ad98ee562e8c97",
+    "noble_repo_writes": 0,
+    "noble_ssa_sem_sha256": "fb8cb7cb1a2aa7feb2f3f97e2b85c2b7b1da33b6c301164b8fd714236ec0347b",
+    "x86_64_sem_sha256": "1772c3c37382c72f4a88059ce0fd618b481f4ac2acf3cd995bcb9abc5239c0ea"
+  },
+  "total_wall_secs": 22.860969653
+}

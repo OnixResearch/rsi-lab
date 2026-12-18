@@ -1,0 +1,91 @@
+{
+  "format": "rwkv-clm-optpilot-protocol/1",
+  "id": "optpilot-v1",
+  "question": "Do replayed OPAL-style optimizer proposals beat a tuned AdamW and a schedule search for the Stage C projection under equal-update and equal-wall-clock budgets?",
+  "data": {
+    "kind": "fixed synthetic Stage C decisions (python/src/rwkv_clm_adapter/optpilot/data.py)",
+    "seed": 20261022,
+    "n": 4000,
+    "feature_dim": 16,
+    "action_dim": 8,
+    "kmax": 4,
+    "actions": 64,
+    "label_noise": 0.5,
+    "sizes": {"train": 2400, "dev": 534, "selection": 533, "final": 533},
+    "sha256": {
+      "train": "4f720275ab733e7c3bd93b985a33572255543441ccba71eeecd612be9985d802",
+      "dev": "8c557489f406148d8fd20bf304031401578e3402355e2c63ae0bd2ccb20bfd6c",
+      "selection": "47c0f2bf448fc456b8dfcad8706281a503c09b47e0e646ddde0f89a97479540f",
+      "final": "602ec5597a6a5a030ca479868017811a2a09e47a2ae960ddd5539fd2e3f3cccb"
+    },
+    "roles": {
+      "train": "the only rows a trial worker can read",
+      "dev": "approved development summaries: baseline tuning, schedule search and the choice among validated proposals",
+      "selection": "the preregistered statistical decision between arms",
+      "final": "reported once, decides nothing"
+    }
+  },
+  "model": {
+    "width": 32,
+    "depth": 3,
+    "init_logit_scale": 2.659260036932778,
+    "batch": 64,
+    "objective": "cross-entropy over valid candidates (projection_loss, lambda_kl = lambda_align = 0)",
+    "device": "cpu"
+  },
+  "seeds": {"search": 100, "evaluation": [0, 1, 2]},
+  "budgets": {
+    "updates": 300,
+    "segment": 100,
+    "validation_updates": 20,
+    "wall_s": 120,
+    "wall_horizon_updates": 3000,
+    "equal_update": "each arm's final run on an evaluation seed gets exactly `updates` updates; search updates are reported separately",
+    "equal_wall": "each arm's search wall time (proposals, trials, evaluations, checkpoint I/O) plus its final training on a seed fits in `wall_s`; final training runs segments with schedule horizon `wall_horizon_updates` while the budget lasts, and a segment starts only if the previous one's wall time still fits; the measuring evaluation is outside the budget"
+  },
+  "baselines": {
+    "adamw": {
+      "program": "python/src/rwkv_clm_adapter/optpilot/programs/adamw.py",
+      "hypers": {"lr": 0.003, "betas": [0.9, 0.999], "eps": 1e-08, "weight_decay": 0.01, "schedule": "warmup_cosine", "warmup": 30},
+      "lr_grid": [0.001, 0.003, 0.01],
+      "tuning": "highest dev accuracy (ties: lower dev cross-entropy, then grid order) on the search seed"
+    },
+    "schedule": {
+      "program": "python/src/rwkv_clm_adapter/optpilot/programs/adamw.py",
+      "schedules": ["warmup_cosine", "constant", "linear", "step"],
+      "tuning": "the tuned AdamW learning rate, each schedule; highest dev accuracy on the search seed"
+    }
+  },
+  "proposals": {
+    "file": "python/configs/optpilot/proposals-v1.jsonl",
+    "replayed": true,
+    "max": 8,
+    "trials_per_proposal": 2,
+    "retries": 1,
+    "validation": "no-crash only: a proposal passes if `validation_updates` updates from the search seed's initial checkpoint finish within the limits with a finite, re-validated child; quality plays no part",
+    "choice": "among proposals that passed validation, the highest dev accuracy after `updates` updates on the search seed",
+    "observation": "each proposal record carries the dev summaries of the earlier proposals (what a live agent would be shown); replayed proposals ignore it"
+  },
+  "lr_schedule_ownership": "an optimizer program owns its whole update rule, learning-rate schedule included, as a function of the run's step and its schedule horizon; no torch scheduler exists in any trial, baselines included",
+  "limits": {"wall_s": 30, "cpu_s": 20, "address_space_gib": 8, "file_size_mib": 64, "open_files": 256},
+  "retention": {"max_checkpoint_bytes": 1048576, "min_free_bytes": 1073741824},
+  "selection": {"partition": "selection", "metric": "accuracy"},
+  "decision": {
+    "rule": "on the selection partition, the chosen proposal beats the better of tuned AdamW and the schedule search on every evaluation seed under both budgets",
+    "if_met": "recommend a separately approved larger experiment",
+    "otherwise": "stop"
+  },
+  "rng_inventory": {
+    "data_order_generator": "used (epoch permutations); checkpointed",
+    "torch_global_cpu": "used for initialisation only; checkpointed",
+    "numpy": "not used by trusted training code",
+    "python_random": "not used by trusted training code",
+    "cuda": "not applicable: the pilot refuses any device but cpu",
+    "grad_scaler": "not applicable: no mixed precision"
+  },
+  "non_claims": [
+    "a decision-accuracy gain on fixed synthetic features is not evidence of improved closed-loop swarm cooperation",
+    "replayed proposals measure the harness and the candidates, not a live coding agent (tokens and cost are zero)",
+    "no claim that OPAL is generally better than AdamW"
+  ]
+}

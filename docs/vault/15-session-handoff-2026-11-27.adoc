@@ -1,0 +1,44 @@
+= Session Handoff — 2026-11-27 (Waves E–P Complete, Ready for Walls 3 & 4)
+:scope: project:rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, handoff, mneme, continual-learning, looped-wsp, skill-cache, roadmap
+:updated: 2026-11-27
+
+This note captures the verified repository state, active campaign ledgers, infrastructure hygiene, and copy-paste starter prompt for resuming work in a fresh session.
+
+== 1. Active Campaign Ledger Snapshot (`AGENTS.md` §2.8)
+
+[cols="2,1,2,1,1",options="header"]
+|===
+| Campaign ID | Status | Latest Verdict & Head | Remaining `alpha` | Streak
+| `continual-multitask-20261125` | active | `ADVANCE` (Wave N Round 2, `binary_unified_2` `f5d0ef27`, `rank=29`) | `0.04` | `0`
+| `epistemic-v2-sssm-20261125` | active | `ADVANCE` (Wave L-r3, `af95950c`, `73/96`, `0` violations) | `0.035` | `0`
+| `self-repair-20261125` | active | `ADVANCE` (Wave K, `ef30bf74`, `rank=16`) | `0.045` | `0`
+| `epistemic-foraging-20261124` | active | `ADVANCE` (Wave I, `46c04db5`, `96/96`) | `0.045` | `0`
+| `beyond-rules-20261122` | active | `ADVANCE` (Waves E–H, Gen-2 `5584fa80`, `rank=12`) | `0.035` | `0`
+| `served-parent-20261121` | closed | `NO_ADVANCE` (`served-r7`, `c9d32bb4`) | `0.025` | `1`
+|===
+
+All five active RSI campaigns hold verified blind single-use external lockbox `ADVANCE` verdicts.
+
+== 2. Verified Repository Heads (`HEAD == origin/main`)
+
+* `OnixResearch/rsi-lab`: `51dabae1` (Waves E–P complete; `crates/swarm-cuda` `4.76x` faster at `0.77 s/ep`; Wall 1 `#179` looped single-block weight programs `GO`; Wall 2 `#169` pure-Rust sandboxed bytecode VM CPU skill cache with live `Qwen3-8B` GPU fallback)
+* `OnixResearch/environment-lab`: `db1263a` (all Wave E–N single-use blind lockboxes sealed and consumed cleanly)
+* `OnixResearch/memory-lab`: `9c76842` (`0` open issues)
+* `OnixResearch/data-lab`: `ad1c2b0` (`0` open issues)
+* `OnixResearch/trace-lab`: `478cccf` (`#7` TrajectoryStore closed)
+* `OnixResearch/inference-lab`: `0` open issues
+
+== 3. Standing Operating Rules & Infrastructure State
+
+* **Strict 3-Spark Compute Offload (`AGENTS.md` §6):** Run zero `cargo build`/`clippy`/`test`, `nix flake check`, or GPU jobs on `linux-host-b`; offload all heavy compute to `gb10-node-2`, `gb10-node-1`, and `gb10-node-3` via Kiln claims wrapped in `systemd-run --user --scope -p MemoryMax=48G -p MemorySwapMax=0`.
+* **Source-First Mneme Vaults (`AGENTS.md` §6):** Commit AsciiDoc wave notes under `docs/vault/` (zero host-local absolute paths) and import into both the repo-adjacent `rsi-lab-mneme` vault and the default local Mneme vault under `--scope project:rsi-lab`.
+* **Google Drive Vault Backup & GC:** Active crown-jewel runs (frozen root `5c2461cf`, Waves E–P runs, and `rsi-lab-mneme`) are verified on `gdrive-vault:artifacts/rsi-lab/linux-host-b-active-backup/`; unregistered historical runs are verified-archived to `gdrive-vault:artifacts/rsi-lab/linux-host-b-runs-archive/` (`linux-host-b` home at `85%`, `78 GiB` free, with system `gdrive-offload-linux-host-b.service` still active).
+
+== 4. Copy-Paste Starter Prompt for Next Session
+
+[source,text]
+----
+Resume OnixResearch/rsi-lab after reading AGENTS.md (especially §2.8 & §6) and docs/vault/00-rsi-lab-overview.adoc (plus 12, 13, 14, and 15-session-handoff-2026-11-27.adoc). All 5 active RSI campaigns hold verified blind lockbox ADVANCE verdicts (continual-multitask-20261125 binary_unified_2 f5d0ef27, epistemic-v2-sssm-20261125 af95950c, self-repair-20261125 ef30bf74, epistemic-foraging-20261124 46c04db5, beyond-rules-20261122 5584fa80), crates/swarm-cuda is 4.76x faster (0.77 s/ep), Walls 1 & 2 (#179 looped weight programs GO & #169 guarded pure-Rust CPU skill cache) are verified, and inference-lab/memory-lab/data-lab all have 0 open issues. Follow all standing rules: zero heavy builds/tests/GPU on linux-host-b (offload to gb10-node-2, gb10-node-1, gb10-node-3 via Kiln claims), use Hydrogen swarms as needed, and commit + import every wave's findings into docs/vault/ and both Mneme vaults (--scope project:rsi-lab). Check kiln_claims and propose/start the next frontier (Walls 3 & 4: wiring looped weight blocks + compiled CPU skills + live Mneme negative-result memory into an autonomous oracle-gated self-improvement loop, or tackling remaining open issues in rsi-lab, trace-lab, environment-lab, or research-lab).
+----

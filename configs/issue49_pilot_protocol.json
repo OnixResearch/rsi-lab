@@ -1,0 +1,188 @@
+{
+  "format": "rwkv-clm-issue49-protocol/1",
+  "issue": 49,
+  "frozen": "2026-11-11",
+  "scope": "offline validation slice: bounded disturbance decode, Python+Rust validation, fresh execution, provenance. The five-arm learner comparison is a later slice of the same protocol.",
+  "families": {
+    "train": [
+      "delayed_fact",
+      "correction"
+    ],
+    "validation": [
+      "delayed_fact",
+      "correction"
+    ],
+    "test": [
+      "delayed_fact",
+      "correction"
+    ],
+    "transfer": [
+      "no_comm"
+    ]
+  },
+  "parents": {
+    "delayed_fact": [
+      {
+        "seed": 901,
+        "tag": "p1"
+      },
+      {
+        "seed": 902,
+        "tag": "p2"
+      },
+      {
+        "seed": 903,
+        "tag": "p3"
+      },
+      {
+        "seed": 904,
+        "tag": "v1"
+      },
+      {
+        "seed": 905,
+        "tag": "v2"
+      },
+      {
+        "seed": 906,
+        "tag": "t1"
+      },
+      {
+        "seed": 907,
+        "tag": "t2"
+      }
+    ],
+    "correction": [
+      {
+        "seed": 911,
+        "tag": "p1"
+      },
+      {
+        "seed": 912,
+        "tag": "p2"
+      },
+      {
+        "seed": 913,
+        "tag": "p3"
+      },
+      {
+        "seed": 914,
+        "tag": "v1"
+      },
+      {
+        "seed": 915,
+        "tag": "v2"
+      },
+      {
+        "seed": 916,
+        "tag": "t1"
+      },
+      {
+        "seed": 917,
+        "tag": "t2"
+      }
+    ],
+    "no_comm": [
+      {
+        "seed": 921,
+        "tag": "x1"
+      },
+      {
+        "seed": 922,
+        "tag": "x2"
+      }
+    ]
+  },
+  "disturbance": {
+    "fields": [
+      "drop_p",
+      "delay_ms",
+      "request_timeout_ms"
+    ],
+    "bounds": {
+      "drop_p": [
+        0.1,
+        0.5
+      ],
+      "delay_ms": [
+        50,
+        500
+      ],
+      "request_timeout_ms": [
+        2000,
+        5000
+      ]
+    },
+    "applies_to": "decoded into runtime condition strings drop:evidence_response:<p> and delay:evidence_response:<ms>; the generator's own optional disturbances stay as generated",
+    "proposal_budget": 0,
+    "branch_budget": 0,
+    "update_budget": 0
+  },
+  "execution": {
+    "policy": "rules",
+    "memory": "deterministic",
+    "max_decisions": 500
+  },
+  "thresholds": {
+    "min_acceptance_rate": 0.9,
+    "max_exact_duplicates": 0,
+    "max_rejections": 1
+  },
+  "note": "No learner, reward or success flag may come from the generator: outcomes are measured by executing the decoded scenario.",
+  "split_assignment": {
+    "train": [
+      "delayed_fact:p1,p2,p3",
+      "correction:p1,p2,p3"
+    ],
+    "validation": [
+      "delayed_fact:v1,v2",
+      "correction:v1,v2"
+    ],
+    "test": [
+      "delayed_fact:t1,t2",
+      "correction:t1,t2"
+    ],
+    "transfer": [
+      "no_comm:x1,x2"
+    ]
+  },
+  "split_parents": {
+    "train": {
+      "delayed_fact": [
+        "p1",
+        "p2",
+        "p3"
+      ],
+      "correction": [
+        "p1",
+        "p2",
+        "p3"
+      ]
+    },
+    "validation": {
+      "delayed_fact": [
+        "v1",
+        "v2"
+      ],
+      "correction": [
+        "v1",
+        "v2"
+      ]
+    },
+    "test": {
+      "delayed_fact": [
+        "t1",
+        "t2"
+      ],
+      "correction": [
+        "t1",
+        "t2"
+      ]
+    },
+    "transfer": {
+      "no_comm": [
+        "x1",
+        "x2"
+      ]
+    }
+  }
+}

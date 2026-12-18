@@ -1,0 +1,33 @@
+{
+  "candidate_template": "prose_v1",
+  "comm_useless": {
+    "test": 0,
+    "train": 0,
+    "val": 8
+  },
+  "counts": {
+    "val": {
+      "n12/changed_question": 1,
+      "n12/correction": 4,
+      "n12/delayed_fact": 2,
+      "n12/dependent": 5,
+      "n12/no_comm": 4,
+      "n8/changed_question": 4,
+      "n8/correction": 3,
+      "n8/delayed_fact": 2,
+      "n8/dependent": 3,
+      "n8/no_comm": 4
+    }
+  },
+  "format": "rwkv-clm-stage-d-pool/1",
+  "generator_version": "rwkv-clm-sim/15",
+  "n_texts": 1931,
+  "pool_cfg": {
+    "episodes": 32,
+    "regime": "n8_n12_mixed"
+  },
+  "pool_sha256": "dfb8536591729a7401fecc7ffcf821b81e030c6e6c389e4655859e57809008a9",
+  "single_agent_test": true,
+  "synthetic": true,
+  "texts_sha256": "84d1ab2ba6277ba2386bab9e02df3fd5fdcb8972b9278649890ccd5c4c6b8900"
+}

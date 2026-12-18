@@ -1,0 +1,41 @@
+= Wave Z9: Full `arch-16` Quad-Pillar Unification (`ADVANCE_ARCH16_QUAD_PILLAR_VERIFIED` — `256 B` Latent Telepathy + `26L` `E = 3` Modular `RWKV-7` + `1.553x` Check-Gated `Qwen3-8B` Hybrid + `24/24` Live Egglog Formal Proofs)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z9, arch-16, quad-pillar, latent-telepathy, modular-experts, egglog, formal-equivalence, pareto-hybrid
+:updated: 2026-11-28
+
+== 1. Scope, Governance & Cryptographic Custody
+
+* **Repository & Commits (`OnixResearch/rsi-lab`):**
+  * Pre-GPU frozen code: `3e0a16e735cd3abb6064c3c3c94ea77b6935a6d4` (`#![forbid(unsafe_code)]` `crates/rsi-runner/src/arch16_quad_pillar.rs`, CLI `rsi-run arch16-quad-pillar --enable-experiment`).
+  * Post-GPU evidence commit: `9d88df396c563ad7ea73e115f40ca587af5255bc` (zero post-freeze code edits).
+* **Verified Artifact Digest (`0` host-local paths/IPs):**
+  * `runs/wave-z9/20261128-arch16-quad-pillar/WAVE_Z9_QUAD_PILLAR_RESULTS.json`: `sha256 = 5322abe1138fb00bc2939d8c4636eabf0e0040de19fe77d575a2ca9024d3b559`.
+* **Compute & Governance:** `gb10-node-2` (`NVIDIA GB10`), frozen `RWKV7-G1j-1.5B-20260831` (`24L -> 26L` `E = 3`) + `Qwen3-8B` (`36L`) + Pure-Rust Egglog, **`total_wall_secs = 1,130.23s <= 1,450.0s`** (`< 1,800s` dev cap), `regime = "latent_telepathy"`, `alpha_spent = 0.0`, `teacher_calls = 0`, exact `optimizer_updates = 57` (`9` Pillar 1 modular sleep + `0` Stage A + `48` Stage B RGE-Adam + `0` Qwen3 + `0` Egglog), `zero_receiver_schema_labels = true`, `ground_truth_peeking = false`, `cross_arm_memoization = false`, `0%` overlap across `DEV_train (96)` / `DEV_val (12)` / `EVAL (24)` / `hybrid_mix`.
+* **Verdict:** **`ADVANCE_ARCH16_QUAD_PILLAR_VERIFIED`**.
+
+== 2. All Four RSI Pillars Verified Together Live (`N_eval = 24` = `8` Loop A + `8` Branch B + `8` Window C = `120` Hidden VM Tests + `12` Retention Probes)
+
+[cols="3,1,1,1,1,1",options="header"]
+|===
+| Arm (`0` Schema Labels on Latent, `0` Memoization, `0` GT Peeking) | Exact (`/24`) | Hidden VM (`/120`) | Swapped CF Exact (`/24`) | Escalations | Wall (`s`)
+| `arm_z9_solo_modular_e3` | `0/24` (0.0%) | `3/120` | — | `0/24` | `9.3`
+| `arm_z9_placebo_modular_e3` (`256 B` norm-matched) | `0/24` (0.0%) | `3/120` | — | `0/24` | `10.1`
+| `arm_z9_cf_swap_modular_e3` (`256 B` CF swap) | `0/24` orig | `0/120` orig | **`17/24` (70.8%)** | `0/24` | `10.1`
+| `arm_z9_latent_frozen_base_24l` (un-grown `24L` ablation) | `14/24` (58.3%) | `81/120` | — | `0/24` | `7.2`
+| **`arm_z9_latent_modular_e3`** (Pillar 1 `26L E=3` + Pillar 2 `256 B` Latent) | **`15/24` (62.5%)** | **`86/120` (71.7%)** | — | `0/24` | **`10.1`**
+| `arm_z9_qwen3_text_only` (`B = 1`, `24/24` 2-shot text relays) | `24/24` (100.0%) | `120/120` | — | `24/24` | `200.5`
+| **`arm_z9_quad_pillar_hybrid_egglog`** (All 4 Pillars Live!) | **`24/24` (100.0%)** | **`120/120` (100.0%)** | — | **`9/24` (37.5%)** | **`129.1` (`1.553x` faster)**
+|===
+
+== 3. Pillar-by-Pillar Verification & Honest Caveats
+
+1. **Pillar 1 (`24L -> 26L` `E = 3` Prompt-Locked Modular `RWKV-7`):** **`birth_max_abs_logit_diff == 0.0`**, **`12/12` (`0`-regression) retention**, `locked_mean_gate_on_ret = 6.69e-6 < 1e-4`, **`within_seq_gate_drift == 0.0`**, clean tetrahedral LOFO routing (`A: 1.000, B: 0.792, C: 1.000`), and `+1/-0` task (`15/24` vs `14/24`) / **`+5/-0` hidden VM tests (`86/120` vs `81/120`, `p_1 = 0.03125`)** over un-grown `24L` latent.
+2. **Pillar 2 (`Z8` `alpha_res = 0.0` + `u_slot`-Preserving `256 B` INT8 Latent Telepathy):** Lifted DEV-val cosine acc from Wave Y8 Track C's `0.25 -> 1.000` (`mean_cos = 0.956`) and achieved a **`15x` leap in unseen exact solves (`1/24 -> 15/24 = 62.5%`, `86/120` VM tests)** — crushing `solo`, `placebo`, and `cf_swap` (`+15/-0`, **`p_1 = 3.05e-5`**, VM **`p_2 <= 4.45e-24`**, with `17/24 = 70.8%` exact swapped-partner CF match).
+3. **Pillar 3 (Check-Gated `Qwen3-8B` Hybrid):** Achieved **`24/24` (`100.0%`, `120/120` VM tests)** with only `9/24` (`37.5%`) escalations, `0` silent false passes, **`5.259x` fast-path compose speedup**, and **`1.553x` E2E speedup (`129.1s` vs `200.5s`)** (`+9/-0 p_2 = 3.91e-3` vs local modular, `+24/-0 p_1 = 5.96e-8` vs solo/placebo/CF).
+4. **Pillar 4 (Live Pure-Rust Egglog Formal Verification & Bytecode Compression):** Certified **`24/24` (`100.0%`) formal cross-model equivalence proofs (`0` false consensus)** against independent `Qwen3-8B` Python-AST AND compressed bytecode by **`-44.78%` instructions (`1,072 -> 592`, `-41.94%` bytes, `80` Egglog rewrite rules fired, `120/120` VM tests preserved)**.
+5. **Honest Caveats:** Modular `26L` vs frozen `24L` task delta is `+1/-0` (`+5/-0` VM tests, Window C still challenging at 1.5B); Stage-B RGE-Adam warm-start (`R = 2, alpha_res = 0.0`) already hit `0.0594` CE at step `0` and retained `best_step = 0`; Pillar 4b cross-model pairs unified during canonical SSA lowering (`syntactically_different_before_sat_proofs = 0`) while Pillar 4a bytecode compression actively fired `80` rules.
+
+== 4. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_z9_alpha_spent = 0.0`, production bundle untouched.

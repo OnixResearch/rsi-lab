@@ -1,0 +1,114 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "crash-recovery-audit",
+  "seed": 20261024,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "repository investigation lead",
+      "responsibilities": [
+        "recovery-code",
+        "write-ahead",
+        "durability"
+      ]
+    },
+    {
+      "id": "a1",
+      "role": "persistence implementation source holder",
+      "responsibilities": [
+        "recovery-code"
+      ],
+      "shard": "s-persistence"
+    },
+    {
+      "id": "a2",
+      "role": "architecture documentation source holder",
+      "responsibilities": [
+        "write-ahead",
+        "durability"
+      ],
+      "shard": "s-architecture"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-persistence",
+      "owner": "a1",
+      "topics": [
+        "recovery-code"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "inbox-comments",
+          "media_type": "text/plain",
+          "text": "    /// Reads the envelopes recorded in a journal file (for recovery).\n    /// Rewrites the journal to the currently queued (unprocessed) envelopes."
+        },
+        {
+          "id": "persist-comments",
+          "media_type": "text/plain",
+          "text": "/// Upper bound for one frame; larger lengths are treated as corruption.\n    /// Opens (creating) the log, truncates a torn tail, and returns all intact records.\n/// Writes `value` as one checksummed frame to `path` atomically (tmp + fsync + rename)."
+        }
+      ]
+    },
+    {
+      "id": "s-architecture",
+      "owner": "a2",
+      "topics": [
+        "write-ahead",
+        "durability"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "recovery-guarantees",
+          "media_type": "text/plain",
+          "text": "The record is written **before** the event is applied and its effects run (write-ahead).\nA torn/corrupt tail is truncated on open.\nThe log is never compacted (needed for replay from 0).\nThis is at-least-once execution of idempotent effects; nothing claims exactly-once.\nWith `durability = \"os-buffered\"` (default) records survive process crashes (kill -9), not power loss; `durability = \"fsync\"` syncs every record.\nMetrics are per process lifetime (a restarted node's counters start from zero); replayed events are not re-counted."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "crash-recovery-audit",
+      "assignee": "a0",
+      "question": "Produce a repository-grounded audit of crash recovery: how a durable frame is written, what an inbox journal keeps after a checkpoint, when an event record is written relative to its effects, which execution guarantee recovery gives, and what each durability mode survives.",
+      "facts": [
+        {
+          "key": "atomic_frame",
+          "topic": "recovery-code",
+          "query": "checksummed frame atomically",
+          "max_sources": 1
+        },
+        {
+          "key": "journal_rewrite",
+          "topic": "recovery-code",
+          "query": "rewrites journal queued unprocessed",
+          "max_sources": 1
+        },
+        {
+          "key": "write_ahead",
+          "topic": "write-ahead",
+          "query": "record written before event applied",
+          "max_sources": 1
+        },
+        {
+          "key": "execution_guarantee",
+          "topic": "durability",
+          "query": "least once execution idempotent effects",
+          "max_sources": 1
+        },
+        {
+          "key": "durability_modes",
+          "topic": "durability",
+          "query": "records survive process crashes power loss",
+          "max_sources": 1
+        }
+      ],
+      "answer_template": "{atomic_frame}\n{journal_rewrite}\n{write_ahead}\n{execution_guarantee}\n{durability_modes}",
+      "communication_useful": true
+    }
+  ],
+  "timeout_ms": 120000
+}

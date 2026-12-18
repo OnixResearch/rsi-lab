@@ -1,0 +1,28 @@
+= Vault Note 107: `Nemotron-RoutedSkill-RSI-v29` — `7`-Step Stage-A Pass (`18W:4L, +21.9 pp`), `g1_c0 = 10/12` Zero-Shot Tier-2 Mastery, and `CG2` 1-Task `HOLD_STAY_DEV` (`0` EVAL/Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 62
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `30afb85b` (`STAGE0_APPROVE`, `21/21` unit+E2E tests `PASS`, `2,112` unique prior `v1–v28` EVALs excluded; pooled `104`-task `G0_raw` DEV baseline truncation parity fix + `train_g1 --max-steps 7` + `--g2-per-family 12`); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v29.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 45e8dd6`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD_STAY_DEV` (at `gate_stage_b` `CG2`, `0` EVAL peeks, `0` blind `python-algo-t2` lockbox calls spent)** — clean `lattice` completion (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 6,436.63s <= 7,200s` [`12.7 min` spare!], `val_secs = 0.0s`, `cold_boot_secs = 0.0s`).
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. Measured DEV Receipts (`v29`, `base_seed = 2027012000`)
+
+1. **Strong `7`-Step Stage-A Pass (`DEV_GUARD_64 = 18W:4L, +21.88 pp, p1 = 0.00217`):**
+   * `search_g1` (`817.24s`): `51/88` Turn-0 + `27` recovered misses (`distinct = 0.967`, `0.0%` trunc, `0` think hits).
+   * `train_g1 --max-steps 7` (`976.95s`): golden trio `[0, 1, 3]` converged deeply (`g1_c0 = 0.0503 [ep=0.64]`, `g1_c1 = 0.1466 [ep=0.64]`, **`g1_c3 = 0.0688 [ep=0.78]`** — all-time lowest `g1_c3` loss!); `CG1 (24)` admitted `[0, 1, 3]` at **`6W : 1L`** (`c2` untrained).
+   * `DEV_GUARD_64` (`2,291.88s`): **`CONTINUE`** — **`18W : 4L` (`+14` net, `+21.88 pp`, `p1 = 0.00217`)**, `0` chat losses, `0` coding losses.
+2. **Stage B (`SAT_OK` on `[1, 3]`, `dev_secs = 6,436.63s <= 7,200s`):**
+   * `search_stage_b` (`974.68s`): `g1_c0` solved **`10/12 (83.3%)` zero-shot** on Tier-2 (vs `G0 = 6/12`, `+33.3 pp` zero-shot transfer!) and repaired `2/2` (`12/12` solved), leaving `2 < 3` fixes so `g2_c0` was again skipped; `c1` recovered `5` fixes and `c3` recovered `7` fixes.
+   * `train_stage_b` (`1,138.38s`): `g2_c1 = 0.1210`, **`g2_c3 = 0.0738`**.
+   * `gate_stage_b` (`237.50s` on `CG2 (16)`): **`g2_c3` upgraded cleanly (`2W:0L vs G0`, `2W:0L vs G1`)**; `g2_c1` beat `G0` cleanly (`2W:0L vs G0`, zero losses!) but missed `net_vs_g1 >= 0` by `1` task on the `4`-task `CG2` (`1W:2L vs G1`) → only `1` cluster upgraded (`[3]`), triggering clean `HOLD_STAY_DEV` (`eval_confirm_peeked = false`, `lockbox_calls = 0`, hot-LoRAs unloaded cleanly).
+
+== 2. Exact `v30` Fix: Eliminating High-Mastery `c0` Stage-B Starvation
+
+* Across BOTH `v27` (`9/11` zero-shot, `2/2` repaired) and `v29` (`10/12` zero-shot, `2/2` repaired), `g1_c0` achieved `>= 75%` zero-shot Tier-2 mastery and repaired `100%` of its remaining misses (`2` fixes), yet `MIN_RECOVERED_MISSES_PER_CLUSTER = 3` refused to train `g2_c0` — even though `2` fixes × `max_epochs = 2.0` (`compute_dynamic_step_cap`) legally supports all `4` Stage-B steps (`g2_steps = 4`)!
+* Added pure helper `stage_b_cluster_has_sufficient_fixes(n_fixes, n_turn0, n_total, g1_admitted)` in `tools/nemotron-rsi/routed_skill_v4_stage.py` (used identically in `search-stage-b` and `train-stage-b` for both `g2_c*` and matched `placebo_c*`) + unit test `test_stage_b_cluster_has_sufficient_fixes_high_mastery_rule` (`22/22` `PASS`): keeps `>= 3` fixes normally and allows `>= 2` fixes **only** when an admitted `G1` parent already solved `>= 75%` zero-shot on `DEV_SEARCH_G2` (still strictly gated by `<= 2.0` epochs and `CG2` `net_vs_g0 >= 0` & `net_vs_g1 >= 0`).
+* Next wave (`v30`): fresh disjoint seed `2027012100` (`2,184` prior `v1–v29` EVALs excluded) running `v29`'s exact fast recipe (`dev_secs ~ 6,626s <= 7,200s`) with high-mastery `c0` Stage-B eligibility into `environment-lab @ 45e8dd6` `python-algo-t2`.

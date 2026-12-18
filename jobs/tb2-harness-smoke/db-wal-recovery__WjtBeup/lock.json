@@ -1,0 +1,47 @@
+{
+    "schema_version": 2,
+    "task": {
+        "name": "db-wal-recovery",
+        "type": "git",
+        "digest": "sha256:35aeff78e6f412bb15a449b854114061791b5e6d54923576db8ab7c80ab1bf94",
+        "source": "terminal-bench",
+        "path": "db-wal-recovery",
+        "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+        "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c"
+    },
+    "install_only": false,
+    "timeout_multiplier": 1.0,
+    "agent": {
+        "import_path": "rwkv_clm_harbor.terminal_agent:TerminalSwarmAgent",
+        "skills": [],
+        "override_timeout_sec": 900.0,
+        "resume_trajectory": false,
+        "extra_allowed_hosts": [],
+        "kwargs": {
+            "swarm_binary": "/workspace/git/rwkv-clm/target/debug/swarm",
+            "backend": "deterministic-test",
+            "proposer": "none",
+            "agents": 1,
+            "budget": 8,
+            "episode_timeout_ms": 120000
+        },
+        "mcp_servers": []
+    },
+    "bridge_inputs": {},
+    "skills": [],
+    "environment": {
+        "type": "docker",
+        "force_build": false,
+        "delete": true,
+        "stream": false,
+        "cpu_enforcement_policy": "auto",
+        "memory_enforcement_policy": "auto",
+        "extra_docker_compose": [],
+        "kwargs": {},
+        "extra_allowed_hosts": []
+    },
+    "verifier": {
+        "disable": false,
+        "environment_mode": "shared"
+    }
+}

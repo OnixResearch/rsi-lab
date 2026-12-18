@@ -1,0 +1,29 @@
+[package]
+name = "swarm-core"
+description = "Swarm runtime: protocol, agents, transport, policies, tools, metrics, scenarios"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+swarm-model.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+blake3.workspace = true
+hdrhistogram.workspace = true
+iroh.workspace = true
+irpc.workspace = true
+irpc-iroh.workspace = true
+parking_lot.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true

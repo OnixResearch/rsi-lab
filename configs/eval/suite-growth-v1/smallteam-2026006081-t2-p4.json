@@ -1,0 +1,325 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "smallteam-2026006081-t2-p4",
+  "seed": 2026006081,
+  "agents": [
+    {
+      "id": "c0",
+      "role": "root coordinator",
+      "actor": "coordinator",
+      "responsibilities": [
+        "planning"
+      ],
+      "shard": "s-c0"
+    },
+    {
+      "id": "w0",
+      "role": "orbit worker (clone 0)",
+      "supervisor": "c0",
+      "responsibilities": [],
+      "shard": "s-w0"
+    },
+    {
+      "id": "w1",
+      "role": "fuel worker (clone 0)",
+      "supervisor": "c0",
+      "responsibilities": [],
+      "shard": "s-w1"
+    },
+    {
+      "id": "w2",
+      "role": "power pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w2"
+    },
+    {
+      "id": "w3",
+      "role": "thermal pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w3"
+    },
+    {
+      "id": "w4",
+      "role": "comms pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w4"
+    },
+    {
+      "id": "w5",
+      "role": "attitude pool worker (clone 0)",
+      "responsibilities": [],
+      "shard": "s-w5"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-c0",
+      "owner": "c0",
+      "topics": [
+        "mission"
+      ],
+      "latency_ms": 22,
+      "documents": [
+        {
+          "id": "brief",
+          "media_type": "text/plain",
+          "text": "Mission Plover is the codename for the survey drone.\nThe ground segment is staffed around the clock."
+        }
+      ]
+    },
+    {
+      "id": "s-w0",
+      "owner": "w0",
+      "topics": [
+        "orbit"
+      ],
+      "latency_ms": 37,
+      "documents": [
+        {
+          "id": "orbit-log",
+          "media_type": "text/plain",
+          "text": "Status log for orbit.\nThe orbit reading of Plover is 1713 units.\nThe orbit lead of Plover is Fay Moreau on duty."
+        },
+        {
+          "id": "orbit-signoff",
+          "media_type": "text/plain",
+          "text": "Chen Wei gives the orbit signoff at 1663 hours.\nAna Ruiz gives the orbit signoff at 1670 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w1",
+      "owner": "w1",
+      "topics": [
+        "fuel"
+      ],
+      "latency_ms": 28,
+      "documents": [
+        {
+          "id": "fuel-log",
+          "media_type": "text/plain",
+          "text": "Status log for fuel.\nThe fuel reading of Plover is 5915 units.\nThe fuel lead of Plover is Ana Ruiz on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w2",
+      "owner": "w2",
+      "topics": [
+        "power"
+      ],
+      "latency_ms": 55,
+      "documents": [
+        {
+          "id": "power-log",
+          "media_type": "text/plain",
+          "text": "Status log for power.\nThe power reading of Plover is 3564 units.\nThe power lead of Plover is Chen Wei on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w3",
+      "owner": "w3",
+      "topics": [
+        "thermal"
+      ],
+      "latency_ms": 25,
+      "documents": [
+        {
+          "id": "thermal-log",
+          "media_type": "text/plain",
+          "text": "Status log for thermal.\nThe thermal reading of Plover is 1034 units.\nThe thermal lead of Plover is Chen Wei on duty."
+        }
+      ]
+    },
+    {
+      "id": "s-w4",
+      "owner": "w4",
+      "topics": [
+        "comms"
+      ],
+      "latency_ms": 33,
+      "documents": [
+        {
+          "id": "comms-log",
+          "media_type": "text/plain",
+          "text": "Status log for comms.\nThe comms reading of Plover is 4524 units.\nThe comms lead of Plover is Ben Okafor on duty."
+        },
+        {
+          "id": "comms-signoff",
+          "media_type": "text/plain",
+          "text": "Chen Wei gives the comms signoff at 1353 hours.\nAna Ruiz gives the comms signoff at 1360 hours."
+        }
+      ]
+    },
+    {
+      "id": "s-w5",
+      "owner": "w5",
+      "topics": [
+        "attitude"
+      ],
+      "latency_ms": 19,
+      "documents": [
+        {
+          "id": "attitude-log",
+          "media_type": "text/plain",
+          "text": "Status log for attitude.\nThe attitude reading of Plover is 1826 units.\nThe attitude lead of Plover is Gus Tanaka on duty."
+        },
+        {
+          "id": "attitude-signoff",
+          "media_type": "text/plain",
+          "text": "Ana Ruiz gives the attitude signoff at 1173 hours.\nBen Okafor gives the attitude signoff at 1180 hours."
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "assignee": "c0",
+      "question": "Compile the status report for mission Plover: codename, readings, leads and sign-offs.",
+      "facts": [
+        {
+          "key": "mission_codename",
+          "topic": "mission",
+          "query": "Plover codename",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "orbit_reading",
+          "topic": "orbit",
+          "query": "Plover orbit reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "fuel_reading",
+          "topic": "fuel",
+          "query": "Plover fuel reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "power_reading",
+          "topic": "power",
+          "query": "Plover power reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "thermal_reading",
+          "topic": "thermal",
+          "query": "Plover thermal reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "comms_reading",
+          "topic": "comms",
+          "query": "Plover comms reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "attitude_reading",
+          "topic": "attitude",
+          "query": "Plover attitude reading",
+          "max_sources": 1,
+          "needs": [],
+          "value": null
+        },
+        {
+          "key": "power_lead",
+          "topic": "power",
+          "query": "Plover power lead",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "lead of Plover is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "comms_signoff",
+          "topic": "comms",
+          "query": "{power_lead} comms signoff",
+          "max_sources": 1,
+          "needs": [
+            "power_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "thermal_lead",
+          "topic": "thermal",
+          "query": "Plover thermal lead",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "lead of Plover is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "orbit_signoff",
+          "topic": "orbit",
+          "query": "{thermal_lead} orbit signoff",
+          "max_sources": 1,
+          "needs": [
+            "thermal_lead"
+          ],
+          "value": null
+        },
+        {
+          "key": "fuel_lead",
+          "topic": "fuel",
+          "query": "Plover fuel lead",
+          "max_sources": 1,
+          "needs": [],
+          "value": {
+            "after": "lead of Plover is ",
+            "before": " on duty"
+          }
+        },
+        {
+          "key": "attitude_signoff",
+          "topic": "attitude",
+          "query": "{fuel_lead} attitude signoff",
+          "max_sources": 1,
+          "needs": [
+            "fuel_lead"
+          ],
+          "value": null
+        }
+      ],
+      "answer_template": "Report: {mission_codename} | {orbit_reading} | {fuel_reading} | {power_reading} | {thermal_reading} | {comms_reading} | {attitude_reading} | {power_lead} | {comms_signoff} | {thermal_lead} | {orbit_signoff} | {fuel_lead} | {attitude_signoff}",
+      "expected": {
+        "attitude_reading": "1826 units",
+        "attitude_signoff": "at 1173 hours",
+        "comms_reading": "4524 units",
+        "comms_signoff": "at 1353 hours",
+        "fuel_lead": "Ana Ruiz",
+        "fuel_reading": "5915 units",
+        "mission_codename": "survey drone",
+        "orbit_reading": "1713 units",
+        "orbit_signoff": "at 1663 hours",
+        "power_lead": "Chen Wei",
+        "power_reading": "3564 units",
+        "thermal_lead": "Chen Wei",
+        "thermal_reading": "1034 units"
+      },
+      "communication_useful": true,
+      "assign_at_start": true
+    }
+  ],
+  "events": [],
+  "timeout_ms": 30000
+}

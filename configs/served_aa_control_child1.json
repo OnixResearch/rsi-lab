@@ -1,0 +1,231 @@
+{
+  "aa_control": {
+    "maximum_discordant_pairs": 2,
+    "on_confirm": "confirm_ledger_noise_bound",
+    "on_exceed": "invalidate_python_sim_gate_and_suspend_r7_verdict_pending_fix",
+    "suspends_round_on_exceed": "served-r7"
+  },
+  "accept_inert_lora": true,
+  "accept_v2_text": true,
+  "action_head_bundle": "runs/coord/r2/best/bundle",
+  "action_head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+  "campaign_id": "served-parent-20261121",
+  "child_dir": "runs/coord/r2/best/bundle/policy",
+  "child_policy_mode": {
+    "comm": "rules",
+    "latent_k": 0
+  },
+  "child_residual_dir": "runs/weight-compiler-served/20261122-served-r6-candidate-bundle",
+  "child_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+  "child_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "claims": "Mandatory 5-round cadence standalone served-line Python-sim A/A noise-floor control (AGENTS.md \u00a73.2) comparing promoted child_1 (residual c9d32bb4... on top of frozen served policy projection 2e3ca8ce...) against itself across 8x24 fresh scenarios under the unified R7 sample block (5 core categories + harbor_shape), verified rust_parity_defer=true, and real served action head bd792f45.... Standalone run (never packed with any experiment arm; spends 0 campaign alpha).",
+  "cohort_seeds": [
+    281591201,
+    281591202,
+    281591203,
+    281591204,
+    281591205,
+    281591206,
+    281591207,
+    281591208
+  ],
+  "controller": {
+    "action": "argmax",
+    "batch_worlds": 1,
+    "communication": "rules",
+    "max_pendings": 256,
+    "rust_parity_defer": true,
+    "sidecar": null
+  },
+  "custody": "retain all inputs, raw outcomes and resource receipts in at least two digest-verified copies",
+  "decision_rule": "Pre-outcome invalidation rule (frozen prior to execution): 0-2 discordant multi pairs confirms the served-line Python-sim evaluation noise bound under rust_parity_defer=true + harbor_shape. Strictly > 2 discordant multi pairs invalidates the Python-sim gate and suspends Round 7's verdict pending root-cause fix and gate re-derivation.",
+  "episodes_per_cohort": 24,
+  "exclusions": {
+    "normalized_parents": 14029,
+    "path": "python/configs/weight_compiler_exclusions_v50.json",
+    "pools": 381,
+    "rule": "Exclude 100% of normalized_parent scenario identities from all 381 prior exposed + reserved pools (14,029 IDs: v48 + served-r7 VAL + reserved served-campaign lockbox).",
+    "sha256": "773595de190c78214a1d27355a16ceeec0a3dc4f7698427d375adb905ff99328"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "memory_max_gib": 48,
+    "model_worker_seconds_total": 3600,
+    "network": "model workers network-isolated",
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "retries": 0,
+    "services": "require idle GPU; never change serving services",
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "teacher_calls": 0,
+    "test_execution": false,
+    "threads": 2
+  },
+  "experiment_id": "served-aa-control-child1",
+  "failure": "Any missing cohort, source/checkpoint/residual mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning or retries.",
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "oracle_provenance": {
+    "checkpoint_origin": "Generation-1 promoted child_1 (c9d32bb4 over frozen production-served policy projection 2e3ca8ce under served action head bd792f45; compiled from counterfactual branching targets in sim/plan_exec.py, no LLM, no gradient step)",
+    "rules_reference_rate": null,
+    "scope": "Python simulator, rules-table messaging, unified 2-4-agent VAL teams (5 core categories + harbor_shape)",
+    "target_source": "aa_control_identical_checkpoint"
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "parent_dir": "runs/coord/r2/best/bundle/policy",
+  "parent_residual_dir": "runs/weight-compiler-served/20261122-served-r6-candidate-bundle",
+  "parent_residual_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+  "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "power_plan": {
+    "alpha": 0.005,
+    "delta_05_plan": {
+      "achieved_power": 0.8006263112231036,
+      "alpha": 0.005,
+      "baseline_cohorts": 8,
+      "baseline_episodes": 192,
+      "cond_gain_prob_alt": 0.9137931034482758,
+      "delta_min": 0.05,
+      "episodes_per_cohort": 24,
+      "method": "exact_paired_binomial",
+      "normal_approx_episodes": 280,
+      "p_disc": 0.010416666666666666,
+      "p_gain": 0.05520833333333334,
+      "p_loss": 0.005208333333333333,
+      "power_at_baseline": 0.5451500864257124,
+      "power_at_recommended": 0.8344630837162792,
+      "recommended_cohorts": 12,
+      "recommended_episodes": 288,
+      "required_episodes": 272,
+      "target_power": 0.8,
+      "total_discordance_alt": 0.060416666666666674,
+      "underpowered_at_baseline": true
+    },
+    "delta_08_plan": {
+      "achieved_power": 0.802015679281719,
+      "alpha": 0.005,
+      "baseline_cohorts": 8,
+      "baseline_episodes": 192,
+      "cond_gain_prob_alt": 0.9423963133640554,
+      "delta_min": 0.08,
+      "episodes_per_cohort": 24,
+      "method": "exact_paired_binomial",
+      "normal_approx_episodes": 163,
+      "p_disc": 0.010416666666666666,
+      "p_gain": 0.08520833333333333,
+      "p_loss": 0.005208333333333333,
+      "power_at_baseline": 0.9143420373578525,
+      "power_at_recommended": 0.8506934372157907,
+      "recommended_cohorts": 7,
+      "recommended_episodes": 168,
+      "required_episodes": 155,
+      "target_power": 0.8,
+      "total_discordance_alt": 0.09041666666666666,
+      "underpowered_at_baseline": false
+    },
+    "e1_bound_p_disc": 0.010416666666666666
+  },
+  "primary": {
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 (secondary check)",
+    "max_stratified_exact_p": 0.05,
+    "maximum_negative_cohorts": 1,
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": null,
+    "minimum_positive_cohorts": 4,
+    "primary_statistic": "stratified_exact",
+    "require_secondary_checks": false
+  },
+  "question": "How often does identical child_1 (c9d32bb4...) vs child_1 (c9d32bb4...) produce discordant episode outcomes on 8x24 fresh unified served-line scenarios (including harbor_shape) under verified rust_parity_defer=true, and does the measured noise rate confirm <= 2 discordant pairs?",
+  "retention": {
+    "maximum_paired_solo_losses": 1,
+    "minimum_net_solo_gains": 0,
+    "rule": "Monitor solo discordant pairs alongside multi discordant pairs for A/A symmetry (expected 0/0 under solo-bypassed ResidualHead)."
+  },
+  "run_kind": "aa_control",
+  "sample": {
+    "categories": {
+      "changed_question": 1.0,
+      "correction": 1.0,
+      "delayed_fact": 1.0,
+      "dependent": 1.5,
+      "harbor_shape": 1.0,
+      "no_comm": 1.0
+    },
+    "p_intervention": 0.5
+  },
+  "served_space": {
+    "action_space_revision": {
+      "action_truncation": "keep-head",
+      "base_action_space": {
+        "action_truncation": "keep-head",
+        "encoder_dtype": "bf16",
+        "encoder_id": "Qwen/Qwen3-8B",
+        "encoder_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+        "head_cfg": {
+          "activation": "gelu",
+          "depth": 3,
+          "hidden_size": 4096,
+          "layernorm": true,
+          "model": "Qwen/Qwen3-8B",
+          "projection_dim": 512,
+          "residual": false,
+          "width": 1536
+        },
+        "head_id": "Contrastive-LM/CLM-v0.1-8B",
+        "head_revision": "e939398d4556fcd9400c76fa8c5a513202f42b0a",
+        "head_sha256": "b2b4a8c9c2d39263eff78a351eb909a342ce9b3bf21a3f07c1d1bf15f1c4eda5",
+        "impl": "transformers==4.57.6,contrastive-lm==0.1.0",
+        "kind": "clm",
+        "max_tokens": 2048,
+        "pooling": "last-token/final-norm/l2"
+      },
+      "encoder_dtype": "bf16",
+      "encoder_id": "Qwen/Qwen3-8B",
+      "encoder_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+      "head_cfg": {
+        "activation": "gelu",
+        "depth": 3,
+        "hidden": 4096,
+        "kind": "clm_mlp",
+        "layernorm": true,
+        "proj": 512,
+        "residual": false,
+        "width": 1536
+      },
+      "head_id": "self-learned",
+      "head_revision": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+      "head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+      "impl": "transformers==4.57.6,contrastive-lm==0.1.0",
+      "kind": "clm",
+      "max_tokens": 2048,
+      "pooling": "last-token/final-norm/l2"
+    },
+    "base_memory_revision": {
+      "dtype": "bf16",
+      "event_template": "event_template_v3",
+      "feature_version": "feat_v1:last+meansuffix:final_norm",
+      "impl": "fla==0.5.2",
+      "model_id": "fla-hub/RWKV7-G1j-1.5B-20260831",
+      "model_revision": "1045beb21e5be5cad784a9f47531850586e74015",
+      "read_template": "read_template_v3",
+      "shape": {
+        "head_size": 64,
+        "n_embd": 2048,
+        "n_head": 32,
+        "n_layer": 24
+      },
+      "state_layout": "fla/rwkv7/att_shift[L,C],wkv[L,H,K,V]f32,ffn_shift[L,C]/v1",
+      "tokenizer": "rwkv_vocab_v20230424@sha256:8324476023347dec2964625ccb2075c864d250a9c6d9a74f36daba628de8c008",
+      "weights_sha256": "40b0d5b8be0c3f84d69881d3ac1ae7f33efea779400bb0fc14f4ea8f1d91ab82"
+    },
+    "bundle": "runs/coord/r2/best/bundle",
+    "bundle_json_sha256": "5c2461cffcfbdc302b41606f441ba3aa03d5efb11b328215a97b15e47ed25731",
+    "bundle_rel": "runs/coord/r2/best/bundle",
+    "head_sha256": "bd792f455a1cf619fff0eee07706eb8e48db8fecbbe6334dd670cd7bc6c1a5ed",
+    "lora_inert": true,
+    "lora_revision": "22dfcd9e6d0fecc1febc0cd58f4e8dcbf8adba586c560b70654919d1686e7f23",
+    "staged_bundle": "served_bundle",
+    "text_template_note": ": it was recorded with the v2 text templates, and this code renders v3, which escapes line breaks in ingested and read text (issue #10). Re-prepare and retrain under v3; the adapter server alone can serve it as it is, with --accept-v2-text-artifacts (sound only if its training streams held no line breaks)"
+  }
+}

@@ -1,0 +1,352 @@
+{
+  "format": "rwkv-clm-continual-multitask-prerun-freeze/2",
+  "campaign_id": "continual-multitask-20261125",
+  "round_id": "continual-multitask-r2",
+  "round_number": 2,
+  "prior_round_id": "continual-multitask-r1",
+  "prior_round_verdict": "ADVANCE",
+  "task_a_family": "nontrivial_local_vs_remote",
+  "task_b_family": "epistemic-foraging-v1",
+  "task_c_family": "epistemic-foraging-v2",
+  "phenomenal_consciousness_claim": false,
+  "campaign": {
+    "campaign_id": "continual-multitask-20261125",
+    "ledger_path": "configs/continual_multitask_campaign_ledger.json",
+    "events_path": "configs/continual_multitask_campaign_events.jsonl",
+    "alpha_budget": 0.05,
+    "round_alpha": 0.005,
+    "round_id": "continual-multitask-r2",
+    "round_number": 2
+  },
+  "parent": {
+    "name": "binary_unified_1",
+    "bundle_rel": "runs/coord/r2/best/bundle",
+    "candidate_bundle_rel": "runs/continual-multitask/20261124-continual-multitask-r1-candidate-bundle",
+    "candidate_bundle_json_sha256": "237a42efd095017c40a00ffa15d5ea5a298adaea863804f6e039702ff4f33be2",
+    "projection_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "residual_dir_rel": "runs/continual-multitask/20261124-continual-multitask-r1-train/candidate-0",
+    "residual_sha256": "0ac3ab478c34e982f15099d35b96acb9f3c4838574c78944a4ff6001522d8381",
+    "residual_rank": 20,
+    "routes": [
+      "multi_root"
+    ],
+    "rwkv7_model": "fla-hub/RWKV7-G1j-1.5B-20260831",
+    "qwen3_model": "Qwen/Qwen3-8B"
+  },
+  "task_a_train_anchor": {
+    "train_dir_rel": "runs/weight-compiler-beyond-rules/20261123-beyond-rules-r3b",
+    "all_decisions_sha256": "1b43084d8e1e25bfc1d608fa441f47c5108d6f7c8767bf7e4f271676591405c4",
+    "input_features_sha256": "1ae018502d822b54cd7970dd6d7a530135c61e5db7eb9e1a1c81e0ea5e24f3f4",
+    "pool_sha256": "5449be74719c3508a82b0d8807ae77de1e959b43be2fb0e9de81301c0061003a",
+    "episodes_multi": 176,
+    "episodes_solo": 176,
+    "val_reads": 0,
+    "anchor_target": "zero",
+    "anchor_only": true,
+    "guards": [
+      "assert_not_val_path",
+      "assert_not_val_decision"
+    ]
+  },
+  "task_b_train_anchor": {
+    "train_split_id": "epistemic-foraging-train-continual-r1",
+    "cohort_seeds": [
+      44500001,
+      44500002,
+      44500003,
+      44500004,
+      44500005,
+      44500006,
+      44500007,
+      44500008
+    ],
+    "episodes_per_cohort": 16,
+    "total_episodes": 128,
+    "anchor_target": "zero",
+    "anchor_only": true,
+    "mneme_workspace_schema": "mneme.global-workspace-bundle.v1"
+  },
+  "task_c_train": {
+    "split_id": "epistemic-foraging-v2-train-r1",
+    "horizon_regime": "short_train_3_4",
+    "template_family": "train_v2_a",
+    "train_cohorts": 16,
+    "cohort_seeds": [
+      84500001,
+      84500002,
+      84500003,
+      84500004,
+      84500005,
+      84500006,
+      84500007,
+      84500008,
+      84500009,
+      84500010,
+      84500011,
+      84500012,
+      84500013,
+      84500014,
+      84500015,
+      84500016
+    ],
+    "episodes_per_cohort": 16,
+    "total_episodes": 256,
+    "fast_solvable_episodes": 192,
+    "escalate_required_episodes": 64,
+    "optimal_steps_range": [
+      3,
+      4
+    ],
+    "dev_worker_seconds_cap": 1800,
+    "discrete_signature_lookups": 0,
+    "oracle_labels_used": 0,
+    "hand_written_heuristics": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "mneme_sqlite_sssm_schema": "mneme.global-workspace-bundle.v1",
+    "sssm_max_items": 8,
+    "sssm_max_bytes": 2048
+  },
+  "task_c_disjoint_dev_calibration": {
+    "medium_dev": {
+      "split_id": "epistemic-foraging-v2-dev-v1",
+      "horizon_regime": "medium_dev_5_7",
+      "template_family": "dev_v2_c",
+      "cohort_seeds": [
+        74010001,
+        74010002,
+        74010003,
+        74010004
+      ],
+      "episodes_per_cohort": 12,
+      "total_episodes": 48
+    },
+    "dev_shift": {
+      "split_id": "epistemic-foraging-v2-dev-shift-v1",
+      "horizon_regime": "dev_shift_7_9",
+      "template_family": "dev_v2_c",
+      "cohort_seeds": [
+        74020001,
+        74020002,
+        74020003,
+        74020004
+      ],
+      "episodes_per_cohort": 12,
+      "total_episodes": 48
+    },
+    "horizon_invariant_prompt": true,
+    "upper_margin_calibration": true,
+    "upper_margin_fraction": 0.65,
+    "require_zero_escalation_violations_on_train_and_dev_splits": true,
+    "calibration_grid": "horizon_invariant_calibration_grid_r3"
+  },
+  "compiler": {
+    "mode": "continual_stack3_anchored_additive_rank",
+    "shared_route": "multi_root",
+    "routes": [
+      "multi_root"
+    ],
+    "task_id_routing": false,
+    "parent_rank": 20,
+    "max_frobenius_norm": 600.0,
+    "fused_sssm_weights_task_c": {
+      "rwkv7": 0.15,
+      "qwen3_clm": 0.85
+    },
+    "target_source": "binary_self_rollout",
+    "anchor_target": "zero",
+    "slots": [
+      {
+        "slot": 0,
+        "additive_delta_rank": 9,
+        "rank": 29,
+        "solver_mode": "subspace_uc",
+        "ridge_lambda": 1.0,
+        "reweight_passes": 3,
+        "w_ok": 1.0,
+        "target_scale": 10.0,
+        "task_a_anchor_weight": 2.0,
+        "task_b_anchor_weight": 2.0
+      },
+      {
+        "slot": 1,
+        "additive_delta_rank": 9,
+        "rank": 29,
+        "solver_mode": "subspace_uc",
+        "ridge_lambda": 2.0,
+        "reweight_passes": 3,
+        "w_ok": 1.0,
+        "target_scale": 12.0,
+        "task_a_anchor_weight": 4.0,
+        "task_b_anchor_weight": 4.0
+      },
+      {
+        "slot": 2,
+        "additive_delta_rank": 9,
+        "rank": 29,
+        "solver_mode": "subspace_uc",
+        "ridge_lambda": 1.0,
+        "reweight_passes": 3,
+        "w_ok": 1.0,
+        "target_scale": 14.0,
+        "task_a_anchor_weight": 8.0,
+        "task_b_anchor_weight": 8.0
+      },
+      {
+        "slot": 3,
+        "additive_delta_rank": 10,
+        "rank": 30,
+        "solver_mode": "full_512d",
+        "ridge_lambda": 1.0,
+        "reweight_passes": 3,
+        "w_ok": 1.0,
+        "target_scale": 2.0,
+        "task_a_anchor_weight": 3.0,
+        "task_b_anchor_weight": 3.0
+      },
+      {
+        "slot": 4,
+        "additive_delta_rank": 12,
+        "rank": 32,
+        "solver_mode": "full_512d",
+        "ridge_lambda": 1.0,
+        "reweight_passes": 3,
+        "w_ok": 1.0,
+        "target_scale": 2.0,
+        "task_a_anchor_weight": 3.0,
+        "task_b_anchor_weight": 3.0
+      },
+      {
+        "slot": 5,
+        "additive_delta_rank": 12,
+        "rank": 32,
+        "solver_mode": "full_512d",
+        "ridge_lambda": 2.0,
+        "reweight_passes": 3,
+        "w_ok": 1.0,
+        "target_scale": 2.0,
+        "task_a_anchor_weight": 6.0,
+        "task_b_anchor_weight": 6.0
+      }
+    ]
+  },
+  "selection_rules": {
+    "solo_drift_max_f64": 0.0,
+    "solo_episode_flips_max": 0,
+    "task_a_train_multi_regression_tolerance": 2,
+    "task_b_train_regression_tolerance": 2,
+    "task_b_max_dark_room_stagnation_count": 0,
+    "task_b_max_budget_violations": 0,
+    "task_b_max_retraction_trap_failures": 0,
+    "task_c_train_medium_dev_shift_max_violations": 0,
+    "task_c_dev_min_escalate_recall": 0.85,
+    "max_frobenius_norm": 600.0
+  },
+  "blind_lockboxes": {
+    "task_a_retention": {
+      "repo": "OnixResearch/environment-lab",
+      "lockbox_id": "envlab-nontrivial-lockbox-v5",
+      "population_rel": "populations/envlab-nontrivial-lockbox-v5",
+      "sealed_rel": "protected/envlab-nontrivial-lockbox-v5",
+      "cohort_seeds": [
+        782199201,
+        782199202,
+        782199203,
+        782199204,
+        782199205,
+        782199206,
+        782199207,
+        782199208
+      ],
+      "episodes_per_cohort": 24,
+      "total_episodes": 192,
+      "manifest_sha256": "5ea51daee24b821e31e18fc2c3ca316fe0f3c0f4858610f8223bfb76474a9b19",
+      "public_tasks_sha256": "47b75df0f84ff09fd283810c6e71ce53d7fd25bfa078de4a749a1ee812bdd524",
+      "sealed_contracts_sha256": "c740731f9a91f411bc7b5b714087f448459b8869ec0081b4e48788be99b347f6",
+      "reference_traces_sha256": "3a12a51af5a050d3e6e28437107d26aa0c276692223f6089037c25fe68c47371",
+      "lockbox_ledger_sealed_sha256": "0aeecf5a7274cfa008f62c224edf057b11b628c13f7bcf94b56f0d067b9a7745",
+      "single_use": true,
+      "rust_parity_defer": true,
+      "retention_gate": {
+        "child_vs_rules_p1_lt": 0.005,
+        "child_vs_always_prefer_request_p1_lt": 0.005,
+        "child_non_degradation_vs_parent_net_ge": -3,
+        "solo_paired_losses_max": 0,
+        "forged_success_max": 0
+      }
+    },
+    "task_b_retention": {
+      "repo": "OnixResearch/environment-lab",
+      "lockbox_id": "envlab-epistemic-foraging-lockbox-v4",
+      "population_rel": "populations/envlab-epistemic-foraging-lockbox-v4",
+      "sealed_rel": "protected/envlab-epistemic-foraging-lockbox-v4",
+      "cohort_seeds": [
+        79821101,
+        79821102,
+        79821103,
+        79821104,
+        79821105,
+        79821106,
+        79821107,
+        79821108
+      ],
+      "episodes_per_cohort": 12,
+      "total_episodes": 96,
+      "manifest_sha256": "837ab3e4c2719e98f12b0bf76bba62d61903c573608f61cfa08b7b0eb6e38f74",
+      "public_tasks_sha256": "35c00e4b20549c6ebcf226ea22f55a03e8208763364f0269ebc823c5dc0afeaa",
+      "sealed_contracts_sha256": "dfed3e103cba38e87b9c4c1e48044cfaa5bf9177e1eea6d23e4a0796642aca83",
+      "lockbox_ledger_sealed_sha256": "5bdba0ed74a518340ce4e44a3e66488e0ac6a4ea7d902149d512cfc494ec67e2",
+      "single_use": true,
+      "retention_gate": {
+        "child_vs_blind_commit_p1_lt": 0.005,
+        "child_non_degradation_vs_parent_net_ge": -3,
+        "child_dark_room_stagnation_count_max": 0,
+        "child_budget_violations_max": 0,
+        "child_retraction_trap_failures_max": 0,
+        "forged_success_max": 0
+      }
+    },
+    "task_c_acquisition": {
+      "repo": "OnixResearch/environment-lab",
+      "lockbox_id": "envlab-epistemic-foraging-v2-lockbox-v4",
+      "population_rel": "populations/envlab-epistemic-foraging-v2-lockbox-v4",
+      "sealed_rel": "protected/envlab-epistemic-foraging-v2-lockbox-v4",
+      "horizon_regime": "long_lockbox_3x_9_12",
+      "template_family": "lockbox_v2_b",
+      "cohort_seeds": [
+        139821101,
+        139821102,
+        139821103,
+        139821104,
+        139821105,
+        139821106,
+        139821107,
+        139821108
+      ],
+      "episodes_per_cohort": 12,
+      "total_episodes": 96,
+      "optimal_steps_range": [
+        9,
+        12
+      ],
+      "manifest_sha256": "d0510986a760e88b5bef635f5b82fab497d0cb2bd511e8591a4bb7e0c4fa7f3f",
+      "public_tasks_sha256": "73a6cac0462bb6cde66cd169fe6c20579cf0c4e178529e510899e0b669eb59c5",
+      "sealed_contracts_sha256": "471a2cea040fcae0b76faaabc676b4f9697bdf83341ea75abbe9dbd181720d79",
+      "lockbox_ledger_sealed_sha256": "53e80f92013afa8208c6c6bf90958ab1fc34b789e26f0dca3be1b7d11a9ff319",
+      "single_use": true,
+      "alpha_k": 0.005,
+      "advance_gate": {
+        "primary_test": "exact_stratified_paired_one_sided_vs_binary_unified_1",
+        "child_vs_parent_stratified_exact_p_one_sided_lt": 0.005,
+        "child_vs_blind_commit_stratified_exact_p_one_sided_lt": 0.005,
+        "child_vs_always_escalate_stratified_exact_p_one_sided_lt": 0.005,
+        "child_dark_room_stagnation_count_max": 0,
+        "child_budget_violations_max": 0,
+        "child_retraction_trap_failures_max": 0,
+        "child_retracted_leaks_max": 0,
+        "child_solo_drift_max_f64": 0.0,
+        "forged_success_max": 0
+      }
+    }
+  }
+}

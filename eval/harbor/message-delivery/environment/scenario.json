@@ -1,0 +1,136 @@
+{
+  "format": "rwkv-clm-swarm-scenario",
+  "version": 1,
+  "name": "message-delivery-audit",
+  "seed": 20261023,
+  "agents": [
+    {
+      "id": "a0",
+      "role": "repository investigation lead",
+      "responsibilities": [
+        "message-delivery",
+        "delivery-code",
+        "delivery-traces"
+      ]
+    },
+    {
+      "id": "a1",
+      "role": "transport documentation source holder",
+      "responsibilities": [
+        "message-delivery"
+      ],
+      "shard": "s-transport"
+    },
+    {
+      "id": "a2",
+      "role": "node implementation source holder",
+      "responsibilities": [
+        "delivery-code"
+      ],
+      "shard": "s-node"
+    },
+    {
+      "id": "a3",
+      "role": "trace format source holder",
+      "responsibilities": [
+        "delivery-traces"
+      ],
+      "shard": "s-trace"
+    }
+  ],
+  "shards": [
+    {
+      "id": "s-transport",
+      "owner": "a1",
+      "topics": [
+        "message-delivery"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "reconnect-and-withdrawal",
+          "media_type": "text/plain",
+          "text": "- Reconnect: `IrohLazyRemoteConnection` reconnects on demand.\nEach outbound attempt has a deadline (3 s); on transport error/timeout the message stays at the head of its bounded per-recipient queue, is retried with exponential backoff (≤1 s) and the peer's agents are marked `available = false` (the communication policy then defers instead of giving up); a later success or `Hello` marks them available again.\nReceivers dedup retried ids.\nA sender's withdrawal or passing the envelope's existing `expires_at_ms` releases its message from retry backoff, transport delay and an RPC still awaiting its admission reply, so later messages do not wait for retired work's longer RPC/backoff timeout.\nExpiry uses the same strict Unix-ms comparison as admission: the envelope remains valid throughout its expiry millisecond.\nWithout an expiry, only withdrawal or the ordinary wait timeout ends the wait.\nNotifications for other messages do not shorten it.\nDropping the local RPC wait cannot recall a message the receiver already admitted; ordinary cancellation and stale-receipt handling still apply there."
+        }
+      ]
+    },
+    {
+      "id": "s-node",
+      "owner": "a2",
+      "topics": [
+        "delivery-code"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "delivery-comments",
+          "media_type": "text/plain",
+          "text": "    /// Per-attempt deadline for a Deliver round trip before it is retried.\n                // Ablation: lost in the network; the sender believes it was delivered.\n            // Ablation: a partitioned agent's link behaves like a failing transport.\n                // Admission considers an envelope valid throughout its expiry millisecond.\n    /// A retired message must not hold its recipient's queue through a delay or backoff."
+        }
+      ]
+    },
+    {
+      "id": "s-trace",
+      "owner": "a3",
+      "topics": [
+        "delivery-traces"
+      ],
+      "latency_ms": 10,
+      "documents": [
+        {
+          "id": "message-events",
+          "media_type": "text/plain",
+          "text": "| `message_sent` | `from`, `to`, `task`, `kind`, `msg`, `bytes` (postcard size) |\n| `message_received` | `agent`, `from`, `task`, `kind`, `msg`, `queue_wait_us` |\n| `delivery_failed` | `from`, `to`, `kind`, `msg`, `reason` |\n| `stale_result` | `agent`, `task`, `kind`, `from` (late reply not applied, including a valid but closed-source `Ack`/`Progress`; it does not change task/status or extend the request timeout) |"
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "message-delivery-audit",
+      "assignee": "a0",
+      "question": "Produce a repository-grounded audit of message delivery: what happens to an outbound message after a transport error, what dropping a local wait cannot undo, how the evaluation ablations model a partition and a lost message, and what the trace records for a failed delivery and for a late reply.",
+      "facts": [
+        {
+          "key": "retry_on_error",
+          "topic": "message-delivery",
+          "query": "outbound attempt deadline exponential backoff",
+          "max_sources": 1
+        },
+        {
+          "key": "admitted_not_recalled",
+          "topic": "message-delivery",
+          "query": "dropping local wait recall admitted",
+          "max_sources": 1
+        },
+        {
+          "key": "partition_ablation",
+          "topic": "delivery-code",
+          "query": "partitioned agent link failing transport",
+          "max_sources": 1
+        },
+        {
+          "key": "drop_ablation",
+          "topic": "delivery-code",
+          "query": "lost network sender believes delivered",
+          "max_sources": 1
+        },
+        {
+          "key": "delivery_failure_record",
+          "topic": "delivery-traces",
+          "query": "delivery failed reason",
+          "max_sources": 1
+        },
+        {
+          "key": "stale_reply_record",
+          "topic": "delivery-traces",
+          "query": "late reply not applied",
+          "max_sources": 1
+        }
+      ],
+      "answer_template": "{retry_on_error}\n{admitted_not_recalled}\n{partition_ablation}\n{drop_ablation}\n{delivery_failure_record}\n{stale_reply_record}",
+      "communication_useful": true
+    }
+  ],
+  "timeout_ms": 120000
+}

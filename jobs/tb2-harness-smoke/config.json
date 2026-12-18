@@ -1,0 +1,32 @@
+{
+    "job_name": "tb2-harness-smoke",
+    "n_concurrent_trials": 3,
+    "agents": [
+        {
+            "import_path": "rwkv_clm_harbor.terminal_agent:TerminalSwarmAgent",
+            "override_timeout_sec": 900.0,
+            "kwargs": {
+                "swarm_binary": "/workspace/git/rwkv-clm/target/debug/swarm",
+                "backend": "deterministic-test",
+                "proposer": "none",
+                "agents": 1,
+                "budget": 8,
+                "episode_timeout_ms": 120000
+            }
+        }
+    ],
+    "datasets": [
+        {
+            "name": "terminal-bench",
+            "version": "2.0",
+            "task_names": [
+                "fix-git",
+                "git-multibranch",
+                "cancel-async-tasks",
+                "large-scale-text-editing",
+                "adaptive-rejection-sampler",
+                "db-wal-recovery"
+            ]
+        }
+    ]
+}

@@ -1,0 +1,46 @@
+= Nemotron-Latent-v2: Co-Adapted Mamba-2 Receiver LoRA + Spherical Norm-Matched 23L SSM Telepathy (`STOP_DEV` / `HOLD_STAY_DEV`)
+:id: rsi-lab-nemotron-latent-v2
+:date: 2026-12-05
+:scope: project:rsi-lab
+:verdict: STOP_DEV_HOLD_STAY_DEV
+
+== Executive Summary
+
+Wave 3 of the sequential flagship trilogy (`Nemotron-Latent-v2`) upgraded `Nemotron-Latent-v1` with (1) a co-adapted `r = 8` Receiver LoRA (`596,992` params on upper 11 Mamba-2 layers `[28..50]` `mixer.out_proj`, jointly trained with the `451,936`-param `shared_cross_layer_manifold` `<= 256 B` codec for `80` steps on DEV-only self-solved trajectories with `teacher_calls = 0` and counterfactual-margin contrastive loss), and (2) exact per-(layer, head) spherical L2-norm-matched SSM blending (`α = 0.20`).
+
+* **Verdict:** **`STOP_DEV` / `HOLD_STAY_DEV`** (11-node Lattice Nickel DAG `workflows/nemotron-latent-v2.ncl`, `run:34`, `11/11` nodes, `0` failures, `dev_secs = 5,860.92s <= 7,200s`, `eval_secs = 0.0s` unspent, blind external `environment-lab` lockbox `0` calls unspent, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle untouched).
+* **Major Engineering Wins Confirmed:**
+  ** **100% Rust `inference-lab` SSM-v2 Contract Pass:** Exact per-(layer, head) spherical norm-matching completely eliminated `E_SSM_NORM_MISMATCH` (`5/5` audited arms `active_transfer`, `counterfactual_swap`, `blend_with_zeros`, `none`, `placebo_norm_matched` passed **`VALID`** with `0` errors and `0` `conv_state` leak).
+  ** **Zero Retention Loss & Zero Noise:** `OOF_36` under active co-adapted Receiver LoRA + neutral injection held **`34/36` vs `34/36` baseline (`0` gross losses)**, `A/A` noise floor was **`0/48` discordant pairs**, `0.0%` truncation on all non-placebo arms, `0` raw think token IDs (`12`/`13`).
+* **Profound Scientific Catch (Information-Redundancy Confound):** With co-adapted Receiver LoRA enabled, `active_transfer` rose to **`22/48` (`45.8%`)**, beating unmodified `none` (`19/48`), `blend_with_zeros` (`20/48`), `equal_bandwidth_text` (`9/48`), and `placebo_norm_matched` (`0/48`). **However**, our fair shared-LoRA **`counterfactual_swap`** control (wrong-task Scout packet + identical co-adapted Receiver LoRA) scored **`24/48` (`50.0%`)** — beating `active_transfer` (`1W:3L`, `net = -2`, `p1 = 0.9375`), while `scout_prefill_only` tied (`22/48`) and `p_theta_zero` scored `21/48`.
+* **Root Cause Diagnosed:** During 80-step DEV training, BOTH `nll_pos` AND `nll_cf` converged to `0.000` (`margin = 0.000`, `lora_frob = 0.195`). Because Patcher already receives the complete problem specification in its own prompt (`S_own`), the model can predict the solution without reading a single task-specific bit from Scout's `<= 256 B` wire; the `+3` to `+5` lift (`19/48 -> 22–24/48`) came from generic `noble-ssa/0` Receiver LoRA adaptation rather than semantic latent communication. Future latent-telepathy work must enforce **strict partial observability** (Sender sees hidden facts/tests absent from Receiver's prompt) so `nll_cf` is information-theoretically bounded away from zero.
+
+== Scope Qualifier & Target Provenance
+
+* **Base Model:** Pinned `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`G0*`, SHA `67f21da80ce245a3e24967f54eef3fa10e67a63eba16ef19a2d0569f06103f50`) on `gb10-node-2`.
+* **Regime & Target Provenance:** Default-off `regime = "latent_telepathy"`, `teacher_calls = 0`, `optimizer_updates = 80` strictly on DEV-only self-solved trajectories from `DEV_LATENT_TRAIN (96)` (`0%` overlap with `DEV_LATENT_GUARD (48)` / `EVAL_LATENT_96 (96)` / lockbox; compiled Rust `data-lab` **`PASS` `0` leaks**).
+
+== Measured `DEV_LATENT_GUARD (N = 48)` Control Matrix
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Arm | Pass (`N = 48`) | Receiver LoRA | Trunc / Think | Rust `inference-lab` SSM-v2
+
+| `counterfactual_swap` (wrong-task Scout) | **`24/48` (`50.0%`)** | Enabled | `0.0%` / `0` | **`VALID`**
+| `active_transfer` (paired Scout `<= 256 B`) | `22/48` (`45.8%`) | Enabled | `0.0%` / `0` | **`VALID`**
+| `scout_prefill_only` (Scout before solve) | `22/48` (`45.8%`) | Enabled | `0.0%` / `0` | —
+| `p_theta_zero` (zero wire -> constant bias) | `21/48` (`43.8%`) | Enabled | `0.0%` / `0` | —
+| `blend_with_zeros` (`0.80 × S_own`, no LoRA) | `20/48` (`41.7%`) | Disabled | `0.0%` / `0` | **`VALID`**
+| `none` (unmodified `G0*` baseline) | `19/48` (`39.6%`) | Disabled | `0.0%` / `0` | **`VALID`**
+| `equal_bandwidth_text` (`<= 256 B` Scout text) | `9/48` (`18.8%`) | Disabled | `0.0%` / `0` | —
+| `placebo_norm_matched` (off-manifold perm) | `0/48` (`0.0%`) | Enabled | `68.8%` / `0` | **`VALID`**
+|===
+
+* **Key Contrast:** `active_transfer` vs `counterfactual_swap`: `1W:3L` (`net = -2 < +4`, exact stratified `p1 = 0.9375`, CMH `z = -1.00`) -> binding `STOP_DEV`.
+* **Retention & Noise Floor:** `OOF_36 = 34/36` vs `34/36` (`0` gross losses); `A/A = 0/48` discordant pairs.
+
+== Receipts & Provenance
+
+* Commits: Freeze `1f6b9484` + fixes `3c185197`, `a4c01401`, `5a4834a1`.
+* Lattice run: `nemotron-latent-v2` `run:34` (`11/11` nodes, `0` failures, `dev_secs = 5,860.92s <= 7,200s`, `val_secs = 0.0s`).
+* Evidence files: `data/evidence/nemotron_latent_v2/dev_screen_receipt.json`, `budget_ledger.json`, `final_wave_receipt.json`.

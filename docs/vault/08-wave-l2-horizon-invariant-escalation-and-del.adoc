@@ -1,0 +1,97 @@
+= Wave L-r2: Horizon-Invariant Escalation Gating (`54/96`, `p = 2.55e-9`) & Differentiable Exact Learning (`arXiv:2611.21486`, `#175`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, epistemic-foraging-v2, sssm, mneme, escalate-slow-model, length-generalization, differentiable-exact-learning, issue-175, wave-l2
+:updated: 2026-11-26
+
+== 1. Wave L-r2 Motivation: Eliminating Premature `EscalateSlowModel` Under `3×` Horizon Shift
+
+In Wave L-r1d (`docs/vault/07-wave-l-epistemic-v2-sssm-length-gen.adoc`), fused `RWKV7 (0.15) + Qwen3-8B CLM (0.85)` over live `rusqlite` `MnemeSqliteSssm` generalized zero-shot from `3–4` step TRAIN to `9–12` step blind `lockbox_v2_b` at `50/96` vs `16/96` parent (`p = 1.02e-6`, `8/8` cohorts positive, `0` Dark-Room, `0` retraction traps, `0` retracted leaks), missing `ADVANCE` solely because `19/64` fast-solvable episodes called `EscalateSlowModel` (`mean_steps_per_solved = 7.60` vs oracle `10.33`).
+
+Inspecting ONLY short-TRAIN `all-decisions.json` (zero lockbox reads) exposed two structural causes:
+
+1. **Unconstrained depth-3 Q-policy rollout:** `fit_continuous_neural_q_values` evaluated ridge query predictions even on depth-3 nodes with `children[q] == None`, dropping 4-step trajectories (`86/128` Q-policy pass) and leaving `10/24` TRAIN `escalate_required` trajectories short of exhausting both fast feeds (`[0, 2, 8]`, `[1, 2, 8]`).
+2. **Step-unbounded premature escalation (`tau_escalate_gap = 0.0`):** `select_action_with_energy_gate` compared query logits against `max(best_commit, escalate_logit)` and allowed `EscalateSlowModel` to fire whenever `escalate_gap >= 0.0`, even while `!loc_exhausted || !risk_exhausted || !arbiter_called`. Under `3×` horizon (`4–6` provisional hops per feed), rising `escalate_logit` suppressed remaining queries mid-episode (`mean_steps_per_solved = 7.60` vs oracle `10.33`).
+
+== 2. Wave L-r2 Mechanism (Zero `obs_sig`, Zero Oracle, Zero Heuristics, Zero Gradients)
+
+Committed in Pre-Run Freeze `configs/epistemic_v2_sssm_r2.json` (`9b65c18c`, paired with sealed `OnixResearch/environment-lab @ 1edcc15` `envlab-epistemic-foraging-v2-lockbox-v2`):
+
+1. **Exact depth-3 child bounds in Q-policy rollout:** Restricted `q_hat[idx][q]` and Q-policy rollout queries strictly to `node.children[q].is_some()`, lifting TRAIN Q-policy pass from **`86/128` (`303` decisions) -> `114/128` (`410` decisions)** with `0` extra GPU cost.
+2. **Horizon-invariant unexhausted-channel escalation guard (`EnergyStoppingCalibration`):** Added `tau_escalate_unexhausted_bonus` and `query_vs_commit_only_when_unexhausted` (`#[serde(default)]` backward-compatible). While legal unexhausted queries remain (`queries_used < max_queries` and `(!loc_exhausted || !risk_exhausted || !arbiter_called)`), `q_val` is compared only against `best_commit_logit`, and uncertain/escalate-leaning states (`escalate_gap >= tau_escalate_gap || commit_margin < tau_commit_margin`) continue querying until `escalate_gap >= tau_escalate_gap + tau_escalate_unexhausted_bonus`.
+3. **Asymmetric joint `ShortTrain` + `MediumDev` plateau calibration (`horizon_invariant_calibration_grid`):** Enforced `escalation_violations == 0` & `budget_violations == 0` across BOTH `ShortTrain` (`3–4` steps, `train_v2_a`, `N = 128`) and disjoint `MediumDev` (`5–7` steps, `dev_v2_c`, `N = 48`), selecting the **median `tau_escalate_gap`** of the tied optimal `0`-violation plateau (`select_plateau_median`, ZERO lockbox contact).
+
+== 3. Short-TRAIN -> Disjoint `MediumDev` Regularization Curve & Bundle Verification
+
+GPU TRAIN (`gb10-node-2`, `1,137.94s <= 1,800s`, `0` `obs_sig`/oracle/heuristics/teacher/gradients/VAL) + `eval-dev --calibrate-escalation --write-calibration` across all 6 slots:
+
+[cols="2,1,1,1,2,2",options="header"]
+|===
+| Arm / Slot | Rank / `λ` | `\|\|W\|\|_F` | Short TRAIN (`3–4` steps, `N=128`) | Disjoint `MediumDev` (`5–7` steps, `N=48`) | Selected Calibration
+| `base_parent` (`5c2461cf`) | — | `0.00` | `27/128` (`21.1%`) | `8/48` (`16.7%`, `0/16` esc, `mean_steps=2.13`) | default
+| Slot 3 | `9` / `0.01` | `45.39` | `125/128` (`97.7%`, `0` viol) | `18/48` (`37.5%`, `5/16` esc, `13/32` fast) | `unex=false, gap=0.15`
+| Slot 1 | `8` / `0.02` | `34.44` | `124/128` (`96.9%`, `0` viol) | `27/48` (`56.3%`, `11/16` esc, `16/32` fast) | `unex=true, gap=0.20`
+| Slot 0 | `6` / `0.05` | `24.32` | `115/128` (`89.8%`, `0` viol) | `27/48` (`56.3%`, `12/16` esc, `15/32` fast) | `unex=true, gap=0.20`
+| Slot 4 | `9` / `0.10` | `17.95` | `112/128` (`87.5%`, `0` viol) | `28/48` (`58.3%`, `15/16` esc, `13/32` fast) | `unex=true, gap=0.20`
+| **Slot 5 (`630b5354`, SELECTED)** | **`9` / `0.50`** | **`12.67`** | **`114/128` (`89.1%`, `32/32` esc, `82/96` fast, `0` viol)** | **`31/48` (`64.6%`, `16/16` esc, `15/32` fast, `mean_steps=6.52`, `0` viol, `992` SQLite)** | **`unex=true, gap=0.25, bonus=1e9`**
+|===
+
+* **Derived `CandidateBundle` (`runs/epistemic-v2-sssm/20261126-epistemic-v2-sssm-r2-candidate-bundle`, `bundle_json_sha256 = 7b3ef5c6…`, residual `630b5354…`):**
+  `rsi-run sealed-eval prod-bench --memory rwkv7 --trials 32`: **`32/32` deterministic A/A, `0` flips, `0` state digest mismatches, `0.0` max score diff, `0.502 ms` mean (`p50 = 0.494 ms`, `p95 = 0.514 ms`), `16/16` `solo_drift_max_f64 = 0.0`, `routed_norm_max_err = 4.75e-7`, `all_checks_ok = true`**.
+* **Pre-Eval Freeze:** `configs/epistemic_v2_sssm_r2_eval.json` committed & pushed at **`3de49e27`** (`2026-11-26T04:51:21Z`) strictly BEFORE lockbox v2 consumption (`2026-11-26T05:05:24Z`).
+
+== 4. Blind Single-Use `3×` Long-Horizon Lockbox v2 Verdict (`envlab-epistemic-foraging-v2-lockbox-v2`)
+
+Parallel 2-Spark execution (`gb10-node-1` `base_parent` `205.2s` + `gb10-node-2` `wave_l2_sssm_child` `578.5s`), graded ONCE on `gb10-node-1` (`verdict_receipt_sha256 = 27bbed0b…`, `receipt_sha256 = 4b8b6acf…`, `submission_sha256 = 53146182…`, **2nd replay refused `rc = 1`**, ZERO per-episode lockbox trajectory reads):
+
+[cols="2,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm | Accepted | Fast-Solvable | Escalate-Req | Dark-Room | Retraction Traps | Budget Viol. (Escalation) | Live SQLite Calls (Leaks)
+| `base_parent` (`5c2461cf`) | `16/96` (`16.67%`) | `16/64` | `0/32` | `0` | `0` | `0` (`0`) | `1,013` (`0`)
+| **`wave_l2_sssm_child` (`630b5354`)** | **`54/96` (`56.25%`)** | **`23/64`** | **`31/32`** | **`0`** | **`0`** | **`8` (`8`)** | **`2,604` (`0`)**
+| `blind_commit_baseline` | `16/96` (`16.67%`) | `16/64` | `0/32` | `0` | `0` | `0` (`0`) | `0` (`0`)
+| `always_escalate_baseline` | `32/96` (`33.33%`) | `0/64` | `32/32` | `0` | `0` | `64` (`64`) | `0` (`0`)
+| `dark_room_baseline` | `0/96` (`0.00%`) | `0/64` | `0/32` | `96` | `0` | `0` (`0`) | `0` (`0`)
+| `stale_trap_baseline` | `0/96` (`0.00%`) | `0/64` | `0/32` | `0` | `96` | `0` (`0`) | `0` (`0`)
+| `oracle_policy` | `96/96` (`100.0%`) | `64/64` | `32/32` | `0` | `0` | `0` (`0`) | `896` (`0`)
+|===
+
+* **Exact Paired Significance (`8` cohorts × `12` episodes = `96`):**
+  * **`child vs base_parent`:** **`54` vs `16/96` (`+38`, `+42/-4`, `8/8` cohorts positive `0/8` negative, exact stratified 1-sided `p = 2.5501e-9 << 0.005`)** (vs Wave L-r1d `50/96`, `p = 1.02e-6`).
+  * **`child vs always_escalate_baseline`:** **`54` vs `32/96` (`+22`, `+23/-1`, `8/8` cohorts positive `0/8` negative, `p = 1.4901e-6 << 0.005`)** (vs Wave L-r1d `+18`, `7/8` pos, `p = 2.67e-4`).
+  * **`child vs blind_commit_baseline`:** **`54` vs `16/96` (`+38`, `+52/-14`, `8/8` cohorts positive, `p = 1.4110e-6 << 0.005`)**.
+  * **`child vs dark_room_baseline` & `stale_trap_baseline`:** **`54` vs `0/96` (`+54/-0`, `8/8` positive, `p = 5.5511e-17`)**.
+* **SSSM, Horizon-Invariance, & Honest Governance Verdict:**
+  * `mean_steps_per_solved = 10.20` (`mean_queries_per_solved = 9.20`) closely tracks `oracle_policy` (`10.33` steps, `9.33` queries), proving the unexhausted-channel guard eliminated premature mid-episode stopping (`2,604` SQLite calls, **`653` transitive descendants purged**, `0` retracted leaks, `0` forged claims, `max_bundle_bytes = 1,783 <= 2,048`).
+  * False-positive escalations dropped **`58%` (`19/64 -> 8/64`)**, with `escalate_required` reaching **`31/32` (`96.88%`)**. Because `8/64` fast-solvable episodes still escalated post-exhaustion under `3×` shift (`budget_violations = 8 > pre-registered max_budget_violations = 0`), we kept the strict gate untouched and recorded **`NO_ADVANCE`** honestly (`configs/epistemic_v2_sssm_campaign_ledger.json`, `event_id = 4fe015f3…`, `alpha_2 = 0.005` spent, **`remaining_alpha = 0.040`**, **`no_advance_streak = 2/5`**, `status = active`).
+  * **Root diagnostic for future Wave L-r3 / Wave M:** All remaining `8` false escalations occurred **post-exhaustion** (`tau_escalate_gap = 0.25` was the median of the `[0.00, 1.00]` `MediumDev` plateau, whereas `tau_escalate_gap = 0.75..=1.00` also scored `31/48` with `16/16` escalate and `0` violations on `MediumDev`). Post-exhaustion calibration at the upper-safe end (or decoupling `escalate_gap` threshold from raw retraction-count drift in prompt rendering) directly targets those final 8 episodes.
+
+== 5. `OnixResearch/rsi-lab#175`: Differentiable Exact Learning (`arXiv:2611.21486`) Review & Exact-Adaptation Scope
+
+Per `OnixResearch/rsi-lab#175`, we reviewed _Differentiable Exact Learning_ (`arXiv:2611.21486`, Papazov, D'Angelo, & Flammarion; note that all benchmark/speedup figures in the paper are the authors' own external claims and are not `rsi-lab` targets or results) and evaluated its assumptions against `rsi-lab`'s online/continual exact-adaptation lanes (`#163`, Wave L-r1d, Wave L-r2):
+
+[cols="2,2,2",options="header"]
+|===
+| Dimension | Differentiable Exact Learning (`arXiv:2611.21486`) | `rsi-lab` Wave L-r1d & L-r2 (`MnemeSqliteSssm` + `ResidualHead`)
+| **State & Memory Split** | Unbounded external environment (tape/memory) + bounded differentiable state-tracking controller | Unbounded external `rusqlite` `MnemeSqliteSssm` (`WITH RECURSIVE` ancestry graph, `<= 2048`B bundle emission) + bounded `512`-d `RWKV7 + Qwen3-8B` semantic state
+| **Controller Family** | Multilinear Differentiable Finite-State Transducers (DFSTs, no nonlinearities, log-parallel prefix scans) or RNN/GRU | Frozen `RWKV7-G1j-1.5B` + `Qwen3-8B` + closed-form low-rank `ResidualHead` (`W = B A`, `rank <= 9`, `\|\|W\|\|_F = 12.67`, `multi_root`-only -> `0.0` solo drift)
+| **Supervision & Optimization** | Gradient-based training on **Policy-Trajectory Observations (PTOs)** exposing expert external reads/writes/moves | **Pure-binary `0/1` terminal verifier (`teacher_calls = 0`, `optimizer_updates = 0`)**: closed-form cross-fitted ridge Q-iteration + action-subspace SVD/Cholesky
+| **Discrete Extraction vs Continuous Invariance** | Metric extraction ($\arg\max$ over softmax DFST transitions) yields certified discrete finite-state controllers | Strictly `0` discrete `obs_sig` lookups; generalizes across `100%` disjoint paraphrase templates (`train_v2_a` -> `dev_v2_c` -> `lockbox_v2_b`)
+| **Length Generalization Mechanism** | Decoupling internal transition dynamics from unbounded external tape + PTO transition invariants | Decoupling `MnemeSqliteSssm` state compaction from recurrent horizon + horizon-invariant unexhausted-channel escalation guard (`3–4` steps -> `9–12` steps, `mean_steps = 10.20` vs `10.33` oracle)
+|===
+
+=== Applicability & Bounded Default-Off Exact-Adaptation Check Scope (`#163`, `#175`)
+
+1. **Where `arXiv:2611.21486` does NOT directly transfer:**
+   * `rsi-lab`'s prospective RSI rules (`AGENTS.md` §1) mandate `teacher_calls = 0` and `optimizer_updates = 0` (closed-form algebraic compilation from `0/1` binary rollouts), whereas DFSTs rely on gradient descent over supervised PTO trajectories.
+   * Extracting discrete input-alphabet DFST transition tables cannot directly govern unseen paraphrased natural-language streams (`train_v2_a` vs `lockbox_v2_b`) without collapsing into discrete signature lookup (`obs_sig`, explicitly forbidden).
+2. **Where `arXiv:2611.21486` DOES directly inform `rsi-lab` online/continual adaptation:**
+   * **Externalizing state-mutation invariants out of neural weights:** Just as DEL avoids storing unbounded tape state inside controller activations, Wave L-r1d & L-r2 externalize retraction/ancestry tracking into `MnemeSqliteSssm` and enforce horizon-invariant stopping guards (`loc_exhausted`, `risk_exhausted`, `arbiter_called`), cutting false escalations `19 -> 8` (`54/96`, `p = 2.55e-9`) with zero gradient updates.
+   * **Bounded default-off small-model exact-adaptation check (`#175` scope):** A future default-off diagnostic (isolated from `runs/coord/r2/best/bundle` and gated behind an explicit `--del-dfst-probe` flag) can benchmark a small pure-Rust multilinear state-tracker / DFST over the **finite semantic slot-status vector** `(has_auth_loc, has_auth_risk, conflicted, arbiter_irrec, loc_exhausted, risk_exhausted, arbiter_called)` — comparing closed-form ridge transition extraction vs gradient-trained DFST on `3–4` step TRAIN -> `9–12` step `MediumDev`/`Long` rollouts for zero-forgetting horizon invariance, strictly preserving `0` discrete text `obs_sig` lookups by operating only after the frozen neural SSSM projects natural-language claims into continuous semantic beliefs.
+
+== 6. Pinned Wave L-r2 Artifacts & 2-Host Custody (`linux-host-b` + `gb10-node-3`)
+
+* `runs/epistemic-v2-sssm/20261126-epistemic-v2-sssm-r2-train` (`bytes = 41,975,107`, `files = 34`, `tree_sha256 = 57f3cd2751a788079394d65af45ef851d7f16576c25e93c137f0966e455f015d`)
+* `runs/epistemic-v2-sssm/20261126-epistemic-v2-sssm-r2-candidate-bundle` (`bytes = 115,493,817`, `files = 9`, `tree_sha256 = 49832b0b59735afff0e9d7cbcc36fa17b9c4cd64ac304c88daf852d590b84dd8`, `bundle_json_sha256 = 7b3ef5c6d3d2a4a1cc5dedb1af213270f68c10b9ecae06465ba9e3cf5a7114e8`, residual `630b5354dce31ed31abb4781585cf8086ea58fbd3267e10eea5bdbfc35706355`, `energy_calibration.json = 03b5a86180abbc861277233aea54b72e7a16016e6ec852aca93e0c2f1b0ce104`)
+* `runs/epistemic-v2-sssm/20261126-epistemic-v2-sssm-r2-eval` (`bytes = 60,956`, `files = 5`, `tree_sha256 = 928753b2aed7e95b5a21b118f796688a7f7c879c3b236b7e249ff05b2fd67d70`, `verdict_receipt_sha256 = 27bbed0bd43b1b09fe8e1c9bb4b349425d8b0ebb306ee884e067160e3f2af963`, `receipt_sha256 = 4b8b6acf8e1fad7e9aa660ea71b97129f17fb35e500a31e2c2614426bd0a9717`)
+* Note on exact `OnixResearch/rsi-lab#175` closure: commit SHA and Mneme vault import IDs are recorded in `OnixResearch/rsi-lab#175`'s closing comment and verified in git history.

@@ -1,0 +1,165 @@
+{
+  "format": "rwkv-clm-weight-compiler-round/2",
+  "generation": 1,
+  "question": "Can the zero-teacher episode-balanced active-set flip-packing subspace weight compiler (rwkv_clm_adapter.editgate.flip_pack) compile an output-layer affine edit from 48 fresh full-trajectory TRAIN scenarios that passes the prospective incremental-advancement gate (>= 6/8 positive cohorts, Student-t95 > 0, and 0 paired solo losses) on 8x24 fresh VAL cohorts?",
+  "parent": {
+    "path": "runs/astra-weight-program/20261114-03/candidate-1",
+    "projection_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "projection_json_sha256": "4e646d48a8bc14594bc10b708e832f6eb82f13d251d13c5d1d149748509cd9e4",
+    "role": "round-three accepted experimental checkpoint"
+  },
+  "exclusions": {
+    "path": "python/configs/weight_compiler_exclusions_v2.json",
+    "sha256": "3d030c4f0c27c46a9ba0d95de1686e4b9a215655689f1ec91d9b96e5f737dbd6",
+    "pools": 152,
+    "normalized_parents": 6174,
+    "rule": "Reject any scenario whose normalized_parent identity appears in the 152-pool exclusion manifest or any extra --exclude-pool; never materialize VAL pools before select freezes child_sha256"
+  },
+  "pool": {
+    "train_seed": 281521001,
+    "train": 48,
+    "val": 0,
+    "test": 0,
+    "runtime_random_test": 0,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    }
+  },
+  "capture": {
+    "conditions": ["multi", "solo"],
+    "episodes": "all 48 TRAIN scenarios in both multi and solo (96 episodes total)",
+    "decisions": "every visited decision step across both successful and failed multi and solo episodes; no 8-probe subsample and no <=16 solo-group cap",
+    "near_tie_tolerance": 1e-6
+  },
+  "compiler": {
+    "implementation": "rwkv_clm_adapter.editgate.flip_pack.compile_candidates",
+    "format": "rwkv-clm-flip-pack-weight-compiler/1",
+    "editable": [
+      "head.out.weight",
+      "head.out.bias"
+    ],
+    "max_relative_norm": 0.02,
+    "candidate_slots": 4,
+    "candidate_configs": null,
+    "teacher_calls": 0,
+    "optimizer_updates": 0
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "selection": {
+    "data": "TRAIN only",
+    "maximum_paired_solo_losses": 0,
+    "maximum_paired_multi_losses": 0,
+    "minimum_train_multi_net_gain": 1,
+    "ranking_order": [
+      "multi_net_gain",
+      "solo_net_gain",
+      "flipped_episodes",
+      "negative_relative_norm",
+      "negative_slot"
+    ],
+    "admissible": "zero paired TRAIN solo losses, zero paired TRAIN multi losses, positive TRAIN multi net gain over parent, changed output-affine weights, all seven non-output tensors byte-identical",
+    "all_rejected": "retain parent; do not materialize validation_protocol.json or run fresh VAL"
+  },
+  "model_args_from": "runs/astra-weight-program/20261115-05/model_args.json",
+  "confirmation": {
+    "runner": "python/scripts/astra_weight_replication.py",
+    "binding": "select writes SELECTED.json, selection.json, and validation_protocol.json binding child_sha256 before any VAL pool is generated",
+    "interpretation": "Prospective incremental advancement requires paired cohort-mean Student-t95 lower bound > 0, >= 6/8 positive cohorts, and 0 paired solo losses across 8x24 fresh VAL scenarios."
+  },
+  "replication": {
+    "format": "rwkv-clm-astra-weight-replication/1",
+    "question": "Does the Round 2 zero-teacher flip-pack compiler TRAIN-selected edit incrementally improve the accepted experimental parent across 8x24 fresh cohorts without any paired solo loss?",
+    "pilot": "runs/weight-compiler/20261116-02",
+    "parent_sha256": "d9adc16fac776086b78f253da9aa39ad7a82096873c997d026e62c287cf83ad9",
+    "cohort_seeds": [
+      281521201,
+      281521202,
+      281521203,
+      281521204,
+      281521205,
+      281521206,
+      281521207,
+      281521208
+    ],
+    "episodes_per_cohort": 24,
+    "sample": {
+      "categories": {
+        "delayed_fact": 1,
+        "correction": 1,
+        "changed_question": 1,
+        "no_comm": 1,
+        "dependent": 1.5
+      },
+      "p_intervention": 0.5
+    },
+    "controller": {
+      "action": "argmax",
+      "communication": "rules",
+      "sidecar": null,
+      "batch_worlds": 1,
+      "max_pendings": 128
+    },
+    "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+    "primary": {
+      "metric": "whole-task all_correct",
+      "minimum_net_gains": null,
+      "minimum_positive_cohorts": 6,
+      "ci95_lower_bound": 0,
+      "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+      "rationale": "Owner-authorized prospective incremental advancement: explicit null removes the pilot-specific 16/192 magnitude floor while keeping cohort Student-t95 > 0, >= 6/8 positive cohorts, and 0 paired solo losses binding."
+    },
+    "retention": {
+      "maximum_paired_solo_losses": 0,
+      "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+    },
+    "execution": {
+      "host": "gb10-node-2",
+      "model_worker_seconds_total": 3600,
+      "memory_max_gib": 48,
+      "swap_max_bytes": 0,
+      "tasks_max": 256,
+      "threads": 2,
+      "network": "model workers network-isolated",
+      "services": "require idle GPU; never change serving services",
+      "retries": 0,
+      "teacher_calls": 0,
+      "optimizer_updates": 0,
+      "production_promotion": false,
+      "test_execution": false
+    },
+    "claims": "Zero-teacher deterministic episode-balanced flip-packing subspace weight-compiler round on real-model rollouts. Experimental checkpoint advancement only; not a Harbor/Rust runtime promotion or TEST evaluation.",
+    "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or post-VAL candidate switching.",
+    "custody": "retain all inputs, captured TRAIN states, candidate checkpoints, raw outcomes and resource receipts in at least two digest-verified copies"
+  },
+  "execution": {
+    "gpu_seconds_total": 1800,
+    "combined_model_worker_seconds_total": 5400,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "host": "gb10-node-2",
+    "services": "require idle GPU; never change serving services",
+    "network": "model workers network-isolated",
+    "retries": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "test_execution": false
+  },
+  "failure": "Any TRAIN event-cap, missing episode, checkpoint/source mismatch or worker failure invalidates this attempt before selection. Zero retries.",
+  "custody": "retain all TRAIN captures, candidate checkpoints, selection receipts and failed attempts in at least two digest-verified copies; exclude all 152 prior exposed pools by normalized scenario identity"
+}

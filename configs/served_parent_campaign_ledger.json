@@ -1,0 +1,171 @@
+{
+  "allowed_parent_sha256s": [
+    "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+    "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9"
+  ],
+  "alpha": 0.05,
+  "campaign_id": "served-parent-20261121",
+  "controller": {
+    "alpha": 0.05,
+    "history": [
+      {
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.005000000000000001,
+        "info_fraction": 0.1,
+        "remaining_alpha": 0.045,
+        "round_id": "served-r2",
+        "round_number": 1
+      },
+      {
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.010000000000000002,
+        "info_fraction": 0.2,
+        "remaining_alpha": 0.04,
+        "round_id": "served-r4",
+        "round_number": 2
+      },
+      {
+        "alpha_k": 0.0049999999999999975,
+        "cumulative_spent": 0.015,
+        "info_fraction": 0.3,
+        "remaining_alpha": 0.035,
+        "round_id": "served-r5",
+        "round_number": 3
+      },
+      {
+        "alpha_k": 0.0050000000000000044,
+        "cumulative_spent": 0.020000000000000004,
+        "info_fraction": 0.4,
+        "remaining_alpha": 0.03,
+        "round_id": "served-r6",
+        "round_number": 4
+      },
+      {
+        "alpha_k": 0.0049999999999999975,
+        "cumulative_spent": 0.025,
+        "info_fraction": 0.5,
+        "remaining_alpha": 0.025,
+        "round_id": "served-r7",
+        "round_number": 5
+      }
+    ],
+    "last_info_fraction": 0.5,
+    "max_rounds": 10,
+    "penalties": [],
+    "penalties_charged": 0.0,
+    "rounds_spent": 0.025,
+    "spending_fn": "linear",
+    "type": "AlphaSpendingBudget"
+  },
+  "current_promoted_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+  "error_control_mode": "alpha_spending",
+  "format": "rwkv-clm-campaign-ledger/1",
+  "gate_changes": [
+    {
+      "alpha_penalty": 0.0,
+      "effective_from_round": 1,
+      "lag_rounds": 0,
+      "proposed_at_round_count": 0,
+      "reason": "initial preregistered gate",
+      "rule": {
+        "alpha": 0.05,
+        "error_control_mode": "alpha_spending",
+        "max_rounds": 10,
+        "maximum_paired_solo_losses": 1,
+        "minimum_net_solo_gains": 0,
+        "primary_statistic": "stratified_exact",
+        "require_secondary_checks": false,
+        "secondary_ci95_lower_bound": 0.0,
+        "secondary_maximum_negative_cohorts": 1,
+        "secondary_minimum_positive_cohorts": 4,
+        "spending_fn": "linear",
+        "stop_after_no_advance_rounds": 5
+      },
+      "simulation_report": null,
+      "version": 0
+    }
+  ],
+  "max_rounds": 10,
+  "no_advance_streak": 1,
+  "root_checkpoint_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+  "rounds": [
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.005000000000000001,
+      "child_sha256": "fce8f61f7864fc61558d6283c95ae39e7d55151b3aa9615b863a395d46013640",
+      "no_advance_streak_after": 1,
+      "notes": "runs/weight-compiler-replication/20261121-served-r2-val (plan_sha256=23a14087): multi 95->95/192 (0/0, stratified_exact_p=1.0 vs alpha_1=0.005); solo 106->104/192 (0/2, regressed); not_established",
+      "p_value": 1.0,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "passed_error_budget": false,
+      "promoted": false,
+      "round_id": "served-r2",
+      "round_number": 1,
+      "train_net": 6.0,
+      "val_net": 0.0
+    },
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.005000000000000001,
+      "child_sha256": "8a49d3a9d8bb622201e240b82f6851cd916c88213f7d534f92ebc9932400484d",
+      "no_advance_streak_after": 2,
+      "notes": "runs/weight-compiler-replication/20261122-served-r4-val (plan_sha256=665774e7, role_residual rank=8 w_ok=3 child_residual_sha256=8a49d3a9 over frozen projection_sha256=2e3ca8ce): multi 79->93/192 (+25/-11 = +14 net, +7.29 pp, 7/8 pos, 0/8 neg, t95=[+3.23 pp, +11.35 pp], cmh_p=0.009815, stratified_exact_p=0.014408 > alpha_2=0.005); solo 82->82/192 (0/0, 192/192 ties, passes_observed_rule); not_established",
+      "p_value": 0.014408359827939421,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "passed_error_budget": false,
+      "promoted": false,
+      "round_id": "served-r4",
+      "round_number": 2,
+      "train_net": 16.0,
+      "val_net": 14.0
+    },
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.0049999999999999975,
+      "child_sha256": "386f39bec6d5f5062962801bc96b33ee115f40b1629fb329fbba8fa205686688",
+      "no_advance_streak_after": 3,
+      "notes": "runs/weight-compiler-replication/20261122-served-r5-val (plan_sha256=6019865f, B5 role_residual rank=8 routes=[multi_root] ep_norm=sqrt_inv reweight_passes=3 ridge_lambda=0.15 w_ok=0.75 child_residual_sha256=386f39be over frozen projection_sha256=2e3ca8ce): multi 76->80/192 (+7/-3 = +4 net, +2.08 pp, 3/8 pos, 1/8 neg, 4/8 tied, t95=[-4.63 pp, +8.80 pp], cmh_p=0.102952, stratified_exact_p=0.171875 > alpha_3=0.005); solo 95->95/192 (0/0, 192/192 ties, passes_observed_rule); not_established",
+      "p_value": 0.171875,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "passed_error_budget": false,
+      "promoted": false,
+      "round_id": "served-r5",
+      "round_number": 3,
+      "train_net": 6.0,
+      "val_net": 4.0
+    },
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.0050000000000000044,
+      "child_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+      "no_advance_streak_after": 0,
+      "notes": "runs/weight-compiler-replication/20261122-served-r6-val (plan_sha256=9f7e5ebe, rust_parity_defer=true verified, orth_dw_k=1 role_residual rank=8 routes=[multi_root] target_type=v_minus_z0 ep_norm=none w_ok=3.0 ridge_lambda=1.0 child_residual_sha256=c9d32bb4 over frozen projection_sha256=2e3ca8ce): multi 125->159/192 (+40/-6 = +34 net, +17.71 pp, 8/8 pos, 0/8 neg, 6/6 pos categories, 3/3 pos team sizes, t95=[+10.80 pp, +24.61 pp], cmh_p=2.6790e-7, stratified_exact_p=1.5514e-7 << alpha_4=0.005); solo 116->116/192 (0/0, 192/192 ties, passes_observed_rule); ADVANCED (replicated); CandidateBundle runs/weight-compiler-served/20261122-served-r6-candidate-bundle (bundle_json_sha256=d7fe9251, tree_sha256=2dc67156)",
+      "p_value": 1.5514018514295458e-07,
+      "parent_sha256": "2e3ca8ce1b02e16b0a3b6270ba34ae38347d47d8af8c6f7ee2acee6d0f7fbdca",
+      "passed_error_budget": true,
+      "promoted": true,
+      "round_id": "served-r6",
+      "round_number": 4,
+      "train_net": 19.0,
+      "val_net": 34.0
+    },
+    {
+      "active_gate_version": 0,
+      "alpha_threshold": 0.0049999999999999975,
+      "child_sha256": "727048506539a51239f1d8f8d5c2268b21c28ef823c0bb40d7c0343a9275ebc9",
+      "no_advance_streak_after": 1,
+      "notes": "runs/weight-compiler-replication/20261122-served-r7-val (plan_sha256=e7aa79ae, rust_parity_defer=true verified, Gen-2 compositional orth_dw_k=1 role_residual rank=8 routes=[multi_root] target_type=v_minus_vc ep_norm=none w_ok=0.15 ridge_lambda=0.15 reweight_passes=3 child_residual_sha256=72704850 vs parent_residual_sha256=c9d32bb4 over frozen projection_sha256=2e3ca8ce): multi 173->178/192 (+8/-3 = +5 net, +2.60 pp, 90.10% -> 92.71%, 4/8 pos, 1/8 neg, 3/8 tied, 3/6 pos categories, 2/3 pos team sizes, t95=[-1.09 pp, +6.30 pp], cmh_p=0.065834, cohort_sign_flip_p=0.125, stratified_exact_p=0.11328125 > alpha_5=0.005); solo 131->131/192 (0/0, 192/192 ties, passes_observed_rule); not_established (no CandidateBundle derived; child_1 c9d32bb4 retained; 5-round cadence checks due before Round 8)",
+      "p_value": 0.11328125,
+      "parent_sha256": "c9d32bb4861bb4129ebfdff7929fdf636c6909df3f0a8e0b54933b615ff23dc9",
+      "passed_error_budget": false,
+      "promoted": false,
+      "round_id": "served-r7",
+      "round_number": 5,
+      "train_net": 11.0,
+      "val_net": 5.0
+    }
+  ],
+  "status": "closed",
+  "status_reason": "Formally closed after 5-Round Meta-Review (AGENTS.md \u00a73) and single-use v50 lockbox root-vs-child_1 replication (runs/weight-compiler-replication/20261122-served-lockbox-r6: full 192 multi 126->173/192, +48/-1=+47, +24.48 pp, 8/8 pos cohorts, stratified_exact_p=8.8818e-14, cmh_p=9.4495e-12, t95=[+17.40 pp, +31.55 pp]; harbor_shape-excluded 125->151/169, +27/-1=+26, +15.38 pp, p1=1.0803e-7; solo 116->116/192, 0/0; rules.py=192/192=100.00%). Current distribution is saturated at rules.py=100% with child_1 at 90.10% multi (5/10 rounds immutable, remaining_alpha=0.025 unspent); pivoting to a freshly preregistered beyond-rules.py pure-binary campaign (nontrivial_local_vs_remote) where rules.py=50% and constant bias=50%.",
+  "stop_after_no_advance_rounds": 5
+}

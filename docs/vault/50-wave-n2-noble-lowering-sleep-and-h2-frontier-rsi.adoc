@@ -1,0 +1,41 @@
+= Vault Note 50: Sprint 9 Breakthroughs — Wave N2 Certified Rust→Noble Lowering (`33/36 = 91.7%`, `100%` `noble-eq-trace/v1`) + Egglog `M = 3` Noble Sleep (`-0.473` nats) & Wave H2 Hard Frontier RSI Record (`70/88 = 79.55%`, `9/16` Rust SWE)
+:date: 2026-11-29
+:updated: 2026-11-29
+:scope: project:rsi-lab
+:tags: wave-n2, wave-h2, noble-lang, egglog, sleep-consolidation, humaneval-plus, compiler-lab, rust-swe, cross-model-repair, sprint-9
+
+This note records Waves N2 and H2 (`auditor8` `PRE_GPU_APPROVE` & `FINAL_APPROVE`), both strictly default-off (`--enable-experiment`, `0.0` existing-campaign `α`, `teacher_calls = 0`, `<= 1,800s` binding dev GPU cap, zero host-local paths/IPs).
+
+== 1. Governance & Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **`0.0` existing-campaign `α` spent**, `teacher_calls = 0`, `ground_truth_peeking = false`, production bundle untouched.
+* Active ledgers unchanged: `continual-multitask-20261125` (`ACTIVE`, `ADVANCE` `f5d0ef27`, `remaining_alpha = 0.04`, `no_advance_streak = 0/5`), `epistemic-v2-sssm-20261125` (`0.035`, `0/5`), `self-repair-20261125` (`0.045`, `0/5`), `epistemic-foraging-20261124` (`0.045`, `0/5`), `beyond-rules-20261122` (`0.035`, `0/5`), `served-parent-20261121` (`CLOSED`, `0.015`, `5/5`).
+
+== 2. Wave N2 — Certified Rust-DSL/Steel → `noble-lang @ dde603c0` Lowering (`33/36 = 91.7%`) & Zero-Drift `24L -> 26L` Egglog `M = 3` Noble Sleep
+
+* **Commits & Artifact:** `OnixResearch/rsi-lab @ cd27c64a` (pre-GPU freeze `e88abace`, evidence-only `db402df2`): `crates/rsi-runner/src/noble_sleep_lower.rs`, `runs/wave-n2/20261129-noble-sleep-lower/WAVE_N2_NOBLE_SLEEP_LOWER_RESULTS.json` (`sha256 = 86d013ea491275f8daacc79ae95e06b5e18e2e10d4a1a3625165f4e3e5bdc4f6`, `gb10-node-2` `NVIDIA GB10`, **`gpu_wall_secs = 1,121.92s`, `total_wall_secs = 1,122.29s <= 1,500s < 1,800s`**, `optimizer_updates = 10`, `cross_arm_memoization = false`, `birth_max_abs_logit_diff = 0.0`, `post_reset_birth_max_abs_logit_diff = 0.0`, `12/12` general retention).
+* **Track N2-A — Verified Compiler Lowering Unlocks Live Certified Noble Execution:**
+  * CPU corpus (`0.178s`): **`32/32`** (`16/16` Rust-DSL → Noble + `16/16` Steel S-Expr → Noble) = **`100%` certified** (`4,096/4,096` 64-bit boundary parity vectors, `32/32` static stack-effect typechecks, `32/32` live Egglog + `noble-eq-trace/v1` proofs in `233–268 µs`, `3/3` fail-closed negative controls).
+  * Live `RWKV7-G1j-1.5B` (`N = 60` Wave N1 exact held-out suite): **`arm_n2_rwkv7_rust_lowered_to_noble`** jumped **`0/36 -> 33/36` (`91.7%`, `+33/-0`, `p_2s = 2.33e-10`)** on Track-1 (matching Rust-DSL with `0%` lowering loss, `10/10 = 100%` live candidates certified + `26` certified Noble cache hits) and **`0/60 -> 36/60` (`60.0%`, `+36/-0`, `p_2s = 2.91e-11`, `52/60` static typecheck pass `p_2s = 4.44e-16`)** combined!
+* **Track N2-B — Zero-Drift `24L -> 26L` Egglog `M = 3` Noble Sleep (`0%` DEV/EVAL Overlap, `72/72` Certified DEV Variants):**
+  * **Held-Out Noble NLL Acquisition (`N = 60`):** `arm_n2_sleep_26l_egglog_m3_direct_noble` cut held-out Noble NLL **`2.5171 -> 2.0437` (`-0.4733` nats, `59/60` tasks improved, `t = -13.81`, `p_1s = 5.29e-17`)** AND significantly beat matched `1-form` (`2.1035`, **`43/60` tasks lower NLL, `t = -3.58`, `p_1s = 5.33e-4`**; hard Track-2 **`-0.1440` nats, `21/24` tasks, `p_1s = 1.39e-4`**) with `12/12` general retention (`0.5711 -> 0.5667` NLL).
+  * **Honest Architectural Boundary Finding:** Top-layer-only (`L25` `256`-dim expert + `lm_head`, `5` updates) remains `0/60` on direct multi-register stack-shuffle greedy pass (`60/60` static rejections), showing verified compiler lowering immediately unlocks `91.7%` certified Noble execution today while direct zero-prior concatenative generation requires deeper mid-layer weight adaptation.
+
+== 3. Wave H2 — Hard Frontier RSI Record (`70/88 = 79.55%`, `+5/-0` vs. `Inkling-2-Mini`, `9/16` Multi-File Rust SWE)
+
+* **Commits & Artifact:** `OnixResearch/rsi-lab @ 89b97b5e` (pre-GPU freeze `6cd3ed79`, evidence-only `ecd49bf0`): `crates/rsi-runner/src/hard_frontier_rsi.rs`, `runs/wave-h2/20261129-hard-frontier-rsi/WAVE_H2_HARD_FRONTIER_RSI_RESULTS.json` (`sha256 = 9377ec91b36914fc5e27d8bb2ce6d2037ff87bc562a46f1743b4ff2f306dc4a5`, `gb10-node-1` + `gb10-node-3`, **cumulative active GPU `1,560.21s <= 1,650s < 1,800s`**, `total_wall_secs = 1,154.70s` via parallel `Qwen3 || Inkling`, truthful `cross_arm_memoization = true` for composite Arms 3–4 reusing deterministic greedy Round-0 outputs).
+* **Live 4-Arm Results (`N = 88` Wave H1 Exact Non-Saturated Frontier, Zero Hidden Test Peeking):**
+
+[cols="2,1,1,1,1"]
+|===
+| Arm (`N = 88` Hard Frontier) | H1-A `HumanEval+` (`48`) | H1-B `compiler-lab` (`24×128`) | H1-C Multi-File Rust SWE (`16`) | Combined (`88`)
+| `arm_h2_qwen3_8b` (fresh Round-0) | `31/48` (`64.6%`) | `13/24` (`54.2%`) | `6/16` (`37.5%`) | **`50/88` (`56.82%`)**
+| `arm_h2_inkling_2_mini` (fresh Round-0) | `38/48` (`79.2%`) | **`22/24` (`91.7%`)** | `5/16` (`31.3%`) | **`65/88` (`73.86%`)**
+| `arm_h2_compile_priority_ensemble` (zero-repair, `Inkling`-priority) | **`39/48` (`81.3%`)** | **`22/24` (`91.7%`)** | `8/16` (`50.0%`) | **`69/88` (`78.41%`)**
+| **`arm_h2_live_cross_model_diff_repair`** (48 live Round-1 repairs + `Inkling`-priority) | **`39/48` (`81.3%`)** | **`22/24` (`91.7%`)** | **`9/16` (`56.25%` — #1)** | **`70/88` (`79.55%` — NEW RECORD)**
+|===
+
+* **Verified Paired Statistics & Honest Mechanistic Decomposition:**
+  * `arm_h2_live_cross_model_diff_repair` (`70/88`) beat **`arm_h2_inkling_2_mini` (`65/88`) by `+5/-0` (`p_1s = 0.03125`, `p_2s = 0.0625`, `0` regressions)** and **`arm_h2_qwen3_8b` (`50/88`) by `+21/-1` (`p_2s = 1.10e-5`)**, jumping Multi-File Rust SWE to **`9/16` (`56.25%` vs `Inkling` `5/16` and `Qwen3` `6/16`)**.
+  * **Clean Arbitration vs. Repair Split:** Zero-repair compile/public-check gating + `Inkling`-priority tie-break accounts for `+4/-0` (`65 -> 69/88`, `p_1s = 0.0625`), and live Round-1 counterexample-guided repair (`48` triggers, `15` live consensuses, `2` monotonic safety guards) adds `+1/-0` (`69 -> 70/88`) on Rust SWE while **statistically significantly lifting `Qwen3-8B` standalone from `50/88 -> 56/88` (`+6/-0`, `p_2s = 0.03125`, `0` regressions)** and raising the cross-model oracle ceiling to **`71/88` (`80.7%`)** (`inkling_post_repair` `65 -> 65/88`, `+0/-0`).
+  * **Honest Disclosures:** Round-2 and Track H2-B (`RWKV-7` `24L -> 26L` coding sleep, pre-GPU verified `16/16` DEV refs & `0%` overlap) were cleanly skipped by pre-committed budget guards to stay strictly under `1,650s < 1,800s`; one prior aborted startup (`~480s` `gb10-node-1` when scoped `llama-server` exited on SSH disconnect) is transparently disclosed (`0` cherry-picking).

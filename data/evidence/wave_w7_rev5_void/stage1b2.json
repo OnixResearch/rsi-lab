@@ -1,0 +1,362 @@
+{
+  "base_load_plus_snapshot_sha_secs": 55.612279336,
+  "child_reload_parity": {
+    "active_gpu_secs": 26.056569847,
+    "arm_name": "stage1b2_smoke_parity",
+    "blob_file_sha256": "b4879dfab3431aa1493d9a19e9066bd231c95c6f5f46bdf6c93f73f635d374ec",
+    "child_load_secs": 109.68122479,
+    "eval_gpu_secs": 0.0,
+    "eval_mode": "parity_only",
+    "eval_summary": null,
+    "host": "gb10-node-3",
+    "loaded_weights_sha256": "a7e30e51bdb70c1eded72d63f79274b984962ee5d2086afe36a075d129725650",
+    "max_abs_logit_diff": 0.0,
+    "oof_200_passed": null,
+    "oof_200_solved": null,
+    "oof_gpu_secs": 0.0,
+    "parity_exact": true,
+    "parity_full_16_exact": true,
+    "parity_full_16_greedy_tokens": [
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        17
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        18
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        19
+      ],
+      [
+        73594,
+        35788,
+        198,
+        810,
+        1460,
+        486,
+        51137,
+        22964
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        21
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        22
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        23
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ]
+    ],
+    "parity_full_16_logits_sha256": [
+      "d699a26f68a88623d6fe0cd3475215f2fe0023861a38d0859fcdeceee8ce1da5",
+      "00060cf93d78caffebfa4b690c470a5500df92ea2403acb2cc0ec16c8fbdb64e",
+      "6640cb59951b482d5b3130dc45f5156972a0554d80c039ad246dcfe760dd40eb",
+      "22f123144c8cee64e394265c381ff254fa25719fc0579ba5e483e24948ce95a4",
+      "74084b074493e6ba8658e1237aeb78a6393cb3cf2544d9f0221181841e3baa62",
+      "d296841d42866a6a726199daeced7ad443234ed40519ad2ba2ca3370b8ce2b68",
+      "ee11f3b236d45a897fed1f490259168318696e9937ea99ad1fe6de0529ac7102",
+      "47938405fcc5b50b92f2745089f2c9bada33a430b2abe6f70fb95828fce473f9",
+      "86db53cf7272ef5c682119cb2331ff68c79ee78262ea5f315c8b70635c4912dc",
+      "aeaca0c64200562b3811e4639bcfd1535e34487f042dacf0e1ee01f0f7c423b8",
+      "efb80de09831e3cebb961b60a92085cbf31edb2abe66bcca06386c89fcebbe33",
+      "c0a37f5b02fdab74e3c341b8346a6297d6ab919f8685a9a2ef388707fb571293",
+      "17594fba8c9f577636a5c16c2c8d314feffdca7655d3938649dee8b6797ed8f6",
+      "ec141f6a67fc9423f42d9eb92ab4a9c890cb437b8b39e2b72eff5c5690fa3d42",
+      "b761cb7da02012295e64d82019fc904d5f9d761e9d1db572386fe186f01156e2",
+      "e506395b4fe892320750edc914780b96586f6657b07868ef5485cabcec0aff66"
+    ],
+    "parity_padded_8_exact": true,
+    "parity_padded_8_greedy_tokens": [
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        16
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        17
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        18
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        19
+      ],
+      [
+        73594,
+        35788,
+        198,
+        810,
+        1460,
+        486,
+        51137,
+        22964
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        21
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        22
+      ],
+      [
+        73594,
+        35788,
+        198,
+        9585,
+        5168,
+        282,
+        15,
+        23
+      ]
+    ],
+    "parity_padded_8_logits_sha256": [
+      "d699a26f68a88623d6fe0cd3475215f2fe0023861a38d0859fcdeceee8ce1da5",
+      "00060cf93d78caffebfa4b690c470a5500df92ea2403acb2cc0ec16c8fbdb64e",
+      "6640cb59951b482d5b3130dc45f5156972a0554d80c039ad246dcfe760dd40eb",
+      "22f123144c8cee64e394265c381ff254fa25719fc0579ba5e483e24948ce95a4",
+      "74084b074493e6ba8658e1237aeb78a6393cb3cf2544d9f0221181841e3baa62",
+      "d296841d42866a6a726199daeced7ad443234ed40519ad2ba2ca3370b8ce2b68",
+      "ee11f3b236d45a897fed1f490259168318696e9937ea99ad1fe6de0529ac7102",
+      "47938405fcc5b50b92f2745089f2c9bada33a430b2abe6f70fb95828fce473f9"
+    ],
+    "parity_secs": 26.056569847,
+    "pid": 3349320,
+    "total_worker_secs": 135.737794637,
+    "wall_secs": 136.126945067
+  },
+  "format": "rwkv-clm-wave-w7-stage1b2/1",
+  "oof_200": {
+    "gpu_secs": 8.668619925,
+    "passed_floor": true,
+    "solved": 179,
+    "total": 200
+  },
+  "receipt": {
+    "binary_sha256": "4ec85fdb2b2109ace0c9a8733a703f46175b21db850d5fded0919cb0cd1cbb9b",
+    "cumulative_dev_worker_secs": 558.7415914119999,
+    "cumulative_val_worker_secs": 0.0,
+    "git_commit": "3dc64019a1da5e88bf5f903ce3352100a3d2d514",
+    "git_tree_clean": true,
+    "model_sha256": "21974a959875a5500a9a36330468c7b98e6bbb9fae1f41e0855b3f1efe46cfa9",
+    "prev_receipt_sha256": "540fbc986de9a9b085c6489da3b1569456f77fc9779224400487264a5ccfd6a0",
+    "spec_sha256": "06029210fa3f81d106508863571411598aaca8b33ab196db48227421c080081e",
+    "split_pool_sha256": "caf090a90882719edfd446d4fc13e0563782051756573aea1a510f890e963d8c",
+    "stage": "stage1b2",
+    "stage_active_gpu_secs": 184.34431201299998,
+    "stage_passed": false,
+    "stage_total_worker_secs": 462.2094714379999,
+    "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "within_launch_gate": true
+  },
+  "regime": "sleep_consolidation",
+  "reload_parity_ok": true,
+  "run_validity": "VOID_HARNESS_DEFECT",
+  "sampler_canary": {
+    "distinct_norm": 12,
+    "distinct_raw": 12,
+    "forbidden_think_token_count": 0,
+    "gpu_secs": 44.653014159,
+    "length_stopped_count": 0,
+    "length_stopped_rate": 0.0,
+    "min_required": 15,
+    "num_seeds": 16
+  },
+  "scientific_verdict": null,
+  "smoke_merge_and_parity_passed": true,
+  "smoke_merge_wiring": {
+    "base_nll": 0.5828395490914381,
+    "base_restore_exact": true,
+    "base_restore_secs": 24.861771634,
+    "bf16_merged_nll": 0.4856256147560062,
+    "blob_file_sha256": "b4879dfab3431aa1493d9a19e9066bd231c95c6f5f46bdf6c93f73f635d374ec",
+    "blob_path": "/workspace/w5-pilot-work/wave-w7-run/stage1b2_work/stage1b2_smoke_merged.bin",
+    "changed_bf16_entries": 376870541,
+    "delta_frob": 0.8009279943819938,
+    "grad_accum_steps": 4,
+    "lora_attached_nll": 0.41629468667736086,
+    "merge_save_secs": 87.709883665,
+    "merged_vs_base_max_abs_logit_diff": 0.5913088321685791,
+    "merged_weights_sha256": "a7e30e51bdb70c1eded72d63f79274b984962ee5d2086afe36a075d129725650",
+    "named_dataset": "DEV_SMOKE_8_reference_solutions_repeated_2_epochs_16_slots_no_PCA",
+    "optimizer_updates": 4,
+    "parent_parity_secs": 28.026977341,
+    "smoke_train_secs": 76.939130741,
+    "steps": 4,
+    "wiring_passed": true
+  },
+  "status": "VOID_HARNESS_DEFECT",
+  "triggered_voids": [
+    "VOID_HARNESS_DEFECT"
+  ],
+  "wave_id": "sprint23-wave-w7-rustcore8-weight-rsi-rev5"
+}

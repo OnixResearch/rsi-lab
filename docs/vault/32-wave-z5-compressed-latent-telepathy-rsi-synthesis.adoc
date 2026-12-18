@@ -1,0 +1,53 @@
+= Wave Z5 — `128×` Compressed Layer-0 Latent Telepathy Codec (`128–512 B`) & Live Multi-Agent RSI Executable Program Synthesis (`32/32`, `8.17×` Faster Sender Compose)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-z5, latent-telepathy, codec, compression, multi-agent-rsi, program-synthesis, rwkv7
+:updated: 2026-11-28
+
+This note records **Wave Z5** (`OnixResearch/rsi-lab @ 39aa7c2c`, merging `80899f78`, independently audited `PRE_GPU_APPROVE` `#111` and `WAVE_Z5_FINAL_APPROVE` `#117`), executing live on `gb10-node-1` (`NVIDIA GB10`) under `AGENTS.md` §1 (`regime = "latent_telepathy"`, `alpha_spent = 0.0`, `teacher_calls = 0`, **`total_wall_secs = 1,036.36s <= 1,050.0s`** `within_gpu_wall_cap = true`).
+
+== 1. Governance, Custody & Active Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* **Code & Artifact:** `crates/rsi-runner/src/latent_rsi.rs`, `rsi-run latent-rsi [--enable-experiment]`, `runs/wave-z5/20261128-latent-rsi/LATENT_RSI_Z5_RESULTS.json` (`sha256 = a14ab2ff995ea29c375ae102750cc7e9940fe9c9f57f90a4886d08f6cb104ed7`, `76,858` B, `0` host-local paths/IPs, `36,158` GPU calls, `total_optimizer_updates = 108` [`58` Part A + `50` Part B; `0` Stage A], `ground_truth_peeking = false`, `cross_arm_memoization = false`).
+* **Active Campaign Ledger Status (`AGENTS.md` §2.8, unchanged, `0.0` `α` spent):**
+  * `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`, Round 2), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`.
+  * `epistemic-v2-sssm-20261125` (`α = 0.035`), `self-repair-20261125` (`α = 0.045`), `epistemic-foraging-20261124` (`α = 0.045`), `beyond-rules-20261122` (`α = 0.035`): all `ACTIVE`, streak `0/5`. `served-parent-20261121`: `CLOSED` (`5/5`).
+
+== 2. Part A — `32×–128×` Compressed Wire Codec Pareto Frontier (Exact Z4 Suite, `192` Queries per `F`)
+
+Projecting Layer-0 soft thoughts into a DEV-fitted orthonormal low-rank basis `U_r` (`r ∈ {31, 63, 127}`) quantized to signed `INT8` + `1` FP32 packet scale produces exact **`128 B / 256 B / 512 B`** raw wire packets per 4-fact episode (`128× / 64× / 32×` smaller than Wave Z4's `16,384 B`, and smaller than `158.5 B` verbatim English text at `128 B`):
+
+[cols="3,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm (`eval_suite_sha256 = 8ac4d202…`, `N = 192` / `F`) | Upd | Wire B (Comp) | `F=0` | `F=32` | `F=128` | Acc/100B (`F0/128`) | Compose ms
+| `arm_a_none` / `arm_a_text_equal_budget_4tok` | `0` | `0` / `4.3 B` | `12.5%` | `12.5%` | `12.5%` | — | `0.0 / 62.8`
+| `arm_a_placebo_compressed_256b` (Stage B anchors) | `58` | `256 B` (`64×`) | `14.1%` | `14.1%` | `13.0%` | `0.055 / 0.051` | `0.8`
+| `arm_a_text_unlimited_oracle` (`39` tok) | `0` | `158.5 B` | `100.0%` | `100.0%` | `100.0%` | `0.631 / 0.631` | `0.0`
+| **`arm_a_ridge_128b`** (`r=31`) | `0` | **`128 B` (`128×`)** | **`72.9%`** | **`60.4%`** | **`56.2%`** | `0.570 / 0.439` | `30.4`
+| `arm_a_ridge_16384b_z4` | `0` | `16,384 B` (`1×`) | `72.9%` | `60.9%` | `56.8%` | `0.004 / 0.003` | `29.3`
+| **`arm_a_trained_128b`** (`r=31`) | `58` | **`128 B` (`128×`)** | **`76.0%`** | **`60.9%`** | **`55.2%`** | **`0.594 / 0.431`** | `30.9`
+| **`arm_a_trained_256b`** (`r=63`) | `58` | **`256 B` (`64×`)** | **`77.6%`** | **`63.5%`** | **`55.2%`** | `0.303 / 0.216` | `31.7`
+| **`arm_a_trained_512b`** (`r=127`) | `58` | **`512 B` (`32×`)** | **`77.6%`** | **`65.6%`** | **`55.7%`** | `0.152 / 0.109` | `33.5`
+| `arm_a_trained_256b_counterfactual` (`cf_flip`) | `58` | `256 B` (`64×`) | **`76.6%` CF** | **`65.6%` CF** | **`55.7%` CF** | — | `31.7`
+|===
+
+* **Exact McNemar:** `trained_128b` vs `none`: `F0 +122/-0` (`p_1 = 1.88e-37`), `F32 +93/-0` (`p_1 = 1.01e-28`), `F128 +82/-0` (`p_1 = 2.07e-25`); `trained_256b` vs `placebo_256b`: `F0 +122/-0` (`p_1 = 1.88e-37`); `trained_256b_cf_flip` vs `none`: `F0 +128/-0` (`p_1 = 2.94e-39`).
+* **Honest Caveat:** Stage B co-adapts to the quantized `U_r` manifold (`76.0–77.6%` at `128–512 B`, dropping to `52.1/33.3/25.0%` if evaluated out-of-codec on unprojected `16,384 B`).
+
+== 3. Part B — Live Multi-Agent RSI Executable Program Synthesis (`N_eval = 32`, `160` Hidden VM Tests)
+
+Disjoint `96` train / `16` val / `32` held-out eval split (`0%` 4-tuple/policy-ID overlap, `144/144` reference DSLs VM-verified across 4 families, `32/32` counterfactual pairs differing on `5/5` hidden tests). Agent A reads ONLY private operational rule specs; Agent B decodes Agent A's `256 B` Layer-0 soft thoughts (`0` text tokens) and autoregressively synthesizes live pure-Rust DSL bytecode (`compile_dsl_to_bytecode` + `execute_bytecode`). *(Scope qualifier: receiver wraps the 4 decoded slots with constant mission-agnostic schema label embeddings `[" rate =", ", fee =", ", cap =", ", div ="]`, `0` extra wire bytes, identically shared across `compressed_latent_z5`, `placebo_anchors`, and `latent_counterfactual`.)*
+
+[cols="3,1,1,1,1,1,2",options="header"]
+|===
+| Arm (Live `RWKV7-G1j-1.5B` Autoregressive DSL -> VM) | Compile | Exact Pass (`32`) | Hidden Tests (`160`) | CF Exact (`32`) | Comm Tok / Wire B | Compose / Decode / E2E ms
+| `arm_rsi_solo_no_comm` | `32/32` | `0/32` (`0.0%`) | `0/160` | `0/32` | `0.0 / 0 B` | `0.0 / 991.9 / 996.6`
+| `arm_rsi_placebo_anchors` (Stage B anchors) | `28/32` | `0/32` (`0.0%`) | `0/160` | `0/32` | `0.0 / 256 B` | `0.8 / 1062.2 / 1100.5`
+| `arm_rsi_text_4tok` (`<= 4` tok) | `32/32` | `0/32` (`0.0%`) | `3/160` | `0/32` | `4.0 / 8.0 B` | `70.3 / 1007.2 / 1082.2`
+| `arm_rsi_text_agent_summary_16tok` | `32/32` | `32/32` (`100.0%`) | `160/160` | `0/32` | `15.9 / 33.1 B` | `258.1 / 990.4 / 1254.5`
+| **`arm_rsi_compressed_latent_z5` (`256 B`)** | **`32/32`** | **`32/32` (`100.0%`)** | **`160/160`** | `0/32` | **`0.0 / 256 B`** | **`31.6 / 991.6 / 1060.7`**
+| **`arm_rsi_latent_counterfactual` (`256 B`)** | **`32/32`** | `0/32` (`0.0%`) | `0/160` | **`32/32` (`100.0%`)** | `0.0 / 256 B` | `31.6 / 991.7 / 1060.7`
+| `arm_rsi_oracle_full_text` | `32/32` | `32/32` (`100.0%`) | `160/160` | `0/32` | `43.0 / 147.0 B` | `0.0 / 992.4 / 998.4`
+|===
+
+* **First Live Multi-Agent Latent-RSI Proof:** `arm_rsi_compressed_latent_z5` (`256 B`, `0` text tokens) crushed `solo_no_comm`, `placebo_anchors`, and `text_4tok` (**`+32/-0`, `+100.0 pp`, `p_1 = 2.33e-10`**), matched `16`-token agent text (`32/32`, `33.1 B`) at **`8.17×` faster sender composition (`31.6 ms` vs `258.1 ms`)** and **`1.18×` faster end-to-end latency (`1,060.7 ms` vs `1,254.5 ms`)**, and proved `100%` causal program steering (`32/32` counterfactual executable bytecode flips, `p_1 = 2.33e-10`)!

@@ -1,0 +1,53 @@
+= 64. Sprint 23 Flagship Wave W7 Rev 6 (`RustCore-8 v3 x12`, `G0 -> G1`): First Fully Valid End-to-End BF16 Weight Consolidation (`VALID` / `INCONCLUSIVE_UNDERPOWERED`)
+:toc:
+:idprefix:
+:idseparator: -
+
+== Metadata
+* **Date:** 2026-12-02
+* **Scope & Provenance:** Default-off (`--enable-experiment`), `regime = "sleep_consolidation"`, `Qwen/Qwen3-8B` BF16 `L24..=L35` (`think = false`, `teacher_calls = 0`, `canonical_fallback_count = 0`, `optimizer_updates = 88`: `28` steps/arm across `arm_2`/`arm_3`/`arm_4` + `4` discarded Stage 1b-2 smoke steps; `existing_campaign_alpha_spent = 0.0`, `noble_repo_writes = 0`). 100% Pure-Rust + CUDA on free local DGX Spark GB10 hardware.
+* **Frozen Spec & Commit:** `docs/prereg/sprint23_wave_w7_rustcore8_spec.json` (`format = rwkv-clm-wave-w7-spec/6`, `sha256 = 535ab40f…074122d`), commit `cef2d76e21e19741877b25c4a667de240048d3ac`, `binary_sha256 = 2de336ea…2a0d52`, `model_sha256 = 21974a95…46cfa9`.
+* **Aggregate Closure Receipt:** `data/evidence/wave_w7_rev6_closure_summary.json` (`sha256 = b317c07733d44b9cb0b7a1797e7f2c5162adac81ee76e59229da64650d552d24`); sealed Stage 2c receipt `sha256 = df9fb95ec84574c19e90f9111ada5592c91d77d36280865097aa9152e26fd469`.
+* **Audit & Final Verdict:** `auditor18` **`AUDIT_PASS`** (`0` mismatches across `557` independent checks); `run_validity = VALID`, `scientific_verdict = INCONCLUSIVE_UNDERPOWERED`, **`final_decision = INCONCLUSIVE_UNDERPOWERED`** (binding closure; zero `EVAL_FRESH` rerun; `NO WEIGHT_RSI_CONFIRMED` and `NO` production promotion).
+
+== 1. What Was Found (Audited End-to-End Results)
+Wave `W7` Rev 6 is our first fully valid (`run_validity = VALID`, `0` harness defects, `100%` bit-exact full-151,936-vocab `16+8` fresh-OS-process reload parity across all `4` arms) end-to-end self-discovered BF16 weight-consolidation run on `Qwen3-8B`:
+
+* **Pre-EVAL Custody & Budgets (all within caps):**
+  * `Stage 1a-DEV`: `328/328` positive controls, `12/12` exact red-team error codes, unified pure-example-consistency kills max `15.2%` overall / `25.0%` family (`<= 25%/35%`), `eval_fresh_generated = false`.
+  * `Stage 1b-1` (`91.6s <= 160s`, `37.4s <= 90s` active GPU): `smoke = 4/8`, `0` length-stopped, `0` forbidden think tokens (`151667`/`151668`).
+  * `Stage 1b-2` (`411.9s <= 550s`): `OOF_200 = 179/200`, high-entropy canary `16/16`, `4`-step smoke merge (`369.2M` changed BF16 entries, `max_logit_diff = 0.5767`, `NLL 0.5327 -> 0.4500`), bit-exact fresh-process reload parity (`max_abs_logit_diff = 0.0`).
+  * `Stage 1c` (`921.0s <= 1250s`): `G0 = 26/64 (40.6%)`, `3`-round feedback+anti-copy repair `15/38 (39.5%, hits=[5,7,3], noop=9.3%, proj=57 >= 40)`, `Dist64 = 60/60`.
+  * `Stage 2a` (`DEV_TRAIN = 256`): `G0 = 87/256 (34.0%, 0 trunc, 0 think)`, `52/144 (36.1%)` verified self-recoveries, `49` eligible non-singleton across `8/8` families -> frozen `exposed = 40/40`.
+  * `Stage 2b` (`28` steps @ `ga=8`, `lr = 2e-4 -> 2e-5`, `r=16, alpha=32`, `4` epochs of `40` pure misses + `16` chat `REPLAY_SELF_16`, `PCA_ANCHOR_36(16, 0.90)`):
+    ** `arm_2_G1_verified`: `frob = 2.959`, `pure_miss_nll = 0.085 -> lora 0.029 -> merged 0.031` (`drop = 63.7%`, **`rel_merge_err = 0.037 <= 0.25`**), **`exposed_install = 29/40 (72.5% >= 35%)`**, `OOF_200 = 179/200 (0 gross losses)`.
+    ** `arm_3_G1_system2_ablated`: `frob = 2.667`, `OOF_200 = 179/200 (0 gross)`.
+    ** `arm_4_G1_shuffled_placebo`: complete size-40 non-panicking executed-`HID=14`-fail Kuhn matching (`102` qualifying edges, `0` fixed points), `frob = 4.334`, `OOF_200 = 179/200 (0 gross)`.
+  * `Stage 1a-EVAL` (strictly post-2b after frozen BF16 blobs): `256/256` refs, `12/12` red-team, `0` DEV/EVAL overlap, kills max `17.2%` overall / `31.2%` family, `unsolved_by_all_kills = 207/256`.
+  * **Cumulative Budgets:** `cum_dev = 5,847.15s <= 7,200.0s` (infra-inclusive with two archived broken-`rustc`-sysroot shards on `gb10-node-2`/`gb10-node-1` totaling `1,332.51s`: `7,179.66s <= 7,200.0s`); `cum_val = 3,067.10s <= 7,200.0s`.
+
+* **Sealed `Stage 2c` (`EVAL_FRESH = 256`: `192` matched + `64` OOD-struct, `4` distinct OS PIDs, `max_abs_logit_diff = 0.0`):**
+  * **`arm_2_G1_verified`:** `110/256 (42.97%)` (`OOF_200 = 179/200`, `0` gross losses)
+  * **`arm_1_G0_base`:** `108/256 (42.19%)` (`OOF_200 = 179/200`)
+  * **`arm_3_G1_system2_ablated`:** `104/256 (40.63%)` (`OOF_200 = 179/200`, `0` gross losses)
+  * **`arm_4_G1_shuffled_placebo`:** `79/256 (30.86%)` (`OOF_200 = 179/200`, `0` gross losses)
+  * **Paired Contrasts:**
+    ** `arm_2 vs arm_1` (pooled 256): `net = +2` (`n10 = 25` wins, `n01 = 23` losses; McNemar `p1 = 0.4427`, `p2 = 0.8854`, Newcombe-Wilson 95% CI `[-11.6, +15.6]` tasks, cell-perm `p1 = 0.4414`). Matched `192`: `+1` (`18W/17L`); OOD-struct `64`: `+1` (`7W/6L`).
+    ** `arm_2 vs arm_1` (`unsolved_by_all_kills`, `n = 207`): **`net = +7`** (`20W/13L`, `p1 = 0.1481`).
+    ** `arm_2 vs arm_3` (System-2 ablation): **`net = +6`** (`31W/25L`, `p1 = 0.2522`); `arm_3 vs arm_1 = -4`.
+    ** `arm_2 vs arm_4` (Shuffled placebo): **`net = +31`** (`55W/24L`, `p1 = 0.00032`, `p2 = 0.00064`, CI95 `[+13.8, +47.8]`); `arm_4 vs arm_1 = -29` (`p2 = 0.00091`).
+  * **Three-State Transition Matrix (`arm_1 -> arm_2`: `[compile_or_panic_fail, semantic_fail, pass]`):**
+    `[[45, 23, 18], [10, 45, 7], [9, 14, 85]]`
+    * Compile rate rose **`+8.59 pp`** (`66.41% -> 75.00%`; `E_RUST_COMPILE_FAILED 68 -> 52`, `E_RUST_RUNTIME_PANIC 18 -> 12`, turning `18` previously non-compiling tasks directly into full passes).
+    * However, `pass | compile` fell `-6.24 pp` (`63.53% -> 57.29%`) with `23` previously passing tasks regressing (`14` to `E_RUST_PUBLIC_TEST_FAILED`, `9` to compile/panic fail).
+  * **Per-Family Net (`F01..F08`):** `F01 +1`, `F02 -3`, `F03 -5`, `F04 0`, `F05 +4`, `F06 0`, `F07 +3`, `F08 +2` (`4` positive, `2` zero, `2` negative; `LOFO` not all positive).
+
+== 2. How We Got Here (Key Audit Catches & Mechanistic Diagnosis)
+* **Pre-EVAL Audit Catches That Made Rev 6 Airtight:**
+  1. `Stage-0` dual reviews (`Fable 5.2` + `Astra 6.2`) unified `arm_0d_fact_select` across `F01..F08` to pure public-example consistency, anchored W6 custody/IO timing (`500s`/`550s` Stage 1b-2 cap, `5400s` Stage 2c systemd runtime), matched the exact `deep_qwen3_engine.rs:5019` warmup+cosine schedule, and enforced non-panicking executed-`HID=14`-fail bipartite matching on `arm_4`.
+  2. Rev 5 consumed the single authorized pre-EVAL retry (`data/evidence/wave_w7_rev5_void/`, `558.74s` DEV, `0s` VAL, `eval_fresh_generated = false`) when `DEV_SMOKE[0]` (a deterministic coding prompt) hit `12/16` on the 16-seed sampler canary; replacing it with an explicit high-entropy prompt in Rev 6 gave `16/16`.
+  3. `gb10-node-2` / `gb10-node-1` uncovered an environment drift bug (`scripts/spark-env.sh` picked an unwrapped Nix `rustc` lacking `libstd`); re-running Shards 1 & 2 on `gb10-node-3` kept even the infra-inclusive DEV sum `7,179.66s <= 7,200.0s`.
+* **Root-Cause Diagnosis of `+25W / -23L` Churn (Zero EVAL Trajectory Inspection):**
+  1. **Missing In-Domain `G0`-Solved Self-Replay:** `PCA_ANCHOR_36` + `REPLAY_SELF_16` protected general chat (`OOF_200 = 179/200`, `0` gross losses across all `4` arms), but **zero** `G0`-already-solved `RustCore-8` programs were replayed or anchored in-domain.
+  2. **Overfitting Narrow `40`-Task Slice (`frob = 2.959`) + Stratum Imbalance:** On `DEV_TRAIN`, `exposed_40` had `0` `F02_sigB` and `0` `F03_sigA` examples while pushing `delta_frob = 2.959` over `4` epochs — directly matching the `F02 (-3)` and `F03 (-5)` regressions.
+  3. **Pure-Positive SFT Without Contrastive `(y_win, y_lose_G0)` Push-Away:** SFT raised compile rate by `+8.6 pp` (`+18` compile->pass wins) but perturbed logical composition on `14` previously solved tasks; next wave should pair **in-domain `G0`-solved self-replay**, **larger unique discovery pools (`120–160` misses via fixed 3-Spark `rustc`)**, **gentler per-task dose (`frob ~ 1.0–1.5`)**, and/or **on-policy contrastive preference on `(y_verified, y_failed_G0)`**.

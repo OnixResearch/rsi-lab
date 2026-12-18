@@ -1,0 +1,19 @@
+{
+  "recent_events": 8,
+  "selection": {"per_source": {"runtime": 100000}, "seed": 0},
+  "bulk": "sol",
+  "adjudicator": "opus",
+  "teachers": {
+    "sol": {"model": "openai-codex/gpt-6-sol", "thinking": "off", "batch": 10, "concurrency": 3,
+            "max_attempts": 3, "quota_every": 5},
+    "opus": {"model": "anthropic/claude-opus-5-5", "thinking": "off", "batch": 10, "concurrency": 1,
+             "max_attempts": 2, "quota_every": 1, "max_frac": 0.10, "low_confidence": 0.7}
+  },
+  "quota": {
+    "anthropic": {"5h": 0.5, "7d": 0.85},
+    "openai-codex": {"7d": 0.9}
+  },
+  "djev": {"url": "http://100.64.0.10:8011", "model": "dgemma", "canvas": 256,
+           "commit": "9a67e54845388020a223c87c42b2dc5133f39e0e", "samples": "auto", "seed": 42,
+           "max_options": 26, "concurrency": 4, "timeout_s": 300}
+}

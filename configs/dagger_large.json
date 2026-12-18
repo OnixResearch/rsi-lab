@@ -1,0 +1,18 @@
+{
+  "note": "GPU large: fla RWKV-7 G1j-1.5B, CLM-v0.1-8B action vectors, Stage D large pool (2048 train / 128 val / 256 + 64 held-out test episodes), a Stage C large hybrid projection (train_large.json: width 1536, depth 3) as round 0",
+  "seed": 0,
+  "device": "cuda",
+  "reward": {"c_msg": 0.01, "c_byte": 1e-05, "c_compute": 0.002, "c_delay": 2e-05},
+  "model": {"ctx_dim": 256, "key_dim": 128},
+  "rollout": {"batch_worlds": 32, "max_pendings": 5000},
+  "collect": {"rounds": 5, "episodes_per_round": 512, "chunk_episodes": 64, "beta_p": 0.5, "comm": "rules",
+              "continuation": "rules", "max_points_per_episode": 8, "branch_cap": 400, "trivial_keep": 0.35,
+              "hard_negative_prob": 0.6, "branch_horizon_ms": 10000, "branch_max_events": 20000, "tau": 0.05,
+              "weights": {"w_msg": 0.01, "w_bytes": 1e-05, "w_steps": 0.002, "w_time": 2e-05, "w_compute": 0.0},
+              "label_workers": 16},
+  "train": {"steps": 4000, "batch": 256, "lr": 0.0005, "weight_decay": 0.01, "warmup": 200, "width": 1536,
+            "depth": 3, "lambda_kl": 0.0, "lambda_align": 0.0, "eval_every": 500, "ckpt_every": 500},
+  "select": "final",
+  "eval": {"episodes": null, "single_agent": true, "learned_comm": true, "heldout_points_per_episode": 4,
+           "own_points_per_episode": 4, "branch_cap": 400}
+}

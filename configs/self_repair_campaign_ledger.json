@@ -1,0 +1,79 @@
+{
+  "format": "rwkv-clm-campaign-ledger/1",
+  "campaign_id": "self-repair-20261125",
+  "root_checkpoint_sha256": "8a8b166643f7b0284d57c4dcd912ce01c972ee7039853573a4b4c84051100809",
+  "current_promoted_sha256": "ef30bf747e24ec69be1d302ab5894053aa3452f919ad8f0f82d79731b1300733",
+  "allowed_parent_sha256s": [
+    "8a8b166643f7b0284d57c4dcd912ce01c972ee7039853573a4b4c84051100809",
+    "ef30bf747e24ec69be1d302ab5894053aa3452f919ad8f0f82d79731b1300733"
+  ],
+  "error_control_mode": "alpha_spending",
+  "alpha": 0.05,
+  "max_rounds": 10,
+  "stop_after_no_advance_rounds": 5,
+  "status": "active",
+  "status_reason": null,
+  "no_advance_streak": 0,
+  "controller": {
+    "type": "AlphaSpendingBudget",
+    "alpha": 0.05,
+    "max_rounds": 10,
+    "spending_fn": "linear",
+    "last_info_fraction": 0.1,
+    "rounds_spent": 0.005000000000000001,
+    "penalties_charged": 0.0,
+    "history": [
+      {
+        "round_id": "self-repair-r1c",
+        "round_number": 1,
+        "info_fraction": 0.1,
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.005000000000000001,
+        "remaining_alpha": 0.045
+      }
+    ],
+    "penalties": []
+  },
+  "rounds": [
+    {
+      "round_id": "self-repair-r1c",
+      "round_number": 1,
+      "parent_sha256": "8a8b166643f7b0284d57c4dcd912ce01c972ee7039853573a4b4c84051100809",
+      "child_sha256": "ef30bf747e24ec69be1d302ab5894053aa3452f919ad8f0f82d79731b1300733",
+      "p_value": 3.552713678800501e-15,
+      "alpha_threshold": 0.005000000000000001,
+      "passed_error_budget": true,
+      "promoted": true,
+      "train_net": 133.0,
+      "val_net": 161.0,
+      "active_gate_version": 0,
+      "no_advance_streak_after": 0,
+      "notes": "runs/self-repair/20261124-self-repair-r1-eval (Pre-Run Freeze cf0a1082, Pre-Eval Freeze f8ee3d85, envlab sealed 5e3954c, pure-Rust CUDA 3-Spark offloaded, 1515.71s <= 1800s dev cap after honest UnobservedClosed closeouts of r1 [2653.1s] & r1b [2058.1s] with 0 alpha spent; 0 clean 0ac3ab47 reads, 0 oracle labels, 0 heuristics, 0 rules_choice, 0 teacher, 0 gradients, 0 VAL reads; ONE shared multi_root weight file rank=16 self_repaired_r1c_slot1 ef30bf74 CandidateBundle 484354ce via zero_anchor_reprojection vs severely damaged copy 8a8b1666 rank=20 [frob 200.5->1440.6, cos=-0.0129]): TRAIN Task A N=96 3->72/96 (3.12%->75.00%, +69, solo 66->66/96 0 flips 0.0 solo drift) & Task B N=128 0->64/128 (0.00%->50.00%, +64, 0 Dark-Room/traps/budget viols) vs additive_on_damaged Slot 0 Task B 0/128 Dark-Room collapse; dual blind single-use external lockboxes (expected={}, 0 forged claims, 2nd replay refused rc=1 on BOTH): Task A envlab-nontrivial-lockbox-v4 N=192 (verdict f459e5fe) 7->120/192 (3.65%->62.50%, +113, +116/-3, 8/8 pos, p=4.23e-31 << alpha_1=0.005, vs always_prefer_request 96/192 +24 p=2.45e-3 < 0.005, vs rules.py 96/192 +24 8/8 pos cohort_p=3.91e-3 stratified p=1.92e-2 [honest secondary caveat: nominal p<0.02, >0.005], solo 138->138/192 0/0 exact retention); Task B envlab-epistemic-foraging-lockbox-v3 N=96 (verdict cbf271b4) 0->48/96 (0.00%->50.00%, +48/-0, 8/8 pos, p=3.55e-15 << alpha_1=0.005, vs blind_commit 24/96 +24/-0 p=5.96e-8 << 0.005, 0 Dark-Room, 0 traps, 0 budget viols, 2.0 mean queries/solved); prod-bench 32/32 A/A 0 flips 0.493ms mean 0.0 solo drift; ADVANCED (promoted, remaining_alpha=0.045)."
+    }
+  ],
+  "gate_changes": [
+    {
+      "version": 0,
+      "proposed_at_round_count": 0,
+      "effective_from_round": 1,
+      "lag_rounds": 0,
+      "alpha_penalty": 0.0,
+      "reason": "initial preregistered gate",
+      "rule": {
+        "alpha": 0.05,
+        "co_primary_endpoints": {
+          "child_budget_violations_max": 0,
+          "child_dark_room_stagnation_count_max": 0,
+          "child_vs_blind_commit_p1_lt": 0.005,
+          "child_vs_parent_p1_lt": 0.005
+        },
+        "error_control_mode": "alpha_spending",
+        "max_rounds": 10,
+        "primary_statistic": "stratified_exact",
+        "spending_fn": "linear",
+        "stop_after_no_advance_rounds": 5
+      },
+      "simulation_report": null
+    }
+  ]
+}

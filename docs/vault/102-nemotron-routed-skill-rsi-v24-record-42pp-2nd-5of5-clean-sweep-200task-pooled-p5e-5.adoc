@@ -1,0 +1,46 @@
+= Vault Note 102: `Nemotron-RoutedSkill-RSI-v24` — ALL-TIME RECORD `+42.5 pp` (`G2 = 29/40 [72.5%]`) & 2nd Single-Wave `5/5` Berger IUT Clean Sweep (ALL `5/5` `p <= 0.011`!, `5/5` Causal `G2 > frozen_G0`, `200`-Task Pooled ALL `5/5` `p <= 5e-5`!) (`HOLD` on `EVAL_TIER1_16`, `0` Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 57
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `76d7f9ee` (`STAGE0_APPROVE`, `19/19` tests `PASS`, `1,752` unique prior `v1–v23` EVALs excluded); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v24.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 45e8dd6`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`HOLD` (at `EVAL_CONFIRM_72` on `EVAL_TIER1_16` retention by `1` task, `0` blind `python-algo-t2` lockbox calls spent)** — clean `lattice` completion (`run:0 | succeeded | 16/16 nodes | 0 failures`; `dev_secs = 6,795.86s <= 7,200s` even with `4/4` `G1` clusters admitted!, `val_secs = 4,712.23s <= 5,400s`, `cold_boot_secs = 0.0s`).
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. All-Time Record Single-Wave `+42.5 pp` & 2nd `5/5` Berger IUT Clean Sweep (`ALL p <= 0.011`)
+
+1. **`8/8` Consecutive Stage-A Passes (`DEV_GUARD_64`, `B = 1`):**
+   * `--g1-per-family 22` (`88` tasks, `814.0s`) eliminated `c3` starvation (`34` recovered fixes across ALL `4/4` clusters, `c3` recovered `6` fixes; `distinct = 0.922`, `0.56%` trunc, `0` think hits).
+   * `train_g1` (`1,053.2s`): ALL `4/4` clusters converged below `0.16` (`g1_c0 = 0.063`, `g1_c1 = 0.153`, `g1_c2 = 0.120`, `g1_c3 = 0.138`); `CG1 (24)` admitted ALL `4/4` `[0, 1, 2, 3]` (`7W:1L`).
+   * `DEV_GUARD_64` (`2,283.0s`): **`CONTINUE`** — `16W : 8L` (`+8` net, `+12.50 pp`, `p1 = 0.0758`), `0` chat losses, `0` coding losses.
+2. **Stage B (`SAT_OK` on `[0, 1, 3]`, `dev_secs = 6,795.86s <= 7,200s`):**
+   * Warm-started `g2_c0 = 0.0256`, `g2_c1 = 0.1583`, `g2_c3 = 0.0956`; `gate_stage_b` (`233.4s`) strictly upgraded **`[0, 3]`** (retaining `g1_c1`, `g1_c2`), `frozen_G0` admitted all `[0, 1, 2, 3]`.
+3. **Fresh Held-Out `EVAL_TIER2_40` (`1,752` Prior EVALs Excluded, Bit-Exact `B = 1`, `0.0%` Trunc, `0` Think Hits):**
+   * `placebo_wrong_route`: `6/40 (15.0%)`
+   * `G0_raw`: `12/40 (30.0%)`
+   * `frozen_G0`: `13/40 (32.5%)`
+   * `G1`: `20/40 (50.0%, +20.0 pp)`
+   * `placebo_shuffled`: `21/40 (52.5%)`
+   * **`G2`:** **`29/40 (72.5%, +42.5 pp!!)`** — ALL-TIME RECORD GAIN!
+   * **5-Contrast Berger IUT (`α = 0.05`) — ALL `5/5` PASSED AT `p <= 0.011`:**
+     * **`G2 vs G0_raw`: `18W : 1L` (`+17` net, `p1 = 0.000038` — PASS)**
+     * **`G2 vs G1` (2nd-Gen Stacked Gain): `10W : 1L` (`+9` net, `p1 = 0.00586` — PASS)**
+     * **`G2 vs frozen_G0` (Causal Multi-Gen Inheritance — `5/5` Consecutive Waves!): `19W : 3L` (`+16` net, `p1 = 0.000428` — PASS)**
+     * **`G2 vs placebo_shuffled`: `9W : 1L` (`+8` net, `p1 = 0.01074` — PASS)**
+     * **`G2 vs placebo_wrong_route`: `23W : 0L` (`+23` net, `p1 = 1.19e-7` — PASS)**
+   * **Retention & OOD:** `EVAL_OOD_16 = 6/16 → 7/16 (+1 net, POSITIVE OOD TRANSFER!)`, `OOF_CHAT_64 = 0` gross losses, `RET_CODING_48 = 0` gross losses.
+   * **Why `HOLD` (`0` Lockbox Calls Spent):** Held solely on `EVAL_TIER1_16` (`G0 8/16 → G1 10/16 → G2 8/16`; `G2 vs G1 = 0W:2L [net = -2 < -1]`, `G2 vs G0 = 5W:5L`) because `50/50` `[T1, T2, T1, T2]` replay across `4` steps gives only `2/8` (`25%`) Tier-1 micro-batches (plus `g1_c2` added Tier-1 noise).
+
+== 2. Pooled 5-Wave Proof (`v17c + v19 + v22 + v23 + v24`, `200` Disjoint Unseen Tier-2 Tasks, Identical `2.6e-4 / 0.08` Recipe)
+
+* `placebo_wrong_route = 50/200 (25.0%)` | `G0_raw = 74/200 (37.0%)` | `frozen_G0 = 82/200 (41.0%)` | `placebo_shuffled = 99/200 (49.5%)` | `G1 = 101/200 (50.5%)` | **`G2 = 131/200 (65.5%, +28.5 pp)`**.
+* **ALL `5/5` Berger IUT Contrasts Hold at `p <= 5.02e-5`:**
+  * `G2 vs G0_raw`: **`67W : 10L`** (`+57` net, **`p1 = 8.48e-12`**)
+  * `G2 vs G1`: **`44W : 14L`** (`+30` net, **`p1 = 5.02e-5`**)
+  * `G2 vs frozen_G0`: **`62W : 13L`** (`+49` net, **`p1 = 4.20e-9`**)
+  * `G2 vs placebo_shuffled`: **`42W : 10L`** (`+32` net, **`p1 = 4.53e-6`**)
+  * `G2 vs placebo_wrong_route`: **`89W : 8L`** (`+81` net, **`p1 = 1.00e-18`**)
+* **Exact `v25` Prescription:** Upgrade `interleave_stage_b_replay` from `1:1` (`[T1, T2, T1, T2]` = `2/8` Tier-1 micro-batches) to symmetric **`2:1` Tier-1-weighted interleaved replay (`[T1, T1, T2, T1]` = `3/8` Tier-1 + `5/8` Tier-2 micro-batches)** for BOTH `G2` and `frozen_G0`, giving `+50%` Tier-1 retention gradients while keeping all `4` Tier-2 positive fixes + `1` Tier-2 Turn-0 replay!

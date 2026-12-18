@@ -1,0 +1,103 @@
+{
+  "format": "rwkv-clm-campaign-ledger/1",
+  "campaign_id": "continual-multitask-20261125",
+  "root_checkpoint_sha256": "5584fa80403a64cdc251a7d04a8959f17e3d778c7021d220afabb5ef116215e5",
+  "current_promoted_sha256": "f5d0ef271516043215acde0f1ef58c1ddf9691c5bd3f38cbd09e3ece3a254377",
+  "allowed_parent_sha256s": [
+    "5584fa80403a64cdc251a7d04a8959f17e3d778c7021d220afabb5ef116215e5",
+    "0ac3ab478c34e982f15099d35b96acb9f3c4838574c78944a4ff6001522d8381",
+    "f5d0ef271516043215acde0f1ef58c1ddf9691c5bd3f38cbd09e3ece3a254377"
+  ],
+  "error_control_mode": "alpha_spending",
+  "alpha": 0.05,
+  "max_rounds": 10,
+  "stop_after_no_advance_rounds": 5,
+  "status": "active",
+  "status_reason": null,
+  "no_advance_streak": 0,
+  "controller": {
+    "type": "AlphaSpendingBudget",
+    "alpha": 0.05,
+    "max_rounds": 10,
+    "spending_fn": "linear",
+    "last_info_fraction": 0.2,
+    "rounds_spent": 0.01,
+    "penalties_charged": 0.0,
+    "history": [
+      {
+        "round_id": "continual-multitask-r1",
+        "round_number": 1,
+        "info_fraction": 0.1,
+        "alpha_k": 0.005000000000000001,
+        "cumulative_spent": 0.005000000000000001,
+        "remaining_alpha": 0.045
+      },
+      {
+        "round_id": "continual-multitask-r2",
+        "round_number": 2,
+        "info_fraction": 0.2,
+        "alpha_k": 0.005,
+        "cumulative_spent": 0.01,
+        "remaining_alpha": 0.04
+      }
+    ],
+    "penalties": []
+  },
+  "rounds": [
+    {
+      "round_id": "continual-multitask-r1",
+      "round_number": 1,
+      "parent_sha256": "5584fa80403a64cdc251a7d04a8959f17e3d778c7021d220afabb5ef116215e5",
+      "child_sha256": "0ac3ab478c34e982f15099d35b96acb9f3c4838574c78944a4ff6001522d8381",
+      "p_value": 1.6155871338926322e-27,
+      "alpha_threshold": 0.005000000000000001,
+      "passed_error_budget": true,
+      "promoted": true,
+      "train_net": 121.0,
+      "val_net": 89.0,
+      "active_gate_version": 0,
+      "no_advance_streak_after": 0,
+      "notes": "runs/continual-multitask/20261124-continual-multitask-r1-eval (Pre-Run Freeze a7b7ae5a, Pre-Eval Freeze 5a3073bd, envlab sealed 1146a87, pure-Rust CUDA 3-Spark offloaded, 0 oracle labels, 0 heuristics, 0 teacher, 0 gradients, 0 Task A VAL reads, ONE shared multi_root weight file rank=20=12+8 binary_unified_1 0ac3ab47 CandidateBundle 237a42ef vs parent binary_child_2 5584fa80 rank=12): TRAIN Task B N=128 0->122/128 (95.31%, 0 Dark-Room/traps/budget viols) & Task A N=176 153->152/176 multi (131->131/176 solo, 0 solo flips, 0.0 solo drift, 1242/1245 multi_root decision agreement); dual blind single-use external lockboxes (expected={}, 0 forged claims, 2nd replay refused rc=1 on BOTH): Task A envlab-nontrivial-lockbox-v3 N=192 (verdict d7c200b1) 150->152/192 (+2, +3/-1, 1/8 pos 0/8 neg, vs rules.py 96/192 +56 p=1.13e-10, vs always_prefer_request 96/192 +56 p=4.15e-8, solo 150->150/192 0/0 exact retention \u2014 zero catastrophic forgetting!); Task B envlab-epistemic-foraging-lockbox-v2 N=96 (verdict 83a4da81) 0->89/96 (0.00%->92.71%, +89/-0, 8/8 pos, p=1.62e-27 << alpha_1=0.005, vs blind_commit 24/96 +65/-0 p=2.71e-20, 0 Dark-Room, 0 traps, 0 budget viols, 2.0 mean queries/solved); prod-bench 32/32 A/A 0 flips 0.502ms mean 0.0 solo drift; ADVANCED (promoted, remaining_alpha=0.045)."
+    },
+    {
+      "round_id": "continual-multitask-r2",
+      "round_number": 2,
+      "parent_sha256": "0ac3ab478c34e982f15099d35b96acb9f3c4838574c78944a4ff6001522d8381",
+      "child_sha256": "f5d0ef271516043215acde0f1ef58c1ddf9691c5bd3f38cbd09e3ece3a254377",
+      "p_value": 1.3732885561341078e-07,
+      "alpha_threshold": 0.005,
+      "passed_error_budget": true,
+      "promoted": true,
+      "train_net": 157.0,
+      "val_net": 42.0,
+      "active_gate_version": 0,
+      "no_advance_streak_after": 0,
+      "notes": "runs/continual-multitask/20261126-continual-multitask-r2-eval (Pre-Run Freeze c20877d4, Pre-Eval Freeze c4f7b43a, envlab sealed 0dcf7ad7, pure-Rust CUDA 2-Spark offloaded, 0 oracle labels, 0 heuristics, 0 teacher, 0 gradients, 0 Task A VAL reads, ONE shared multi_root matrix rank=29=20+9 subspace_uc binary_unified_2 f5d0ef27 CandidateBundle 6e688dca vs parent binary_unified_1 0ac3ab47 rank=20): TRAIN Task A N=176 153->154/176 multi (+3/-2, solo 133->133/176, 0 solo flips, 0.0 solo drift), Task B N=128 119->122/128 (95.31%, 0 Dark-Room/traps/budget viols), Task C ShortTrain N=256 52->209/256 (81.64%, 0 viols) + MediumDev N=48 26/48 (15/16 esc, 0 viols) + DevShift79 N=48 31/48 (15/16 esc, 0 viols, margin=+0.867, tau_escalate_gap=0.50); triple blind single-use external lockboxes (expected={}, 0 forged claims, 2nd replay refused rc=1 on ALL 3): Task A envlab-nontrivial-lockbox-v5 N=192 (verdict c545ff11) 165->164/192 (85.94%->85.42%, net -1 +2/-3, vs rules.py 96/192 +68 p=1.80e-13, vs always_prefer_request 96/192 +68 p=6.99e-13, solo 143->143/192 0/0 exact retention); Task B envlab-epistemic-foraging-lockbox-v4 N=96 (verdict a28bd8c4) 91->92/96 (94.79%->95.83%, +1 +5/-4, vs blind_commit 24/96 +68/-0 8/8 pos p=3.39e-21, 0 Dark-Room/traps/budget viols); Task C envlab-epistemic-foraging-v2-lockbox-v4 N=96 (3x horizon 9-12 steps, verdict e5e42735) 16->58/96 (16.67%->60.42%, +42 +55/-13 8/8 pos p=1.37e-7 << alpha_2=0.005, 32/32 esc_req, vs blind_commit 16/96 +42 p=5.03e-8, vs always_escalate 32/96 +26/-0 p=1.49e-8, 0 Dark-Room/traps/esc/budget viols, 0 retracted leaks); prod-bench 32/32 A/A 0 flips 0.501ms mean 0.0 solo drift; ADVANCED (promoted, remaining_alpha=0.04)."
+    }
+  ],
+  "gate_changes": [
+    {
+      "version": 0,
+      "proposed_at_round_count": 0,
+      "effective_from_round": 1,
+      "lag_rounds": 0,
+      "alpha_penalty": 0.0,
+      "reason": "initial preregistered gate",
+      "rule": {
+        "alpha": 0.05,
+        "co_primary_endpoints": {
+          "child_budget_violations_max": 0,
+          "child_dark_room_stagnation_count_max": 0,
+          "child_vs_blind_commit_p1_lt": 0.005,
+          "child_vs_parent_p1_lt": 0.005
+        },
+        "error_control_mode": "alpha_spending",
+        "max_rounds": 10,
+        "primary_statistic": "stratified_exact",
+        "spending_fn": "linear",
+        "stop_after_no_advance_rounds": 5
+      },
+      "simulation_report": null
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+= Vault Note 120 — Sprint 73: `Qwen4-RoutedSkill-RSI-v14` (Final Time-Boxed Qwen4 Shot) Clean Stage-B DEV Hold (`+13W:0L` Stage-A, `0.0s` VAL, `0` Lockbox; Binding Pivot to Nemotron `G3` + Multi-File Repo RSI)
+:date: 2026-12-16
+:wave: Qwen4-RoutedSkill-RSI-v14
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:upstream_friction: none
+
+== Summary
+
+`Qwen4-RoutedSkill-RSI-v14` (pre-VAL freeze `7fb45feb`, `base_seed = 2027031400`, `STAGE0_APPROVE`, `48` excluded prior EVAL manifests / `3,464` excluded fingerprints, `0` overlaps across all `61` prior EVAL manifests) completed all `16/16` nodes (`0` failures) of the typed Lattice Nickel DAG (`workflows/qwen4-routed-skill-rsi-v14.ncl`) cleanly on the 3-Spark DGX GB10 fleet and halted at the Stage-B DEV cluster gate (`stage_b_gate_stop_dev.json`) with verdict **`HOLD_STAY_DEV`**, spending **`6,010.83s` DEV (`<= 7,200s`)**, **`0.0s` VAL**, and **`0` blind `python-algo-t4` lockbox calls** (`0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+
+*(Note: an initial launch on 2026-12-15 passed Stage A `+11W:0L (p1 = 0.000488)` before host disk exhaustion [`ENOSPC`] interrupted Node 5 with `0.0s` VAL spent; after host disk recovery to `29 GiB` free, `v14` was cleanly restarted from Node 0 with spotless unloaded servers and completed end-to-end with `0` failures.)*
+
+Incumbent `vllm_dsv41` was cleanly restored across all three Sparks (`gb10-node-1`, `gb10-node-2`, `gb10-node-3`) immediately upon completion. Per the binding time-boxed pivot clause in `docs/prereg/qwen4-routed-skill-rsi-v14.md`, Qwen4 concludes here with `v11` (`G2 = 18/24 [75.0%]`, `4/5` IUT PASS at `p <= 0.0017`, `+20.8 pp [+7W:2L, p = 0.0898]` vs `frozen_G0`, `instrument_ok = true`, Vault Note `117`) as the Qwen4 high-water mark, and we pivot directly to **Nemotron** for Sprint 74 (`G0 → G1 → G2 → G3` 3-generation stacking) and Sprint 75 (multi-file stateful repo bug-fix RSI).
+
+== Measured DEV Receipts (`0.0s` VAL / `0` Lockbox)
+
+[cols="2,2,2,1", options="header"]
+|===
+| Stage | `v14` Measured | Threshold / Reference | Gate
+| `search_g1` (`48` T3, `temp = 0.95`) | `22/48` Turn-0 + `21` recovered (`43/48 [89.6%]`), `trunc = 3.125%`, `distinct = 1.0`, `665.49s` | `trunc <= 5%`, `distinct >= 0.90` | PASS
+| `train_g1` + `DEV_GUARD_40` | `15/40 (37.5%) -> 28/40 (70.0%)`, **`+13W:0L (+32.5 pp, p1 = 0.000122)`**, `trunc = 0.0%`, `admitted = [1, 2, 3]` | `p1 <= 0.05`, `>= 2` admitted | PASS
+| `search_stage_b` (`40` T4, `4` turns, `temp = 0.95`) | `G1`: `11` Turn-0 + `14` rec = `25/40` (`trunc = 1.63%`, `C0:9+1, C1:0+0, C2:0+10, C3:2+3`); `frozen_G0`: `12 + 15 = 27/40` (`trunc = 0.0%`) | `SAT_OK`, `g2_clusters_with_ge3 = [2, 3]` | PASS (`SAT_OK`)
+| `train_stage_b` (`8` jobs, `<= 15` steps, `kl = 0.035`) | `94` total steps (`g2_c2` loss `0.0318`, `g2_c3` loss `0.0641`, `frozen_c0..c3`, `placebo_c2..c3`), `1,972.98s` | `loss <= 0.35`, `DEV <= 7,200s` | PASS
+| `gate_stage_b` (`DEV_CGATE_G2`, `16` tasks) | `g2_c3` upgraded (`+2W:0L vs G0`, `+2W:0L vs G1`); `g2_c2` `+1W:0L vs G1` but `+1W:2L vs G0` (`frozen_c2` `0W:2L vs G0`) -> `g2_strictly_upgraded = [3]` | `>= 2` clusters strictly upgraded | **HOLD (`STOP_DEV`)**
+| Budget Ledger | `DEV = 6,010.83s <= 7,200s`; **`VAL = 0.0s`**; **`lockbox_calls = 0`** | `DEV <= 7,200s`, `VAL <= 7,200s` | PASS
+|===
+
+== Key Findings Across the Full Qwen4 Arc (`v1–v14`, Sprints 67–73)
+
+1. **`--repair-temp 0.95` vs `1.25` Trade-Off on FP8 MoE Qwen4:** Lowering `--repair-temp` from `1.25 -> 0.95` eliminated Stage-A truncation spikes (`3.125%` in `v14` vs `5.17%` abort in `v13`, and `0.0%–1.63%` in Stage B) and produced a spotless `+13W:0L (p1 = 0.000122)` Stage-A `G0 → G1` gain. However, on the harder Tier-4 Stage-B puzzles, `temp = 0.95` reduced exploration diversity (`G1` solved `25/40` [`5/10` on Sliding `C3`, `0/10` on DP `C1`] vs `v11`'s `32/40` [`10/10` on `C3`, `3/10` on `C1`] at `temp = 1.25`), preventing `G1` from realizing its `v11` search advantage over `frozen_G0` (`27/40`).
+2. **Qwen4 Cross-Architecture Summary:** Across `v1–v14`, zero-teacher routed-skill sleep consolidation repeatedly delivered strong `G0 → G1` (`+33W:1L` in `v8`, `+18W:0L` in `v10c`, `+13W:0L` in `v14`) and `G1 → G2` gains (`v11`: `G2 = 18/24 [75.0%]`, `4/5` Berger IUT PASS at `p <= 0.0017`, `+20.8 pp [+7W:2L, p = 0.0898]` over `frozen_G0`, `EVAL_TIER3_16 = 14/16 [87.5%]`, `instrument_ok = true`), while proving our strict pre-VAL gates and blind lockbox protection worked with zero false positives (`0` `python-algo-t4` lockbox spend).
+3. **Binding Next Pivot (Nemotron Sprints 74–75):**
+   * **Sprint 74 (`Nemotron-RoutedSkill-RSI-v34-G3`):** Reload blind-lockbox-confirmed `v32` (`G2`, `WEIGHT_RSI_CONFIRMED`, Vault Note `110`) and attack true 3-generation stacking (`G0 → G1 → G2 → G3`) using our newly calibrated `RS69_TIER4_FAMILIES` + upstream `environment-lab python-algo-t4` (`ac82e7a`, curing `v33-G3`'s `40.6%` `G0_raw` ceiling) combined with Arm-C (`pos_all_solved`) + `kl = 0.035` + qualification parity.
+   * **Sprint 75 (Nemotron Multi-File Stateful Repo RSI):** Build a native upstream multi-file stateful Python repository bug-fix benchmark & single-use blind lockbox in `OnixResearch/environment-lab` and verify `G0 → G1 → G2` weight RSI transfers beyond single-function algorithmic tasks.
+
+== Artifacts & Governance Footer
+
+* **Pre-VAL Freeze Commit:** `7fb45feb`
+* **Workflow DAG:** `workflows/qwen4-routed-skill-rsi-v14.ncl`
+* **Preregistration:** `docs/prereg/qwen4-routed-skill-rsi-v14.md`
+* **Aggregate Receipts:** `data/evidence/qwen4_routed_skill_rsi_v14/{final_wave_receipt,budget_ledger,stage_search_g1,gen1_dev_gate,stage_search_stage_b,train_StageB_receipt,stage_b_gate_stop_dev}.json`
+* **Campaign Ledger (`§2.8`):** `sleep_consolidation` / `HOLD_STAY_DEV` (`0.0s` VAL, `0` lockbox) | remaining existing-campaign `α` unchanged (`0.0` spent) | `no_advance_streak` unchanged | `Upstream Friction: none`

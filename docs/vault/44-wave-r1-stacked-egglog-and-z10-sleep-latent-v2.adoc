@@ -1,0 +1,41 @@
+= Waves R1 & Z10: Stacked Multi-Generation Egglog `M = 3` Overfitting Immunity (`+25 pp`, `p = 2.44e-4`) & Compounding Latent Telepathy + Egglog Sleep Consolidation (`ADVANCE_BLIND_LOCKBOX`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: rsi-lab, wave-r1, wave-z10, stacked-rsi, egglog, sleep-consolidation, latent-telepathy, blind-lockbox, environment-lab
+:updated: 2026-11-28
+
+== 1. Wave R1 — Stacked `Gen-0 -> Gen-1 -> Gen-2` Egglog `M = 3` Sleep Consolidation on Blind Lockbox `envlab-stacked-egglog-rsi-lockbox-v1`
+
+* **Repositories & Commits:**
+  * `OnixResearch/environment-lab` (`a32bb5d4 -> 543fcd1c`, merged on `main`): `envlab-stacked-egglog-rsi-lockbox-v1` (`4 x 12 = 48` stripped `expected == {}` tasks, `240` hidden VM tests, `48/48` `prompt_lint` clean, **`second_replay_refused = true`, `rc = 1`**).
+  * `OnixResearch/rsi-lab` (`a3171d87 -> 1676f70d`, `crates/rsi-runner/src/stacked_egglog_rsi.rs`): `WAVE_R1_STACKED_EGGLOG_RSI_RESULTS.json` (`sha256 = a7f687a39dfdd7fb66066944665b9b35e28cd683ee5a2d76eed0e04ac5bd56da`, `0` host-local paths/IPs).
+* **Compute & Governance:** `gb10-node-2` (`NVIDIA GB10`), **`total_wall_secs = 668.17s <= 1,450.0s`** (`< 1,800s` cap), `regime = "sleep_consolidation"`, `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 12` (`Gen-1: 3`, `Gen-2: 6`, `1-form ablation: 6`), exact `0.0` birth drift across ALL stacked generations (`gen1 = 0.0`, `gen2 = 0.0`, `post_reset = 0.0`), `12/12` retention (`0` reg, `max_ret_gate = 1.32e-7`, contrastive LOFO `cos = -0.8682`).
+* **Honest `NO_ADVANCE` Ceiling Saturation + Major Causal Discovery (`Gen-2 M = 3` vs Matched `Gen-2 1-Form`):**
+  * Because `Rule:` lines stated inline algebraic formulas, frozen `Gen-0` (`24L`) saturated at **`48/48` (`100%`, `240/240` hidden VM tests)**, leaving zero headroom for `Gen-0 < Gen-1 < Gen-2` (honest **`NO_ADVANCE`**; Sprint 7 `v2` must use pure prose specs with zero inline formulas so `Gen-0` sits in the `15–40%` regime!).
+  * **Crucial Causal Proof Across Two Stacked Generations:** Matched **`arm_r1_gen2_1form_ablation`** (`26L`, `E = 2`, `6` updates WITHOUT Egglog `M = 3`) **catastrophically regressed `-25.0 pp` (`48/48 -> 36/48`, `240/240 -> 180/240`, wiping out `substation_load_bill` `0/12`)**, whereas **`arm_r1_gen2_stacked_egglog_m3_e2`** (`26L`, `E = 2`, `6` updates WITH `12.8 ms` CPU Egglog `M = 3`) **preserved `48/48` (`100%`, `240/240` hidden VM tests, `-38.0%` bytecode, `12/12` retention)** — beating matched `1-form` by **`+12/-0` (`+25.0 pp`, `4/4` cohorts, `p_1 = 2.44e-4`; hidden VM `+60/-0`, `p_1 = 8.67e-19`)** on a blind external lockbox!
+
+== 2. Wave Z10 — Compounding Latent Telepathy + Egglog `M = 3` Sleep Consolidation on Blind Lockbox `envlab-latent-multihop-lockbox-v2` (`ADVANCE_BLIND_LOCKBOX`)
+
+* **Repositories & Commits:**
+  * `OnixResearch/environment-lab` (`822a76e9 -> 67909596`, merged on `main`): `envlab-latent-multihop-lockbox-v2` (`4 x 8 = 32` odd-parity stripped `expected == {}` tasks, `160` hidden VM tests, `0%` overlap with `v1`/Z6/Z8, **`second_replay_refused_rc1 = true`, `rc = 1`**).
+  * `OnixResearch/rsi-lab` (`1405e562 -> 44bf7594`, `crates/rsi-runner/src/latent_sleep_lockbox.rs`): `WAVE_Z10_SLEEP_LATENT_RESULTS.json` (`sha256 = 9e3a6bc7bae4deb88e6e2299f27eca01f3b524e3b7fc5e480e280ab386b25218`, `0` host-local paths/IPs).
+* **Compute & Governance:** `gb10-node-1` (`NVIDIA GB10`), **`total_wall_secs = 1,109.67s <= 1,250.0s`** (`< 1,800s` cap), `regime = "latent_telepathy"`, `alpha_spent = 0.0`, `teacher_calls = 0`, `optimizer_updates = 51` (`48` Stage-B RGE-Adam + `3` Receiver-`26L` Egglog `M = 3` sleep), `birth_max_abs_logit_diff = 0.0`, `12/12` retention (`0` reg, NLL `0.5711 -> 0.5708`), `zero_receiver_schema_labels = true`.
+
+[cols="3,1,1,1,1,1",options="header"]
+|===
+| Arm (`N = 32` Odd-Parity Blind Lockbox `v2`, `160` Hidden VM Tests) | Exact (`/32`) | Hidden VM (`/160`) | CF-A / CF-B | Compose (`ms`) | E2E (`ms`)
+| `solo_no_comm` / `placebo_anchors` / `text_zeroshot_32tok` | `0/32` | `0`–`1/160` | `0 / 0` | `0.0`–`263.6` | `969.7`–`1275.9`
+| `text_fewshot_structured_32tok` | `32/32` (100.0%) | `160/160` | `0 / 0` | `349.4` | `1,347.0`
+| `latent_z8_frozen_24l_256b` (`24L` frozen receiver) | `17/32` (53.1%) | `116/160` | `0 / 1` | `223.6` | `1,248.2`
+| **`latent_z10_egglog_m3_sleep_26l_256b`** (`26L` Egglog `M=3` sleep receiver) | **`18/32` (56.3%)** | **`120/160`** | `0 / 1` | **`224.4`** | **`1,324.8`**
+| `latent_z10_cf_hop_a` / `latent_z10_cf_hop_b` | `0/32` orig | `31`–`45/160` | **`18/32` / `18/32`** | `224.3` | `1,324.4`
+|===
+
+* **Key Results & Surgical Root-Cause Catch:**
+  1. **External Grader Decision: `ADVANCE_BLIND_LOCKBOX`** (`+80%` above Wave Z7's `10/32`: **`18/32` vs `0/32` solo/placebo/zero-shot, `4/4` cohorts, `p_1 = 3.815e-6`; `120/160` hidden VM tests, `p_1 = 7.523e-37`; `18/32` CF-A AND `18/32` CF-B = `100%` causal parity**; `1.56x` faster compose than 2-shot text).
+  2. **Directional Sleep+Latent Compounding (`0` Regressions):** `latent_z10_egglog_m3_sleep_26l` beat `latent_z8_frozen_24l` by **`+1/-0` tasks (`p_1 = 0.50`, NS at `N = 32`)** and **`+4/-0` hidden VM tests (`120/160` vs `116/160`, `p_1 = 0.0625`)** with exact `0.0` birth drift and `12/12` retention.
+  3. **Diagnostic Catch (`selected_init_alpha_res = 1.0`):** Searching `alpha_res in {0.0, 1.0}` on in-distribution even-parity DEV-val let DEV-val re-select `alpha_res = 1.0` (helping even-parity DEV while hurting odd-parity OOD: `18/32` vs Z8's `29/32`), proving `alpha_res = 0.0` must be **structurally hard-pinned** rather than selected on in-distribution DEV-val!
+
+== 3. Campaign Ledger Status (`AGENTS.md` §2.8)
+
+* `continual-multitask-20261125`: `ACTIVE`, latest verdict `ADVANCE` (`f5d0ef27`), `remaining_alpha = 0.04`, `no_advance_streak = 0/5`, `wave_r1_alpha_spent = 0.0`, `wave_z10_alpha_spent = 0.0`, production bundle untouched.

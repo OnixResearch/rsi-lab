@@ -1,0 +1,58 @@
+= Wave O: Looped Single-Block Weight Programs vs. Gradient-Trained & Fixed-Depth Controls (`OnixResearch/rsi-lab#179`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:tags: wave-o, looped-wsp, length-generalization, pure-rust, default-off, gradient-control, fixed-depth
+:updated: 2026-11-26
+
+*Issue:* `OnixResearch/rsi-lab#179` (strictly default-off, `0.0` `α` spent, `0` campaign ledger / VAL / lockbox / `Cargo.lock` / `flake.lock` mutations). +
+*Implementation:* Pure-Rust `crates/rsi-runner/src/looped_wsp.rs` (`rsi-run looped-wsp [--enable-experiment]`), including a zero-dependency ZIP/DEFLATE `.npz`/`.npy` parser, generic looped single-block transformer evaluator, lab-owned deterministic generators & independent checkers, exact `chains` backpropagation + AdamW, and a `#94`-style bounded weight-program proposer & fixed-depth control. +
+*Pinned Upstream:* `mbzuai-oryx/LoopedWSP @ 2752cd9f2d2e1e3e30e6686b3dbc23d8bcab875c` (`MIT` license, `LICENSE` SHA-256 `06b0af64…`). All upstream author claims (`26%` direct Maze-Hard, `100%` Maze `30/60/100`, `0%` from-scratch GD, `141,040` Sudoku-Extreme, `1,048,575` moves 20-disk Hanoi, `1M` GraphWalks) are pinned strictly as **`unverified_non_gating`**. +
+*Aggregate Evidence:* `runs/looped-wsp/20261126-rsi-179-looped-wsp/LOOPED_WSP_RESULTS.json` (`sha256 = a56cb71cb92ea5e49e87f9c271caba0c1f5066a401a5e2aac24fdb1298525958`, `gb10-node-2`, `282.01s`, `337` Item-1 evaluations, `optimizer_updates_written_arms = 0`, `teacher_calls = 0`).
+
+== 1. Default-Off Contract
+
+`LoopedWspConfig::default().enabled == false`. Invoking `rsi-run looped-wsp` without `--enable-experiment` exits `0` with `status = "disabled_default_off"`, `evaluations_run = 0`, `optimizer_updates = 0`, `teacher_calls = 0`, and `alpha_spent = 0.0`.
+
+== 2. Item 1: Independent Pure-Rust Evaluation of All 10 Shipped `weights/networks/*.npz`
+
+All 10 `.npz` / `.json` pairs from `mbzuai-oryx/LoopedWSP@2752cd9` were SHA-256 pinned, parsed in pure Rust, and evaluated (`optimizer_updates = 0`) using lab-owned deterministic generators and independent checkers (never the upstream `check:` printout) under a `60.0s`/size wall budget on `gb10-node-2`:
+
+[cols="2,2,1,2,2,1",options="header"]
+|===
+| Network (`npz` SHA-256) | `d_model` / Layers / Mask | Nonzero / Dense Params | Inside / Edge / Beyond Sizes | Pass Rates | Wall / Notes
+| `parity` (`1d260717…`) | `6` / `1` / `causal` | `8,227` / `24,766` | `len=16`, `64`, `640` (`10×`) | **`24/24` (`100%`)**, **`24/24` (`100%`)**, **`16/16` (`100%`)** | `0.006s`, `0.139s`, `50.265s` (`R=16,64,640`)
+| `chains` (`b0e3b3fd…`) | `10` / `1` / `none` | `698` / `4,763` | `hops=6`, `20`, `60` (`10×` of `6`); `64` | **`32/32` (`100%`)**, **`32/32` (`100%`)**, **`32/32` (`100%`)**; `hops=64` skipped | `0.002s`, `0.018s`, `0.232s`; `hops=64` hits `max_tokens=65` / `emb.lhs=65`
+| `graph` (`f1eba36f…`) | `21` / `3` / `none` | `644` / `6,966` | `nodes=10`, `48`, `64`; `96` | **`24/24` (`100%`)**, **`24/24` (`100%`)**, **`24/24` (`100%`)**; `nodes=96` skipped | `0.055s`, `4.863s`, `1.683s`; `nodes=96` hits `emb.f1=64` node cap
+| `boolean_expressions` (`bd7e425f…`) | `73` / `2` / `none` | `6,756` / `183,856` | `ops=3`, `8`, `24` (`3×`) | **`16/16` (`100%`)**, **`16/16` (`100%`)**, **`12/12` (`100%`)** | `0.702s`, `9.791s`, `30.018s` (`R=30..265`)
+| `dyck_languages` (`a98f1281…`) | `24` / `2` / `none` | `8,492` / `58,695` | `pairs=4`, `10`, `30` (`3×`) | **`16/16` (`100%`)**, **`16/16` (`100%`)**, **`16/16` (`100%`)** | `0.399s`, `0.467s`, `1.391s` (`R=12` constant)
+| `checker` (`cadcae22…`) | `1,367` / `1` / `causal` | `11,062` / `10,008,568` | `N=4`, `12`, `40` (`1,680` moves); `41` | **`1/1` (`100%`)**, **`1/1` (`100%`)**, **`1/1` (`100%`)**; `N=41` skipped | `0.002s`, `0.015s`, `0.411s`; `N=41` hits `2N<=80` vocab cap
+| `hanoi` (`ad50bed0…`) | `264` / `1` / `causal` | `3,686` / `427,654` | `disks=5`, `10`, `12` (`4,095` moves); `20` | **`1/1` (`100%`)**, **`1/1` (`100%`)**, **`1/1` (`100%`)**; `disks=20` skipped | `0.001s`, `0.040s`, `0.486s`; `disks=20` (`1,048,575` steps) `O(T^2)` CPU `>60s`
+| `maze` (`0655b9a5…`) | `35` / `1` / `none` | `922` / `19,936` | `30x30`, `45x45`, `100x100` | **`3/3` (`100%`)** at `30x30`; `45x45` & `100x100` skipped (`>60s`) | `38.572s` (`R=1800`); `45x45` (`60.070s`) & `100x100` (`62.299s`) hit `O(n^6)` CPU cap
+| `shuffled_objects` (`d6865287…`) | `320` / `9` / `prefix` | `40,317` / `6,663,936` | `synthetic_bbeh_probe_3players` | `0/2` (`0.0%`) | `0.071s`; BBEH question files/grammar not bundled in `LoopedWSP`
+| `web_of_lies` (`0d857b87…`) | `462` / `27` / `prefix` | `44,550` / `10,903,996` | `synthetic_bbeh_probe_2agents` | `0/2` (`0.0%`) | `0.113s`; BBEH question files/grammar not bundled in `LoopedWSP`
+|===
+
+*Key scientific takeaways from Item 1:* On every task whose input specification is self-contained and fits within the CPU wall budget and vocab/token bounds, the written single-block weights passed **`100%`** through `2×–10×` out-of-distribution lengths (`parity` `640`, `chains` `60`, `graph` `64`, `boolean_expressions` `24` ops, `dyck_languages` `30` pairs, `checker` `N=40`, `hanoi` `12`, `maze` `30x30`). At the same time, four concrete limits are exposed transparently: (1) `maze` bidirectional attention over `n^2` grid cells with `R = 2 n^2` loops scales as `O(n^6)` on CPU (`38.6s` for `3` `30x30` mazes even across 20 cores, hitting `>60s` at `45x45` and `100x100`); (2) `hanoi` at `20` disks (`1,048,575` tokens) exceeds `60s` unbatched CPU attention; (3) `chains`, `graph`, and `checker` enforce hard vocab/context caps (`65` tokens, `64` nodes, `N <= 40`); and (4) `shuffled_objects` and `web_of_lies` depend on unbundled BBEH phrasing (`0/2` on ad-hoc synthetic phrasing).
+
+== 3. Item 2: Pure-Rust Gradient-Descent Controls on `chains` (`4,763` Params)
+
+Choosing `chains` (`d_model = 10`, `1` layer, `1` head `[2,2]`, MLP `13`, `mask = "none"`, `readout = "last"`, `loops = n_input`, **no `emb.pos` table** so all tokens share the exact same embeddings across lengths, `100`-way classification with `1%` random chance) gave gradient descent the cleanest possible test without unvisited positional rows. Frozen protocol declared before running: `256` training chains (`hops in 2..=6`, `GD_CHAINS_TRAIN_SEED = 2026112601`), `64` held-out examples per size (`L = 6` seen, `L = 20` edge, `L = 60` = `10×` max training length), `4` seeds `[101, 202, 303, 404]`, `S = 300` AdamW steps (`batch_size = 32`, `grad_clip = 1.0`), verified by exact central finite-difference gradient check (`< 1e-6` error across all parameter tensors):
+
+* **Written Baseline (`chains.npz`, `optimizer_updates = 0`):** `seen L=6` **`64/64` (`100.0%`, loss `0.5723`)**, `edge L=20` **`64/64` (`100.0%`, loss `0.5725`)**, `10× L=60` **`64/64` (`100.0%`, loss `0.5686`)**.
+* **From-Scratch Random Init (`lr = 3e-3`, `S = 300`, 4 seeds):** Partially fits the short training set (`mean_train_acc = 30.66%`, range `25.78%–38.28%`), then collapses to chance on held-out `seen L=6` (**`0.78%`**, `0–1/64`), `edge L=20` (**`0.78%`**, `0–1/64`), and `10× L=60` (**`1.95%` mean**, **`4.69%` max**, loss `658–691`). The authors' **`~0%` from-scratch claim holds** (`author_zero_pct_claim_holds_on_chains_10x = true`).
+* **Fine-Tuning From Written Weights (`lr = 1e-3`, `S = 300`, 4 seeds):** **Destroys** the written length-generalizing solution across all 4 seeds: `mean_train_acc = 1.46%`, `mean_seen_L6_acc = 0.00%`, `mean_edge_L20_acc = 0.78%`, `mean_unseen_10x_L60_acc = 0.39%` (loss `0.57 -> 453–684`). *Root cause:* analytic weights span `4` orders of magnitude (`emb.lhs` up to `1e4`, `L0.W1` up to `1e3`, `out.W` up to `9.8e3`); scale-invariant AdamW steps (`±lr = ±1e-3` per coordinate) break the tight quadratic attention lookup and ReLU threshold tolerances.
+
+== 4. Item 3: Lab Arm (`#94` Proposer Class vs. Fixed Non-Looped Artifact on `dependency_chain_reachability`)
+
+Under a strictly matched `16`-call DEV budget (`structured_analytic_proposer_v1`, `optimizer_updates = 0`, `teacher_calls = 0`, visible DEV sizes `L in {2, 3, 4}` ONLY; hidden held-out sizes `L in {4, 8, 20, 40}`, `64` balanced instances each) with trusted local parsing/bounds enforcement (`2/16` intentionally malformed/out-of-bounds candidates refused per condition):
+
+[cols="2,1,1,1,1,1",options="header"]
+|===
+| Condition | Nonzero / Dense Params | Refused / Failed Builds | DEV (`L=2..4`) | Seen (`L=4`) | Unseen `2×–10×` (`L=8,20,40`)
+| `looped_single_block_allowed` (`R = n`, 1 block) | `63` / `1,790` | `2` / `2` | **`48/48` (`100.0%`)** | **`64/64` (`100.0%`)** | **`192/192` (`100.0%`)** (`64, 64, 64 / 64`)
+| `fixed_non_looped_1layer_matched_weights` (`R = 1`) | `63` / `1,790` | `2` / `2` | `26/48` (`54.17%`) | `33/64` (`51.56%`) | `100/192` (`52.08%`) (`33, 33, 34 / 64`)
+| `fixed_non_looped_4layer_4x_weights` (`R = 1`, 4 layers) | `192` / `2,765` | `2` / `2` | `33/48` (`68.75%`) | `35/64` (`54.69%`) | `105/192` (`54.69%`) (`38, 38, 29 / 64`)
+|===
+
+* **Paired Unseen `2×–10×` Comparisons (`N = 192`):** `looped` beats `fixed_non_looped_1layer` by **`+47.92 pp`** (`+92/-0`, exact McNemar `p = 2.02e-28`) and beats `fixed_non_looped_4layer` (which uses **`3.05×` more nonzero weights**) by **`+45.31 pp`** (`+87/-0`, exact McNemar `p = 6.46e-27`).
+* **Verdict:** **`GO`** — looping a single block strictly improves `2×–10×` length generalization at matched call budget and smaller-or-equal weight count, while confirming that naive gradient fine-tuning destroys hand-written weight programs unless their scale invariants and structural sub-circuits are protected (motivating future hybrid compiled-subspace + looped-state architectures).

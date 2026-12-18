@@ -1,0 +1,20 @@
+= Vault Note 126: `Nemotron-RepoFix-RSI-v6` — Unrouted Dedup & Turn-3 Mining Verified (`29/40` Solved, `0` Unrouted Flips); `3`-Step Under-Training Diagnosed (`STOP_DEV`, `0.0s` VAL)
+:toc: macro
+
+* **Date:** 2026-12-17
+* **Wave / Run ID:** `Nemotron-RepoFix-RSI-v6` (Sprint 75, commit `b1cdebf6`)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Outcome:** **`STOP_DEV`** (clean Stage-A stop at `dev_secs = 2,447.05s <= 7,200.0s`, **`0.0s` VAL spent**, **`0` lockbox consumed**).
+* **Upstream Friction:** `none` (`OnixResearch/environment-lab @ cdd5880` clean).
+
+== 1. What We Found (Aggregate DEV Receipts Only)
+
+* **`search_g1` (`600.85s`, `10`/fam, `repair_turns = 3`, `repair_temp = 0.65`):** `15/40` Turn-0 + **`14` recovered = `29/40 (72.5%)`** (`distinct = 0.9596`, `trunc = 0.0%`, `think = 0`, `data-lab`: `0` leaks, `0` dups). Turn 3 added `+3` `mvcc_t1` recoveries (`c0=10, c1=9, c2=2, c3=8`).
+* **`train_g1` (`1,015.66s`, `3` clusters × `3` steps at `lr = 2.6e-4`, `61.89 s/step`):** `g1_c0` (`0.60` ep, `loss = 0.0556`), `g1_c1` (`0.67` ep, `loss = 0.0845`), `g1_c3` (`0.75` ep, `loss = 0.0808`), `delta_frob = 0.76–0.79`.
+* **`gate_g1` (`830.54s`, `guard_max_workers = 6` with unrouted `base_model` dedup):** `0` spurious unrouted flips (`block 0`: `0W:0L`; `block 1`: `8/8 -> 8/8`, `0W:0L`), `mvcc` (`block 3`): `5/8 -> 7/8` (`3W:1L`), `quota` (`block 2`): `4/8 -> 5/8` (`3W:2L`) -> pooled `DEV_GUARD_32 = 6W : 3L` (`+9.38 pp`, `p = 0.2539 > 0.05` -> **`STOP_DEV`**), `admitted = [0, 1, 3]`, `0` chat/coding losses, `0.0%` trunc, `0` think hits, `G0_raw` T2 `DEV_CGATE_G2 = 4/16 (25.0%)`.
+
+== 2. Exact Law Across `v1`–`v6` & `v7` Fix
+
+Across all six Sprint 75 runs, `train_g1` at **`>= 4` steps** (`v1`: `5` steps -> `+18.75 pp`, `p = 0.0352`; `v2`: `4` steps -> **`+25.00 pp`, `9W:1L`, `p = 0.0107`**) passed Stage A cleanly (`2/2`), whereas cutting `train_g1` to **`3` steps** (`0.60–0.75` realized epochs, `delta_frob ~ 0.77` vs `0.95`) under-trained `G1` (`0/3` in `v3`/`v5`/`v6`, reproducing Vault Note `90` `v12`'s half-epoch undertrain law).
+
+`Nemotron-RepoFix-RSI-v7` makes **zero code changes** and restores `train_g1 --max-steps 4` (`+186–248s` -> total DEV `~6,692–6,939s <= 7,200.0s`).

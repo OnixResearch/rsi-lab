@@ -1,0 +1,15 @@
+{
+  "seed": 0,
+  "steps": 60,
+  "batch": 32,
+  "lr": 0.001,
+  "weight_decay": 0.01,
+  "warmup": 10,
+  "width": 256,
+  "depth": 3,
+  "lambda_kl": 0.0,
+  "lambda_align": 0.0,
+  "eval_every": 20,
+  "ckpt_every": 60,
+  "device": "cpu"
+}

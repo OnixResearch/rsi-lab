@@ -1,0 +1,25 @@
+{
+  "candidate_template": "prose_v1",
+  "comm_useless": {
+    "test": 0,
+    "train": 0,
+    "val": 0
+  },
+  "counts": {
+    "val": {
+      "harbor_n3": 7,
+      "harbor_n4": 17
+    }
+  },
+  "format": "rwkv-clm-stage-d-pool/1",
+  "generator_version": "rwkv-clm-sim/15",
+  "n_texts": 1217,
+  "pool_cfg": {
+    "episodes": 24,
+    "regime": "harbor_shape"
+  },
+  "pool_sha256": "2b3b8228036cbae73e379ce8cba06c8a12c08b7f5937147b51138030565ee62c",
+  "single_agent_test": true,
+  "synthetic": true,
+  "texts_sha256": "6a5daf457bd9c9d3a7ca3bc87ff1f2080fbee657be3fc13f2cd104faa0a90436"
+}

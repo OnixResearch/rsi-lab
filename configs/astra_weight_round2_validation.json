@@ -1,0 +1,66 @@
+{
+  "format": "rwkv-clm-astra-weight-replication/1",
+  "question": "Does the round-two TRAIN-selected edit improve its frozen experimental parent across independent cohorts?",
+  "pilot": "runs/astra-weight-program/20261114-02",
+  "parent_sha256": "4fd67bd6b79afa5bfec4d1da97f9cf98e17e12017af61f587a6d11b0d524090d",
+  "cohort_seeds": [
+    281515001,
+    281515002,
+    281515003,
+    281515004,
+    281515005,
+    281515006,
+    281515007,
+    281515008
+  ],
+  "episodes_per_cohort": 24,
+  "sample": {
+    "categories": {
+      "delayed_fact": 1,
+      "correction": 1,
+      "changed_question": 1,
+      "no_comm": 1,
+      "dependent": 1.5
+    },
+    "p_intervention": 0.5
+  },
+  "controller": {
+    "action": "argmax",
+    "communication": "rules",
+    "sidecar": null,
+    "batch_worlds": 1,
+    "max_pendings": 128
+  },
+  "order": "parent then child on even zero-based cohorts, child then parent on odd cohorts; multi then solo within each arm",
+  "primary": {
+    "metric": "whole-task all_correct",
+    "minimum_net_gains": 16,
+    "minimum_positive_cohorts": 6,
+    "ci95_lower_bound": 0,
+    "interval": "paired cohort mean Student-t95 using existing issue56_continuation.paired_seed_summary",
+    "rationale": "Keep the preceding replication's +8.33-point advancement floor; measure incremental gain over the experimental parent, not the original ancestor"
+  },
+  "retention": {
+    "maximum_paired_solo_losses": 0,
+    "rule": "Every parent-successful solo episode must remain successful; child gains cannot compensate for paired losses"
+  },
+  "execution": {
+    "host": "gb10-node-2",
+    "model_worker_seconds_total": 3600,
+    "memory_max_gib": 48,
+    "swap_max_bytes": 0,
+    "tasks_max": 256,
+    "threads": 2,
+    "network": "model workers network-isolated",
+    "services": "require idle GPU; never change serving services",
+    "retries": 0,
+    "teacher_calls": 0,
+    "optimizer_updates": 0,
+    "production_promotion": false,
+    "test_execution": false
+  },
+  "claims": "One additional synthetic-cohort real-model weight-program round. Not a Harbor or Rust-runtime result, a proposer comparison, production promotion or evidence of recursive self-improvement.",
+  "failure": "Any missing cohort, source/checkpoint mismatch, event cap or resource/worker failure makes the attempt incomplete or invalid. No reseeding, retuning, retries or selecting another candidate after VAL.",
+  "custody": "retain all inputs, proposals, checkpoints, raw outcomes and resource receipts in at least two digest-verified copies",
+  "child_sha256": "305b074296414c4909218433b19c4fda48a2abda8efd2691c2df80be81d47646"
+}

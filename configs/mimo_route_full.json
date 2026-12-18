@@ -1,0 +1,12 @@
+{
+  "name": "mimo_route_full",
+  "revision": "639865fd3374018d6cb29b9fb82dd531406fcf5f",
+  "seed": 20260927,
+  "k": 5,
+  "hard_negative_frac": 0.5,
+  "val_pct": 10,
+  "test_pct": 30,
+  "per_domain": null,
+  "near_dup": {"shingle": 8, "perms": 64, "bands": 16, "threshold": 0.8},
+  "budget": {"counter": "hf", "tokenizer": null, "max_tokens": 2048}
+}

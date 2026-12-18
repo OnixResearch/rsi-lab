@@ -1,0 +1,52 @@
+= Waves E, F, G, H: Stacked Two-Generation Pure-Binary RSI (`beyond-rules-20261122`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:campaign: beyond-rules-20261122
+:tags: rsi-lab, pure-binary, additive-rank, lockbox, wave-e, wave-f, wave-g, wave-h
+:updated: 2026-11-24
+
+== 1. Problem Setup & Why Previous Campaigns Stalled
+
+Prior to Wave E, `served-parent-20261121` ran on `harbor_shape`, where hand-written `rules.py` already scored `100%` and the campaign stalled at `5/5` no-advance (`STOP / CLOSED`, `remaining_alpha = 0.015`).
+
+To satisfy all four E4 clauses for genuine iterated self-improvement (`AGENTS.md` §1):
+
+1. **Learner-continued pure-binary targets:** `0` `rules_choice` calls, `0` `plan_exec.py` dense weights, `0` teacher LLM calls, `0` gradient updates (`teacher_calls = 0`, `optimizer_updates = 0`).
+2. **Genuinely above heuristics & constant baselines:** Introduced `nontrivial_local_vs_remote`, where BOTH `rules.py` and `always_prefer_request` cap at exact `50.0%` (`96/192`), while `solo` remains `100%`.
+3. **Independent external single-use evaluator:** Built protected single-use lockboxes in `OnixResearch/environment-lab` exporting stripped public tasks (`expected: {}`), refusing second replays (`rc = 1`), and returning aggregate-only receipts.
+4. **Stacked generations:** Required `root -> binary_child_1 -> binary_child_2` under campaign-level alpha spending (`α = 0.05`).
+
+== 2. Generation 1 (`binary_child_1`, `0836057f`, `rank = 8`) — Waves E & F
+
+* **Wave E Round 1 (`7034de13`) — `ADVANCE`:**
+  * Standalone A/A noise floor: `0/192` multi, `0/192` solo.
+  * `N = 192` VAL: `74 -> 140/192` (**`72.92%`**, `+86/-20 = +66`, `p = 3.10e-11`), beating `rules.py` (`96/192`, `p = 8.18e-11`) and `always_prefer_request` (`96/192`, `p = 8.18e-11`), exact `0/192` solo drift.
+  * Live-Rust `swarm-server` (`CandidateBundle 9ecd9f13`): `0/32` det A/A flips, `0/16` solo drift, `-33.15%` latency (`-44.92%` on `remote_needed`).
+* **Wave F Single-Use External Lockbox v1 (`envlab-nontrivial-lockbox-v1`, `a3f908a1` / `848377e2`) — `REPLICATED`:**
+  * `N = 192` stripped blind tasks (`expected: {}`, `0` forged, 2nd replay refused `rc = 1`): `76 -> 139/192` (**`72.40%`**, `+63`, `8/8` pos, `p = 2.08e-10`), beating `rules.py` (`+43`, `p = 3.67e-6`) and `always_prefer_request` (`+43`, `p = 1.12e-5`), exact `137 -> 137/192` (`0/0`) solo.
+
+== 3. How Gen-2 First Failed (`R2b`) & How Zero-`α` Diagnosis Solved It
+
+* **First Gen-2 attempt (`R2b`, `848377e2`) — `not_established`:**
+  * Trained on `N = 128` (`90 -> 103/128`) and evaluated on `N = 384` VAL: `283 -> 282/384` (`p = 0.6101`, `0/384` solo; `remaining_alpha = 0.040`, `streak = 1/5`).
+* **Zero-`α` TRAIN-only root-cause diagnosis (strictly zero VAL reads):** Isolated three compounding mathematical bugs:
+  1. `anchor_target = "v_chosen_minus_z0"` actively fought `W₁` across `>96%` of loss weight (`||s₁(v_c - z₁)||` median `0.78`, shrinking `||W||_F` from `102.75` to `93.25`).
+  2. That conflict inflated `||ΔW_raw||_F` to `65–81`, triggering `clip35` and crushing failure-correction signal `0.43x–0.53x`.
+  3. Re-truncating `W₁ + ΔW` back to `rank = 8` deleted the newly learned Gen-2 subspace (`trunc_err = 13.7`).
+  4. Pooling off-policy `R1` data into Gen-2 also hurt OOS (`82.8% -> 75.8%`); Gen-2 must stay strictly on-policy `binary_self_rollout`.
+* **The Fix (`c1515a5c`):**
+  * Switched to `anchor_target = "zero"` (holding `ΔW₂ · z ≈ 0` on already-passing decisions instead of pulling back toward `z0`).
+  * Implemented **lossless additive-rank SVD**: `W_total = W₁(rank=8) + trunc(ΔW₂, additive_delta_rank=4)` stored in `ResidualHead(rank=12)` (`sum_truncation_err <= 2.19e-13`, `solo_drift == 0.0`).
+  * Added `max_branch_decs_per_ep = 3` and batched `binary_self_rollout`.
+  * Cross-pool TRAIN OOS jumped immediately from `71.5% -> 84.1% (+12.2 pp)`.
+
+== 4. Generation 2 (`binary_child_2`, `5584fa80`, `rank = 12`) — Waves G & H
+
+* **R3 budget governance (`270a589a`):** First `N = 256` run showed huge TRAIN signal (`179 -> 220/256 = 85.94%, +44/-3, 0/256 solo`) but took `2,459.91s > 1,800s`; closed cleanly via `--closeout-exceeded` (`0` `α` spent, `0` VAL materialized, `UnobservedClosed`).
+* **R3b (`bbf3c631`) — `ADVANCE` (`N = 176` TRAIN `1,427.0s <= 1,800s`, `N = 384` 3-Spark VAL `2,363.2s <= 3,600s`):**
+  * TRAIN: `127 -> 155/176` (`88.07%`, `+31/-3`, `0/176` solo).
+  * **3-Spark Paired VAL (`N = 384`):** **`280 -> 311/384` (`72.92% -> 80.99%`, `+47/-16 = +31`, `+8.07 pp`, `13/16` pos / `3/16` tie / `0/16` neg, stratified exact `p = 5.85e-5 << α₃ = 0.005`)**, beating `rules.py` & `always_prefer_request` by `+30.99 pp` (`p = 2.22e-36`), exact **`287 -> 287/384` (`0/0` solo)**, `CandidateBundle 4eb4909d` 2-host verified.
+* **Wave H Blind Single-Use Lockbox v2 (`envlab-nontrivial-lockbox-v2`, 100% pure-Rust CUDA, `ca9e5e56` / `6387e89c`):**
+  * `binary_child_2` (`5584fa80`) vs `binary_child_1` (`0836057f`) on `N = 192` stripped blind tasks (`expected: {}`, `0` forged, 2nd replay refused `rc = 1`): **`132 -> 157/192` (`68.75% -> 81.77%`, `+30/-5 = +25`, `+13.02 pp`, `7/8` pos / `1` tie / `0/8` neg, `p = 1.12e-5`)**.
+  * Beat `rules.py` (`+31.77 pp`, `p = 7.97e-12`) and `always_prefer_request` (`+31.77 pp`, `p = 8.09e-10`); exact **`153 -> 153/192` (`0/0` solo)**; both sub-regimes rose (`remote_needed 63 -> 74/96`, `local_needed 69 -> 83/96`).
+  * Live-Rust `prod-bench` (`4eb4909d`): `32/32` A/A `0` flips, **`0.170 ms` p50 (`0.258 ms` p95)**, `16/16` solo `0.0` drift.

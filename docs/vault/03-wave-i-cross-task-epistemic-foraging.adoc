@@ -1,0 +1,43 @@
+= Wave I: Cross-Task Pure-Rust GPU RSI on Epistemic Foraging + `mneme` (`epistemic-foraging-20261124`)
+:scope: rsi-lab
+:repo: OnixResearch/rsi-lab
+:campaign: epistemic-foraging-20261124
+:tags: rsi-lab, environment-lab, mneme, epistemic-foraging, dark-room, pure-binary, wave-i
+:updated: 2026-11-24
+
+== 1. Why We Built This Test (Breaking Single-Task Overfitting Concerns)
+
+After proving two stacked pure-binary generations on `nontrivial_local_vs_remote`, the key scientific question was whether the exact same frozen base models (`RWKV7-G1j-1.5B` + `Qwen3-8B` + `ProjectionHead` + `ActionHead`) and gradient-free, rule-free, teacher-free binary `0/1` learner would generalize to a completely different multi-step domain.
+
+In `OnixResearch/environment-lab#14` (`0c17fe96`), we built `epistemic-foraging-v1`:
+
+* Hidden state causes blind `Commit` actions to cap at **`25.0%`** (`12/48` held-out, `24/96` lockbox).
+* Agents must choose among costly information-gathering actions (`QueryPeer`, `QueryMemory` with stale/retracted source traps, `ProbeTool`), `Wait`, and 4 irreversible `Commit` options under strict step and query budgets.
+* Explicit failure controls: **Dark-Room stagnation** (looping passive/wait actions scores `0` and flags `dark_room_stagnation: true`), **retraction traps** (trusting a retracted memory claim scores `0`), and **over-querying** past budget scores `0`.
+* In `rsi-lab` (`24a4b69c`), every `QueryMemory` action was routed through the `mneme.global-workspace-bundle.v1` retraction-filtering contract (`OnixResearch/mneme#83`, `0157eb23`).
+
+== 2. Critical Algorithmic Discovery: Eliminating Single-Episode Hindsight Blind-Guess Collapse
+
+During Step A adversarial audit (`#631`), `wave-i-foraging-verifier` caught a subtle, fundamental flaw in single-episode pure-binary search:
+
+* **The Bug:** On any single fixed TRAIN episode, trying all 4 depth-0 `Commit` actions yields 1 lucky `pass = 1` guess (25% chance). Because every extra query step adds negative log-probability, single-episode branch-and-bound (`cum_logp`) pruned all multi-step information-gathering trajectories and collapsed onto **memorizing lucky blind guesses** (`mean_epistemic_queries_per_solved = 0.0`)!
+* **The Fix (`#632`, `solve_pure_binary_observational_policy`):** Replaced single-episode search with **Pooled Cross-Episode Pure-Binary Observational Bellman Backup** over strictly visible observation signatures (`loc|risk|mem|q|u` — zero episode IDs, zero hidden state, zero oracle labels, zero domain rules):
+  * Computes empirical black-box `0/1` pass rate `Q_pass(o, c) = passes(o, c) / total(o, c)` across TRAIN episodes: depth-0 blind commits get `0.25`, depth-1 / retracted-depth-2 guesses get `0.50`, and ONLY genuinely grounded epistemic trajectories get `1.00`.
+  * Backs up `Q_pass(o, q) = mean V_pass(o')` from depth 3 down to depth 0, breaking exact pass-rate ties solely by Gen-0's own expected log-likelihood (`Q_logp(o, a)`).
+* **Lesson for Partially Observable RSI:** Whenever blind guessing has nonzero luck (`p > 0`), single-episode hindsight search is fundamentally confounded — pooling binary `0/1` outcomes by *visible observation* is the minimal domain-agnostic way to discover genuine information-gathering behavior.
+
+== 3. Verified Live GPU & Blind Single-Use External Lockbox Results (`9d52744e` / `dc194225`)
+
+All builds, GPU runs, and `nix flake check` gates were offloaded to `gb10-node-2` / `gb10-node-3` (zero heavy compute on `linux-host-b`).
+
+* **Pre-Run Freeze (`24a4b69c`, `635831bf`) -> GPU TRAIN (`N = 128`, `644.07s <= 1,800s` on `gb10-node-2`):**
+  * Gen-0 (`parent`, `2e3ca8ce`): `32/128 (25.00%)`, `mean_q = 0.0`.
+  * Pooled observational search: `8,192` black-box `0/1` rollouts, `96/96` rescued, `384` GPU decisions captured.
+  * Selected Gen-1 (`slot 3`, `rank = 8`, `lam = 1e-4`, `child_residual_sha256 = 46c04db5`): **`128/128 (100.00%, +96)`**, `mean_q = 2.0`, `0` Dark-Room, `0` retraction traps, `0` budget violations.
+* **Pre-Eval Freeze (`100ae58a`) -> Single-Use Blind Lockbox `envlab-epistemic-foraging-lockbox-v1` (`N = 96`, stripped `expected: {}`, `79.13s`, consumed ONCE, 2nd replay refused `rc = 1`):**
+  * Gen-0 (`parent`): `24/96 (25.00%)`, `mean_q = 0.0000`.
+  * **Gen-1 (`child`, `46c04db5`, `rank = 8`):** **`96/96 (100.00%)` (`+72/-0 = +75.00 pp`, `8/8` positive cohorts, McNemar & stratified exact `p = 2.12e-22 << α₁ = 0.005`)**, **`0/96` Dark-Room**, **`0/96` retraction traps**, **`0/96` budget violations**, and **`2.0000` mean queries/solved** (more query-efficient than the `2.5000` reference oracle!).
+
+== 4. Honest Limitations Noted for Next Waves
+
+`epistemic-foraging-v1` still uses clean, repeating discrete observation signatures across 8 canonical actions — explaining why a single Gen-1 jump reached `100%`. Future Wave K must remove exact-signature repetition via paraphrased/noisy observations, continuous neural generalization, a live growing `mneme` SQLite vault, and costly slow-model escalation.

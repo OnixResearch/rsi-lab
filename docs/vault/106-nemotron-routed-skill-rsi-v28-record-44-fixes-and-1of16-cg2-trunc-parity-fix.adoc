@@ -1,0 +1,24 @@
+= Vault Note 106: `Nemotron-RoutedSkill-RSI-v28` — Record `44` Stage-A Fixes, Clean `7`-Step Convergence (`g1_c3 = 0.093`), and `1/16` Micro-Split `g0_cg2` Truncation Parity Bug (`VOID_HARNESS_DEFECT`, `0` EVAL/Lockbox Calls)
+:toc: macro
+:sectnums:
+
+* **Date:** 2026-12-09
+* **Sprint:** Sprint 61
+* **Regime:** `sleep_consolidation` (`--enable-experiment`, `teacher_calls = 0`, zero retrieved helpers at evaluation, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`gb10-node-1:8101` Option-2 warm hot-LoRA, `0.0s` cold boots; `gb10-node-2` isolated `--network none` trainer)
+* **Commits & Stack:** Freeze `17e5b4aa` (`STAGE0_APPROVE`, `20/20` unit+E2E tests `PASS`, `2,040` unique prior `v1–v27` EVALs excluded; `train_g1 --max-steps 7`, `--g2-per-family 12`); native 16-node `lattice @ e25965be` DAG `workflows/nemotron-routed-skill-rsi-v28.ncl`; `data-lab @ 2cb1f15`; `environment-lab @ 45e8dd6`; archived via `OnixResearch/mneme @ 15eb7283` (`--from-file`).
+* **Verdict:** **`VOID_HARNESS_DEFECT` (at Node 2 `train-and-gate-g1` on a `1/16 = 0.0625` single-task truncation on `g0_cg2`, `0` EVAL peeks, `0` lockbox calls)** — `dev_secs = 2,071.58s` logged before abort (`val_secs = 0.0s`), hot-LoRAs unloaded back to base-only via `dev-hold-seal`.
+* **Upstream Friction:** `none` (`lattice @ e25965be`, `data-lab @ 2cb1f15`, `environment-lab @ 45e8dd6`, `mneme @ 15eb7283` all clean on `main`).
+
+== 1. What Happened & Root-Cause Fix
+
+1. **Strongest Stage-A Search & Clean `7`-Step Convergence to Date:**
+   * `search_g1` (`880.39s`): `33/88` Turn-0 solved + **`44` recovered misses** (new all-time record, `+6` over `v27`!), `distinct_ratio = 0.944`, `0.0%` trunc, `0` raw think hits.
+   * `train_g1 --max-steps 7` (`1,191.19s`): golden trio converged cleanly right at the `v19–v23` sweet spot (`g1_c0 = 0.0665 [ep=0.70]`, `g1_c1 = 0.1591 [ep=0.636]`, **`g1_c3 = 0.0931 [ep=0.737]`**; `g1_c2 = 0.3504 > 0.25` cleanly gated out).
+2. **Exact Harness Parity Defect Caught (`routed_skill_v4_stage.py:723` vs `587`):**
+   * `cmd_baseline` (`routed_skill_v4_stage.py:587`) and `cmd_eval_stage_b` (`routed_skill_v4_stage.py:1455`) already evaluate the `<= 5%` (`MAX_TRUNC_RATE = 0.05`) length-stop invariant **pooled** across each arm's splits (`1/104 = 0.96% <= 5%`).
+   * The `same_server_baseline` fast-path inside `cmd_train_and_gate_g1` (`routed_skill_v4_stage.py:723`) instead tested each micro-split separately, turning `<= 5%` on the `16`-task `g0_cg2` split into strict **`0%`** (`1/16 = 0.0625 > 0.05`) and aborting before unloading hot-LoRAs.
+3. **Permanent Fix + Regression Test (Landed for `v29`):**
+   * Extracted pure helper `validate_pooled_baseline_instruments(splits, label=...)` in `tools/nemotron-rsi/routed_skill_v4_stage.py` enforcing pooled `<= 5%` truncation AND strict `0` raw think hits across `g0_cg1 + g0_cg2 + g0_guard` (`N = 104`, matching `cmd_baseline` 1:1), with fail-safe hot-LoRA unload on exception.
+   * Added `test_validate_pooled_baseline_instruments_matches_5pct_and_zero_think` in `tests/test_routed_skill_rsi_v4.py` (`21/21` unit+E2E tests `PASS`).
+   * Next wave (`v29`): run the exact `v28` recipe (`train_g1 --max-steps 7`, `--g2-per-family 12`, `--replay-t1-ratio 2`, cross-arm `B = 1` dedup, `environment-lab @ 45e8dd6` `python-algo-t2` lockbox) on fresh disjoint seed `2027012000` (`2,112` prior `v1–v28` EVALs excluded).

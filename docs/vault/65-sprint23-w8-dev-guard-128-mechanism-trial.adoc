@@ -1,0 +1,41 @@
+= Vault Note 65: Sprint 23 Wave W8 Pre-Preregistration DEV_GUARD_128 Mechanism Trial (WiSE-FT Dose vs. In-Domain Coding Replay)
+:revdate: 2026-12-02
+:scope: project:rsi-lab
+:regime: sleep_consolidation
+:experiment_status: DEV_ONLY_ZERO_EVAL_TOUCH
+
+== Plain-English Takeaway
+
+Before launching Wave `W8` Stage-0 preregistration, we ran a strictly DEV-only 3-arm × 2-merge-scale (`6`-point) causal mechanism trial (`wave-w8-dev-trial`, `DEV_GUARD_128`, `128` disjoint tasks, `0` EVAL tasks touched) across all 3 DGX GB10 Sparks in parallel (`gb10-node-3`, `gb10-node-2`, `gb10-node-1`, commit `92096c9f`, binary `sha256 = 5280c7ce5d9d2661…`).
+
+The trial separated two competing fixes for Wave `W7` Rev 6's `+25W / -23L` churn and delivered a decisive empirical finding:
+
+1. **Halving merged displacement (`merge_scale = 0.5`, WiSE-FT interpolation, `frob = 1.30` vs. `2.96`) slashed regressions by 4x (`loss_on_pass: 22.2% -> 5.6%`) while keeping 91% of the compile-wall fix (`34 -> 24` vs. `34 -> 23`), achieving `60/128` (`W=9 / L=3`, 3.0:1 W/L, `net = +6` = `+4.69 pp`, `p1 = 0.0730`, `+5/-1` family breadth, `OOF_200 = 179/200` with `0` gross losses) using only W7's `40` repairs.**
+2. **Adding `40` `G0`-pass CE replay slots at full `lr = 2e-4` (`coding_replay s=1.0`, `frob = 3.03`) did NOT beat the zero-pass-loss counterfactual (`zero_pass_cf s=1.0`, `frob = 3.09`) on aggregate `W/L` (`13/8 net +5` vs. `14/8 net +6`, identical `loss_on_pass = 14.8%`),** because `G0`'s own first-shot passes already have near-zero CE loss (`0.012`), while `28` AdamW steps still pumped `~3.0` displacement norm. However, `coding_replay` specifically erased `F02`/`F03` one-sided regressions (`F02: -3 -> 0`, `F03: -2 -> +1`, `S->P/P->S = +3/-2`).
+
+== Artifacts & SHA-256 Receipts
+
+* `data/evidence/wave_w8_dev_mechanism_trial/trial_w7_orig.json` (`sha256 = c17eca9ae164ffa701e485c8e6d15be5b5f1920438c26d2262cac34d78a3b4ad`)
+* `data/evidence/wave_w8_dev_mechanism_trial/trial_coding_replay.json` (`sha256 = b8828c8787bc2c9cfbd7f20d561a06d501aa693a19d10fbcdb80b602efd2c8d0`)
+* `data/evidence/wave_w8_dev_mechanism_trial/trial_zero_pass_cf.json` (`sha256 = c9435f14bad81a90706e5bdf5b5d0cde6ca874f7c89377a4f9a1c473c6c3b84d`)
+
+== Six-Point DEV_GUARD_128 Matrix (`G0_base = 54/128 = 42.19%`, `OOF_200 = 179/200`)
+
+[cols="2,1,1,1,1,1,1,1,1,1,1",options="header"]
+|===
+| Arm | Scale | Guard | W / L | Net | p1 | Win/M | Loss/P | CompΔ | Frob | Breadth
+| `w7_orig` | `1.0` | `59/128` | `17 / 12` | `+5` | `0.2291` | `23.0%` | `22.2%` | `+12.50%` | `2.96` | `+3/-2`
+| **`w7_orig`** | **`0.5`** | **`60/128`** | **`9 / 3`** | **`+6`** | **`0.0730`** | **`12.2%`** | **`5.6%`** | **`+8.59%`** | **`1.30`** | **`+5/-1`**
+| `coding_replay` | `1.0` | `59/128` | `13 / 8` | `+5` | `0.1917` | `17.6%` | `14.8%` | `+8.59%` | `3.03` | `+4/-1`
+| `coding_replay` | `0.5` | `55/128` | `4 / 3` | `+1` | `0.5000` | `5.4%` | `5.6%` | `+3.12%` | `1.34` | `+2/-1`
+| `zero_pass_cf` | `1.0` | `60/128` | `14 / 8` | `+6` | `0.1431` | `18.9%` | `14.8%` | `+8.59%` | `3.09` | `+4/-2`
+| `zero_pass_cf` | `0.5` | `56/128` | `5 / 3` | `+2` | `0.3633` | `6.8%` | `5.6%` | `+5.47%` | `1.37` | `+3/-1`
+|===
+
+All `6/6` points preserved `OOF_200 = 179/200` (`0` gross losses), `0` forbidden think tokens, and `<= 0.8%` length stops.
+
+== Implications for Wave W8 (`G0 -> G1`)
+
+1. **`w7_orig s=1.0` faithfully reproduced W7 Rev 6 EVAL behavior on DEV** (`loss_on_pass = 22.2%` vs. `21.3%`; exact same negative families `F02 -3`, `F03 -2`; `E0308 + E0277 = 67/88` compile failures).
+2. **WiSE-FT `merge_scale = 0.5` cuts discordance in half (`22.7% -> 9.4%`)**, boosting statistical power at `N = 512` to **`93.1%–98.8%` (`p1 <= 0.025`)** while fitting both `DEV_TRAIN = 384` (`~80` balanced repairs across all `16/16` strata) and `EVAL_FRESH = 512` (`4` arms, fresh PIDs) inside the standard `7,200s` DEV and `7,200s` VAL caps (`AGENTS.md §1`).
+3. **Next Step:** Submit Wave `W8` Stage-0 preregistration (`docs/prereg/sprint24_wave_w8_wiseft_rustcore8.md` + `spec.json`) to `underclass/gpt-6.2-astra` and `underclass/claude-fable-5-2`.
