@@ -1,0 +1,46 @@
+= Vault Note 131: Sprint 76 `Nemotron-NobleV3-RSI-v4` — Stage-A Breakthrough (`+25.00 pp`, `8W:0L`, `p1 = 0.003906`) & Upstream Rising-Tide Buffer-Diff / Binary-Layout Fixes
+:revdate: 2026-12-18
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v4
+:commit_sha: 6da5f21a
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 3,937.29s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Stage-A (`G0 -> G1`) Milestone on Real Noble v3 Systems Kernels:*
+  ** Fixing the `v3` Turn-2 feedback/`helper_bank` drop (`tools/nemotron-rsi/sleep_scale_stage.py:318`, commit `6da5f21a`) drove `search_g1` from `17/32` (`53%`) to **`32/40` (`80.0%`)** (`14` Turn-0 + `18` recovered; `noble_t1_q4_dot = 10/10`, `noble_t1_tlv_frame = 10/10`, `noble_t1_ct_fold = 10/10`, `noble_t1_slab_op = 2/10`) in `530.18s` with `trunc_rate = 0.0`, `distinct_ratio = 1.0`, `raw_think_hits = 0`.
+  ** `grad_accum = 1` chat-template-aligned training (`6` steps/cluster, `final_loss = 0.0074..0.0212`, `mean_kl = 0.0093..0.0140`, `total_train_secs = 609.8s`, `load_secs = 392.11s`) admitted clusters `[2, 3]` (`g1_c3` = `+4W:0L` on `DEV_CG1`) and drove **`DEV_GUARD_32` (`G0 -> G1`) from `10/32 (31.25%)` to `18/32 (56.25%)` = `+25.00 pp`, `8W : 0L`, exact one-sided McNemar `p1 = 0.003906`**, with `0` chat losses, `0` coding-retention losses, `reload_max_diff = 0.0`, and `guard_routed_rate = 1.0`.
+* *Stage-B (`search_stage_b`) Stop & Root Causes Found on DEV:*
+  ** Cleanly stopped at `stage-b-sat-gate` (`g2_clusters_with_ge3 = [2]`; `0` VAL/lockbox calls): Cluster 2 (`noble_t2_tlv_stream`) solved `6/6` both arms, Cluster 1 (`noble_t2_slab_batch`) solved `4/6` on `frozen_G0` and `2/6` on `G1` (`1` short of `>= 3`), while Clusters 0 (`noble_t2_q16_gemv_relu`) and 3 (`noble_t2_ct_tag_select`) hit `0/6`.
+  ** *Root Cause #1 (Upstream `OnixResearch/noble-lang` bug):* `E_EVAL_WRONG_BUFFER` in `eval_json.rs` blindly truncated buffer mismatch output to `&bytes[..16]`, printing two *identical* 16-byte prefixes whenever the diff occurred at byte `>= 16` (`fee_pool@24`, `applied@32`, `checksum@40`), blinding repair on both `noble_t1_slab_op` (`2/10`) and `noble_t2_slab_batch` (`2/6`).
+  ** *Root Cause #2 (Upstream `OnixResearch/environment-lab` + `noble_v3_tasks.py` spec omission):* `noble_t2_q16_gemv_relu` omitted the signed `int8` x packed-`int4` binary packing specification (`w_q4[i & 31]` low/high nibbles `(n ^ 8) - 8`, `act[2*i]` / `act[2*i+1]` `(b ^ 128) - 128`) that Tier-1 `noble_t1_q4_dot` defines, forcing `G0` to guess the memory layout.
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v4`) | Gate / Cap
+| `prepare-corpus` + `data-lab audit-multigen-lineage` | `PASS` (`872` prior excluded, `0` leaks/dups, `align_cos = 0.9281`) | `PASS`, `>= 0.85`
+| `search_g1` (`40` Tier-1 tasks, `<= 2` turns) | `32/40` (`80.0%`, `14` T0 + `18` rec), `530.18s` | `distinct >= 0.90`, `trunc <= 0.05`
+| `train_g1` (`3` clusters × `6` steps, `grad_accum=1`) | `1,034.61s` (`chat_template_applied = true`, `final_loss = 0.0074..0.0212`) | `<= 0.25`
+| `DEV_GUARD_32` (`G0 -> G1`) | `10/32 -> 18/32` (`+25.00 pp`, `8W:0L`, `p1 = 0.003906`) | `net >= 3`, `p1 <= 0.10`, `0` chat/ret loss
+| `search_stage_b` (`24` `G1` + `24` `frozen_G0`) | `G1: 8/24` (`c1=2, c2=6`), `frozen_G0: 10/24` (`c1=4, c2=6`), `1,070.86s` | `>= 2` clusters with `>= 3` solves
+| Total DEV / VAL / Lockbox | `3,937.29s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+* *Key Artifact SHA-256s:*
+  ** `router_g1_sha256`: `b8d1764196f339f3716f2744167c58fdd07c919ba144a7548db540f745b6e6e3`
+  ** `g1_c0` (`adapter_model.safetensors`): `06d782a6dcce358616352460dec662e0ba9927fa03812fa1b1902ec86c53566e`
+  ** `g1_c2` (`adapter_model.safetensors`): `96db4cf88be9efaf58804efb13e8497fe9965a40615e720d27d1886534b57f9a`
+  ** `g1_c3` (`adapter_model.safetensors`): `bb2cf5951478ec8ffe275f58f74678566369542c8e4d2479c200284850eab1fd`
+
+== 3. Upstream Rising-Tide Fixes Landed Before `v5`
+
+* `OnixResearch/noble-lang @ 504b1883`: Fixed `eval_json.rs` `E_EVAL_WRONG_BUFFER` via `format_buffer_mismatch` to report the exact first differing byte offset, aligned 16-byte window, and `u64_le` word comparison (`28/28` tests PASS in `0.03s`, installed to local `noble-rust-to-nssa`).
+* `OnixResearch/environment-lab @ f1faa4d`: Added unambiguous signed `int8` x packed-`int4` binary layout specification to `noble_q16_gemv_relu` in `src/noble_nssa_t2_lockbox.rs` (`47/47` unit + all integration tests PASS, installed to local `environment-lab`), synced symmetrically in `tools/nemotron-rsi/noble_v3_tasks.py`.
+
+== 4. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/noble-lang: E_EVAL_WRONG_BUFFER truncated buffer diffs to bytes 0..16 -> 504b1883 (28/28 tests pass); OnixResearch/environment-lab: noble_q16_gemv_relu omitted signed int8 x packed-int4 binary layout -> f1faa4d (47/47 unit + all integration tests pass)`.
