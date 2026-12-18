@@ -179,6 +179,22 @@ def _eval_endpoints(ws: Path) -> list[str]:
     return [FORK_ENDPOINT_DEFAULT]
 
 
+def _enforce_dev_budget_cap(ws: Path, *, stage: str) -> float:
+    """Fail closed immediately whenever cumulative DEV worker-seconds exceed `DEV_BUDGET_CAP_SECS`."""
+    dev_secs_now, _ = v2._get_budget(ws)
+    if dev_secs_now > DEV_BUDGET_CAP_SECS:
+        if _use_hot_lora_parent(ws):
+            try:
+                _unload_fleet(ws)
+            except Exception:
+                pass
+        raise rsr.RoutedSkillError(
+            "VOID_BUDGET_EXCEEDED",
+            f"DEV budget {dev_secs_now:.2f}s > {DEV_BUDGET_CAP_SECS:.1f}s after {stage}!",
+        )
+    return dev_secs_now
+
+
 def _unload_fleet(ws: Path) -> dict[str, Any]:
     return mse.unload_fleet_adapters(_serve_targets(ws), base_model_id=_base_model_id(ws))
 
@@ -1009,6 +1025,7 @@ def cmd_train_and_gate_g1(args: argparse.Namespace) -> int:
         manifest={
             "model_arch": arch,
             "system_prompt": _system_prompt_for_ws(ws),
+            "use_chat_template": (arch == rst.MODEL_ARCH_QWEN4 or _ladder(ws) == "noble_t1_to_t2"),
             "base_model_dir": bdir,
             "out_receipt": f"{rem_work}/train_G1_receipt.json",
             "lora_rank": int(args.lora_rank),
@@ -1428,6 +1445,7 @@ def cmd_search_stage_b(args: argparse.Namespace) -> int:
         "worker_secs": cum_worker_secs,
     }
     v2._write_json(ws / "stage_search_stage_b.json", out)
+    _enforce_dev_budget_cap(ws, stage="search_stage_b")
     print(json.dumps(out, indent=2), flush=True)
     if not saturation_ok:
         print("STOP_DEV", flush=True)
@@ -1565,6 +1583,7 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
         manifest={
             "model_arch": arch,
             "system_prompt": _system_prompt_for_ws(ws),
+            "use_chat_template": (arch == rst.MODEL_ARCH_QWEN4 or _ladder(ws) == "noble_t1_to_t2"),
             "base_model_dir": bdir,
             "out_receipt": f"{rem_work}/train_StageB_receipt.json",
             "lora_rank": int(args.lora_rank),
@@ -1581,6 +1600,7 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
     )
     elapsed = round(time.perf_counter() - t0, 2)
     v2._track_budget(ws, pool="DEV", stage="train_stage_b", secs=elapsed)
+    _enforce_dev_budget_cap(ws, stage="train_stage_b")
     print(json.dumps({"jobs_count": len(jobs), "elapsed_secs": elapsed, "mean_secs_per_step": rcpt.get("mean_secs_per_step")}, indent=2), flush=True)
     return 0
 
@@ -1722,6 +1742,7 @@ def _eval_stage_b_body(
     r_fr = r2_pre.with_admitted(admitted_clusters=fr_final_adm, adapter_names=fr_final_names)
 
     v2._track_budget(ws, pool="DEV", stage="gate_stage_b", secs=time.perf_counter() - t_dev0)
+    _enforce_dev_budget_cap(ws, stage="gate_stage_b")
 
     # Pre-VAL anti-degeneracy check: require >= 2 strictly upgraded clusters!
     if len(g2_strictly_upgraded) < MIN_UPGRADED_G2:

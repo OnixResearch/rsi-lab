@@ -64,12 +64,49 @@ def test_red_team_ct_signed_shr_and_atomic_rollback_rejected() -> None:
     # 3. Non-atomic buffer mutation before rollback rejected with E_EVAL_WRONG_BUFFER
     t_slab = nt.NOBLE_T2_BUILDERS["noble_t2_slab_batch"](random.Random(3), "rt_slab", "test", 2)
     mut_early = t_slab.reference_code.replace(
-        "if err != 0i64 {\n            rc = err;",
-        "write_u64_le(state, 0u64, b0);\n        if err != 0i64 {\n            rc = err;",
+        "if va < amt.wrapping_add(",
+        "write_u64_le(state, 0u64, b0.wrapping_add(1u64));\n            if va < amt.wrapping_add(",
+        1,
     )
     r_slab = nt.verify_noble_solution(f"```rust\n{mut_early}\n```", noble_spec=t_slab.noble_spec)
     assert not r_slab.ok and r_slab.err_code == "E_EVAL_WRONG_BUFFER"
     assert "failing_case_args=" in r_slab.first_failure_feedback
+
+
+def test_nemotron_trainer_chat_template_alignment() -> None:
+    import routed_skill_trainer as rst  # noqa: PLC0415
+
+    class _FakeIds:
+        def __init__(self, n: int) -> None:
+            self.shape = (1, n)
+
+    class _FakeTok:
+        eos_token = "<|im_end|>"
+
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        def apply_chat_template(self, msgs, *, tokenize=False, add_generation_prompt=True, enable_thinking=False):
+            self.calls.append({"msgs": msgs, "tokenize": tokenize, "add_gen": add_generation_prompt, "think": enable_thinking})
+            return f"<|im_start|>system\n{msgs[0]['content']}<|im_end|>\n<|im_start|>user\n{msgs[1]['content']}<|im_end|>\n<|im_start|>assistant\n<think></think>"
+
+        def __call__(self, text: str, **kwargs):
+            return {"input_ids": _FakeIds(len(text))}
+
+    tok = _FakeTok()
+    full_ids, p_len = rst.tokenize_training_pair(
+        tok,
+        "USR_PROMPT",
+        "```rust\npub fn f() -> i64 { return 0i64; }\n```",
+        max_seq_len=4096,
+        model_arch=rst.MODEL_ARCH_NEMOTRON,
+        system_prompt=nt.NOBLE_V3_SYSTEM_PROMPT,
+        use_chat_template=True,
+    )
+    assert len(tok.calls) == 1
+    assert tok.calls[0]["think"] is False
+    assert tok.calls[0]["msgs"][0]["content"] == nt.NOBLE_V3_SYSTEM_PROMPT
+    assert full_ids.shape[1] > p_len
 
 
 def test_blind_lockbox_cli_accepts_noble_nssa_t2() -> None:

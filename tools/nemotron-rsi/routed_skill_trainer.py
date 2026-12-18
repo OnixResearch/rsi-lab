@@ -232,9 +232,11 @@ def tokenize_training_pair(
     max_seq_len: int,
     model_arch: str = MODEL_ARCH_NEMOTRON,
     system_prompt: str = "",
+    use_chat_template: bool | None = None,
 ) -> tuple[Any, int]:
-    """Tokenize `(prompt, completion)` matching exact serving format (`apply_chat_template` + EOS for Qwen4)."""
-    if model_arch == MODEL_ARCH_QWEN4:
+    """Tokenize `(prompt, completion)` matching exact serving format (`apply_chat_template` + EOS)."""
+    apply_ct = (model_arch == MODEL_ARCH_QWEN4) if use_chat_template is None else bool(use_chat_template)
+    if apply_ct:
         msgs: list[dict[str, str]] = []
         if system_prompt:
             msgs.append({"role": "system", "content": system_prompt})
@@ -315,6 +317,7 @@ def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
     max_epochs = float(manifest.get("max_epochs", 2.0))
     shared_only = bool(manifest.get("shared_experts_only", False))
     system_prompt = str(manifest.get("system_prompt", ""))
+    use_chat_template = bool(manifest.get("use_chat_template", model_arch == MODEL_ARCH_QWEN4))
     jobs: list[dict[str, Any]] = list(manifest["jobs"])
 
     t_start = time.perf_counter()
@@ -538,6 +541,7 @@ def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
             max_seq_len=max_seq_len,
             model_arch=model_arch,
             system_prompt=system_prompt,
+            use_chat_template=use_chat_template,
         )
         if full_ids_cpu.shape[1] >= max_seq_len:
             if fail_on_truncate:
@@ -689,7 +693,7 @@ def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
     receipt = {
         "schema": "nemotron_routed_skill.train_receipt.v1",
         "model_arch": model_arch,
-        "chat_template_applied": model_arch == MODEL_ARCH_QWEN4,
+        "chat_template_applied": use_chat_template,
         "base_model_dir": str(base_model_dir),
         "target_module_count": len(wrappers),
         "shared_experts_only": shared_only,

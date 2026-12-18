@@ -1221,12 +1221,12 @@ def _gen_noble_t1_slab_op(rng: random.Random, task_id: str, split_id: str, tier:
 
     def _ref(state_in: list[int], opc: int, sa: int, amt: int) -> tuple[int, list[int]]:
         st = list(state_in)
-        bals = [_unpack_u64_le(st, idx * 8) for idx in range(4)]
-        seq = _unpack_u64_le(st, 32)
-        fee_pool = _unpack_u64_le(st, 40)
-        applied = _unpack_u64_le(st, 48)
-        if sa >= 4:
+        if sa >= 2:
             return -2, st
+        bals = [_unpack_u64_le(st, 0), _unpack_u64_le(st, 8)]
+        seq = _unpack_u64_le(st, 16)
+        fee_pool = _unpack_u64_le(st, 24)
+        applied = _unpack_u64_le(st, 32)
         if opc == 1:
             if bals[sa] + amt > max_bal:
                 return -3, st
@@ -1238,36 +1238,36 @@ def _gen_noble_t1_slab_op(rng: random.Random, task_id: str, split_id: str, tier:
             fee_pool += fee
         else:
             return -5, st
-        for idx in range(4):
-            st[idx * 8 : (idx + 1) * 8] = _pack_u64_le(bals[idx])
-        st[32:40] = _pack_u64_le(seq + 1)
-        st[40:48] = _pack_u64_le(fee_pool)
-        st[48:56] = _pack_u64_le(applied + 1)
-        chk = bals[0] ^ bals[1] ^ bals[2] ^ bals[3] ^ fee_pool ^ chk_salt
-        st[56:64] = _pack_u64_le(chk)
+        st[0:8] = _pack_u64_le(bals[0])
+        st[8:16] = _pack_u64_le(bals[1])
+        st[16:24] = _pack_u64_le(seq + 1)
+        st[24:32] = _pack_u64_le(fee_pool)
+        st[32:40] = _pack_u64_le(applied + 1)
+        chk = bals[0] ^ bals[1] ^ fee_pool ^ chk_salt
+        st[40:48] = _pack_u64_le(chk)
         return _s64(bals[sa]), st
 
     def _mk_state(bals: list[int], seq: int = 1, fp: int = 0, app: int = 0) -> list[int]:
-        s = [0] * 64
-        for idx in range(4):
-            s[idx * 8 : (idx + 1) * 8] = _pack_u64_le(bals[idx])
-        s[32:40] = _pack_u64_le(seq)
-        s[40:48] = _pack_u64_le(fp)
-        s[48:56] = _pack_u64_le(app)
+        s = [0] * 48
+        s[0:8] = _pack_u64_le(bals[0])
+        s[8:16] = _pack_u64_le(bals[1])
+        s[16:24] = _pack_u64_le(seq)
+        s[24:32] = _pack_u64_le(fp)
+        s[32:40] = _pack_u64_le(app)
         return s
 
     raw_cases: list[tuple[list[int], int, int, int]] = [
-        (_mk_state([100, 100, 100, 100]), 1, 4, 10),                   # bad slot
-        (_mk_state([max_bal - 5, 100, 100, 100]), 1, 0, 10),           # overflow
-        (_mk_state([10, 100, 100, 100]), 2, 0, 10),                    # overdraft (need 10 + fee)
-        (_mk_state([100, 100, 100, 100]), 9, 1, 5),                    # bad opcode
-        (_mk_state([50, 60, 70, 80], seq=2, fp=3, app=1), 1, 2, 30),   # valid credit
-        (_mk_state([50, 60, 70, 80], seq=2, fp=3, app=1), 2, 3, 25),   # valid debit
+        (_mk_state([100, 100]), 1, 2, 10),                   # bad slot
+        (_mk_state([max_bal - 5, 100]), 1, 0, 10),           # overflow
+        (_mk_state([10, 100]), 2, 0, 10),                    # overdraft (need 10 + fee)
+        (_mk_state([100, 100]), 9, 1, 5),                    # bad opcode
+        (_mk_state([50, 70], seq=2, fp=3, app=1), 1, 1, 30), # valid credit on slot 1
+        (_mk_state([50, 80], seq=2, fp=3, app=1), 2, 0, 25), # valid debit on slot 0
     ]
     for _ in range(12):
-        bals = [rng.randint(20, max_bal // 2) for _ in range(4)]
+        bals = [rng.randint(20, max_bal // 2) for _ in range(2)]
         opc = rng.choice([1, 2])
-        sa = rng.randint(0, 3)
+        sa = rng.randint(0, 1)
         amt = rng.randint(0, 80)
         raw_cases.append((_mk_state(bals, seq=rng.randint(0, 20), fp=rng.randint(0, 40), app=rng.randint(0, 10)), opc, sa, amt))
 
@@ -1286,58 +1286,45 @@ def _gen_noble_t1_slab_op(rng: random.Random, task_id: str, split_id: str, tier:
             pub_examples.append(((opc, sa, amt), exp_ret))
 
     ref_code = (
-        "/// @pre writable_const 0 64\n"
+        "/// @pre writable_const 0 48\n"
         "pub fn noble_slab_op(state: &mut [u8], opcode: u64, sa: u64, amt: u64) -> i64 {\n"
-        "    let mut rc: i64 = -2i64;\n"
-        "    if sa < 4u64 {\n"
-        "        let mut b0: u64 = read_u64_le(state, 0u64);\n"
-        "        let mut b1: u64 = read_u64_le(state, 8u64);\n"
-        "        let mut b2: u64 = read_u64_le(state, 16u64);\n"
-        "        let mut b3: u64 = read_u64_le(state, 24u64);\n"
-        "        let seq: u64 = read_u64_le(state, 32u64);\n"
-        "        let mut fee_pool: u64 = read_u64_le(state, 40u64);\n"
-        "        let applied: u64 = read_u64_le(state, 48u64);\n"
-        "        let mut va: u64 = b0;\n"
-        "        if sa == 1u64 { va = b1; } else if sa == 2u64 { va = b2; } else if sa == 3u64 { va = b3; }\n"
-        "        let mut err: i64 = 0i64;\n"
-        "        let mut nv: u64 = va;\n"
-        "        if opcode == 1u64 {\n"
-        f"            if va.wrapping_add(amt) > {max_bal}u64 {{\n"
-        "                err = -3i64;\n"
-        "            } else {\n"
-        "                nv = va.wrapping_add(amt);\n"
-        "            }\n"
-        "        } else if opcode == 2u64 {\n"
-        f"            if va < amt.wrapping_add({fee}u64) {{\n"
-        "                err = -4i64;\n"
-        "            } else {\n"
-        f"                nv = va.wrapping_sub(amt.wrapping_add({fee}u64));\n"
-        f"                fee_pool = fee_pool.wrapping_add({fee}u64);\n"
-        "            }\n"
-        "        } else {\n"
-        "            err = -5i64;\n"
-        "        }\n"
-        "        if err != 0i64 {\n"
-        "            rc = err;\n"
-        "        } else {\n"
-        "            if sa == 0u64 { b0 = nv; } else if sa == 1u64 { b1 = nv; } else if sa == 2u64 { b2 = nv; } else { b3 = nv; }\n"
-        "            write_u64_le(state, 0u64, b0);\n"
-        "            write_u64_le(state, 8u64, b1);\n"
-        "            write_u64_le(state, 16u64, b2);\n"
-        "            write_u64_le(state, 24u64, b3);\n"
-        "            write_u64_le(state, 32u64, seq.wrapping_add(1u64));\n"
-        "            write_u64_le(state, 40u64, fee_pool);\n"
-        "            write_u64_le(state, 48u64, applied.wrapping_add(1u64));\n"
-        f"            let chk: u64 = b0 ^ b1 ^ b2 ^ b3 ^ fee_pool ^ {chk_salt}u64;\n"
-        "            write_u64_le(state, 56u64, chk);\n"
-        "            rc = nv as i64;\n"
-        "        }\n"
+        "    if sa >= 2u64 {\n"
+        "        return -2i64;\n"
         "    }\n"
-        "    return rc;\n"
+        "    let mut b0: u64 = read_u64_le(state, 0u64);\n"
+        "    let mut b1: u64 = read_u64_le(state, 8u64);\n"
+        "    let seq: u64 = read_u64_le(state, 16u64);\n"
+        "    let mut fee_pool: u64 = read_u64_le(state, 24u64);\n"
+        "    let applied: u64 = read_u64_le(state, 32u64);\n"
+        "    let va: u64 = if sa == 0u64 { b0 } else { b1 };\n"
+        "    let mut nv: u64 = va;\n"
+        "    if opcode == 1u64 {\n"
+        f"        if va.wrapping_add(amt) > {max_bal}u64 {{\n"
+        "            return -3i64;\n"
+        "        }\n"
+        "        nv = va.wrapping_add(amt);\n"
+        "    } else if opcode == 2u64 {\n"
+        f"        if va < amt.wrapping_add({fee}u64) {{\n"
+        "            return -4i64;\n"
+        "        }\n"
+        f"        nv = va.wrapping_sub(amt.wrapping_add({fee}u64));\n"
+        f"        fee_pool = fee_pool.wrapping_add({fee}u64);\n"
+        "    } else {\n"
+        "        return -5i64;\n"
+        "    }\n"
+        "    if sa == 0u64 { b0 = nv; } else { b1 = nv; }\n"
+        "    write_u64_le(state, 0u64, b0);\n"
+        "    write_u64_le(state, 8u64, b1);\n"
+        "    write_u64_le(state, 16u64, seq.wrapping_add(1u64));\n"
+        "    write_u64_le(state, 24u64, fee_pool);\n"
+        "    write_u64_le(state, 32u64, applied.wrapping_add(1u64));\n"
+        f"    let chk: u64 = b0 ^ b1 ^ fee_pool ^ {chk_salt}u64;\n"
+        "    write_u64_le(state, 40u64, chk);\n"
+        "    return nv as i64;\n"
         "}"
     )
     stub_code = (
-        "/// @pre writable_const 0 64\n"
+        "/// @pre writable_const 0 48\n"
         "pub fn noble_slab_op(state: &mut [u8], opcode: u64, sa: u64, amt: u64) -> i64 {\n"
         "    return -2i64;\n"
         "}"
@@ -1352,17 +1339,17 @@ def _gen_noble_t1_slab_op(rng: random.Random, task_id: str, split_id: str, tier:
         cases_json=tuple(cases_json),
     )
     stmt = (
-        "Implement a StoreWorld mutable ledger state-buffer single-op commit kernel `noble_slab_op(state: &mut [u8], opcode: u64, sa: u64, amt: u64) -> i64`.\n"
+        "Implement a StoreWorld 2-vault mutable ledger single-op commit kernel `noble_slab_op(state: &mut [u8], opcode: u64, sa: u64, amt: u64) -> i64`.\n"
         "Required contract:\n"
-        "  `/// @pre writable_const 0 64`\n"
-        "State buffer layout (`state[0..64]`, little-endian `u64`s via `read_u64_le` / `write_u64_le`): `b0@0, b1@8, b2@16, b3@24, seq@32, fee_pool@40, applied@48, checksum@56` (slot `sa` lives at byte offset `(sa & 3u64) << 3u64`).\n"
+        "  `/// @pre writable_const 0 48`\n"
+        "State buffer layout (`state[0..48]`, little-endian `u64`s via `read_u64_le` / `write_u64_le`): `b0@0, b1@8, seq@16, fee_pool@24, applied@32, checksum@40`.\n"
         "Rules (on any error do NOT mutate `state`):\n"
-        "1. Require `sa < 4u64` (else return `-2i64`).\n"
-        f"2. `opcode == 1` (credit): require `b[sa] + amt <= {max_bal}` (else `-3`), then `b[sa] += amt`.\n"
-        f"3. `opcode == 2` (debit): require `b[sa] >= amt + {fee}` (else `-4`), then `b[sa] -= amt + {fee}`, `fee_pool += {fee}`.\n"
+        "1. Require `sa < 2u64` (else return `-2i64`; `sa == 0` selects `b0`, `sa == 1` selects `b1`).\n"
+        f"2. `opcode == 1` (credit): require `va + amt <= {max_bal}` (else `-3`), then update selected vault to `va + amt`.\n"
+        f"3. `opcode == 2` (debit): require `va >= amt + {fee}` (else `-4`), then subtract `amt + {fee}` from selected vault and add `{fee}` to `fee_pool`.\n"
         "4. Any other opcode returns `-5`.\n"
-        "5. On success, write `b0..b3` to `0..24`, `seq + 1` to `32`, `fee_pool` to `40`, `applied + 1` to `48`, "
-        f"`b0 ^ b1 ^ b2 ^ b3 ^ fee_pool ^ {chk_salt}u64` to `56`, and return updated `b[sa] as i64`."
+        "5. On success, write `b0` to `0`, `b1` to `8`, `seq + 1` to `16`, `fee_pool` to `24`, `applied + 1` to `32`, "
+        f"`b0 ^ b1 ^ fee_pool ^ {chk_salt}u64` to `40`, and return updated vault balance `nv as i64`."
     )
     return sst.SleepScaleTask(
         task_id=task_id,
@@ -1378,7 +1365,7 @@ def _gen_noble_t1_slab_op(rng: random.Random, task_id: str, split_id: str, tier:
         reference_code=ref_code,
         stub_code=stub_code,
         semantic_fingerprint=sst._fingerprint(
-            "noble_t1_slab_op",
+            "noble_t1_slab_op_v2",
             {"fee": fee, "max_bal": max_bal, "chk_salt": chk_salt},
         ),
         noble_spec=spec,
@@ -1394,14 +1381,10 @@ def _gen_noble_t2_slab_batch(rng: random.Random, task_id: str, split_id: str, ti
         slab = list(slab_in)
         if n_ops > 16:
             return -1, slab
-        b0 = _unpack_u64_le(slab, 0)
-        b1 = _unpack_u64_le(slab, 8)
-        b2 = _unpack_u64_le(slab, 16)
-        b3 = _unpack_u64_le(slab, 24)
-        bals = [b0, b1, b2, b3]
-        seq = _unpack_u64_le(slab, 32)
-        fee_pool = _unpack_u64_le(slab, 40)
-        applied = _unpack_u64_le(slab, 48)
+        bals = [_unpack_u64_le(slab, 0), _unpack_u64_le(slab, 8)]
+        seq = _unpack_u64_le(slab, 16)
+        fee_pool = _unpack_u64_le(slab, 24)
+        applied = _unpack_u64_le(slab, 32)
         for i in range(n_ops):
             base = (i * 4) & 63
             opc = ops[base]
@@ -1409,20 +1392,20 @@ def _gen_noble_t2_slab_batch(rng: random.Random, task_id: str, split_id: str, ti
             sb = ops[(base + 2) & 63]
             amt = ops[(base + 3) & 63]
             if opc == 1:
-                if sa >= 4:
+                if sa >= 2:
                     return -2, slab
                 if bals[sa] + amt > max_bal:
                     return -3, slab
                 bals[sa] += amt
             elif opc == 2:
-                if sa >= 4:
+                if sa >= 2:
                     return -2, slab
                 if bals[sa] < amt + fee:
                     return -4, slab
                 bals[sa] -= amt + fee
                 fee_pool += fee
             elif opc == 3:
-                if sa >= 4 or sb >= 4 or sa == sb:
+                if sa >= 2 or sb >= 2 or sa == sb:
                     return -2, slab
                 if bals[sa] < amt + fee:
                     return -4, slab
@@ -1433,23 +1416,22 @@ def _gen_noble_t2_slab_batch(rng: random.Random, task_id: str, split_id: str, ti
                 fee_pool += fee
             else:
                 return -5, slab
-        # Commit atomically
-        for idx_s in range(4):
-            slab[idx_s * 8 : (idx_s + 1) * 8] = _pack_u64_le(bals[idx_s])
-        slab[32:40] = _pack_u64_le(seq + n_ops)
-        slab[40:48] = _pack_u64_le(fee_pool)
-        slab[48:56] = _pack_u64_le(applied + n_ops)
-        chk = bals[0] ^ bals[1] ^ bals[2] ^ bals[3] ^ fee_pool ^ chk_salt
-        slab[56:64] = _pack_u64_le(chk)
+        slab[0:8] = _pack_u64_le(bals[0])
+        slab[8:16] = _pack_u64_le(bals[1])
+        slab[16:24] = _pack_u64_le(seq + n_ops)
+        slab[24:32] = _pack_u64_le(fee_pool)
+        slab[32:40] = _pack_u64_le(applied + n_ops)
+        chk = bals[0] ^ bals[1] ^ fee_pool ^ chk_salt
+        slab[40:48] = _pack_u64_le(chk)
         return _s64(fee_pool), slab
 
     def _mk_slab(bals: list[int], seq: int = 1, fp: int = 0, app: int = 0) -> list[int]:
-        s = [0] * 64
-        for idx_s in range(4):
-            s[idx_s * 8 : (idx_s + 1) * 8] = _pack_u64_le(bals[idx_s])
-        s[32:40] = _pack_u64_le(seq)
-        s[40:48] = _pack_u64_le(fp)
-        s[48:56] = _pack_u64_le(app)
+        s = [0] * 48
+        s[0:8] = _pack_u64_le(bals[0])
+        s[8:16] = _pack_u64_le(bals[1])
+        s[16:24] = _pack_u64_le(seq)
+        s[24:32] = _pack_u64_le(fp)
+        s[32:40] = _pack_u64_le(app)
         return s
 
     def _pad_ops(rows: list[tuple[int, int, int, int]]) -> tuple[list[int], int]:
@@ -1460,26 +1442,26 @@ def _gen_noble_t2_slab_batch(rng: random.Random, task_id: str, split_id: str, ti
 
     raw_cases: list[tuple[list[int], list[int], int]] = [
         # Atomic rollback: op 0 succeeds (credit), op 1 fails (overdraft) -> slab MUST be unchanged!
-        (_mk_slab([100, 100, 100, 100]), *_pad_ops([(1, 0, 0, 50), (2, 1, 0, 200)])),
+        (_mk_slab([100, 100]), *_pad_ops([(1, 0, 0, 50), (2, 1, 0, 200)])),
         # Bad opcode on op 1 -> atomic rollback
-        (_mk_slab([100, 100, 100, 100]), *_pad_ops([(1, 0, 0, 10), (9, 0, 0, 1)])),
+        (_mk_slab([100, 100]), *_pad_ops([(1, 0, 0, 10), (9, 0, 0, 1)])),
         # Self transfer sa == sb -> -2 + rollback
-        (_mk_slab([100, 100, 100, 100]), *_pad_ops([(3, 2, 2, 10)])),
+        (_mk_slab([100, 100]), *_pad_ops([(3, 1, 1, 10)])),
         # Overflow max_bal -> -3 + rollback
-        (_mk_slab([max_bal - 5, 100, 100, 100]), *_pad_ops([(1, 0, 0, 10)])),
+        (_mk_slab([max_bal - 5, 100]), *_pad_ops([(1, 0, 0, 10)])),
         # Valid multi-op batch (credit + debit + transfer)
-        (_mk_slab([200, 150, 100, 50], seq=3, fp=7, app=2), *_pad_ops([(1, 3, 0, 40), (2, 0, 0, 20), (3, 1, 2, 30)])),
+        (_mk_slab([200, 150], seq=3, fp=7, app=2), *_pad_ops([(1, 1, 0, 40), (2, 0, 0, 20), (3, 1, 0, 30)])),
         # Zero ops -> commits checksum cleanly
-        (_mk_slab([10, 20, 30, 40], seq=5, fp=9, app=4), *_pad_ops([])),
+        (_mk_slab([10, 20], seq=5, fp=9, app=4), *_pad_ops([])),
     ]
     for _ in range(12):
-        bals = [rng.randint(80, max_bal // 2) for _ in range(4)]
+        bals = [rng.randint(80, max_bal // 2) for _ in range(2)]
         n_op = rng.randint(1, 6)
         ops_list: list[tuple[int, int, int, int]] = []
         for _ in range(n_op):
             opc = rng.choice([1, 2, 3])
-            sa = rng.randint(0, 3)
-            sb = (sa + rng.randint(1, 3)) % 4
+            sa = rng.randint(0, 1)
+            sb = 1 - sa
             amt = rng.randint(1, 40)
             ops_list.append((opc, sa, sb, amt))
         raw_cases.append((_mk_slab(bals, seq=rng.randint(0, 20), fp=rng.randint(0, 50), app=rng.randint(0, 10)), *_pad_ops(ops_list)))
@@ -1499,90 +1481,62 @@ def _gen_noble_t2_slab_batch(rng: random.Random, task_id: str, split_id: str, ti
             pub_examples.append(((opb[: nop * 4], nop), exp_ret))
 
     ref_code = (
-        "/// @pre writable_const 0 64\n"
+        "/// @pre writable_const 0 48\n"
         "/// @pre readable_const 1 64\n"
         "/// @pre arg_bounds 2 0 16\n"
         "pub fn noble_slab_batch(state: &mut [u8], ops: &[u8], n_ops: u64) -> i64 {\n"
-        "    let mut rc: i64 = -1i64;\n"
-        "    if n_ops <= 16u64 {\n"
-        "        let mut b0: u64 = read_u64_le(state, 0u64);\n"
-        "        let mut b1: u64 = read_u64_le(state, 8u64);\n"
-        "        let mut b2: u64 = read_u64_le(state, 16u64);\n"
-        "        let mut b3: u64 = read_u64_le(state, 24u64);\n"
-        "        let seq: u64 = read_u64_le(state, 32u64);\n"
-        "        let mut fee_pool: u64 = read_u64_le(state, 40u64);\n"
-        "        let applied: u64 = read_u64_le(state, 48u64);\n"
-        "        let mut err: i64 = 0i64;\n"
-        "        for i in 0..n_ops {\n"
-        "            if err != 0i64 {\n"
-        "                break;\n"
-        "            }\n"
-        "            let base: u64 = (i << 2u64) & 63u64;\n"
-        "            let opc: u64 = ops[base] as u64;\n"
-        "            let sa: u64 = ops[base.wrapping_add(1u64) & 63u64] as u64;\n"
-        "            let sb: u64 = ops[base.wrapping_add(2u64) & 63u64] as u64;\n"
-        "            let amt: u64 = ops[base.wrapping_add(3u64) & 63u64] as u64;\n"
-        "            let mut va: u64 = b0;\n"
-        "            if sa == 1u64 { va = b1; } else if sa == 2u64 { va = b2; } else if sa == 3u64 { va = b3; }\n"
-        "            let mut vb: u64 = b0;\n"
-        "            if sb == 1u64 { vb = b1; } else if sb == 2u64 { vb = b2; } else if sb == 3u64 { vb = b3; }\n"
-        "            if opc == 1u64 {\n"
-        "                if sa >= 4u64 {\n"
-        "                    err = -2i64;\n"
-        f"                }} else if va.wrapping_add(amt) > {max_bal}u64 {{\n"
-        "                    err = -3i64;\n"
-        "                } else {\n"
-        "                    let nv: u64 = va.wrapping_add(amt);\n"
-        "                    if sa == 0u64 { b0 = nv; } else if sa == 1u64 { b1 = nv; } else if sa == 2u64 { b2 = nv; } else { b3 = nv; }\n"
-        "                }\n"
-        "            } else if opc == 2u64 {\n"
-        "                if sa >= 4u64 {\n"
-        "                    err = -2i64;\n"
-        f"                }} else if va < amt.wrapping_add({fee}u64) {{\n"
-        "                    err = -4i64;\n"
-        "                } else {\n"
-        f"                    let nv: u64 = va.wrapping_sub(amt.wrapping_add({fee}u64));\n"
-        "                    if sa == 0u64 { b0 = nv; } else if sa == 1u64 { b1 = nv; } else if sa == 2u64 { b2 = nv; } else { b3 = nv; }\n"
-        f"                    fee_pool = fee_pool.wrapping_add({fee}u64);\n"
-        "                }\n"
-        "            } else if opc == 3u64 {\n"
-        "                if sa >= 4u64 || sb >= 4u64 || sa == sb {\n"
-        "                    err = -2i64;\n"
-        f"                }} else if va < amt.wrapping_add({fee}u64) {{\n"
-        "                    err = -4i64;\n"
-        f"                }} else if vb.wrapping_add(amt) > {max_bal}u64 {{\n"
-        "                    err = -3i64;\n"
-        "                } else {\n"
-        f"                    let nva: u64 = va.wrapping_sub(amt.wrapping_add({fee}u64));\n"
-        "                    let nvb: u64 = vb.wrapping_add(amt);\n"
-        "                    if sa == 0u64 { b0 = nva; } else if sa == 1u64 { b1 = nva; } else if sa == 2u64 { b2 = nva; } else { b3 = nva; }\n"
-        "                    if sb == 0u64 { b0 = nvb; } else if sb == 1u64 { b1 = nvb; } else if sb == 2u64 { b2 = nvb; } else { b3 = nvb; }\n"
-        f"                    fee_pool = fee_pool.wrapping_add({fee}u64);\n"
-        "                }\n"
-        "            } else {\n"
-        "                err = -5i64;\n"
-        "            }\n"
-        "        }\n"
-        "        if err != 0i64 {\n"
-        "            rc = err;\n"
+        "    if n_ops > 16u64 {\n"
+        "        return -1i64;\n"
+        "    }\n"
+        "    let mut b0: u64 = read_u64_le(state, 0u64);\n"
+        "    let mut b1: u64 = read_u64_le(state, 8u64);\n"
+        "    let seq: u64 = read_u64_le(state, 16u64);\n"
+        "    let mut fee_pool: u64 = read_u64_le(state, 24u64);\n"
+        "    let applied: u64 = read_u64_le(state, 32u64);\n"
+        "    for i in 0..n_ops {\n"
+        "        let base: u64 = (i << 2u64) & 63u64;\n"
+        "        let opc: u64 = ops[base] as u64;\n"
+        "        let sa: u64 = ops[base.wrapping_add(1u64) & 63u64] as u64;\n"
+        "        let sb: u64 = ops[base.wrapping_add(2u64) & 63u64] as u64;\n"
+        "        let amt: u64 = ops[base.wrapping_add(3u64) & 63u64] as u64;\n"
+        "        let va: u64 = if sa == 0u64 { b0 } else { b1 };\n"
+        "        let vb: u64 = if sb == 0u64 { b0 } else { b1 };\n"
+        "        if opc == 1u64 {\n"
+        "            if sa >= 2u64 { return -2i64; }\n"
+        f"            if va.wrapping_add(amt) > {max_bal}u64 {{ return -3i64; }}\n"
+        "            let nv: u64 = va.wrapping_add(amt);\n"
+        "            if sa == 0u64 { b0 = nv; } else { b1 = nv; }\n"
+        "        } else if opc == 2u64 {\n"
+        "            if sa >= 2u64 { return -2i64; }\n"
+        f"            if va < amt.wrapping_add({fee}u64) {{ return -4i64; }}\n"
+        f"            let nv: u64 = va.wrapping_sub(amt.wrapping_add({fee}u64));\n"
+        "            if sa == 0u64 { b0 = nv; } else { b1 = nv; }\n"
+        f"            fee_pool = fee_pool.wrapping_add({fee}u64);\n"
+        "        } else if opc == 3u64 {\n"
+        "            if sa >= 2u64 || sb >= 2u64 || sa == sb { return -2i64; }\n"
+        f"            if va < amt.wrapping_add({fee}u64) {{ return -4i64; }}\n"
+        f"            if vb.wrapping_add(amt) > {max_bal}u64 {{ return -3i64; }}\n"
+        f"            let nva: u64 = va.wrapping_sub(amt.wrapping_add({fee}u64));\n"
+        "            let nvb: u64 = vb.wrapping_add(amt);\n"
+        "            if sa == 0u64 { b0 = nva; } else { b1 = nva; }\n"
+        "            if sb == 0u64 { b0 = nvb; } else { b1 = nvb; }\n"
+        f"            fee_pool = fee_pool.wrapping_add({fee}u64);\n"
         "        } else {\n"
-        "            write_u64_le(state, 0u64, b0);\n"
-        "            write_u64_le(state, 8u64, b1);\n"
-        "            write_u64_le(state, 16u64, b2);\n"
-        "            write_u64_le(state, 24u64, b3);\n"
-        "            write_u64_le(state, 32u64, seq.wrapping_add(n_ops));\n"
-        "            write_u64_le(state, 40u64, fee_pool);\n"
-        "            write_u64_le(state, 48u64, applied.wrapping_add(n_ops));\n"
-        f"            let chk: u64 = b0 ^ b1 ^ b2 ^ b3 ^ fee_pool ^ {chk_salt}u64;\n"
-        "            write_u64_le(state, 56u64, chk);\n"
-        "            rc = fee_pool as i64;\n"
+        "            return -5i64;\n"
         "        }\n"
         "    }\n"
-        "    return rc;\n"
+        "    write_u64_le(state, 0u64, b0);\n"
+        "    write_u64_le(state, 8u64, b1);\n"
+        "    write_u64_le(state, 16u64, seq.wrapping_add(n_ops));\n"
+        "    write_u64_le(state, 24u64, fee_pool);\n"
+        "    write_u64_le(state, 32u64, applied.wrapping_add(n_ops));\n"
+        f"    let chk: u64 = b0 ^ b1 ^ fee_pool ^ {chk_salt}u64;\n"
+        "    write_u64_le(state, 40u64, chk);\n"
+        "    return fee_pool as i64;\n"
         "}"
     )
     stub_code = (
-        "/// @pre writable_const 0 64\n"
+        "/// @pre writable_const 0 48\n"
         "/// @pre readable_const 1 64\n"
         "/// @pre arg_bounds 2 0 16\n"
         "pub fn noble_slab_batch(state: &mut [u8], ops: &[u8], n_ops: u64) -> i64 {\n"
@@ -1599,21 +1553,21 @@ def _gen_noble_t2_slab_batch(rng: random.Random, task_id: str, split_id: str, ti
         cases_json=tuple(cases_json),
     )
     stmt = (
-        "Implement an ATOMIC StoreWorld mutable ledger state-buffer batch commit kernel `noble_slab_batch(state: &mut [u8], ops: &[u8], n_ops: u64) -> i64`.\n"
+        "Implement an ATOMIC StoreWorld 2-vault mutable ledger batch commit kernel `noble_slab_batch(state: &mut [u8], ops: &[u8], n_ops: u64) -> i64`.\n"
         "Required contracts:\n"
-        "  `/// @pre writable_const 0 64`\n"
+        "  `/// @pre writable_const 0 48`\n"
         "  `/// @pre readable_const 1 64`\n"
         "  `/// @pre arg_bounds 2 0 16`\n"
-        "State buffer layout (`state[0..64]`, little-endian `u64`s via `read_u64_le` / `write_u64_le`): `b0@0, b1@8, b2@16, b3@24, seq@32, fee_pool@40, applied@48, checksum@56` (slot `sa` lives at byte offset `(sa & 3u64) << 3u64`).\n"
+        "State buffer layout (`state[0..48]`, little-endian `u64`s via `read_u64_le` / `write_u64_le`): `b0@0, b1@8, seq@16, fee_pool@24, applied@32, checksum@40`.\n"
         "Loop `for i in 0..n_ops` (NEVER `while`/`loop`): each op is 4 bytes in `ops` at `base = (i << 2u64) & 63u64`: `[opcode, sa, sb, amt]`.\n"
-        "Rules (operate on local register copies `b0..b3, fee_pool` so ANY error leaves `state` 100% UNMODIFIED!):\n"
+        "Rules (operate on local register copies `b0, b1, fee_pool` so ANY error returns immediately leaving `state` 100% UNMODIFIED!):\n"
         "1. If `n_ops > 16u64`, return `-1i64`.\n"
-        f"2. `opcode == 1` (credit): require `sa < 4` (else `-2`), `b[sa] + amt <= {max_bal}` (else `-3`), then `b[sa] += amt`.\n"
-        f"3. `opcode == 2` (debit): require `sa < 4` (else `-2`), `b[sa] >= amt + {fee}` (else `-4`), then `b[sa] -= amt + {fee}`, `fee_pool += {fee}`.\n"
-        f"4. `opcode == 3` (transfer): require `sa < 4 && sb < 4 && sa != sb` (else `-2`), `b[sa] >= amt + {fee}` (else `-4`), `b[sb] + amt <= {max_bal}` (else `-3`), then `b[sa] -= amt + {fee}`, `b[sb] += amt`, `fee_pool += {fee}`.\n"
+        f"2. `opcode == 1` (credit): require `sa < 2` (else `-2`), `va + amt <= {max_bal}` (else `-3`), then update selected vault (`sa == 0` -> `b0`, `sa == 1` -> `b1`).\n"
+        f"3. `opcode == 2` (debit): require `sa < 2` (else `-2`), `va >= amt + {fee}` (else `-4`), then subtract `amt + {fee}` from selected vault and add `{fee}` to `fee_pool`.\n"
+        f"4. `opcode == 3` (transfer): require `sa < 2 && sb < 2 && sa != sb` (else `-2`), `va >= amt + {fee}` (else `-4`), `vb + amt <= {max_bal}` (else `-3`), then subtract `amt + {fee}` from `sa`, add `amt` to `sb`, and add `{fee}` to `fee_pool`.\n"
         "5. Any other opcode returns `-5`.\n"
-        "6. If ALL ops succeed, write `b0..b3` to `0..24`, `seq + n_ops` to `32`, `fee_pool` to `40`, `applied + n_ops` to `48`, "
-        f"`b0 ^ b1 ^ b2 ^ b3 ^ fee_pool ^ {chk_salt}u64` to `56`, and return `fee_pool as i64`."
+        "6. If ALL ops succeed, write `b0` to `0`, `b1` to `8`, `seq + n_ops` to `16`, `fee_pool` to `24`, `applied + n_ops` to `32`, "
+        f"`b0 ^ b1 ^ fee_pool ^ {chk_salt}u64` to `40`, and return `fee_pool as i64`."
     )
     return sst.SleepScaleTask(
         task_id=task_id,
@@ -1629,7 +1583,7 @@ def _gen_noble_t2_slab_batch(rng: random.Random, task_id: str, split_id: str, ti
         reference_code=ref_code,
         stub_code=stub_code,
         semantic_fingerprint=sst._fingerprint(
-            "noble_t2_slab_batch",
+            "noble_t2_slab_batch_v2",
             {"fee": fee, "max_bal": max_bal, "chk_salt": chk_salt},
         ),
         noble_spec=spec,

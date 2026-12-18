@@ -1,0 +1,51 @@
+= Vault Note 128 — Sprint 76 `Nemotron-NobleV3-RSI-v1`: Stage-A DEV Pass (`+15.6 pp`), Root-Cause Diagnosis (`chat_template_applied = false`), Clean `HOLD_STAY_DEV`
+:toc:
+
+* **Date:** 2026-12-18
+* **Wave:** `Nemotron-NobleV3-RSI-v1` (Sprint 76 v1 — Real Noble v3 Verified Systems Kernel RSI)
+* **Commits:** `a70f3b08` (frozen prereg + Noble v3 suite + Lattice DAG), `868306e0` (env-var fleet host overrides over RFC-5737 defaults)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Verdict:** `HOLD_STAY_DEV` (`STOP_DEV` at `cluster_gate_g2`, `eval_confirm_peeked = false`, `val_worker_secs = 0.0`, `lockbox_calls = 0`)
+* **Upstream Friction:** `OnixResearch/noble-lang: added eval-json CLI, structured early return, if-expressions, lexical shadowing, and fixed Rust unary ! bitwise-NOT miscompilation on integers -> aa3eb9c5, c0974be9, 0a4f5b67, 65aab001, 4a8db495 (26/26 tests pass); OnixResearch/environment-lab: added native blind single-use noble-nssa-t2 lockbox + prompt contract footer sync -> ed919ef, 5165938 (47/47 tests pass)`.
+
+== 1. What Was Found (Aggregate Receipts Only)
+
+`Nemotron-NobleV3-RSI-v1` ran end-to-end as a typed 16-node Lattice DAG (`workflows/nemotron-noblev3-rsi-v1.ncl`) under event-driven `systemd-run --user --wait` custody (`2h 30m 57s` wall) against live `noble-rust-to-nssa eval-json` (`OnixResearch/noble-lang @ 4a8db495`) across `K = 4` compositional Noble v3 systems clusters (`ct_crypto`, `wire_parse`, `tensor_quant`, `state_ledger`).
+
+* **Pre-GPU Corpus, Router & Lineage (`data-lab audit-multigen-lineage`):** `PASS` (`0` held-out leaks, `0` cross-gen overlaps, `0` within-gen `alpha_ssa_sha256` duplicates, `2500/2500 bps` balance); `positive_control = 1.0`, `rule_kill = 0.0`, `purity = 1.0`, `R1/R2 agreement = 1.0`, `align_cos = 0.8871 >= 0.85`, `OOD/chat false-route = 0.0%`.
+* **Stage A (`G0 → G1`) Passed Cleanly on Real Noble v3 Kernels:**
+  ** `search_g1`: `G0_T0 = 24/56 (42.9%)` → `+18` verified repair recoveries = **`42/56 (75.0%)`** (`14/14` `noble_t1_q4_dot`, `14/14` `noble_t1_tlv_frame`, `14/14` `noble_t1_ct_fold`, `0/14` `noble_t1_slab_op`); `distinct_ratio = 1.0`, `trunc_rate = 0.0172`, `raw_think_hits = 0`.
+  ** `DEV_GUARD_32` (`G0 → G1`): **`12/32 (37.5%) → 17/32 (53.1%, +15.63 pp, 5W:0L, p1 = 0.03125)`**, `0` chat gross losses, `0` coding retention gross losses (`47/48`), admitted clusters `[2, 3]` (`wire_parse`, `ct_crypto`; `ct_crypto` achieved `+3W:0L` on `DEV_CLUSTER_GATE_G1`).
+* **Stage B (`G1 → G2`) Passed Saturation (`SAT_OK`) Then Stopped Cleanly at `cluster_gate_g2` (`HOLD_STAY_DEV`):**
+  ** `search_stage_b`: `G1` mined `15/48` (`12/12` `noble_t2_tlv_stream`, `3/12` `noble_t2_ct_tag_select`, `0/12` `noble_t2_q16_gemv_relu`, `0/12` `noble_t2_slab_batch`); `frozen_G0` mined `15/48` (`12/12` `noble_t2_tlv_stream`, `3/12` `noble_t2_ct_tag_select`).
+  ** `cluster_gate_g2`: `g2_strictly_upgraded = []` (`g2_c2` tied `0W:0L`, `g2_c3` `0W:1L`), triggering clean binding `STOP_DEV` (`0` held-out VAL calls, `0` blind lockbox calls spent).
+* **Budget Accounting:** `dev_secs = 9,045.33s` (exceeded `7,200.0s` DEV cap during single-Spark Stage-B search + training, reinforcing why `v2` trims unrolled `slab_batch` size and `G1`/`G2` per-family search counts), `val_secs = 0.0s`.
+
+== 2. How We Got Here (Root-Cause Diagnosis on DEV Split Only)
+
+Live DEV-only probing of trained `g1_c0`, `g2_c2`, and `g2_c3` adapters on `DEV_CLUSTER_GATE_G1` / `DEV_CLUSTER_GATE_G2` isolated three exact, high-leverage root causes:
+
+1. **Train/Serve Chat-Template Mismatch (`routed_skill_trainer.py:237-255`):** `train_G1_receipt.json` and `train_StageB_receipt.json` logged `"chat_template_applied": false` for `nemotron_moe_surgical`! While vLLM serves Nemotron with `<|im_start|>system\nNOBLE_V3_SYSTEM_PROMPT<|im_end|>\n<|im_start|>user\n...<|im_end|>\n<|im_start|>assistant\n<think></think>`, the trainer tokenized raw `p_text + "\n" + c_text` without `apply_chat_template`, without `NOBLE_V3_SYSTEM_PROMPT`, and without `<|im_end|>`. Combined with under-training (`4` optimizer steps = `0.5` realized epochs), `g2_c2` trained on `12/12` verified `for j in 0..rlen` solutions still emitted `while` on `4/4` `DEV_CLUSTER_GATE_G2` tasks (`E_R2N_UNBOUNDED_LOOP_FORBIDDEN`), and `g1_c0` (`14/14` verified `noble_t1_q4_dot`) regressed `0W:3L` on `E_R2N_MIXED_SIGNEDNESS`. Meanwhile, even with raw-text training on only `3` rows, `g2_c3` already solved `2/4` (`20/20` vectors each) on `DEV_CLUSTER_GATE_G2`.
+2. **4-Slot Unrolled `state_ledger` Burned `~2,500s` DEV GPU with `0/38` Solves:** Without stack arrays `[u64; 4]` in Noble Rust-subset, 4-slot `noble_t1_slab_op` / `noble_t2_slab_batch` forced `3,500–4,900`-char unrolled branches that failed `100%` of the time and pushed `dev_secs` to `9,045s > 7,200s`.
+3. **5 Upstream `noble-lang` Compiler Fixes & 2 `environment-lab` Commits Landed:** Pre-flight smokes exposed and fixed real upstream gaps including a silent Rust miscompilation where unary `!` on integers lowered as C logical NOT (`x == 0`) instead of bitwise NOT (`x ^ mask`), fixed in `OnixResearch/noble-lang @ 4a8db495`.
+
+== 3. Evidence Artifact SHA-256 Manifest
+
+|===
+| Artifact (under `data/evidence/nemotron_noblev3_rsi_v1/`) | SHA-256
+| `budget_ledger.json` | `65b3a7f4e7813e3bef632da6bd7ab7505a78a29f92715303b8629e2b523c8f73`
+| `corpus_summary.json` | `f9f1e97def546effc933ca2d0633c25b7cc403c8c442b1cb0b032eb3b5c86358`
+| `stage_search_g1.json` | `65aa78222b55c5c0702dcc30d14b1e2341e24625890178b89383a02e6231ce24`
+| `gen1_dev_gate.json` | `40a29d7e113bac443daa6a7cc446dc3b86217d676477d82282fcb5e8fa64f894`
+| `stage_search_stage_b.json` | `61bf97aebfb6b809c89244eed5001ad1b6160476cf57f375c3034a5da0b26ef8`
+| `train_G1_receipt.json` | `a9653c67c4db9ca28cef589f742c1dc23ea3243d4cd1d8ed323fff2ae49ff984`
+| `train_StageB_receipt.json` | `fa235633a55be893504dd75e33b7b6dd46a719a844c68bb8d04a44cd5c32d1af`
+| `stage_b_gate_stop_dev.json` | `d6a09576a6f89d7be692c7f24b8c03ddadd9a1b1510e823000fa02adc09dab6b`
+| `final_wave_receipt.json` | `486984935bdebbc9c704615eb944f8ae761290f0c6915228a680b609828788c3`
+|===
+
+== 4. Next Action (`Nemotron-NobleV3-RSI-v2`)
+
+1. Enable exact `apply_chat_template` (`enable_thinking=False` + `NOBLE_V3_SYSTEM_PROMPT` + `<|im_end|>`) for Nemotron in `routed_skill_trainer.py` (`use_chat_template = true`) and train for `6` steps (`grad_accum = 2`, `lr = 2.4e-4`, `kl_beta = 0.05`, `1.0–1.5` realized epochs).
+2. Refactor `state_ledger` (`noble_t1_slab_op` → `noble_t2_slab_batch`) to a concise 2-vault (`vault_a@0, vault_b@8, seq@16, fee_pool@24, applied@32, checksum@40`, 48-byte `&mut [u8]`) atomic StoreWorld ledger with full rollback, synced upstream to `OnixResearch/environment-lab` (`noble-nssa-t2` lockbox) under the Rising-Tide Mandate.
+3. Keep `DEV <= 7,200.0s` cleanly via `--g1-per-family 10 --g2-per-family 8 --repair-turns 2` (projected `~5,500s` DEV, `~3,700s` VAL + 5-cohort blind lockbox).
