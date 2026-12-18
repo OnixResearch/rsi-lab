@@ -1,0 +1,56 @@
+= Vault Note 127: `Nemotron-RepoFix-RSI-v7` — Strong Held-Out `G0 -> G1` (+37.5 pp), Clean `G1 -> G2` `HOLD` (`0` Lockbox Calls)
+:toc:
+
+* **Date:** 2026-12-18
+* **Commit Frozen:** `bf81fff5` (`workflows/nemotron-repofix-rsi-v7.ncl`, `docs/prereg/nemotron-repofix-rsi-v7.md`)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Base Model:** `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
+* **Final Verdict:** `HOLD` at held-out `EVAL_TIER2_24` (`0` blind external lockbox calls spent; single-use `environment-lab @ cdd5880` `python-repo-t2` lockbox preserved untouched)
+* **Upstream Friction:** `none` (`OnixResearch/environment-lab @ cdd5880` clean on `main`).
+
+== 1. Executive Summary
+
+`Nemotron-RepoFix-RSI-v7` restored proven `4`-step `G1` training (`0.80–1.60` realized epochs, `delta_frob 0.90–0.93`) on fresh `--base-seed 2027122244` (`632` prior `v1`–`v6` EVAL identities excluded, `0` lineage overlaps verified by `data-lab audit-multigen-lineage`).
+
+* **All DEV gates passed cleanly under cap (`6,640.41s / 7,200.0s`, `+559.59s` margin):**
+  * **Stage A (`G0 -> G1`) on `DEV_GUARD_32`:** **`19/32 (59.38%) -> 26/32 (81.25%)` (`+21.88 pp`, `7W : 0L`, exact one-sided McNemar `p = 0.007812`)**, admitting `3/4` clusters (`c0`, `c1`, `c3`), `0.0%` truncation, `0` think hits, `0` chat/retention losses, `distinct_ratio = 0.9730`.
+  * **Stage B (`G1 -> G2`) Search:** `SAT_OK` (`1,278.45s`), with `G1` zero-shot transfer on 2-file `quota_leases` (`c1`: `3/7 -> 6/7`, `+42.9 pp`) and `7/7` recovery on `mvcc_compaction` (`c3`).
+  * **Stage B Train + Cluster Gate:** upgraded `g2_c0` (`1W:0L`) and `g2_c3` (`0W:0L` tie) in `2,610.62s`.
+* **Held-Out `eval-stage-b` (`4,585.59s / 7,200.0s` VAL, `100%` bit-exact `B = 1`, `instrument_ok = true`):**
+  * **Strong 1st-gen (`G0 -> G1`) held-out generalization confirmed on `EVAL_TIER1_16`:** `G0_raw = 5/16 (31.25%) -> G1 = 11/16 (68.75%)` (**`+37.50 pp`**).
+  * **Zero retention regression:** `chat_64`: `47/64` (`0` gross losses), `ret_coding_48`: `47/48` (`97.9%`, `0` gross losses), `EVAL_OOD_16`: `7/16 -> 7/16` (`net = 0`), `0.0%` truncation, `0` raw think hits across all arms.
+  * **Clean `HOLD` on `EVAL_TIER2_24` (2-file cross-module repos):** `G2 = 4/24 (16.67%)` matched `G0_raw = 4/24`, `G1 = 4/24`, and `placebo_shuffled = 4/24` (`frozen_G0 = 3/24`, `placebo_wrong_route = 0/24`; `0/5` Berger IUT contrasts passed, `all_5_contrasts_pass = false`). `G2` also regressed Tier-1 relative to `G1` (`11/16 -> 8/16`, `0W : 3L`), failing continual Tier-1 retention (`pass = false`).
+
+== 2. Aggregate Scoreboard & Receipt Digests
+
+[cols="2,1,1,1,1", options="header"]
+|===
+| Pool / Metric | `G0_raw` | `G1` | `G2` | Controls (`frozen` / `wrong_route` / `shuffled`)
+| `DEV_GUARD_32` (Tier-1) | `19/32` (`59.4%`) | **`26/32` (`81.3%`)** (`7W:0L, p=0.0078`) | — | —
+| `EVAL_TIER1_16` (Held-Out Tier-1) | `5/16` (`31.3%`) | **`11/16` (`68.8%`)** | `8/16` (`50.0%`) | `G2 vs G0: 3W:0L`; `G2 vs G1: 0W:3L`
+| `EVAL_TIER2_24` (Held-Out 2-File T2) | `4/24` (`16.7%`) | `4/24` (`16.7%`) | `4/24` (`16.7%`) | `3/24` (`12.5%`) / `0/24` (`0.0%`) / `4/24` (`16.7%`)
+| `EVAL_OOD_16` | `7/16` (`43.8%`) | — | `7/16` (`43.8%`) | `net = 0` (`ood_ok = true`)
+| `chat_64` / `ret_coding_48` | baseline | `0` losses | `47/64` / `47/48` (`0` losses) | `retention_ok = true`, `trunc = 0.0%`
+|===
+
+=== Compute & Artifact SHA-256 Digests
+
+* **Total DEV worker-seconds:** `6,640.41s / 7,200.0s` (`search_g1 = 465.59s`, `train_g1 = 1,430.22s`, `gate_g1 = 855.53s`, `search_stage_b = 1,278.45s`, `train_stage_b = 2,128.91s`, `gate_stage_b = 481.71s`).
+* **Total VAL worker-seconds:** `4,585.59s / 7,200.0s` (`0.0s` blind lockbox).
+* **Receipt digests (16-hex prefix):**
+  * `budget_ledger.json`: `98ac4d1308d6fbe6`
+  * `gen1_dev_gate.json`: `4cc5071057ca326a`
+  * `stage_search_stage_b.json`: `bf7add83bff3b147`
+  * `train_StageB_receipt.json`: `4813b30082e960dc`
+  * `stage_b_eval_confirm.json`: `537ca8e4c76327a3`
+* **Promoted / candidate adapter digests (`adapter_model.safetensors`, 16-hex prefix):**
+  * `g1_c0`: `2fc1bea56bbb4880`, `g1_c1`: `62e19695ad6b2072`, `g1_c2`: `f6c27b1dbfa84b1f` (rejected), `g1_c3`: `44556b89a52c21a5`
+  * `g2_c0`: `89b5ea1fb70421c0`, `g2_c3`: `26466a88594e5010`
+
+== 3. DEV-Only Root-Cause Diagnosis of the `G1 -> G2` Hold
+
+Diagnosed strictly from DEV receipts (zero VAL/EVAL trajectory inspection):
+
+1. **Data starvation on 2-file Tier-2 Stage B (`g2_per_family = 7`):** Only `2/4` clusters crossed `>= 3` mined positives (`g2_c0`: `n_pos = 3`, `g2_c3`: `n_pos = 7`); `c1` (`quota_leases`) had `0` recovered misses (because `G1` already solved `6/7` zero-shot!) so `g2_c1` was not even trained, and `c2` (`dag_pkg`) had `0/7` solved.
+2. **Non-strict `0W:0L` tie admission + high KL drift on `g2_c3`:** `g2_c3` exhibited `mean_kl = 0.2684` (`6.5×` higher than `g2_c0`'s `0.0415`) and was admitted to `skillbank_g2` despite scoring `0W : 0L` on `cluster_gate_g2`, driving the `3`-task Tier-1 continual-retention loss vs `G1` without lifting held-out 2-file Tier-2 pass rate.
+3. **Domain signal lesson:** Multi-file Python repo edits have slow per-rollout turnaround (~`24s`/task) and sparse binary pass/fail feedback, severely capping how many verified `G2` examples fit inside a `7,200s` DEV budget. Domains with **sub-2ms formal verification and structured counterexample diagnostics** (e.g., `OnixResearch/noble-lang` v3 `Fast-VC` / `noble-eval-mcp` / `Rust-to-NSSA` / `v3-foundry` / `v3-tensor`) directly eliminate both bottlenecks.
