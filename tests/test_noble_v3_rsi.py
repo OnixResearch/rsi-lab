@@ -176,3 +176,19 @@ def test_noble_turn2_keeps_verifier_feedback_and_helpers_unless_stuck() -> None:
     t_stuck_turn2 = seen_prompts["t_stuck"][2]
     assert "--- Repair Turn 2 ---" not in t_stuck_turn2
     assert t_seed.reference_code.splitlines()[1].strip() in t_stuck_turn2
+
+
+def test_trainer_daemon_cli_and_atomic_json(tmp_path: Path | None = None) -> None:
+    import tempfile
+    import routed_skill_trainer as rst  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "ready.json"
+        rst._atomic_write_json(p, {"status": "ready", "load_secs": 0.0})
+        assert p.is_file() and not (Path(td) / "ready.json.tmp").exists()
+        assert rst.MAX_REF_CACHE_ENTRIES == 512
+        try:
+            rst.main(["--daemon-dir", td])
+            raise AssertionError("expected E_DAEMON_ARGS when --base-model-dir omitted")
+        except rst.RoutedSkillTrainError as exc:
+            assert exc.code == "E_DAEMON_ARGS"

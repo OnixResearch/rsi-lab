@@ -20,6 +20,7 @@ import gc
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import random
 import re
@@ -283,6 +284,16 @@ def write_peft_adapter_dir(
     cfg_path.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     weights_path = out_dir / "adapter_model.safetensors"
     save_file(dict(lora_state_bf16), str(weights_path))
+    for d in (out_dir.parent, out_dir):
+        try:
+            os.chmod(d, 0o755)
+        except OSError:
+            pass
+    for fp in (cfg_path, weights_path):
+        try:
+            os.chmod(fp, 0o644)
+        except OSError:
+            pass
     sha = hashlib.sha256(weights_path.read_bytes()).hexdigest()
     return {
         "adapter_dir": str(out_dir),
@@ -292,135 +303,165 @@ def write_peft_adapter_dir(
     }
 
 
-def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
-    """Load 30B Nemotron ONCE and train all requested cluster PEFT adapters sequentially."""
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-    import torch.utils.checkpoint as _torch_ckpt
-    from safetensors.torch import load_file  # type: ignore[import-not-found]
-    from transformers import AutoModelForCausalLM, AutoTokenizer  # type: ignore[import-not-found]
+MAX_REF_CACHE_ENTRIES = 512
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    model_arch = str(manifest.get("model_arch", MODEL_ARCH_NEMOTRON))
-    if model_arch not in SUPPORTED_TRAINER_ARCHS:
-        raise RoutedSkillTrainError("E_UNSUPPORTED_MODEL_ARCH", f"Unsupported model_arch={model_arch!r}")
-    base_model_dir = Path(manifest["base_model_dir"])
-    out_receipt = Path(manifest["out_receipt"])
-    rank = int(manifest.get("lora_rank", 16))
-    lora_alpha = float(manifest.get("lora_alpha", 32.0))
-    lr = float(manifest.get("learning_rate", 1.5e-4))
-    kl_beta = float(manifest.get("kl_beta", 0.05))
-    grad_accum = int(manifest.get("grad_accum", 2))
-    max_seq_len = int(manifest.get("max_seq_len", 4096))
-    fail_on_truncate = bool(manifest.get("fail_on_truncate", True))
-    max_epochs = float(manifest.get("max_epochs", 2.0))
-    shared_only = bool(manifest.get("shared_experts_only", False))
-    system_prompt = str(manifest.get("system_prompt", ""))
-    use_chat_template = bool(manifest.get("use_chat_template", model_arch == MODEL_ARCH_QWEN4))
-    jobs: list[dict[str, Any]] = list(manifest["jobs"])
 
-    t_start = time.perf_counter()
-    if model_arch == MODEL_ARCH_QWEN4:
-        from transformers import AutoModelForImageTextToText  # type: ignore[import-not-found]
+class _ResidentTrainerSession:
+    """Loaded 30B base model + surgical LoRA wrappers reusable across one-shot and `--daemon-dir` manifests."""
 
-        tokenizer = AutoTokenizer.from_pretrained(str(base_model_dir), trust_remote_code=True, local_files_only=True)
-        load_kwargs: dict[str, Any] = {
-            "trust_remote_code": True,
-            "local_files_only": True,
-            "use_kernels": False,
-            "low_cpu_mem_usage": True,
-        }
-        if torch.cuda.is_available():
-            load_kwargs["device_map"] = "auto"
-            load_kwargs["max_memory"] = {0: "88GiB", "cpu": "24GiB"}
-        model = AutoModelForImageTextToText.from_pretrained(str(base_model_dir), dtype=torch.bfloat16, **load_kwargs)
-    else:
-        tokenizer = AutoTokenizer.from_pretrained(str(base_model_dir), trust_remote_code=True)
-        load_kwargs = {"trust_remote_code": True, "low_cpu_mem_usage": True}
-        if torch.cuda.is_available():
-            load_kwargs["device_map"] = "auto"
-            load_kwargs["max_memory"] = {0: "80GiB", "cpu": "24GiB"}
-            load_kwargs["offload_buffers"] = True
-        try:
-            model = AutoModelForCausalLM.from_pretrained(str(base_model_dir), dtype=torch.bfloat16, **load_kwargs)
-        except TypeError:
-            load_kwargs.pop("offload_buffers", None)
-            model = AutoModelForCausalLM.from_pretrained(str(base_model_dir), torch_dtype=torch.bfloat16, **load_kwargs)
-    load_secs = round(time.perf_counter() - t_start, 2)
-    print(f"[routed_skill_trainer] loaded {base_model_dir.name} ({model_arch}) in {load_secs}s", flush=True)
+    def __init__(
+        self,
+        *,
+        base_model_dir: Path,
+        model_arch: str,
+        rank: int,
+        lora_alpha: float,
+        shared_only: bool,
+    ) -> None:
+        import torch
+        import torch.nn as nn
+        import torch.nn.functional as F
+        import torch.utils.checkpoint as _torch_ckpt
+        from safetensors.torch import load_file  # type: ignore[import-not-found]
+        from transformers import AutoModelForCausalLM, AutoTokenizer  # type: ignore[import-not-found]
 
-    for _n, p in model.named_parameters():
-        p.requires_grad_(False)
-    if hasattr(model, "config") and hasattr(model.config, "use_cache"):
-        model.config.use_cache = False
-    if hasattr(model, "config") and hasattr(model.config, "text_config") and hasattr(model.config.text_config, "use_cache"):
-        model.config.text_config.use_cache = False
-    if hasattr(model, "gradient_checkpointing_enable"):
-        try:
-            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-        except TypeError:
-            model.gradient_checkpointing_enable()
-    if hasattr(model, "enable_input_require_grads"):
-        model.enable_input_require_grads()
+        if model_arch not in SUPPORTED_TRAINER_ARCHS:
+            raise RoutedSkillTrainError("E_UNSUPPORTED_MODEL_ARCH", f"Unsupported model_arch={model_arch!r}")
+        self.base_model_dir = base_model_dir
+        self.model_arch = model_arch
+        self.rank = int(rank)
+        self.lora_alpha = float(lora_alpha)
+        self.shared_only = bool(shared_only)
+        self._torch = torch
+        self._F = F
+        self._torch_ckpt = _torch_ckpt
+        self._load_file = load_file
 
-    all_pnames = [n for n, _ in model.named_parameters()]
-    target_mod_names = resolve_locked_peft_targets(all_pnames, shared_experts_only=shared_only, model_arch=model_arch)
-    if not target_mod_names:
-        raise RoutedSkillTrainError("E_NO_EDITABLE_TENSORS", "0 locked PEFT target modules matched!")
-    scale = lora_alpha / float(max(1, rank))
+        t_start = time.perf_counter()
+        if model_arch == MODEL_ARCH_QWEN4:
+            from transformers import AutoModelForImageTextToText  # type: ignore[import-not-found]
 
-    class _PEFTLoRALinear(nn.Module):
-        def __init__(self, base: nn.Module, r: int, alpha_scale: float) -> None:
-            super().__init__()
-            self.base = base
-            out_f, in_f = int(base.weight.shape[0]), int(base.weight.shape[1])
-            dev = base.weight.device
-            self.lora_a = nn.Parameter(torch.empty((r, in_f), device=dev, dtype=torch.float32))
-            self.lora_b = nn.Parameter(torch.zeros((out_f, r), device=dev, dtype=torch.float32))
-            self.alpha_scale = float(alpha_scale)
-            self.lora_enabled = True
-            self.reset_lora(seed=42)
+            tokenizer = AutoTokenizer.from_pretrained(str(base_model_dir), trust_remote_code=True, local_files_only=True)
+            load_kwargs: dict[str, Any] = {
+                "trust_remote_code": True,
+                "local_files_only": True,
+                "use_kernels": False,
+                "low_cpu_mem_usage": True,
+            }
+            if torch.cuda.is_available():
+                load_kwargs["device_map"] = "auto"
+                load_kwargs["max_memory"] = {0: "88GiB", "cpu": "24GiB"}
+            model = AutoModelForImageTextToText.from_pretrained(str(base_model_dir), dtype=torch.bfloat16, **load_kwargs)
+        else:
+            tokenizer = AutoTokenizer.from_pretrained(str(base_model_dir), trust_remote_code=True)
+            load_kwargs = {"trust_remote_code": True, "low_cpu_mem_usage": True}
+            if torch.cuda.is_available():
+                load_kwargs["device_map"] = "auto"
+                load_kwargs["max_memory"] = {0: "80GiB", "cpu": "24GiB"}
+                load_kwargs["offload_buffers"] = True
+            try:
+                model = AutoModelForCausalLM.from_pretrained(str(base_model_dir), dtype=torch.bfloat16, **load_kwargs)
+            except TypeError:
+                load_kwargs.pop("offload_buffers", None)
+                model = AutoModelForCausalLM.from_pretrained(str(base_model_dir), torch_dtype=torch.bfloat16, **load_kwargs)
+        self.load_secs = round(time.perf_counter() - t_start, 2)
+        self.tokenizer = tokenizer
+        self.model = model
+        print(f"[routed_skill_trainer] loaded {base_model_dir.name} ({model_arch}) in {self.load_secs}s", flush=True)
 
-        def reset_lora(self, seed: int) -> None:
-            gen = torch.Generator(device="cpu").manual_seed(seed)
-            a_cpu = torch.empty(self.lora_a.shape, dtype=torch.float32)
-            nn.init.kaiming_uniform_(a_cpu, a=math.sqrt(5), generator=gen)
-            with torch.no_grad():
-                self.lora_a.copy_(a_cpu.to(self.lora_a.device))
-                self.lora_b.zero_()
+        for _n, p in model.named_parameters():
+            p.requires_grad_(False)
+        if hasattr(model, "config") and hasattr(model.config, "use_cache"):
+            model.config.use_cache = False
+        if hasattr(model, "config") and hasattr(model.config, "text_config") and hasattr(model.config.text_config, "use_cache"):
+            model.config.text_config.use_cache = False
+        if hasattr(model, "gradient_checkpointing_enable"):
+            try:
+                model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            except TypeError:
+                model.gradient_checkpointing_enable()
+        if hasattr(model, "enable_input_require_grads"):
+            model.enable_input_require_grads()
 
-        def forward(self, x: Any) -> Any:
-            base_out = self.base(x)
-            if not self.lora_enabled:
-                return base_out
-            delta = F.linear(F.linear(x.float(), self.lora_a), self.lora_b) * self.alpha_scale
-            return base_out + delta.to(base_out.dtype)
+        all_pnames = [n for n, _ in model.named_parameters()]
+        target_mod_names = resolve_locked_peft_targets(all_pnames, shared_experts_only=self.shared_only, model_arch=model_arch)
+        if not target_mod_names:
+            raise RoutedSkillTrainError("E_NO_EDITABLE_TENSORS", "0 locked PEFT target modules matched!")
+        scale = self.lora_alpha / float(max(1, self.rank))
 
-    wrappers: dict[str, _PEFTLoRALinear] = {}
-    for mod_name in target_mod_names:
-        parts = mod_name.rsplit(".", 1)
-        parent = model.get_submodule(parts[0]) if len(parts) == 2 else model
-        attr = parts[-1]
-        base_mod = getattr(parent, attr)
-        wr = _PEFTLoRALinear(base_mod, rank, scale)
-        setattr(parent, attr, wr)
-        wrappers[mod_name] = wr
+        class _PEFTLoRALinear(nn.Module):
+            def __init__(self, base: nn.Module, r: int, alpha_scale: float) -> None:
+                super().__init__()
+                self.base = base
+                out_f, in_f = int(base.weight.shape[0]), int(base.weight.shape[1])
+                dev = base.weight.device
+                self.lora_a = nn.Parameter(torch.empty((r, in_f), device=dev, dtype=torch.float32))
+                self.lora_b = nn.Parameter(torch.zeros((out_f, r), device=dev, dtype=torch.float32))
+                self.alpha_scale = float(alpha_scale)
+                self.lora_enabled = True
+                self.reset_lora(seed=42)
 
-    def _set_lora_enabled(flag: bool) -> None:
-        for wr in wrappers.values():
+            def reset_lora(self, seed: int) -> None:
+                gen = torch.Generator(device="cpu").manual_seed(seed)
+                a_cpu = torch.empty(self.lora_a.shape, dtype=torch.float32)
+                nn.init.kaiming_uniform_(a_cpu, a=math.sqrt(5), generator=gen)
+                with torch.no_grad():
+                    self.lora_a.copy_(a_cpu.to(self.lora_a.device))
+                    self.lora_b.zero_()
+
+            def forward(self, x: Any) -> Any:
+                base_out = self.base(x)
+                if not self.lora_enabled:
+                    return base_out
+                delta = F.linear(F.linear(x.float(), self.lora_a), self.lora_b) * self.alpha_scale
+                return base_out + delta.to(base_out.dtype)
+
+        self.wrappers: dict[str, Any] = {}
+        for mod_name in target_mod_names:
+            parts = mod_name.rsplit(".", 1)
+            parent = model.get_submodule(parts[0]) if len(parts) == 2 else model
+            attr = parts[-1]
+            base_mod = getattr(parent, attr)
+            wr = _PEFTLoRALinear(base_mod, self.rank, scale)
+            setattr(parent, attr, wr)
+            self.wrappers[mod_name] = wr
+
+        self.backbone = getattr(model, "backbone", None) if model_arch == MODEL_ARCH_NEMOTRON else None
+        self.lm_head = getattr(model, "lm_head", None) if self.backbone is not None else None
+        self._use_chunked_backbone = bool(
+            self.backbone is not None
+            and self.lm_head is not None
+            and getattr(getattr(model, "config", None), "final_logit_softcapping", None) is None
+        )
+        self._CE_CHUNK_TOKENS = 256
+        # Bounded CPU cache of G0_raw reference logprobs keyed by (system_prompt, use_chat_template, max_seq_len, p_text, c_text)
+        self.ref_cache: dict[str, tuple[Any, int, Any] | None] = {}
+
+        # Step-0 parity check once (`lora_b == 0` -> exact 0.0) + chunked-backbone parity check vs full `model(...)`
+        model.eval()
+        probe_ids = tokenizer("def fn(x: int) -> int:\n    return x + 1", return_tensors="pt")["input_ids"].to(model.device)
+        with torch.no_grad():
+            self._set_lora_enabled(False)
+            lp0_ref = self._seq_logprobs(probe_ids, 4)
+            if self._use_chunked_backbone:
+                lp0_full = self._seq_logprobs_full(probe_ids, 4)
+                bb_diff = float(torch.max(torch.abs(lp0_ref - lp0_full)).cpu().item()) if lp0_ref.numel() > 0 else 0.0
+                if bb_diff >= 1e-3:
+                    raise RoutedSkillTrainError("E_CHUNKED_BACKBONE_SKEW", f"chunked backbone max|diff|={bb_diff:.6e}")
+            self._set_lora_enabled(True)
+            lp0_new = self._seq_logprobs(probe_ids, 4)
+            self.step0_diff = float(torch.max(torch.abs(lp0_new - lp0_ref)).cpu().item()) if lp0_ref.numel() > 0 else 0.0
+        if self.step0_diff >= 1e-3:
+            raise RoutedSkillTrainError("E_ON_POLICY_SKEW", f"Step-0 max|lp_new - lp_ref|={self.step0_diff:.6e}")
+
+    def _set_lora_enabled(self, flag: bool) -> None:
+        for wr in self.wrappers.values():
             wr.lora_enabled = flag
 
-    backbone = getattr(model, "backbone", None) if model_arch == MODEL_ARCH_NEMOTRON else None
-    lm_head = getattr(model, "lm_head", None) if backbone is not None else None
-    _use_chunked_backbone = bool(
-        backbone is not None
-        and lm_head is not None
-        and getattr(getattr(model, "config", None), "final_logit_softcapping", None) is None
-    )
-    _CE_CHUNK_TOKENS = 256
-
-    def _chunked_ce_from_hidden(comp_hidden: Any, comp_targets: Any) -> Any:
+    def _chunked_ce_from_hidden(self, comp_hidden: Any, comp_targets: Any) -> Any:
+        torch = self._torch
+        F = self._F
+        lm_head = self.lm_head
         t_len = int(comp_hidden.shape[1])
         use_ckpt = bool(torch.is_grad_enabled() and comp_hidden.requires_grad)
 
@@ -434,21 +475,23 @@ def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
             return -c_nll.reshape(t_slice.shape)
 
         chunks: list[Any] = []
-        for s in range(0, t_len, _CE_CHUNK_TOKENS):
-            e = min(t_len, s + _CE_CHUNK_TOKENS)
+        for s in range(0, t_len, self._CE_CHUNK_TOKENS):
+            e = min(t_len, s + self._CE_CHUNK_TOKENS)
             h_sl = comp_hidden[:, s:e, :]
             t_sl = comp_targets[:, s:e]
             if use_ckpt:
-                chunks.append(_torch_ckpt.checkpoint(_ce_chunk, h_sl, t_sl, use_reentrant=False))
+                chunks.append(self._torch_ckpt.checkpoint(_ce_chunk, h_sl, t_sl, use_reentrant=False))
             else:
                 chunks.append(_ce_chunk(h_sl, t_sl))
         return torch.cat(chunks, dim=1)
 
-    def _chunked_ce_from_logits(comp_logits_bf16: Any, comp_targets: Any) -> Any:
+    def _chunked_ce_from_logits(self, comp_logits_bf16: Any, comp_targets: Any) -> Any:
+        torch = self._torch
+        F = self._F
         t_len = int(comp_logits_bf16.shape[1])
         chunks: list[Any] = []
-        for s in range(0, t_len, _CE_CHUNK_TOKENS):
-            e = min(t_len, s + _CE_CHUNK_TOKENS)
+        for s in range(0, t_len, self._CE_CHUNK_TOKENS):
+            e = min(t_len, s + self._CE_CHUNK_TOKENS)
             c_logits = comp_logits_bf16[:, s:e, :].float()
             c_targs = comp_targets[:, s:e]
             c_nll = F.cross_entropy(
@@ -459,265 +502,397 @@ def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
             chunks.append(-c_nll.reshape(c_targs.shape))
         return torch.cat(chunks, dim=1)
 
-    def _seq_logprobs_full(input_ids: Any, comp_start: int) -> Any:
+    def _seq_logprobs_full(self, input_ids: Any, comp_start: int) -> Any:
         start_idx = max(0, comp_start - 1)
-        out = model(input_ids=input_ids, use_cache=False)
+        out = self.model(input_ids=input_ids, use_cache=False)
         comp_logits = out.logits[:, start_idx:-1, :]
         comp_targets = input_ids[:, start_idx + 1 :]
         if comp_logits.shape[1] == 0 or comp_targets.shape[1] == 0:
-            return comp_logits.new_zeros((comp_logits.shape[0], 0), dtype=torch.float32)
-        return _chunked_ce_from_logits(comp_logits, comp_targets)
+            return comp_logits.new_zeros((comp_logits.shape[0], 0), dtype=self._torch.float32)
+        return self._chunked_ce_from_logits(comp_logits, comp_targets)
 
-    def _seq_logprobs(input_ids: Any, comp_start: int) -> Any:
+    def _seq_logprobs(self, input_ids: Any, comp_start: int) -> Any:
         start_idx = max(0, comp_start - 1)
         comp_targets = input_ids[:, start_idx + 1 :]
         if comp_targets.shape[1] == 0:
-            return torch.zeros((input_ids.shape[0], 0), device=input_ids.device, dtype=torch.float32)
-        if _use_chunked_backbone:
-            bb_out = backbone(input_ids=input_ids, use_cache=False)
+            return self._torch.zeros((input_ids.shape[0], 0), device=input_ids.device, dtype=self._torch.float32)
+        if self._use_chunked_backbone:
+            bb_out = self.backbone(input_ids=input_ids, use_cache=False)
             hidden = bb_out.last_hidden_state if hasattr(bb_out, "last_hidden_state") else bb_out[0]
             comp_hidden = hidden[:, start_idx:-1, :]
             if comp_hidden.shape[1] == 0:
-                return torch.zeros((input_ids.shape[0], 0), device=input_ids.device, dtype=torch.float32)
-            return _chunked_ce_from_hidden(comp_hidden, comp_targets)
-        return _seq_logprobs_full(input_ids, comp_start)
+                return self._torch.zeros((input_ids.shape[0], 0), device=input_ids.device, dtype=self._torch.float32)
+            return self._chunked_ce_from_hidden(comp_hidden, comp_targets)
+        return self._seq_logprobs_full(input_ids, comp_start)
 
-    def _load_init_adapter(init_dir: Path) -> None:
-        sd = load_file(str(init_dir / "adapter_model.safetensors"), device="cpu")
+    def _load_init_adapter(self, init_dir: Path) -> None:
+        sd = self._load_file(str(init_dir / "adapter_model.safetensors"), device="cpu")
         loaded = 0
-        with torch.no_grad():
-            for mod_name, wr in wrappers.items():
+        with self._torch.no_grad():
+            for mod_name, wr in self.wrappers.items():
                 ka = f"base_model.model.{mod_name}.lora_A.weight"
                 kb = f"base_model.model.{mod_name}.lora_B.weight"
                 if ka in sd and kb in sd:
                     wr.lora_a.copy_(sd[ka].float().to(wr.lora_a.device))
                     wr.lora_b.copy_(sd[kb].float().to(wr.lora_b.device))
                     loaded += 1
-        if loaded != len(wrappers):
-            raise RoutedSkillTrainError("E_INIT_ADAPTER_MISMATCH", f"Loaded {loaded}/{len(wrappers)} from {init_dir}")
+        if loaded != len(self.wrappers):
+            raise RoutedSkillTrainError("E_INIT_ADAPTER_MISMATCH", f"Loaded {loaded}/{len(self.wrappers)} from {init_dir}")
 
-    def _export_state_bf16() -> tuple[dict[str, Any], float]:
+    def _export_state_bf16(self) -> tuple[dict[str, Any], float]:
+        torch = self._torch
         sd: dict[str, Any] = {}
         frob_sq = 0.0
         with torch.no_grad():
-            for mod_name, wr in wrappers.items():
+            for mod_name, wr in self.wrappers.items():
                 delta = (wr.lora_b @ wr.lora_a) * wr.alpha_scale
                 frob_sq += float(torch.sum(delta * delta).cpu().item())
                 sd[f"base_model.model.{mod_name}.lora_A.weight"] = wr.lora_a.detach().to(torch.bfloat16).cpu().contiguous()
                 sd[f"base_model.model.{mod_name}.lora_B.weight"] = wr.lora_b.detach().to(torch.bfloat16).cpu().contiguous()
         return sd, math.sqrt(frob_sq)
 
-    # Step-0 parity check once (`lora_b == 0` -> exact 0.0) + chunked-backbone parity check vs full `model(...)`
-    model.eval()
-    probe_ids = tokenizer("def fn(x: int) -> int:\n    return x + 1", return_tensors="pt")["input_ids"].to(model.device)
-    with torch.no_grad():
-        _set_lora_enabled(False)
-        lp0_ref = _seq_logprobs(probe_ids, 4)
-        if _use_chunked_backbone:
-            lp0_full = _seq_logprobs_full(probe_ids, 4)
-            bb_diff = float(torch.max(torch.abs(lp0_ref - lp0_full)).cpu().item()) if lp0_ref.numel() > 0 else 0.0
-            if bb_diff >= 1e-3:
-                raise RoutedSkillTrainError("E_CHUNKED_BACKBONE_SKEW", f"chunked backbone max|diff|={bb_diff:.6e}")
-        _set_lora_enabled(True)
-        lp0_new = _seq_logprobs(probe_ids, 4)
-        step0_diff = float(torch.max(torch.abs(lp0_new - lp0_ref)).cpu().item()) if lp0_ref.numel() > 0 else 0.0
-    if step0_diff >= 1e-3:
-        raise RoutedSkillTrainError("E_ON_POLICY_SKEW", f"Step-0 max|lp_new - lp_ref|={step0_diff:.6e}")
+    def run_manifest(self, manifest: Mapping[str, Any], *, include_load_secs: bool = False) -> dict[str, Any]:
+        torch = self._torch
+        model_arch = str(manifest.get("model_arch", MODEL_ARCH_NEMOTRON))
+        base_model_dir = Path(manifest["base_model_dir"])
+        rank = int(manifest.get("lora_rank", 16))
+        lora_alpha = float(manifest.get("lora_alpha", 32.0))
+        shared_only = bool(manifest.get("shared_experts_only", False))
+        if (
+            model_arch != self.model_arch
+            or base_model_dir != self.base_model_dir
+            or rank != self.rank
+            or abs(lora_alpha - self.lora_alpha) > 1e-6
+            or shared_only != self.shared_only
+        ):
+            raise RoutedSkillTrainError(
+                "E_DAEMON_CONFIG_MISMATCH",
+                f"Manifest ({model_arch}, {base_model_dir}, r={rank}, a={lora_alpha}, shared={shared_only}) "
+                f"does not match resident session ({self.model_arch}, {self.base_model_dir}, r={self.rank}, a={self.lora_alpha}, shared={self.shared_only})",
+            )
 
-    job_receipts: list[dict[str, Any]] = []
-    total_train_steps = 0
-    total_train_secs = 0.0
-    # Cache tokenized inputs & G0_raw reference logprobs on CPU per unique (prompt, completion) across jobs!
-    ref_cache: dict[str, tuple[Any, int, Any] | None] = {}
+        out_receipt = Path(manifest["out_receipt"])
+        lr = float(manifest.get("learning_rate", 1.5e-4))
+        kl_beta = float(manifest.get("kl_beta", 0.05))
+        grad_accum = int(manifest.get("grad_accum", 2))
+        max_seq_len = int(manifest.get("max_seq_len", 4096))
+        fail_on_truncate = bool(manifest.get("fail_on_truncate", True))
+        max_epochs = float(manifest.get("max_epochs", 2.0))
+        system_prompt = str(manifest.get("system_prompt", ""))
+        use_chat_template = bool(manifest.get("use_chat_template", model_arch == MODEL_ARCH_QWEN4))
+        jobs: list[dict[str, Any]] = list(manifest["jobs"])
 
-    def _get_cached_ref(p_text: str, c_text: str) -> tuple[Any, int, Any] | None:
-        key = hashlib.sha256((p_text + "\0" + c_text).encode("utf-8")).hexdigest()
-        if key in ref_cache:
-            return ref_cache[key]
-        full_ids_cpu, p_len = tokenize_training_pair(
-            tokenizer,
-            p_text,
-            c_text,
-            max_seq_len=max_seq_len,
-            model_arch=model_arch,
-            system_prompt=system_prompt,
-            use_chat_template=use_chat_template,
-        )
-        if full_ids_cpu.shape[1] >= max_seq_len:
-            if fail_on_truncate:
-                raise RoutedSkillTrainError(
-                    "VOID_TRAJ_TRUNCATED",
-                    f"Training trajectory length {int(full_ids_cpu.shape[1])} >= max_seq_len={max_seq_len}",
-                )
-            ref_cache[key] = None
-            return None
-        with torch.no_grad():
-            _set_lora_enabled(False)
-            lp_ref = _seq_logprobs(full_ids_cpu.to(model.device), p_len).cpu()
-        if lp_ref.numel() == 0:
-            ref_cache[key] = None
-            return None
-        ref_cache[key] = (full_ids_cpu, p_len, lp_ref)
-        return ref_cache[key]
+        t_run = time.perf_counter()
+        job_receipts: list[dict[str, Any]] = []
+        total_train_steps = 0
+        total_train_secs = 0.0
 
-    for j_idx, job in enumerate(jobs):
-        job_name = str(job["adapter_name"])
-        out_dir = Path(job["out_adapter_dir"])
-        init_dir_raw = job.get("init_adapter_dir")
-        seed = int(job.get("seed", 20261206 + j_idx * 97))
-        placebo_shuf = bool(job.get("placebo_shuffled", False))
-        pos_path = Path(job["sft_jsonl"])
-        rep_path = Path(job["replay_jsonl"])
-        pos_rows = [json.loads(l) for l in pos_path.read_text(encoding="utf-8").splitlines() if l.strip()] if pos_path.is_file() else []
-        rep_rows = [json.loads(l) for l in rep_path.read_text(encoding="utf-8").splitlines() if l.strip()] if rep_path.is_file() else []
-        req_steps = int(job.get("max_steps", 20))
-        job_lr = float(job.get("learning_rate", lr))
-        unique_ids = {str(r.get("task_id", i)) for i, r in enumerate(pos_rows + rep_rows)}
-        eff_steps = compute_dynamic_step_cap(
-            requested_steps=req_steps,
-            n_unique_samples=len(unique_ids),
-            grad_accum=grad_accum,
-            max_epochs=max_epochs,
-            n_pos_samples=len(pos_rows),
-            has_replay=len(rep_rows) > 0,
-        )
-        if not pos_rows or eff_steps <= 0:
-            job_receipts.append({"adapter_name": job_name, "skipped": True, "reason": "no_positive_samples"})
-            continue
+        def _get_cached_ref(p_text: str, c_text: str) -> tuple[Any, int, Any] | None:
+            key = hashlib.sha256(
+                f"{system_prompt}\0{int(use_chat_template)}\0{max_seq_len}\0{p_text}\0{c_text}".encode("utf-8")
+            ).hexdigest()
+            if key in self.ref_cache:
+                return self.ref_cache[key]
+            if len(self.ref_cache) >= MAX_REF_CACHE_ENTRIES:
+                self.ref_cache.clear()
+            full_ids_cpu, p_len = tokenize_training_pair(
+                self.tokenizer,
+                p_text,
+                c_text,
+                max_seq_len=max_seq_len,
+                model_arch=model_arch,
+                system_prompt=system_prompt,
+                use_chat_template=use_chat_template,
+            )
+            if full_ids_cpu.shape[1] >= max_seq_len:
+                if fail_on_truncate:
+                    raise RoutedSkillTrainError(
+                        "VOID_TRAJ_TRUNCATED",
+                        f"Training trajectory length {int(full_ids_cpu.shape[1])} >= max_seq_len={max_seq_len}",
+                    )
+                self.ref_cache[key] = None
+                return None
+            with torch.no_grad():
+                self._set_lora_enabled(False)
+                lp_ref = self._seq_logprobs(full_ids_cpu.to(self.model.device), p_len).cpu()
+            if lp_ref.numel() == 0:
+                self.ref_cache[key] = None
+                return None
+            self.ref_cache[key] = (full_ids_cpu, p_len, lp_ref)
+            return self.ref_cache[key]
 
-        # Reset or warm-start LoRA weights
-        if init_dir_raw:
-            _load_init_adapter(Path(init_dir_raw))
-        else:
-            for k_i, wr in enumerate(wrappers.values()):
-                wr.reset_lora(seed=seed + k_i * 13)
+        for j_idx, job in enumerate(jobs):
+            job_name = str(job["adapter_name"])
+            out_dir = Path(job["out_adapter_dir"])
+            init_dir_raw = job.get("init_adapter_dir")
+            seed = int(job.get("seed", 20261206 + j_idx * 97))
+            placebo_shuf = bool(job.get("placebo_shuffled", False))
+            pos_path = Path(job["sft_jsonl"])
+            rep_path = Path(job["replay_jsonl"])
+            pos_rows = [json.loads(l) for l in pos_path.read_text(encoding="utf-8").splitlines() if l.strip()] if pos_path.is_file() else []
+            rep_rows = [json.loads(l) for l in rep_path.read_text(encoding="utf-8").splitlines() if l.strip()] if rep_path.is_file() else []
+            req_steps = int(job.get("max_steps", 20))
+            job_lr = float(job.get("learning_rate", lr))
+            unique_ids = {str(r.get("task_id", i)) for i, r in enumerate(pos_rows + rep_rows)}
+            eff_steps = compute_dynamic_step_cap(
+                requested_steps=req_steps,
+                n_unique_samples=len(unique_ids),
+                grad_accum=grad_accum,
+                max_epochs=max_epochs,
+                n_pos_samples=len(pos_rows),
+                has_replay=len(rep_rows) > 0,
+            )
+            if not pos_rows or eff_steps <= 0:
+                job_receipts.append({"adapter_name": job_name, "skipped": True, "reason": "no_positive_samples"})
+                continue
 
-        batches, verdict_corr = build_cluster_schedule(
-            recovered_misses=pos_rows,
-            in_cluster_replay=rep_rows,
-            exact_steps=eff_steps,
-            grad_accum=grad_accum,
-            seed=seed,
-            placebo_shuffled=placebo_shuf,
-            preserve_replay_order=bool(job.get("preserve_replay_order", False)),
-        )
+            if init_dir_raw:
+                self._load_init_adapter(Path(init_dir_raw))
+            else:
+                for k_i, wr in enumerate(self.wrappers.values()):
+                    wr.reset_lora(seed=seed + k_i * 13)
 
-        lora_params = [p for wr in wrappers.values() for p in (wr.lora_a, wr.lora_b)]
-        opt = torch.optim.AdamW(lora_params, lr=job_lr, weight_decay=0.0)
-        model.train()
-        t_j = time.perf_counter()
-        losses: list[float] = []
-        kls: list[float] = []
+            batches, verdict_corr = build_cluster_schedule(
+                recovered_misses=pos_rows,
+                in_cluster_replay=rep_rows,
+                exact_steps=eff_steps,
+                grad_accum=grad_accum,
+                seed=seed,
+                placebo_shuffled=placebo_shuf,
+                preserve_replay_order=bool(job.get("preserve_replay_order", False)),
+            )
 
-        for step_i, mb in enumerate(batches):
-            lr_mult = cosine_lr_multiplier(step_i, len(batches))
-            for pg in opt.param_groups:
-                pg["lr"] = job_lr * lr_mult
-            opt.zero_grad(set_to_none=True)
-            step_loss = 0.0
-            step_kl = 0.0
-            valid_mb = 0
-            for rec in mb:
-                p_text = str(rec.get("prompt", ""))
-                c_text = str(rec.get("completion", ""))
-                cached = _get_cached_ref(p_text, c_text)
-                if cached is None:
-                    continue
-                full_ids_cpu, p_len, lp_ref_cpu = cached
-                full_ids = full_ids_cpu.to(model.device)
-                lp_ref = lp_ref_cpu.to(model.device)
-                _set_lora_enabled(True)
-                lp_cur = _seq_logprobs(full_ids, p_len)
-                if lp_cur.numel() == 0:
-                    continue
-                sft_nll = -lp_cur.mean()
-                kl = (torch.exp(torch.clamp(lp_ref - lp_cur, -10.0, 10.0)) - (lp_ref - lp_cur) - 1.0).mean()
-                loss = (sft_nll + kl_beta * kl) / float(len(mb))
-                loss.backward()
-                step_loss += float(loss.detach().cpu().item())
-                step_kl += float(kl.detach().cpu().item()) / float(len(mb))
-                valid_mb += 1
-                del loss, sft_nll, kl, lp_cur, lp_ref, full_ids
-            if valid_mb > 0:
-                torch.nn.utils.clip_grad_norm_(lora_params, 1.0)
-                opt.step()
-                losses.append(step_loss)
-                kls.append(step_kl)
+            lora_params = [p for wr in self.wrappers.values() for p in (wr.lora_a, wr.lora_b)]
+            opt = torch.optim.AdamW(lora_params, lr=job_lr, weight_decay=0.0)
+            self.model.train()
+            t_j = time.perf_counter()
+            losses: list[float] = []
+            kls: list[float] = []
+
+            for step_i, mb in enumerate(batches):
+                lr_mult = cosine_lr_multiplier(step_i, len(batches))
+                for pg in opt.param_groups:
+                    pg["lr"] = job_lr * lr_mult
+                opt.zero_grad(set_to_none=True)
+                step_loss = 0.0
+                step_kl = 0.0
+                valid_mb = 0
+                for rec in mb:
+                    p_text = str(rec.get("prompt", ""))
+                    c_text = str(rec.get("completion", ""))
+                    cached = _get_cached_ref(p_text, c_text)
+                    if cached is None:
+                        continue
+                    full_ids_cpu, p_len, lp_ref_cpu = cached
+                    full_ids = full_ids_cpu.to(self.model.device)
+                    lp_ref = lp_ref_cpu.to(self.model.device)
+                    self._set_lora_enabled(True)
+                    lp_cur = self._seq_logprobs(full_ids, p_len)
+                    if lp_cur.numel() == 0:
+                        continue
+                    sft_nll = -lp_cur.mean()
+                    kl = (torch.exp(torch.clamp(lp_ref - lp_cur, -10.0, 10.0)) - (lp_ref - lp_cur) - 1.0).mean()
+                    loss = (sft_nll + kl_beta * kl) / float(len(mb))
+                    loss.backward()
+                    step_loss += float(loss.detach().cpu().item())
+                    step_kl += float(kl.detach().cpu().item()) / float(len(mb))
+                    valid_mb += 1
+                    del loss, sft_nll, kl, lp_cur, lp_ref, full_ids
+                if valid_mb > 0:
+                    torch.nn.utils.clip_grad_norm_(lora_params, 1.0)
+                    opt.step()
+                    losses.append(step_loss)
+                    kls.append(step_kl)
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+            j_secs = round(time.perf_counter() - t_j, 2)
+            total_train_steps += len(losses)
+            total_train_secs += j_secs
+            sd_bf16, frob = self._export_state_bf16()
+            export_info = write_peft_adapter_dir(
+                out_dir=out_dir,
+                lora_state_bf16=sd_bf16,
+                rank=rank,
+                lora_alpha=lora_alpha,
+                target_modules=target_modules_for_arch(model_arch, shared_experts_only=shared_only),
+            )
+            del opt
+            gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-        j_secs = round(time.perf_counter() - t_j, 2)
-        total_train_steps += len(losses)
-        total_train_secs += j_secs
-        sd_bf16, frob = _export_state_bf16()
-        export_info = write_peft_adapter_dir(
-            out_dir=out_dir,
-            lora_state_bf16=sd_bf16,
-            rank=rank,
-            lora_alpha=lora_alpha,
-            target_modules=target_modules_for_arch(model_arch, shared_experts_only=shared_only),
-        )
-        del opt
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+            alloc_gb = (torch.cuda.memory_allocated() / 1e9) if torch.cuda.is_available() else 0.0
+            print(
+                f"[routed_skill_trainer] done adapter={job_name} steps={len(losses)}/{eff_steps} "
+                f"loss={losses[-1] if losses else 0.0:.4f} kl={sum(kls)/max(1,len(kls)):.4f} "
+                f"frob={frob:.4f} secs={j_secs}s ({j_secs/max(1,len(losses)):.2f}s/step) gpu_gb={alloc_gb:.2f}",
+                flush=True,
+            )
+            job_receipts.append(
+                export_info
+                | {
+                    "adapter_name": job_name,
+                    "skipped": False,
+                    "init_from": str(init_dir_raw) if init_dir_raw else "G0_raw",
+                    "n_pos": len(pos_rows),
+                    "n_replay": len(rep_rows),
+                    "n_unique": len(unique_ids),
+                    "requested_steps": req_steps,
+                    "executed_steps": len(losses),
+                    "realized_epochs": round((len(losses) * grad_accum) / max(1.0, float(len(unique_ids))), 3),
+                    "final_loss": round(losses[-1], 6) if losses else 0.0,
+                    "mean_kl": round(sum(kls) / max(1, len(kls)), 6),
+                    "delta_frob": round(frob, 6),
+                    "verdict_corr": verdict_corr,
+                    "elapsed_secs": j_secs,
+                    "secs_per_step": round(j_secs / max(1, len(losses)), 3),
+                }
+            )
 
-        alloc_gb = (torch.cuda.memory_allocated() / 1e9) if torch.cuda.is_available() else 0.0
-        print(
-            f"[routed_skill_trainer] done adapter={job_name} steps={len(losses)}/{eff_steps} "
-            f"loss={losses[-1] if losses else 0.0:.4f} kl={sum(kls)/max(1,len(kls)):.4f} "
-            f"frob={frob:.4f} secs={j_secs}s ({j_secs/max(1,len(losses)):.2f}s/step) gpu_gb={alloc_gb:.2f}",
-            flush=True,
-        )
-        job_receipts.append(
-            export_info
-            | {
-                "adapter_name": job_name,
-                "skipped": False,
-                "init_from": str(init_dir_raw) if init_dir_raw else "G0_raw",
-                "n_pos": len(pos_rows),
-                "n_replay": len(rep_rows),
-                "n_unique": len(unique_ids),
-                "requested_steps": req_steps,
-                "executed_steps": len(losses),
-                "realized_epochs": round((len(losses) * grad_accum) / max(1.0, float(len(unique_ids))), 3),
-                "final_loss": round(losses[-1], 6) if losses else 0.0,
-                "mean_kl": round(sum(kls) / max(1, len(kls)), 6),
-                "delta_frob": round(frob, 6),
-                "verdict_corr": verdict_corr,
-                "elapsed_secs": j_secs,
-                "secs_per_step": round(j_secs / max(1, len(losses)), 3),
-            }
-        )
+        reported_load = self.load_secs if include_load_secs else 0.0
+        elapsed_run = round(time.perf_counter() - t_run + reported_load, 2)
+        receipt = {
+            "schema": "nemotron_routed_skill.train_receipt.v1",
+            "model_arch": model_arch,
+            "chat_template_applied": use_chat_template,
+            "base_model_dir": str(base_model_dir),
+            "target_module_count": len(self.wrappers),
+            "shared_experts_only": shared_only,
+            "lora_rank": rank,
+            "lora_alpha": lora_alpha,
+            "kl_beta": kl_beta,
+            "grad_accum": grad_accum,
+            "step0_max_lp_diff": round(self.step0_diff, 8),
+            "load_secs": reported_load,
+            "resident_daemon": not include_load_secs,
+            "total_train_steps": total_train_steps,
+            "total_train_secs": round(total_train_secs, 2),
+            "mean_secs_per_step": round(total_train_secs / max(1, total_train_steps), 3),
+            "total_elapsed_secs": elapsed_run,
+            "jobs": job_receipts,
+        }
+        _atomic_write_json(out_receipt, receipt)
+        return receipt
 
-    receipt = {
-        "schema": "nemotron_routed_skill.train_receipt.v1",
-        "model_arch": model_arch,
-        "chat_template_applied": use_chat_template,
-        "base_model_dir": str(base_model_dir),
-        "target_module_count": len(wrappers),
-        "shared_experts_only": shared_only,
-        "lora_rank": rank,
-        "lora_alpha": lora_alpha,
-        "kl_beta": kl_beta,
-        "grad_accum": grad_accum,
-        "step0_max_lp_diff": round(step0_diff, 8),
-        "load_secs": load_secs,
-        "total_train_steps": total_train_steps,
-        "total_train_secs": round(total_train_secs, 2),
-        "mean_secs_per_step": round(total_train_secs / max(1, total_train_steps), 3),
-        "total_elapsed_secs": round(time.perf_counter() - t_start, 2),
-        "jobs": job_receipts,
-    }
-    out_receipt.parent.mkdir(parents=True, exist_ok=True)
-    out_receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return receipt
+
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o644)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
+    """Load 30B Nemotron ONCE and train all requested cluster PEFT adapters sequentially."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    session = _ResidentTrainerSession(
+        base_model_dir=Path(manifest["base_model_dir"]),
+        model_arch=str(manifest.get("model_arch", MODEL_ARCH_NEMOTRON)),
+        rank=int(manifest.get("lora_rank", 16)),
+        lora_alpha=float(manifest.get("lora_alpha", 32.0)),
+        shared_only=bool(manifest.get("shared_experts_only", False)),
+    )
+    return session.run_manifest(manifest, include_load_secs=True)
+
+
+def serve_trainer_daemon(
+    daemon_dir: Path,
+    *,
+    base_model_dir: Path,
+    model_arch: str = MODEL_ARCH_NEMOTRON,
+    rank: int = 16,
+    lora_alpha: float = 32.0,
+    shared_only: bool = False,
+    poll_secs: float = 0.5,
+) -> None:
+    """Offline `--network none` resident trainer daemon: loads 30B BF16 base weights ONCE and serves queued manifests."""
+    pending_dir = daemon_dir / "pending"
+    done_dir = daemon_dir / "done"
+    failed_dir = daemon_dir / "failed"
+    for d in (pending_dir, done_dir, failed_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    ready_file = daemon_dir / "ready.json"
+    if ready_file.exists():
+        ready_file.unlink()
+    session = _ResidentTrainerSession(
+        base_model_dir=base_model_dir,
+        model_arch=model_arch,
+        rank=rank,
+        lora_alpha=lora_alpha,
+        shared_only=shared_only,
+    )
+    _atomic_write_json(
+        ready_file,
+        {
+            "status": "ready",
+            "pid": os.getpid(),
+            "base_model_dir": str(base_model_dir),
+            "model_arch": model_arch,
+            "lora_rank": rank,
+            "lora_alpha": lora_alpha,
+            "shared_experts_only": shared_only,
+            "load_secs": session.load_secs,
+            "step0_max_lp_diff": round(session.step0_diff, 8),
+            "target_module_count": len(session.wrappers),
+        },
+    )
+    print(f"[routed_skill_trainer] daemon ready at {daemon_dir} (load_secs={session.load_secs}s)", flush=True)
+    while True:
+        reqs = sorted(pending_dir.glob("*.manifest.json"), key=lambda p: p.stat().st_mtime)
+        if not reqs:
+            time.sleep(poll_secs)
+            continue
+        req_path = reqs[0]
+        req_id = req_path.name[: -len(".manifest.json")]
+        processing = pending_dir / f"{req_id}.processing"
+        try:
+            os.replace(req_path, processing)
+        except OSError:
+            continue
+        try:
+            manifest = json.loads(processing.read_text(encoding="utf-8"))
+            rcpt = session.run_manifest(manifest, include_load_secs=False)
+            _atomic_write_json(done_dir / f"{req_id}.receipt.json", rcpt)
+            processing.unlink(missing_ok=True)
+            print(f"[routed_skill_trainer] daemon completed {req_id} in {rcpt['total_elapsed_secs']}s", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            _atomic_write_json(
+                failed_dir / f"{req_id}.error.json",
+                {"request_id": req_id, "error_type": type(exc).__name__, "error": str(exc)},
+            )
+            processing.unlink(missing_ok=True)
+            print(f"[routed_skill_trainer] daemon FAILED {req_id}: {exc}", flush=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Nemotron-RoutedSkill-RSI-v1 Single-Load Multi-Cluster PEFT Trainer")
-    p.add_argument("--manifest", required=True)
+    p = argparse.ArgumentParser(description="Nemotron-RoutedSkill-RSI Single-Load / Resident Multi-Cluster PEFT Trainer")
+    p.add_argument("--manifest", default="", help="One-shot training manifest JSON path")
+    p.add_argument("--daemon-dir", default="", help="Run as offline resident daemon watching <dir>/pending/*.manifest.json")
+    p.add_argument("--base-model-dir", default="", help="Required with --daemon-dir")
+    p.add_argument("--model-arch", default=MODEL_ARCH_NEMOTRON)
+    p.add_argument("--lora-rank", type=int, default=16)
+    p.add_argument("--lora-alpha", type=float, default=32.0)
+    p.add_argument("--shared-experts-only", action="store_true")
     args = p.parse_args(argv)
+    if args.daemon_dir:
+        if not args.base_model_dir:
+            raise RoutedSkillTrainError("E_DAEMON_ARGS", "--daemon-dir requires --base-model-dir")
+        serve_trainer_daemon(
+            Path(args.daemon_dir),
+            base_model_dir=Path(args.base_model_dir),
+            model_arch=str(args.model_arch),
+            rank=int(args.lora_rank),
+            lora_alpha=float(args.lora_alpha),
+            shared_only=bool(args.shared_experts_only),
+        )
+        return 0
+    if not args.manifest:
+        raise RoutedSkillTrainError("E_MISSING_MANIFEST", "Provide either --manifest or --daemon-dir")
     run_multi_cluster_manifest(Path(args.manifest))
     return 0
 

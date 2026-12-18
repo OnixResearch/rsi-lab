@@ -1,0 +1,41 @@
+= Vault Note 133: Sprint 76 `Nemotron-NobleV3-RSI-v6` — First Strict `G0 -> G1 -> G2` Weight-Space Upgrade on Noble v3 Tier-2 (`g2_c0`: `+2W:0L` vs `G1`, `+1W:0L` vs `G0`)
+:revdate: 2026-12-18
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v6
+:commit_sha: 650f1288
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 6,719.67s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Major Multi-Generation Milestone (`G0 -> G1 -> G2` on Real Noble v3 Systems Kernels):*
+  ** *Stage A (`G0 -> G1`) PASSED:* Restoring paired-example `grad_accum = 2` (`4` steps, `lr = 1.8e-4`, `chat_template_applied = true`) admitted ALL `3/3` trained clusters (`[0, 2, 3]`) and drove `DEV_GUARD_32` by **`+21.88 pp` (`8W : 1L`, exact one-sided McNemar `p1 = 0.019531`)** with `0` chat losses, `0` retention losses, and `reload_max_diff = 0.0`.
+  ** *Stage B Search (`search_stage_b`) PASSED Saturation (`g2_saturation_ok = true`):* Both upstream Rising-Tide fixes (`OnixResearch/noble-lang @ 504b1883`, `OnixResearch/environment-lab @ f1faa4d`) immediately delivered `3/4` saturated Tier-2 clusters (`[0, 1, 2]`), with `G1` already outscoring `frozen_G0` **`13/20 (65%)` vs `10/20 (50%)`** (`q16_gemv_relu: 5/5 vs 3/5`, `slab_batch: 3/5 vs 2/5`, `tlv_stream: 5/5 vs 5/5`; `trunc_rate = 0.0`, `think_hits = 0`).
+  ** *First Strict `G2 > G1 > G0` Weight-Space Upgrade (`DEV_CLUSTER_GATE_G2`):* `g2_c0` (`noble_t2_q16_gemv_relu`, `loss = 0.0357`, `delta_frob = 0.9368`) strictly beat BOTH `G1` (`+2W : 0L`) and `G0` (`+1W : 0L`) on held-out `DEV_CG2` (`upgraded = true`).
+* *Why `v6` Stopped Cleanly at `cluster_gate_g2` (`len(g2_strictly_upgraded) = 1 < 2`, `0` VAL/Lockbox Calls):*
+  ** With only `3` Stage-B steps (`0.6` epoch) and `kl_beta = 0.05` tethering back to `G0`, `g2_c2` (`noble_t2_tlv_stream`, `5/5` clean `for _step in 0..32u64` training examples) still emitted `while` on `DEV_CG2` (`E_R2N_UNBOUNDED_LOOP_FORBIDDEN`), and `g2_c1` (`noble_t2_slab_batch`, trained from `G0_raw` for `3` steps, `delta_frob = 0.5866`) was 1 `mut` keyword / 1 `.wrapping_xor` typo / 1 checksum constant short (`0W : 0L`).
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v6`) | Gate / Cap
+| `prepare-corpus` + `data-lab` | `PASS` (`1,240` prior excluded, `0` leaks/dups, `align_cos = 0.9338`) | `PASS`, `>= 0.85`
+| `search_g1` (`32` Tier-1 tasks) | `24/32` (`75.0%`, `13` T0 + `11` rec), `409.96s` | `distinct >= 0.90`, `trunc <= 0.05`
+| `train_g1` (`3` clusters × `4` steps, `grad_accum=2`) | `1,194.23s` (`chat_template_applied = true`) | `<= 0.25`
+| `DEV_GUARD_32` (`G0 -> G1`) | `+21.88 pp` (`8W:1L`, `p1 = 0.019531`), admitted `[0, 2, 3]` | `net >= 3`, `p1 <= 0.10`
+| `search_stage_b` (`20` `G1` + `20` `frozen_G0`) | `G1: 13/20 (65%)` vs `frozen_G0: 10/20 (50%)`, clusters `[0, 1, 2]`, `965.0s` | `>= 2` clusters with `>= 3`
+| `train_stage_b` (`9` jobs × `3` steps, `grad_accum=2`) | `2,369.82s` (`g2_c0=0.0357`, `g2_c1=0.0280`, `g2_c2=0.0162`) | `placebo` loss `0.38–0.49`
+| `DEV_CLUSTER_GATE_G2` (`gate_stage_b`, `554.89s`) | `g2_c0`: `+2W:0L` vs `G1`, `+1W:0L` vs `G0` (`upgraded=true`); `g2_c1`/`g2_c2`: `0W:0L` | `>= 2` upgraded clusters
+| Total DEV / VAL / Lockbox | `6,719.67s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+== 3. Next Action (3-Spark Fleet Speedup + `Nemotron-NobleV3-RSI-v7`)
+
+* Deploy resident `--network none` `nemotron-trainer-daemon` on `spark-a0a0` (eliminating `~800s` of cold BF16 model reloads across Stage A & Stage B) + warm `nemotron-peer` vLLM server on `spark-e442` (`2×` inference wall-clock speedup via existing `--peer-endpoint` / `--peer-host` support).
+* Reinvest the saved `800s` DEV trainer-load budget into Stage-B convergence (`--g2-steps 4 --frozen-steps 4 --grad-accum 2 --g2-lr 2.2e-4 --frozen-lr 2.2e-4 --kl-beta 0.02`) so `g2_c1` and `g2_c2` overcome `G0`'s `while`/`.wrapping_xor` priors alongside `g2_c0`.
+
+== 4. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: none (OnixResearch/noble-lang @ 504b1883 exact buffer-diff offset and OnixResearch/environment-lab @ f1faa4d binary-layout spec both verified live in v6)`.

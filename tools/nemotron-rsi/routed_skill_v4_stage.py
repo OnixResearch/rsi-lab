@@ -531,6 +531,30 @@ def _run_remote_trainer_v4(
     local_m = ws / f"train_{tag}_manifest.json"
     v2._write_json(local_m, manifest)
     lfr._rsync_to(local_m, lfr.FORK_HOST, f"{rem_work}/train_{tag}_manifest.json")
+
+    daemon_dir = os.environ.get("RSI_TRAINER_DAEMON_DIR", "").strip()
+    if daemon_dir:
+        req_id = f"{ws.name}_{tag}_{int(time.time())}"
+        wait_cmd = (
+            f"set -euo pipefail; "
+            f"test -f {daemon_dir}/ready.json; "
+            f"mkdir -p {daemon_dir}/pending {daemon_dir}/done {daemon_dir}/failed; "
+            f"cp {rem_work}/train_{tag}_manifest.json {daemon_dir}/pending/{req_id}.manifest.json.tmp; "
+            f"mv {daemon_dir}/pending/{req_id}.manifest.json.tmp {daemon_dir}/pending/{req_id}.manifest.json; "
+            f"while [ ! -f {daemon_dir}/done/{req_id}.receipt.json ] && [ ! -f {daemon_dir}/failed/{req_id}.error.json ]; do "
+            f"  sleep 0.5; "
+            f"done; "
+            f"if [ -f {daemon_dir}/failed/{req_id}.error.json ]; then "
+            f"  cat {daemon_dir}/failed/{req_id}.error.json >&2; exit 1; "
+            f"fi; "
+            f"chmod -R a+rX {rem_adapters} 2>/dev/null || true"
+        )
+        lfr._ssh(lfr.FORK_HOST, wait_cmd, timeout=ssh_timeout_s)
+        raw = lfr._ssh(lfr.FORK_HOST, f"cat {manifest['out_receipt']}")
+        rcpt = json.loads(raw)
+        v2._write_json(ws / f"train_{tag}_receipt.json", rcpt)
+        return rcpt
+
     trainer_img = _trainer_image(ws)
     cmd = (
         f"set -euo pipefail; "
