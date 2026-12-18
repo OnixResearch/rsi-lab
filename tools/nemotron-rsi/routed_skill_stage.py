@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import os
 import random
 import subprocess
 import sys
@@ -49,12 +50,14 @@ RS_EVAL_OOD_FAMILIES: tuple[str, ...] = (
     "ss_oof_bv64_gray_window_opt",
 )
 
-BASE_MODEL_DIR_DEFAULT = "/workspace/models/nemotron-3.5-lightning-30b-a3b-bf16"
+BASE_MODEL_DIR_DEFAULT = os.environ.get(
+    "RSI_BASE_MODEL_DIR", f"{lfr.MODELS_ROOT}/nemotron-3.5-lightning-30b-a3b-bf16"
+)
 BASE_MODEL_ID_DEFAULT = "nemotron-3.5-lightning-30b-a3b-bf16"
-PARENT_ENDPOINT_DEFAULT = "http://192.0.2.10:8101/v1"
-FORK_ENDPOINT_DEFAULT = "http://192.0.2.11:8102/v1"
-REMOTE_WORK_RS = "/workspace/nemotron-rsi-work/routed_skill"
-REMOTE_ADAPTERS_ROOT = "/workspace/nemotron-rsi-work/routed_skill/adapters"
+PARENT_ENDPOINT_DEFAULT = lfr.PARENT_URL
+FORK_ENDPOINT_DEFAULT = lfr.FORK_URL
+REMOTE_WORK_RS = f"{lfr.REMOTE_HOME}/nemotron-rsi-work/routed_skill"
+REMOTE_ADAPTERS_ROOT = f"{REMOTE_WORK_RS}/adapters"
 
 MAX_TRUNC_RATE = 0.05
 MIN_DISTINCT_RATIO = 0.90
@@ -420,9 +423,9 @@ def _restart_vllm_lora_server(
         f"docker run -d --name {container_name} --device nvidia.com/gpu=all --ipc=host "
         f"  -p {port}:{port} "
         f"  -v {lfr.MODELS_ROOT}:{lfr.MODELS_ROOT}:ro "
-        f"  -v /workspace/nemotron-rsi-work:/workspace/nemotron-rsi-work:ro "
-        f"  -v /workspace/.cache/vllm:/root/.cache/vllm "
-        f"  -v /workspace/.cache/flashinfer:/root/.cache/flashinfer "
+        f"  -v {lfr.REMOTE_HOME}/nemotron-rsi-work:{lfr.REMOTE_HOME}/nemotron-rsi-work:ro "
+        f"  -v {lfr.REMOTE_HOME}/.cache/vllm:/root/.cache/vllm "
+        f"  -v {lfr.REMOTE_HOME}/.cache/flashinfer:/root/.cache/flashinfer "
         f"  {lfr.VLLM_IMAGE} "
         f"  --model {base_model_dir} "
         f"  --served-model-name {served_model_name} "

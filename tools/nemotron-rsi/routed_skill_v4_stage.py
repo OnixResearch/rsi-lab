@@ -34,8 +34,8 @@ BASE_MODEL_DIR_DEFAULT = rss1.BASE_MODEL_DIR_DEFAULT
 BASE_MODEL_ID_DEFAULT = rss1.BASE_MODEL_ID_DEFAULT
 PARENT_ENDPOINT_DEFAULT = rss1.PARENT_ENDPOINT_DEFAULT
 FORK_ENDPOINT_DEFAULT = rss1.FORK_ENDPOINT_DEFAULT
-REMOTE_WORK_RS4 = "/workspace/nemotron-rsi-work/routed_skill_v4"
-REMOTE_ADAPTERS_RS4 = "/workspace/nemotron-rsi-work/routed_skill_v4/adapters"
+REMOTE_WORK_RS4 = f"{lfr.REMOTE_HOME}/nemotron-rsi-work/routed_skill_v4"
+REMOTE_ADAPTERS_RS4 = f"{REMOTE_WORK_RS4}/adapters"
 
 ALL_CIDS: tuple[int, ...] = (0, 1, 2, 3)
 MAX_TRUNC_RATE = 0.05
@@ -130,8 +130,8 @@ def _load_run_cfg(ws: Path) -> dict[str, Any]:
 def _remote_paths(ws: Path) -> tuple[str, str, str]:
     cfg = _load_run_cfg(ws)
     tag = str(cfg.get("remote_tag", "routed_skill_v4"))
-    work = f"/workspace/nemotron-rsi-work/{tag}"
-    return work, f"{work}/adapters", f"/workspace/nemotron-rsi-work/code_{tag}"
+    work = f"{lfr.REMOTE_HOME}/nemotron-rsi-work/{tag}"
+    return work, f"{work}/adapters", f"{lfr.REMOTE_HOME}/nemotron-rsi-work/code_{tag}"
 
 
 def _use_hot_lora_parent(ws: Path) -> bool:
@@ -525,7 +525,7 @@ def _run_remote_trainer_v4(
         f"  -e HF_HUB_OFFLINE=1 "
         f"  -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True "
         f"  -v {lfr.MODELS_ROOT}:{lfr.MODELS_ROOT}:ro "
-        f"  -v /workspace/nemotron-rsi-work:/workspace/nemotron-rsi-work "
+        f"  -v {lfr.REMOTE_HOME}/nemotron-rsi-work:{lfr.REMOTE_HOME}/nemotron-rsi-work "
         f"  --entrypoint bash "
         f"  {trainer_img} -c '"
         f"    python3 {rem_code}/nemotron-rsi/routed_skill_trainer.py "

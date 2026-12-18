@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import PurePosixPath
 import shlex
 import subprocess
@@ -32,7 +33,7 @@ REQUIRED_ADAPTER_FILES: tuple[str, ...] = (
     "adapter_config.json",
     "adapter_model.safetensors",
 )
-DEFAULT_ALLOWED_ROOT = "/workspace/nemotron-rsi-work"
+DEFAULT_ALLOWED_ROOT = f"{os.environ.get('RSI_REMOTE_HOME', '/workspace').rstrip('/')}/nemotron-rsi-work"
 DEFAULT_MAX_LORAS = 16
 
 

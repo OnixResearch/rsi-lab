@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -53,14 +54,15 @@ from weight_editor.edit_plan import (  # noqa: E402
     validate_edit_plan,
 )
 
-PARENT_HOST = "user@192.0.2.10"
-FORK_HOST = "user@192.0.2.11"
-PARENT_URL = "http://192.0.2.10:8101/v1"
-FORK_URL = "http://192.0.2.11:8102/v1"
+REMOTE_HOME = os.environ.get("RSI_REMOTE_HOME", "/workspace").rstrip("/")
+PARENT_HOST = os.environ.get("RSI_PARENT_HOST", "user@192.0.2.10")
+FORK_HOST = os.environ.get("RSI_FORK_HOST", "user@192.0.2.11")
+PARENT_URL = os.environ.get("RSI_PARENT_ENDPOINT", "http://192.0.2.10:8101/v1")
+FORK_URL = os.environ.get("RSI_FORK_ENDPOINT", "http://192.0.2.11:8102/v1")
 VLLM_IMAGE = "vllm/vllm-openai:v0.27.1"
-MODELS_ROOT = "/workspace/models"
-REMOTE_WORK = "/workspace/nemotron-rsi-work/phase3"
-DEFAULT_WS = Path("/workspace/git/rwkv-clm/data/evidence/nemotron_rsi_phase3")
+MODELS_ROOT = os.environ.get("RSI_MODELS_ROOT", f"{REMOTE_HOME}/models")
+REMOTE_WORK = f"{REMOTE_HOME}/nemotron-rsi-work/phase3"
+DEFAULT_WS = Path(f"{REMOTE_HOME}/git/rwkv-clm/data/evidence/nemotron_rsi_phase3")
 
 
 def _utc_now() -> str:
