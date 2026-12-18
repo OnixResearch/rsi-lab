@@ -1,0 +1,43 @@
+= Vault Note 132: Sprint 76 `Nemotron-NobleV3-RSI-v5` — Controlled `grad_accum = 1` vs `grad_accum = 2` Ablation Finding (`HOLD_STAY_DEV`)
+:revdate: 2026-12-18
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v5
+:commit_sha: 1d5667d2
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 2,766.56s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Controlled Ablation Finding (`v2` vs `v4` vs `v5`):*
+  ** `search_g1` succeeded cleanly at `30/40` (`75.0%`: `q4_dot = 10/10`, `tlv_frame = 10/10`, `ct_fold = 9/10`, `slab_op = 1/10`, `trunc_rate = 0.0`, `distinct_ratio = 0.9881`, `raw_think_hits = 0`, `567.17s`).
+  ** `g1_c3` (`noble_t1_ct_fold`) again delivered **`+6W : 0L`** on `DEV_GUARD_32` (`0/8 -> 6/8`) and `+2W : 0L` on `DEV_CG1`, with `0` chat losses, `0` retention losses, and `reload_max_diff = 0.0`.
+  ** However, `grad_accum = 1` (`1` single task per optimizer step) caused high-variance single-example overfitting specifically on `g1_c0` (`noble_t1_q4_dot`, where each task carries distinct random `bias`/`scale_q8`/`clamp_lim` constants): `g1_c0` hit `final_loss = 0.0198` (`3.4×` worse than `v2`'s `0.0058` at `grad_accum = 2`), passed `DEV_CG1` at `0W:0L`, and lost `-2L` on `DEV_GUARD_32` (`3/8 -> 1/8`), dragging overall `DEV_GUARD_32` from `+6W:0L (p1 = 0.0156)` to `+6W:2L (+12.50 pp, p1 = 0.1445 > 0.10)`.
+  ** Across `v2` (`grad_accum = 2`), `v4` (`grad_accum = 1`), and `v5` (`grad_accum = 1`), every single `g1_c0` regression (`-1L` on `v4` `DEV_CG1`, `-2L` on `v5` `DEV_GUARD_32`) occurred exclusively under `grad_accum = 1`, whereas `v2` (`grad_accum = 2`) achieved `final_loss = 0.0058` and `0` losses across all `3/3` clusters (`[0, 2, 3]`) plus zero-shot `G1 -> Tier-2` transfer.
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v5`) | Gate / Cap
+| `prepare-corpus` + `data-lab audit-multigen-lineage` | `PASS` (`1,056` prior excluded, `0` leaks/dups, `align_cos = 0.9372`) | `PASS`, `>= 0.85`
+| `search_g1` (`40` Tier-1 tasks, `<= 2` turns) | `30/40` (`75.0%`, `13` T0 + `17` rec), `567.17s` | `distinct >= 0.90`, `trunc <= 0.05`
+| `train_g1` (`3` clusters × `5` steps, `grad_accum=1`) | `955.98s` (`chat_template_applied = true`, `final_loss = 0.0135..0.0274`) | `<= 0.25`
+| `DEV_GUARD_32` (`G0 -> G1`) | `11/32 -> 15/32` (`+12.50 pp`, `6W:2L`, `p1 = 0.1445`) | `net >= 3`, `p1 <= 0.10`, `0` chat/ret loss
+| `DEV_GUARD_32` per-family (`G0 -> G1`) | `ct_fold: 0/8 -> 6/8 (+6W:0L)`, `q4_dot: 3/8 -> 1/8 (0W:2L)`, `tlv_frame: 8/8 -> 8/8`, `slab_op: 0/8 -> 0/8` | —
+| Total DEV / VAL / Lockbox | `2,766.56s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+* *Key Artifact SHA-256s:*
+  ** `router_g1_sha256`: `756184e004de8b538b33bc9ce8d0ab0954de06339c7c6f65b59f207b21029580`
+  ** `g1_c0` (`adapter_model.safetensors`): `6f99c84094b2456c24e694022732d77495a1d5a6d3c40292cf79008c45eeb80a`
+  ** `g1_c2` (`adapter_model.safetensors`): `db26fa81ed50dec0005ae044654a7de644daaa884dc5e20d8da0e62d7cbfee48`
+  ** `g1_c3` (`adapter_model.safetensors`): `87088359f055e5464c13774bf7918096dd362230d2e21bf4239c00211d2159fd`
+
+== 3. Next Action (`Nemotron-NobleV3-RSI-v6`)
+
+* Restore `v2`-proven paired-example `grad_accum = 2` for both Stage A (`--g1-per-family 8 --max-steps 4 --grad-accum 2 --lr 1.8e-4`, averaging `2` distinct Tier-1 tasks per gradient step over `1.0` full epoch) and Stage B (`--g2-per-family 5 --g2-steps 3 --frozen-steps 3 --grad-accum 2 --lr 2.0e-4 --replay-t1-ratio 1`, accumulating `1` Tier-2 `pos` + `1` Tier-1 `rep` in the *same* gradient step with zero oscillation), keeping DEV `~6,474s` (`3` clusters) / `~7,084s` (`4` clusters) `<= 7,200.0s` while retaining both upstream fixes (`noble-lang @ 504b1883`, `environment-lab @ f1faa4d`).
+
+== 4. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: none (OnixResearch/noble-lang @ 504b1883 and OnixResearch/environment-lab @ f1faa4d clean and verified)`.
