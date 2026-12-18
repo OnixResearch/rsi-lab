@@ -14,8 +14,9 @@
 1. **Restored Full-Power `DEV_GUARD_32` (`--guard-per-family 8`) + `min_t2_diff = 0.0` for `noble_t1_to_t2`:**
    - `v2`'s `DEV_GUARD_24` (`6`/family) achieved `3W:0L (p1 = 0.125 > 0.10)`, whereas `DEV_GUARD_32` (`8`/family) achieved `5W:0L (p1 = 0.03125 < 0.05)` in `v1`.
    - `routed_skill_v4_stage.py:1302` sets `min_t2_diff = 0.0` for `noble_t1_to_t2` (Tier-1 `G0` stays strictly gated inside `[0.15, 0.70]`; Tier-2 stays capped at `<= 0.70` and gated by Stage-B `g2_saturation_ok` requiring `>= 2` clusters with `>= 3` verified Tier-2 solves).
-2. **Concise `NOBLE_V3_SYSTEM_PROMPT` (`~1,200` chars vs `~2,300` chars) + Upstream `.wrapping_neg()` (`OnixResearch/noble-lang @ 90d6e948`):**
-   - Cuts ~330 tokens from every training/inference prompt (reducing chat-template `secs_per_step` from `63.3s` → `~45s`) while preserving every compiler rule, and unlocks idiomatic `eq.wrapping_neg()` `@ct` masking upstream.
+2. **Preserved Full `v2` `NOBLE_V3_SYSTEM_PROMPT` (with 1-shot `example_kernel` anchor) + Upstream `.wrapping_neg()` (`OnixResearch/noble-lang @ 90d6e948`):**
+   - Initial `v3` attempt without `example_kernel` failed `search-g1` hygiene (`VOID_HARNESS_DEFECT: distinct=0.8889 < 0.90, trunc=0.0417, 14/32`), proving `example_kernel` is essential (`0.975–0.987` distinct, `0.0` trunc, `60–70%` solves in `v2`). Restored full `v2` prompt + `.wrapping_neg()` (`OnixResearch/noble-lang @ 90d6e948`, `27/27` tests).
+   - At `v2`'s measured `63s/step`, `3`-cluster DEV (`search_g1 ~500s + train_g1 ~1,145s + gate_g1 ~1,280s + search_stage_b ~1,100s + train_stage_b ~2,090s + gate_stage_b ~450s`) projects `~6,565s <= 7,200.0s`, guarded fail-closed by `_enforce_dev_budget_cap`.
 3. **100% Exclusion of Both `v1` and `v2` Exposed Pools & Exact `v2`-Anchored DEV Budget (`<= 7,200.0s`):**
    - Excludes all `8` `v1` + `v2` DEV/EVAL manifests on fresh `--base-seed 2028031501`.
    - `--g1-per-family 8 --g2-per-family 6 --max-steps 4 --lr 2.6e-4 --g2-steps 3 --g2-lr 2.8e-4 --frozen-steps 3 --frozen-lr 2.8e-4 --replay-t1-ratio 1` (`1.0` full epoch per adapter, keeping worst-case `4/4`-cluster DEV comfortably inside `7,200.0s` with early fail-closed `_enforce_dev_budget_cap` guards).
