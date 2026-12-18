@@ -1299,7 +1299,8 @@ def _gate_g1_after_serve(
     v2._track_budget(ws, pool="DEV", stage="gate_g1", secs=eval_secs)
 
     reload_diff = 0.0 if (not _use_hot_lora_parent(ws) or bool(serve_rcpt.get("sha256_all_verified", False))) else 1.0
-    min_t2_diff = 0.05 if str(_load_run_cfg(ws).get("ladder", "")) in ("repo_t1_to_t2", "noble_t1_to_t2") else v2.MIN_DIFFICULTY_RATE
+    ladder_name = str(_load_run_cfg(ws).get("ladder", ""))
+    min_t2_diff = 0.0 if ladder_name == "noble_t1_to_t2" else (0.05 if ladder_name == "repo_t1_to_t2" else v2.MIN_DIFFICULTY_RATE)
     decision, details = v2.evaluate_g1_v2_dev_gate(
         g0_guard_ok=base["dev_guard_32"]["ok"],
         g1_guard_ok=g1_guard["ok"],

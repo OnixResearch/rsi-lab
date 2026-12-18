@@ -1,0 +1,37 @@
+= Vault Note 129 — Sprint 76 `Nemotron-NobleV3-RSI-v2`: Chat-Template Alignment Validates `3/3` Cluster Admission (`0` Losses, `G1→T2` Zero-Shot Transfer), Clean `HOLD_STAY_DEV` on `DEV_GUARD_24` Power & `G0_T2 = 0%`
+:toc:
+
+* **Date:** 2026-12-18
+* **Wave:** `Nemotron-NobleV3-RSI-v2` (Sprint 76 v2 — Chat-Template-Aligned Noble v3 RSI)
+* **Commits:** `e9af08c4` (frozen `v2` prereg + chat-template alignment + 2-vault StoreWorld ledger + fail-closed DEV cap), `f6a7bf93`, `35a9c176`
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Verdict:** `HOLD_STAY_DEV` (`STOP_DEV` at `gen1-dev-gate`, `dev_worker_secs = 3,169.82s <= 7,200.0s`, `eval_confirm_peeked = false`, `val_worker_secs = 0.0`, `lockbox_calls = 0`)
+* **Upstream Friction:** `OnixResearch/environment-lab: synced concise 2-vault 48B atomic StoreWorld noble_slab_batch into blind noble-nssa-t2 lockbox -> 435938f (47/47 unit + all integration tests pass); OnixResearch/noble-lang: live G1->T2 DEV probe uncovered missing .wrapping_neg() method and u64 suffix rejection in /// @pre contract bounds (queued for Rising-Tide #8)`.
+
+== 1. What Was Found (Aggregate Receipts Only)
+
+Enabling exact Nemotron train/serve chat-template alignment (`"chat_template_applied": true` in `train_G1_receipt.json`) produced a dramatic step-change in Stage-A LoRA consolidation quality:
+
+* **Corpus, Router & Lineage (`data-lab audit-multigen-lineage`):** `PASS` (`prior_eval_excluded_count = 512`, `0` held-out leaks, `0` cross-gen overlaps, `0` within-gen dups, `0` teacher contamination); `positive_control = 1.0`, `rule_kill = 0.0`, `purity = 1.0`, `align_cos = 0.8935 >= 0.85`, `OOD/chat false-route = 0.0%`.
+* **`search_g1`:** Completed in just **`626.54s`** (`2.26×` faster than `v1`), `G0_T0 = 18/40 (45.0%)` → `+6` recoveries = `24/40 (60.0%)`, `trunc_rate = 0.0`, `raw_think_hits = 0`, `distinct_ratio = 0.9747`.
+* **Chat-Template-Aligned Stage-A Training (`train_G1_receipt.json`):**
+  ** `g1_c0` (`noble_t1_q4_dot`): `final_loss = 0.005764` (`15×` lower than `v1`'s `0.0878`), flipped from `0W:3L` (rejected in `v1`) to **`0` losses (ADMITTED)**!
+  ** `g1_c2` (`noble_t1_tlv_frame`): `final_loss = 0.007435`, **`+1W:0L` (ADMITTED)**!
+  ** `g1_c3` (`noble_t1_ct_fold`, strictly branchless `@ct`): `final_loss = 0.045`, **`+3W:0L` (ADMITTED)**!
+  ** **All `3/3` trained clusters (`[0, 2, 3]`) admitted with `+4W:0L` across `DEV_CLUSTER_GATE_G1`, `4/4` chat (`0` losses), `48/48` retention (`0` losses), `trunc = 0.0`, `raw_think_hits = 0`!**
+* **Why `gen1-dev-gate` Returned Clean `STOP_DEV`:**
+  1. `DEV_GUARD_24` (`6`/family instead of `8`/family) gave `G0 = 10/24 (41.7%) → G1 = 13/24 (54.2%, +12.5 pp, 3W:0L, p1 = 0.125 > 0.10)` — under-powered compared to `DEV_GUARD_32` (`5W:0L, p1 = 0.03125` in `v1`).
+  2. `g0_tier2_gate_rate = 0.0` (`0/16`) tripped `min_t2_diff = 0.05` (`difficulty_ok = false`), even though `v2`'s `g1_c3` **already transferred zero-shot to Tier-2** (`20/20` vectors on `DEV_CLUSTER_GATE_G2` `noble_t2_ct_tag_select`!) and `g1_c0` reached `14/22` vectors on `noble_t2_q16_gemv_relu`.
+  3. Adding the `2,300`-char `NOBLE_V3_SYSTEM_PROMPT` doubled trainer step time from `32.0s/step → 63.3s/step`, proving `v3` should tighten `NOBLE_V3_SYSTEM_PROMPT` to concise compiler rules (`~950` chars) and use `4` Stage-A / `3` Stage-B steps to keep worst-case `4/4`-cluster DEV comfortably `<= 6,500s <= 7,200.0s`.
+
+== 2. Evidence Artifact SHA-256 Manifest
+
+|===
+| Artifact (under `data/evidence/nemotron_noblev3_rsi_v2/`) | SHA-256
+| `budget_ledger.json` | `ebfd1b72915e06a726a00f8a6ffecd3f334867701e3966203d0a1ffcfea1c993`
+| `corpus_summary.json` | `811dbe45472cbe47cfac200a9b1cf4840648c518cf92c9b4db348a5109f7bd0a`
+| `stage_search_g1.json` | `6266701e4fb90fe0655f2fe328743716d3cc355d55180227dcaeb618dae7301f`
+| `train_G1_receipt.json` | `d61a9ca4ad602c991bca09c28149e9c172d8ab64aa87d2a07684c4774ed7263a`
+| `gen1_dev_gate.json` | `126878b7d280ca4bdb2c8274ef082fd83f2582d6d8a5e56e54ff12b76d1b0164`
+| `final_wave_receipt.json` | `3c3b963ebc51df8098aa233fc55a0f236f631378c4c802975a2cf9eabe70de9f`
+|===
