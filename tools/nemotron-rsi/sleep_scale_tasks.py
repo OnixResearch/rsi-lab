@@ -180,10 +180,33 @@ class SleepScaleTask:
     stub_code: str
     semantic_fingerprint: str
     repo_spec: Any = None
+    noble_spec: Any = None
 
     def format_prompt(self, *, helper_snippets: Sequence[str] = ()) -> str:
         if self.repo_spec is not None:
             return f"Task ID: {self.task_id}\n{self.problem_statement}"
+        if self.noble_spec is not None:
+            ex_lines = []
+            for idx, (args, exp) in enumerate(self.public_examples):
+                arg_str = ", ".join(repr(a) for a in args)
+                ex_lines.append(f"  Example {idx + 1}: {self.fn_name}({arg_str}) == {exp!r}")
+            helper_block = ""
+            if helper_snippets:
+                joined = "\n\n".join(s.strip()[:SS_MAX_HELPER_SNIPPET_CHARS] for s in helper_snippets[:1] if s.strip())
+                if joined:
+                    helper_block = (
+                        "\nVerified Noble v3 reference pattern from your own prior solved kernel in this family (adapt to this task's exact constants):\n"
+                        f"```rust\n{joined}\n```\n"
+                    )
+            return (
+                f"Task ID: {self.task_id}\n"
+                f"Function signature:\n```rust\n{self.signature}\n```\n\n"
+                f"Specification:\n{self.problem_statement}\n\n"
+                "Public examples:\n"
+                + "\n".join(ex_lines)
+                + helper_block
+                + "\n\nEmit ONLY the complete Noble Rust-subset function starting with the exact `/// @` contract lines listed in Specification above (do NOT add extra `@post` or `@ct` lines) inside a single ```rust block."
+            )
         ex_lines = []
         for idx, (args, exp) in enumerate(self.public_examples):
             arg_str = ", ".join(repr(a) for a in args)
@@ -208,6 +231,8 @@ class SleepScaleTask:
     def format_reference_completion(self) -> str:
         if self.repo_spec is not None:
             return self.reference_code
+        if self.noble_spec is not None:
+            return f"```rust\n{self.reference_code}\n```"
         return f"```python\n{self.reference_code}\n```"
 
     def canonicalize_verified_output(self, raw_text: str) -> tuple[str, str]:
@@ -224,6 +249,11 @@ class SleepScaleTask:
                 canon = rt.format_repo_patch(parsed, self.repo_spec.editable_files)
                 return canon, canon
             return raw_text, raw_text
+        if self.noble_spec is not None:
+            import noble_v3_tasks as nt  # noqa: PLC0415
+
+            code = nt.extract_noble_rust_solution(raw_text)
+            return code, f"```rust\n{code.strip()}\n```"
         code = extract_python_solution(raw_text)
         return code, f"```python\n{code.strip()}\n```"
 
@@ -235,6 +265,18 @@ class SleepScaleTask:
         turn_idx: int,
         helper_snippets: Sequence[str] = (),
     ) -> str:
+        if self.noble_spec is not None:
+            base = self.format_prompt(helper_snippets=helper_snippets)
+            return (
+                f"{base}\n\n"
+                f"--- Repair Turn {turn_idx} ---\n"
+                f"Your previous Noble kernel failed `noble-rust-to-nssa` verification with `{verify_result.err_code}` "
+                f"({verify_result.passed_cases}/{verify_result.total_cases} vectors passed).\n"
+                f"Noble compiler / @ct / interpreter feedback:\n{str(verify_result.first_failure_feedback)[:1200]}\n\n"
+                f"Previous code:\n```rust\n{prior_code.strip()[:4000]}\n```\n\n"
+                "Fix the root cause (obeying all Noble Rust-subset types, casts, `@pre`/`@post`/`@ct` contracts, and branch limits) "
+                "and emit ONLY the corrected complete Rust function inside a single ```rust block."
+            )
         if self.repo_spec is not None:
             import repofix_tasks as rt  # noqa: PLC0415
 
@@ -566,11 +608,15 @@ def verify_python_batch_fast(
 
 
 def system_prompt_for_prompt(prompt: str) -> str:
-    """Select exact system prompt matching prompt modality (multi-file repo vs single-function algo)."""
+    """Select exact system prompt matching prompt modality (Noble v3 Rust, multi-file repo, or single-function Python)."""
     if "<<<FILE:" in prompt:
         import repofix_tasks as rt  # noqa: PLC0415
 
         return rt.REPOFIX_SYSTEM_PROMPT
+    if "Function signature:\n```rust" in prompt or "/// @pre " in prompt:
+        import noble_v3_tasks as nt  # noqa: PLC0415
+
+        return nt.NOBLE_V3_SYSTEM_PROMPT
     return SS_SYSTEM_PROMPT
 
 
@@ -579,7 +625,7 @@ def verify_tasks_batch_fast(
     *,
     max_workers: int = 8,
 ) -> list[PyVerifyResult]:
-    """Dispatch verification cleanly across single-function algo tasks and multi-file repo tasks."""
+    """Dispatch verification cleanly across single-function algo, multi-file repo, and Noble v3 Rust tasks."""
     if not pairs:
         return []
     out: list[PyVerifyResult | None] = [None] * len(pairs)
@@ -587,10 +633,15 @@ def verify_tasks_batch_fast(
     py_jobs: list[tuple[str, str, Sequence[tuple[tuple[Any, ...], Any]]]] = []
     repo_idxs: list[int] = []
     repo_jobs: list[tuple[str, Any, Sequence[tuple[tuple[Any, ...], Any]]]] = []
+    noble_idxs: list[int] = []
+    noble_jobs: list[tuple[str, Any]] = []
     for idx, (raw, task) in enumerate(pairs):
         if task.repo_spec is not None:
             repo_idxs.append(idx)
             repo_jobs.append((raw, task.repo_spec, task.test_cases))
+        elif task.noble_spec is not None:
+            noble_idxs.append(idx)
+            noble_jobs.append((raw, task.noble_spec))
         else:
             py_idxs.append(idx)
             py_jobs.append((raw, task.fn_name, task.test_cases))
@@ -601,6 +652,11 @@ def verify_tasks_batch_fast(
         import repofix_tasks as rt  # noqa: PLC0415
 
         for i, vr in zip(repo_idxs, rt.verify_repo_batch_fast(repo_jobs, max_workers=max_workers)):
+            out[i] = vr
+    if noble_jobs:
+        import noble_v3_tasks as nt  # noqa: PLC0415
+
+        for i, vr in zip(noble_idxs, nt.verify_noble_batch_fast(noble_jobs, max_workers=max_workers)):
             out[i] = vr
     return [r for r in out if r is not None]
 

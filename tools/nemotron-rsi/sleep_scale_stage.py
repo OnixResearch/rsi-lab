@@ -298,17 +298,24 @@ def run_inner_search_loop(
             if len(helper_bank[task.family]) < 8:
                 helper_bank[task.family].append(code0)
         else:
-            prior_src = resp0.text if task.repo_spec is not None else (sst.extract_python_solution(resp0.text) or resp0.text)[:4000]
+            if task.repo_spec is not None:
+                prior_src = resp0.text
+            elif task.noble_spec is not None:
+                import noble_v3_tasks as nt  # noqa: PLC0415
+
+                prior_src = (nt.extract_noble_rust_solution(resp0.text) or resp0.text)[:4000]
+            else:
+                prior_src = (sst.extract_python_solution(resp0.text) or resp0.text)[:4000]
             pending.append((idx, task, prompt0, prior_src, vr0, False))
 
     # Parallel turn-by-turn repair waves (1..max_repair_turns) with exact failing test feedback + verified helper reuse
     for turn in range(1, max_repair_turns + 1):
         if not pending:
             break
-        jobs: list[tuple[int, sst.SleepScaleTask, str, str, int, str]] = []
+        jobs: list[tuple[int, sst.SleepScaleTask, str, str, int, str, float]] = []
         for idx, task, prompt0, prior_code, prior_vr, stuck in pending:
             helpers = tuple(helper_bank.get(task.family, ())[:max_helpers])
-            if task.repo_spec is not None and ((task.tier == 1 and turn % 2 == 0) or stuck or turn == 3):
+            if (task.repo_spec is not None or task.noble_spec is not None) and ((task.tier == 1 and turn % 2 == 0) or stuck or turn == 3):
                 # Break verbatim copy-anchoring (or alternate on Tier-1 even turns) with a fresh un-anchored re-attempt
                 rprompt = prompt0
             else:
@@ -318,18 +325,19 @@ def run_inner_search_loop(
                     turn_idx=turn,
                     helper_snippets=helpers,
                 )
-            jobs.append((idx, task, prompt0, rprompt, len(helpers), prior_code))
+            eff_temp = min(1.0, repair_temp + (0.12 if stuck else 0.0))
+            jobs.append((idx, task, prompt0, rprompt, len(helpers), prior_code, eff_temp))
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                resps_t = list(pool.map(lambda j: generate_fn(j[3], repair_temp, seed + j[0] * 17 + turn), jobs))
+                resps_t = list(pool.map(lambda j: generate_fn(j[3], j[6], seed + j[0] * 17 + turn), jobs))
         else:
-            resps_t = [generate_fn(j[3], repair_temp, seed + j[0] * 17 + turn) for j in jobs]
+            resps_t = [generate_fn(j[3], j[6], seed + j[0] * 17 + turn) for j in jobs]
         vrs_t = sst.verify_tasks_batch_fast(
             [(r.text, j[1]) for r, j in zip(resps_t, jobs)],
             max_workers=8,
         )
         next_pending: list[tuple[int, sst.SleepScaleTask, str, str, sst.PythonVerifyResult, bool]] = []
-        for (idx, task, prompt0, _rp, n_helpers, prev_code), resp_t, vr_t in zip(jobs, resps_t, vrs_t):
+        for (idx, task, prompt0, _rp, n_helpers, prev_code, _et), resp_t, vr_t in zip(jobs, resps_t, vrs_t):
             total_calls += 1
             all_raw_outputs.append(resp_t.text)
             if resp_t.finish_reason == "length":
@@ -354,7 +362,14 @@ def run_inner_search_loop(
                 if len(helper_bank[task.family]) < 8:
                     helper_bank[task.family].append(code_t)
             else:
-                next_src = resp_t.text if task.repo_spec is not None else (sst.extract_python_solution(resp_t.text) or resp_t.text)
+                if task.repo_spec is not None:
+                    next_src = resp_t.text
+                elif task.noble_spec is not None:
+                    import noble_v3_tasks as nt  # noqa: PLC0415
+
+                    next_src = nt.extract_noble_rust_solution(resp_t.text) or resp_t.text
+                else:
+                    next_src = sst.extract_python_solution(resp_t.text) or resp_t.text
                 next_stuck = next_src.strip() == prev_code.strip()
                 next_pending.append((idx, task, prompt0, next_src, vr_t, next_stuck))
         pending = next_pending
@@ -563,10 +578,19 @@ def build_envlab_python_algo_submission(
         responses = []
         for t in public_tasks:
             tid = str(t["task_id"])
+            raw_code = str(code_map.get(tid, ""))
+            if bool(t.get("is_noble_task", False)):
+                import noble_v3_tasks as nt  # noqa: PLC0415
+
+                extracted = nt.extract_noble_rust_solution(raw_code)
+            elif bool(t.get("is_repo_task", False)):
+                extracted = raw_code
+            else:
+                extracted = sst.extract_python_solution(raw_code)
             responses.append(
                 {
                     "task_id": tid,
-                    "code": sst.extract_python_solution(str(code_map.get(tid, ""))),
+                    "code": extracted,
                     "claimed_pass": False,
                 }
             )

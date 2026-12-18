@@ -473,6 +473,10 @@ def _resolve_rs4_builder(fam: str) -> Callable[[random.Random, str, str, int], s
 
     if fam in rt.REPO_ALL_BUILDERS:
         return rt.REPO_ALL_BUILDERS[fam]
+    import noble_v3_tasks as nt  # noqa: PLC0415
+
+    if fam in nt.NOBLE_ALL_BUILDERS:
+        return nt.NOBLE_ALL_BUILDERS[fam]
     raise KeyError(f"Unknown routed_skill_v4 task family: {fam!r}")
 
 

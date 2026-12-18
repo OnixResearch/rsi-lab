@@ -68,10 +68,15 @@ def lockbox_reserve_secs_for_cohorts(cohorts: int | None) -> float:
 
 def _system_prompt_for_ws(ws: Path) -> str:
     cfg = _load_run_cfg(ws)
-    if str(cfg.get("ladder", "t1_to_t2")) == "repo_t1_to_t2":
+    ladder = str(cfg.get("ladder", "t1_to_t2"))
+    if ladder == "repo_t1_to_t2":
         import repofix_tasks as rt  # noqa: PLC0415
 
         return rt.REPOFIX_SYSTEM_PROMPT
+    if ladder == "noble_t1_to_t2":
+        import noble_v3_tasks as nt  # noqa: PLC0415
+
+        return nt.NOBLE_V3_SYSTEM_PROMPT
     return sst.SS_SYSTEM_PROMPT
 # Must comfortably exceed prompt (~1,500 tok) + SS_UNIFIED_MAX_TOKENS (4,096 tok) so valid non-truncated
 # completions never trip VOID_TRAJ_TRUNCATED while fail_on_truncate stays strictly enabled.
@@ -104,6 +109,14 @@ _CANONICAL_PAIR_LABEL: dict[str, str] = {
     "repo_t2_quota_leases": "pair_repo_quota",
     "repo_t1_mvcc_snapshot": "pair_repo_mvcc",
     "repo_t2_mvcc_compaction": "pair_repo_mvcc",
+    "noble_t1_ct_fold": "pair_noble_ct",
+    "noble_t2_ct_tag_select": "pair_noble_ct",
+    "noble_t1_tlv_frame": "pair_noble_wire",
+    "noble_t2_tlv_stream": "pair_noble_wire",
+    "noble_t1_q4_dot": "pair_noble_tensor",
+    "noble_t2_q16_gemv_relu": "pair_noble_tensor",
+    "noble_t1_slab_op": "pair_noble_state",
+    "noble_t2_slab_batch": "pair_noble_state",
 }
 
 
@@ -463,6 +476,11 @@ def _load_corpus_for_ws(ws: Path) -> t4.RoutedSkillV4Corpus:
 
             t1_fams = rt.REPO_T1_FAMILIES
             t2_fams = rt.REPO_T2_FAMILIES
+        elif ladder == "noble_t1_to_t2":
+            import noble_v3_tasks as nt  # noqa: PLC0415
+
+            t1_fams = nt.NOBLE_T1_FAMILIES
+            t2_fams = nt.NOBLE_T2_FAMILIES
         elif ladder == "t1_to_t2":
             t1_fams = t4.RS4_TIER1_FAMILIES
             t2_fams = t4.RS7_TIER2_FAMILIES if t2_set == "v7" else t4.RS4_TIER2_FAMILIES
@@ -755,10 +773,10 @@ def cmd_prepare_corpus(args: argparse.Namespace) -> int:
         raise rsr.RoutedSkillError("VOID_ROUTER_COLLAPSE", f"Purity collapse: r1_guard={r1_guard['purity']} r1_g2={r1_g2['purity']} r2_joint={r2_joint['purity']}")
     if r1_r2_agree_t1 < MIN_R1_R2_AGREEMENT or r1_r2_agree_t2 < MIN_R1_R2_AGREEMENT:
         raise rsr.RoutedSkillError("E_CLUSTER_ALIGNMENT_DRIFT", f"R1/R2 agreement t1={r1_r2_agree_t1:.4f} t2={r1_r2_agree_t2:.4f} < {MIN_R1_R2_AGREEMENT}")
-    is_repo_ladder = str(getattr(args, "ladder", "t1_to_t2")) == "repo_t1_to_t2"
-    if is_repo_ladder:
+    is_non_algo_ladder = str(getattr(args, "ladder", "t1_to_t2")) in ("repo_t1_to_t2", "noble_t1_to_t2")
+    if is_non_algo_ladder:
         if r1_proxy > 0.10 or r2_proxy > 0.10:
-            raise rsr.RoutedSkillError("VOID_ROUTER_COLLAPSE", f"Non-repo DEV_OOD_PROXY_24 false-route r1={r1_proxy} r2={r2_proxy} > 0.10")
+            raise rsr.RoutedSkillError("VOID_ROUTER_COLLAPSE", f"Out-of-modality DEV_OOD_PROXY_24 false-route r1={r1_proxy} r2={r2_proxy} > 0.10")
     elif r1_proxy < MIN_DEV_OOD_PROXY_ROUTE_RATE or r2_proxy < MIN_DEV_OOD_PROXY_ROUTE_RATE:
         raise rsr.RoutedSkillError("VOID_ROUTER_COLLAPSE", f"DEV_OOD_PROXY_24 r1={r1_proxy} r2={r2_proxy} < {MIN_DEV_OOD_PROXY_ROUTE_RATE}")
     if r1_chat > MAX_DEV_OOD_CAL_CHAT_ROUTE_RATE or r2_chat > MAX_DEV_OOD_CAL_CHAT_ROUTE_RATE:
@@ -1264,7 +1282,7 @@ def _gate_g1_after_serve(
     v2._track_budget(ws, pool="DEV", stage="gate_g1", secs=eval_secs)
 
     reload_diff = 0.0 if (not _use_hot_lora_parent(ws) or bool(serve_rcpt.get("sha256_all_verified", False))) else 1.0
-    min_t2_diff = 0.05 if str(_load_run_cfg(ws).get("ladder", "")) == "repo_t1_to_t2" else v2.MIN_DIFFICULTY_RATE
+    min_t2_diff = 0.05 if str(_load_run_cfg(ws).get("ladder", "")) in ("repo_t1_to_t2", "noble_t1_to_t2") else v2.MIN_DIFFICULTY_RATE
     decision, details = v2.evaluate_g1_v2_dev_gate(
         g0_guard_ok=base["dev_guard_32"]["ok"],
         g1_guard_ok=g1_guard["ok"],
@@ -1660,7 +1678,7 @@ def _eval_stage_b_body(
             w1, l1, net1 = w0, l0, net0
         else:
             w1, l1, net1 = sss.paired_discordant_counts([g1_ok[i] for i in idxs], [g2_cg2_ev["ok"][i] for i in idxs])
-        upgraded = (net0 >= 0) and (net1 >= 0)
+        upgraded = (net0 >= 0) and (net1 >= 0) and (net0 > 0 or net1 > 0)
         if upgraded:
             g2_final_adm.append(c)
             g2_final_names[c] = kn
@@ -2036,6 +2054,8 @@ def format_envlab_lockbox_prompt(t: Mapping[str, Any]) -> str:
     pr = str(t.get("prompt", ""))
     if bool(t.get("is_repo_task", False)):
         return f"Task ID: {tid}\n{pr}"
+    if bool(t.get("is_noble_task", False)):
+        return pr
     fn_name = str(t.get("fn_name", "solve"))
     sig = str(t.get("signature", "def solve(*args):"))
     checks = t.get("public_checks") or ()
@@ -2338,7 +2358,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_prep.add_argument("--base-model-dir", default=BASE_MODEL_DIR_DEFAULT)
     p_prep.add_argument("--trainer-image", default=lfr.VLLM_IMAGE)
     p_prep.add_argument("--tier2-set", choices=("v4", "v7"), default="v4")
-    p_prep.add_argument("--ladder", choices=("t1_to_t2", "t2_to_t3", "t3_to_t4", "repo_t1_to_t2"), default="t1_to_t2")
+    p_prep.add_argument("--ladder", choices=("t1_to_t2", "t2_to_t3", "t3_to_t4", "repo_t1_to_t2", "noble_t1_to_t2"), default="t1_to_t2")
     p_prep.add_argument("--g1-per-family", type=int, default=16)
     p_prep.add_argument("--g2-per-family", type=int, default=10)
     p_prep.add_argument("--cg1-per-family", type=int, default=4)
@@ -2415,7 +2435,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_lb = sub.add_parser("blind-lockbox")
     p_lb.add_argument("--ws-dir", required=True)
     p_lb.add_argument("--envlab-bin", default=str(Path.home() / ".local/bin/environment-lab"))
-    p_lb.add_argument("--lockbox-prefix", choices=("python-algo", "python-algo-t2", "python-algo-t3", "python-algo-t4", "python-repo-t2"), default="python-algo")
+    p_lb.add_argument("--lockbox-prefix", choices=("python-algo", "python-algo-t2", "python-algo-t3", "python-algo-t4", "python-repo-t2", "noble-nssa-t2"), default="python-algo")
     p_lb.add_argument("--cohorts", type=int, default=None)
     p_lb.set_defaults(func=cmd_blind_lockbox)
 

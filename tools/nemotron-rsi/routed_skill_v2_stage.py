@@ -130,6 +130,8 @@ def check_wrapper_boilerplate_parity(
             "Public verification scenarios",
             "Emit ONLY",
         )
+    elif sample and all(t.noble_spec is not None for t in sample):
+        markers = ("Task ID:", "Function signature:\n```rust", "Specification:\n", "Public examples:", "Emit ONLY")
     else:
         markers = ("Task ID:", "Function signature:\n```python", "Specification:\n", "Public examples:", "Emit ONLY")
     for t in sample:
