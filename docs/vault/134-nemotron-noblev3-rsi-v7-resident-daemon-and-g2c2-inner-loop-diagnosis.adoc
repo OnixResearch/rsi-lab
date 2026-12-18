@@ -1,0 +1,38 @@
+= Vault Note 134: Sprint 76 `Nemotron-NobleV3-RSI-v7` — Resident `--network none` Trainer Daemon (`0.0s` Cold Load) & Replicated `g2_c0` Upgrade (`HOLD_STAY_DEV`)
+:revdate: 2026-12-18
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v7
+:commit_sha: 66d13231
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 5,718.25s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Infrastructure Breakthrough (Offline `--network none` Resident Trainer Daemon):*
+  ** `nemotron-trainer-daemon` on `spark-a0a0` (`tools/nemotron-rsi/routed_skill_trainer.py --daemon-dir`, `RSI_TRAINER_DAEMON_DIR`) cut cold BF16 model reload overhead from `~800s` (`400s × 2`) to **`0.0s`**, dropping total DEV worker-seconds from `6,719.67s` (`v6`) to **`5,718.25s`** (`1,482s` under the `7,200.0s` cap!) while running `+33%` more Stage-B steps (`4` vs `3`).
+  ** Fail-closed `_verify_fleet_parity` caught a 1-ULP greedy token drift (`E_CROSS_HOST_PARITY_DRIFT`) between fresh vLLM boots on `spark-6d1b` and `spark-e442`, so `v7` ran on authoritative bit-exact `spark-6d1b` (`reload_max_diff = 0.0`, `step0_max_lp_diff = 0.0`).
+  ** Additionally stood up `colab-gpu-pool` (`gpu-pool 0.1.0`, `gpu-pool-daemon.service`) with `3/3` active Google Colab profiles live-verified concurrently (`1× NVIDIA A100-SXM4-40GB + 2× NVIDIA L4-24GB = 88 GiB` external DEV VRAM) and committed DEV-only Lattice leaf adapter `tools/nemotron-rsi/colab_pool_stage.py` (`d1707406`).
+* *Scientific Findings (`G0 -> G1 -> G2`):*
+  ** *Stage A (`G0 -> G1`) PASSED with Zero Losses:* `DEV_GUARD_32` **`+25.00 pp` (`8W : 0L`, exact one-sided McNemar `p1 = 0.003906`)**, admitting clusters `[2, 3]`, `0` chat/retention losses.
+  ** *Stage B Replicated Strict `g2_c0` Upgrade (`v6` & `v7`):* `g2_c0` (`noble_t2_q16_gemv_relu`, `loss = 0.0243`, `mean_kl = 0.0069`) strictly beat BOTH `G1` (`+2W : 0L`) and `G0` (`+2W : 0L`) on `DEV_CG2` (`upgraded = true`).
+  ** *Exact Root Cause on `g2_c2` (`noble_t2_tlv_stream`):* At `4` steps (`lr = 2.2e-4`, `kl_beta = 0.02`), `g2_c2` completely eliminated `G0`'s `while` habit (`has_while = False`, `L17: for _step in 0..32u64` exact — whereas `frozen_c2` STILL emitted `while`!) and got all 53 other lines exact, missing ONLY inner line 41 (`loop { if j >= rlen { break; }` instead of `for j in 0..rlen {`, accompanied by a `lr = 2.2e-4` KL spike `mean_kl = 1.196`).
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v7`) | Gate / Cap
+| `prepare-corpus` + `data-lab` | `PASS` (`1,412` prior excluded, `0` leaks/dups, `align_cos = 0.9338`) | `PASS`, `>= 0.85`
+| `search_g1` (`32` Tier-1 tasks) | `458.53s` (`trunc = 0.0`, `think = 0`) | `distinct >= 0.90`, `trunc <= 0.05`
+| `train_g1` (resident daemon, `0.0s` load) | `717.15s` (`-477s` vs `v6`!) | `<= 0.25`
+| `DEV_GUARD_32` (`G0 -> G1`) | `+25.00 pp` (`8W : 0L`, `p1 = 0.003906`), admitted `[2, 3]` | `net >= 3`, `p1 <= 0.10`
+| `search_stage_b` (`20` `G1` + `20` `frozen_G0`) | `G1: 11/20` (`c0=5, c1=1, c2=5`), `frozen_G0: 12/20` (`c0=5, c1=2, c2=5`), `921.09s` | `>= 2` clusters with `>= 3`
+| `train_stage_b` (resident daemon, `0.0s` load, `4` steps) | `2,014.13s` (`g2_c0=0.0243`, `g2_c2=0.1108 / kl=1.196`) | `placebo` loss `0.43–0.44`
+| `DEV_CLUSTER_GATE_G2` (`446.27s`) | `g2_c0`: `+2W:0L` vs `G1` & `G0` (`upgraded=true`); `g2_c2`: `0W:0L` (L41 `loop {`) | `>= 2` upgraded clusters
+| Total DEV / VAL / Lockbox | `5,718.25s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+== 3. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: none (OnixResearch/noble-lang @ 504b1883, OnixResearch/environment-lab @ f1faa4d, and OnixResearch/colab-gpu-pool @ b523efe all verified live)`.

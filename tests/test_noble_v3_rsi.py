@@ -192,3 +192,14 @@ def test_trainer_daemon_cli_and_atomic_json(tmp_path: Path | None = None) -> Non
             raise AssertionError("expected E_DAEMON_ARGS when --base-model-dir omitted")
         except rst.RoutedSkillTrainError as exc:
             assert exc.code == "E_DAEMON_ARGS"
+
+
+def test_surprise_token_weighting_focuses_on_hard_g0_errors() -> None:
+    import routed_skill_trainer as rst  # noqa: PLC0415
+
+    # alpha=0.0 is exact uniform weighting
+    assert rst.compute_surprise_token_weights([-0.01, -4.6], alpha=0.0) == [1.0, 1.0]
+    # alpha=2.0 focuses gradient massively onto the low-probability G0 error token while mean=1.0
+    ws = rst.compute_surprise_token_weights([-0.01] * 99 + [-4.6], alpha=2.0)
+    assert abs(sum(ws) / len(ws) - 1.0) < 1e-9
+    assert ws[-1] > 50.0 * ws[0]

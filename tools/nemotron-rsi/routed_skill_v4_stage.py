@@ -1057,6 +1057,7 @@ def cmd_train_and_gate_g1(args: argparse.Namespace) -> int:
             "lora_alpha": float(args.lora_alpha),
             "learning_rate": float(args.lr),
             "kl_beta": float(args.kl_beta),
+            "surprise_weight_alpha": float(getattr(args, "surprise_weight_alpha", 0.0)),
             "grad_accum": max(1, int(args.grad_accum)),
             "max_seq_len": TRAINER_MAX_SEQ_LEN,
             "fail_on_truncate": True,
@@ -1616,6 +1617,7 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
             "lora_alpha": float(args.lora_alpha),
             "learning_rate": float(args.g2_lr),
             "kl_beta": float(args.kl_beta),
+            "surprise_weight_alpha": float(getattr(args, "surprise_weight_alpha", 0.0)),
             "grad_accum": max(1, int(args.grad_accum)),
             "max_seq_len": TRAINER_MAX_SEQ_LEN,
             "fail_on_truncate": True,
@@ -2445,6 +2447,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tg1.add_argument("--max-steps", type=int, default=10)
     p_tg1.add_argument("--lr", type=float, default=2.4e-4)
     p_tg1.add_argument("--kl-beta", type=float, default=0.05)
+    p_tg1.add_argument("--surprise-weight-alpha", type=float, default=0.0)
     p_tg1.add_argument("--grad-accum", type=int, default=1)
     p_tg1.add_argument("--max-train-loss", type=float, default=None)
     p_tg1.add_argument("--lora-rank", type=int, default=16)
@@ -2467,6 +2470,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tsb.add_argument("--frozen-steps", type=int, default=14)
     p_tsb.add_argument("--frozen-lr", type=float, default=2.2e-4)
     p_tsb.add_argument("--kl-beta", type=float, default=0.05)
+    p_tsb.add_argument("--surprise-weight-alpha", type=float, default=0.0)
     p_tsb.add_argument("--grad-accum", type=int, default=1)
     p_tsb.add_argument("--replay-t1-ratio", type=int, default=1)
     p_tsb.add_argument("--stage-b-pos-all-solved", action="store_true")

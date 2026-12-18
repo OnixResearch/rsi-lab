@@ -306,6 +306,30 @@ def write_peft_adapter_dir(
 MAX_REF_CACHE_ENTRIES = 512
 
 
+def compute_surprise_token_weights(
+    lp_ref_values: Sequence[float],
+    *,
+    alpha: float,
+    floor: float = 0.05,
+    cap: float = 8.0,
+) -> list[float]:
+    """Pure reference implementation of G0-surprise token weighting (mean-normalized to 1.0).
+
+    Tokens where G0_raw already has high probability (`-lp_ref ~ 0`) receive small weight
+    (`floor`), while critical error tokens (`-lp_ref >> 0`) receive up to `cap / floor`
+    higher gradient weight without altering the uniform KL anchor.
+    """
+    if not lp_ref_values:
+        return []
+    if alpha <= 0.0:
+        return [1.0] * len(lp_ref_values)
+    raw = [min(cap, max(floor, floor + alpha * min(10.0, max(0.0, -float(lp))))) for lp in lp_ref_values]
+    mean_w = sum(raw) / float(len(raw))
+    if mean_w <= 1e-12:
+        return [1.0] * len(lp_ref_values)
+    return [w / mean_w for w in raw]
+
+
 class _ResidentTrainerSession:
     """Loaded 30B base model + surgical LoRA wrappers reusable across one-shot and `--daemon-dir` manifests."""
 
@@ -574,6 +598,7 @@ class _ResidentTrainerSession:
         out_receipt = Path(manifest["out_receipt"])
         lr = float(manifest.get("learning_rate", 1.5e-4))
         kl_beta = float(manifest.get("kl_beta", 0.05))
+        surprise_alpha = float(manifest.get("surprise_weight_alpha", 0.0))
         grad_accum = int(manifest.get("grad_accum", 2))
         max_seq_len = int(manifest.get("max_seq_len", 4096))
         fail_on_truncate = bool(manifest.get("fail_on_truncate", True))
@@ -690,7 +715,13 @@ class _ResidentTrainerSession:
                     lp_cur = self._seq_logprobs(full_ids, p_len)
                     if lp_cur.numel() == 0:
                         continue
-                    sft_nll = -lp_cur.mean()
+                    if surprise_alpha > 0.0:
+                        surp = torch.clamp(-lp_ref.detach(), min=0.0, max=10.0)
+                        tok_w = torch.clamp(0.05 + surprise_alpha * surp, min=0.05, max=8.0)
+                        tok_w = tok_w / tok_w.mean().clamp_min(1e-6)
+                        sft_nll = -(tok_w * lp_cur).mean()
+                    else:
+                        sft_nll = -lp_cur.mean()
                     kl = (torch.exp(torch.clamp(lp_ref - lp_cur, -10.0, 10.0)) - (lp_ref - lp_cur) - 1.0).mean()
                     loss = (sft_nll + kl_beta * kl) / float(len(mb))
                     loss.backward()
@@ -762,6 +793,7 @@ class _ResidentTrainerSession:
             "lora_rank": rank,
             "lora_alpha": lora_alpha,
             "kl_beta": kl_beta,
+            "surprise_weight_alpha": surprise_alpha,
             "grad_accum": grad_accum,
             "step0_max_lp_diff": round(self.step0_diff, 8),
             "load_secs": reported_load,
