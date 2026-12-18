@@ -1,0 +1,36 @@
+= Vault Note 130 — Sprint 76 `Nemotron-NobleV3-RSI-v3`: Root-Cause Catch of Tier-1 Turn-2 Feedback/Helper Drop in `sleep_scale_stage.py`, Clean `HOLD_STAY_DEV`
+:toc:
+
+* **Date:** 2026-12-18
+* **Wave:** `Nemotron-NobleV3-RSI-v3` (Sprint 76 v3 — Noble v3 Verified Systems Kernel RSI)
+* **Commits:** `8e3a117f` (frozen `v3`), `4878bb97` (restored 1-shot `example_kernel` anchor in `NOBLE_V3_SYSTEM_PROMPT`)
+* **Regime:** `sleep_consolidation` (`teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched)
+* **Verdict:** `HOLD_STAY_DEV` (`STOP_DEV` at `gen1-dev-gate`, `dev_worker_secs = 2,646.02s <= 7,200.0s`, `eval_confirm_peeked = false`, `val_worker_secs = 0.0`, `lockbox_calls = 0`)
+* **Upstream Friction:** `OnixResearch/noble-lang: added .wrapping_neg() method for idiomatic @ct masking -> f142986d, 90d6e948 (27/27 unit tests pass, installed); OnixResearch/environment-lab: none (435938f unchanged)`.
+
+== 1. What Was Found (Aggregate Receipts Only)
+
+* **Pre-Launch Ablation Finding:** Removing the 17-line 1-shot `example_kernel` from `NOBLE_V3_SYSTEM_PROMPT` caused `search-g1` to fail `VOID_HARNESS_DEFECT` (`distinct = 0.8889 < 0.90`, `trunc = 0.0417`, `845.8s`, `14/32`). Restoring `example_kernel` (`4878bb97`) immediately restored `trunc = 0.0`, `raw_think_hits = 0`, `distinct = 0.9855`, and cut `search-g1` wall time nearly in half (`451.99s`).
+* **Clean `HOLD_STAY_DEV` (`2,646.02s` DEV, `0.0s` VAL, `0` Lockbox Calls):**
+  ** `difficulty_ok = true` (`g0_tier1_guard_rate = 0.375`), `instrument_ok = true`, `retention_ok = true` (`0` chat losses, `0` retention losses).
+  ** Only `2` clusters trained (`g1_c0` `8` rows, `g1_c2` `8` rows) because `g1_c3` (`noble_t1_ct_fold`) only recovered `2/8` solves (`< 3` threshold -> skipped) and `g1_c1` (`noble_t1_slab_op`) recovered `0/8`.
+  ** Only `1` cluster (`[2]`) admitted (`admitted_ok = false`, `STOP_DEV`).
+
+== 2. Root Cause Found & Fixed for `v4`
+
+Inspecting `tools/nemotron-rsi/sleep_scale_stage.py:318` revealed why `noble_t1_ct_fold` dropped from `14/14` (at `3` repair turns in `v1`) to `4/10` (`v2`) and `2/8` (`v3`) at `2` repair turns:
+* Line `318` forced `rprompt = prompt0` whenever `(task.tier == 1 and turn % 2 == 0)`, which **silently discarded BOTH `noble-rust-to-nssa` verifier feedback AND `helper_bank` verified solutions on Turn 2**!
+* With `--repair-turns 2`, Tier-1 tasks received only ONE real repair turn (Turn 1, when `helper_bank` was still empty) and threw away all feedback on Turn 2.
+* Fix for `v4`: for `noble_spec`, drop `prior_code` ONLY when verbatim copy-anchoring occurs (`stuck == True`), while STILL passing `task.format_prompt(helper_snippets=helpers)`; otherwise pass full verifier feedback + `helper_bank` on every turn. Combined with `grad_accum = 1` (`8` Stage-A steps @ `lr = 1.8e-4`, `4` Stage-B steps @ `lr = 2.0e-4`), worst-case `4/4`-cluster DEV stays `~6,612s <= 7,200.0s` (`3`-cluster `~5,960s`).
+
+== 3. Evidence Artifact SHA-256 Manifest
+
+|===
+| Artifact (under `data/evidence/nemotron_noblev3_rsi_v3/`) | SHA-256
+| `budget_ledger.json` | `8ff8a98e85308b40d47d119cf71a457b4bab9fcd0cc8ab9e3bd5652dcfb406ab`
+| `corpus_summary.json` | `c811310ad2a77f3cbe76c3c85dca614df2e43e8e74aa092cf369d212c5ac9e2d`
+| `stage_search_g1.json` | `45156f073e3ff6199be21bb345e531603ac7fbfe59e6cc0748153e36732e8e6c`
+| `train_G1_receipt.json` | `cd03eb1703961c7d164885edff355e234557282c029fb5228b1fa0aa23800aa7`
+| `gen1_dev_gate.json` | `dfe45ed33041885d744e382ada36c733372a733601585db6c820fb47dd77e15a`
+| `final_wave_receipt.json` | `ca6784904cbec9bdb34113246fae5c74bce921df2967341c260985612bcf6250`
+|===

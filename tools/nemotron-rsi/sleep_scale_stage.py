@@ -315,9 +315,12 @@ def run_inner_search_loop(
         jobs: list[tuple[int, sst.SleepScaleTask, str, str, int, str, float]] = []
         for idx, task, prompt0, prior_code, prior_vr, stuck in pending:
             helpers = tuple(helper_bank.get(task.family, ())[:max_helpers])
-            if (task.repo_spec is not None or task.noble_spec is not None) and ((task.tier == 1 and turn % 2 == 0) or stuck or turn == 3):
+            if task.repo_spec is not None and ((task.tier == 1 and turn % 2 == 0) or stuck or turn == 3):
                 # Break verbatim copy-anchoring (or alternate on Tier-1 even turns) with a fresh un-anchored re-attempt
                 rprompt = prompt0
+            elif task.noble_spec is not None and stuck:
+                # Break verbatim copy-anchoring on Noble tasks while preserving in-family verified helper_bank patterns
+                rprompt = task.format_prompt(helper_snippets=helpers)
             else:
                 rprompt = task.format_repair_prompt(
                     prior_code=prior_code,

@@ -122,3 +122,57 @@ def test_blind_lockbox_cli_accepts_noble_nssa_t2() -> None:
     )
     assert "invalid choice" not in (proc.stderr or ""), proc.stderr
     assert proc.returncode != 2, proc.stderr
+
+
+def test_noble_turn2_keeps_verifier_feedback_and_helpers_unless_stuck() -> None:
+    import sleep_scale_stage as sss  # noqa: PLC0415
+
+    rng = random.Random(20280415)
+    t_seed = nt.NOBLE_T1_BUILDERS["noble_t1_ct_fold"](rng, "t_seed", "dev", 1)
+    t_fix = nt.NOBLE_T1_BUILDERS["noble_t1_ct_fold"](rng, "t_fix", "dev", 1)
+    t_stuck = nt.NOBLE_T1_BUILDERS["noble_t1_ct_fold"](rng, "t_stuck", "dev", 1)
+
+    seen_prompts: dict[str, list[str]] = {"t_fix": [], "t_stuck": []}
+
+    def _fake_gen(prompt: str, temp: float, seed_val: int) -> sss.GenResponse:
+        # Turn 0: t_seed solves immediately (seeds helper_bank); t_fix and t_stuck fail.
+        if t_seed.problem_statement in prompt:
+            return sss.GenResponse(text=t_seed.format_reference_completion(), finish_reason="stop", token_ids=())
+        if t_fix.problem_statement in prompt:
+            seen_prompts["t_fix"].append(prompt)
+            n = len(seen_prompts["t_fix"])
+            if n == 1:
+                return sss.GenResponse(text=f"```rust\n{t_fix.stub_code}\n```", finish_reason="stop", token_ids=())
+            if n == 2:
+                # Non-identical failing attempt -> NOT stuck on Turn 2
+                alt_bad = t_fix.stub_code.replace("0i64", "1i64")
+                return sss.GenResponse(text=f"```rust\n{alt_bad}\n```", finish_reason="stop", token_ids=())
+            return sss.GenResponse(text=t_fix.format_reference_completion(), finish_reason="stop", token_ids=())
+        if t_stuck.problem_statement in prompt:
+            seen_prompts["t_stuck"].append(prompt)
+            n = len(seen_prompts["t_stuck"])
+            if n <= 2:
+                # Identical failing attempt on Turn 0 and Turn 1 -> stuck=True on Turn 2
+                return sss.GenResponse(text=f"```rust\n{t_stuck.stub_code}\n```", finish_reason="stop", token_ids=())
+            return sss.GenResponse(text=t_stuck.format_reference_completion(), finish_reason="stop", token_ids=())
+        raise AssertionError("unexpected prompt")
+
+    res = sss.run_inner_search_loop(
+        tasks=[t_seed, t_fix, t_stuck],
+        generate_fn=_fake_gen,
+        max_repair_turns=2,
+        repair_temp=0.80,
+        seed=42,
+    )
+    assert res["g0_solved_count"] == 1
+    assert res["recovered_misses_count"] == 2
+    assert len(seen_prompts["t_fix"]) == 3
+    assert len(seen_prompts["t_stuck"]) == 3
+    # Non-stuck Turn 2 for t_fix MUST receive BOTH prior attempt/verifier feedback AND helper_bank
+    t_fix_turn2 = seen_prompts["t_fix"][2]
+    assert "--- Repair Turn 2 ---" in t_fix_turn2 and "Noble compiler / @ct / interpreter feedback:" in t_fix_turn2
+    assert t_seed.reference_code.splitlines()[1].strip() in t_fix_turn2
+    # Stuck Turn 2 for t_stuck MUST drop prior_code anchoring while STILL preserving helper_bank
+    t_stuck_turn2 = seen_prompts["t_stuck"][2]
+    assert "--- Repair Turn 2 ---" not in t_stuck_turn2
+    assert t_seed.reference_code.splitlines()[1].strip() in t_stuck_turn2
