@@ -1025,7 +1025,7 @@ def cmd_train_and_gate_g1(args: argparse.Namespace) -> int:
         manifest={
             "model_arch": arch,
             "system_prompt": _system_prompt_for_ws(ws),
-            "use_chat_template": (arch == "qwen4_moe_fp8" or _ladder(ws) == "noble_t1_to_t2"),
+            "use_chat_template": (arch == "qwen4_moe_fp8" or str(_load_run_cfg(ws).get("ladder", "")) == "noble_t1_to_t2"),
             "base_model_dir": bdir,
             "out_receipt": f"{rem_work}/train_G1_receipt.json",
             "lora_rank": int(args.lora_rank),
@@ -1583,7 +1583,7 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
         manifest={
             "model_arch": arch,
             "system_prompt": _system_prompt_for_ws(ws),
-            "use_chat_template": (arch == "qwen4_moe_fp8" or _ladder(ws) == "noble_t1_to_t2"),
+            "use_chat_template": (arch == "qwen4_moe_fp8" or str(_load_run_cfg(ws).get("ladder", "")) == "noble_t1_to_t2"),
             "base_model_dir": bdir,
             "out_receipt": f"{rem_work}/train_StageB_receipt.json",
             "lora_rank": int(args.lora_rank),
