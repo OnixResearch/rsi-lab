@@ -447,6 +447,23 @@ def run_colab_ablation(args: argparse.Namespace) -> int:
         trainable = [p for p in model.parameters() if p.requires_grad]
 
         def seq_logprobs(full_ids: torch.Tensor, p_len: int) -> torch.Tensor:
+            # Chunked LM-head CE from hidden states so 152k-vocab float32 logits never OOM L4-24G.
+            base = model.get_base_model()
+            bb = getattr(base, "model", None) or getattr(base, "backbone", None)
+            lm_head = getattr(base, "lm_head", None)
+            if bb is not None and lm_head is not None:
+                bb_out = bb(input_ids=full_ids, use_cache=False)
+                hidden = bb_out.last_hidden_state if hasattr(bb_out, "last_hidden_state") else bb_out[0]
+                comp_h = hidden[:, p_len - 1 : -1, :]
+                targets = full_ids[:, p_len:]
+                chunks = []
+                for ci in range(0, comp_h.shape[1], 64):
+                    ch_logits = lm_head(comp_h[:, ci : ci + 64, :]).float()
+                    ch_tgt = targets[:, ci : ci + 64]
+                    chunks.append(
+                        -F.cross_entropy(ch_logits.reshape(-1, ch_logits.size(-1)), ch_tgt.reshape(-1), reduction="none")
+                    )
+                return torch.cat(chunks, dim=0) if chunks else torch.zeros((0,), device=full_ids.device, dtype=torch.float32)
             out = model(input_ids=full_ids, use_cache=False)
             logits = out.logits[:, p_len - 1 : -1, :].float()
             targets = full_ids[:, p_len:]
@@ -472,14 +489,13 @@ def run_colab_ablation(args: argparse.Namespace) -> int:
 
         opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=0.01)
         rng_tr = random.Random(args.seed + 99)
+        rng_tr.shuffle(cached_ref)
         losses: list[float] = []
         kls: list[float] = []
         max_steps = min(args.max_steps, max(2, len(cached_ref)))
         for step in range(max_steps):
             opt.zero_grad(set_to_none=True)
             mb = [cached_ref[(step * args.grad_accum + j) % len(cached_ref)] for j in range(args.grad_accum)]
-            if step == 0:
-                rng_tr.shuffle(cached_ref)
             s_loss = 0.0
             s_kl = 0.0
             for f_cpu, p_len, lp_r_cpu in mb:
