@@ -365,7 +365,7 @@ pub fn reference_paired_gate(pairs: &[u8; 64], n: u64, ceiling_pct: u64) -> (i64
 
 /// Pure Rust reference oracle for [`NobleCoreKernelId::Q16GemvRelu`].
 #[must_use]
-pub fn reference_q16_gemv_relu(io: &[u8; 48], rows: u64, scale_q16: u64) -> (i64, [u8; 32]) {
+pub fn reference_q16_gemv_relu(io: &[u8; 64], rows: u64, scale_q16: u64) -> (i64, [u8; 32]) {
     let mut out = [0u8; 32];
     let mut total: i64 = 0;
     let scale_i = scale_q16 as i64;
@@ -569,7 +569,7 @@ fn build_q16_gemv_battery() -> Vec<EvalJsonCase> {
     let mut cases = Vec::new();
     let mut seed = 0x51A1_0003u64;
     for i in 0..16u64 {
-        let mut io = [0u8; 48];
+        let mut io = [0u8; 64];
         if i == 0 {
             // All negative dot product -> ReLU clamps every row to 0
             for b in &mut io[..16] {
@@ -579,7 +579,7 @@ fn build_q16_gemv_battery() -> Vec<EvalJsonCase> {
                 *b = 0x33u8; // +3, +3
             }
         } else {
-            for b in &mut io {
+            for b in &mut io[..48] {
                 *b = (next_u64(&mut seed) >> 56) as u8;
             }
         }

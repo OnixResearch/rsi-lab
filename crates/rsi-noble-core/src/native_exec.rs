@@ -16,6 +16,10 @@ use thiserror::Error;
 
 use crate::ca_store::{CaStoredKernelRecord, NobleCaStoreError, NobleCaStorePort};
 use crate::kernel::NobleCoreKernelId;
+use crate::proof::{
+    verify_certified_kernel_from_ca_store, CertifiedCaKernelRecord, NobleProofError,
+    NobleProofTools,
+};
 
 static EXEC_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -24,6 +28,8 @@ static EXEC_SEQ: AtomicU64 = AtomicU64::new(0);
 pub enum NativeExecError {
     #[error("Noble CA store fetch failed: {0}")]
     CaStore(#[from] NobleCaStoreError),
+    #[error("triple-kernel Option-B proof verification failed before dlopen: {0}")]
+    ProofVerification(#[from] NobleProofError),
     #[error("native staging I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid symbol or path containing interior NUL byte: {0}")]
@@ -73,6 +79,19 @@ fn last_dlerror() -> String {
 }
 
 impl LoadedNativeKernel {
+    /// Fail-closed proof-gated loader: re-verifies the kernel's triple-kernel Lean 4.35
+    /// `ReleaseReceipt`, SP 800-208 LMS `SpecProfileManifest`, and StoreWorld `.bin` digest
+    /// from the Noble Mantle CA Store via `noble-witness-check verify-receipt` strictly BEFORE
+    /// `dlopen`ing the certified StoreWorld ELF64 `.so`.
+    pub fn load_certified_from_ca_store(
+        ca_store: &dyn NobleCaStorePort,
+        tools: &NobleProofTools,
+        certified: &CertifiedCaKernelRecord,
+    ) -> Result<Self, NativeExecError> {
+        verify_certified_kernel_from_ca_store(ca_store, tools, certified)?;
+        Self::load_from_ca_store(ca_store, &certified.as_executable_record())
+    }
+
     /// Fetch a compiled Noble ELF64 `.so` from the Noble CA store by exact BLAKE3 digest,
     /// re-verify its digest fail-closed, `dlopen` it, and bind its exported SysV symbol.
     pub fn load_from_ca_store(
@@ -197,7 +216,7 @@ impl LoadedNativeKernel {
     pub fn call_q16_gemv_relu(
         &self,
         out: &mut [u8; 32],
-        io: &[u8; 48],
+        io: &[u8; 64],
         rows: u64,
         scale_q16: u64,
     ) -> Result<i64, NativeExecError> {
@@ -207,7 +226,7 @@ impl LoadedNativeKernel {
                 requested: NobleCoreKernelId::Q16GemvRelu,
             });
         }
-        // SAFETY: `rsi_q16_gemv_relu` enforces `@pre writable_const 0 32`, `@pre readable_const 1 48`,
+        // SAFETY: `rsi_q16_gemv_relu` enforces `@pre writable_const 0 32`, `@pre readable_const 1 64`,
         // `rows in [1, 4]`, and exports exact SysV C ABI `(*mut u8, *const u8, u64, u64) -> i64`.
         let func: unsafe extern "C" fn(*mut u8, *const u8, u64, u64) -> i64 =
             unsafe { std::mem::transmute(self.sym_ptr) };

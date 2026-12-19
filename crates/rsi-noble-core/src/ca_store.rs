@@ -184,7 +184,7 @@ impl NobleCaStorePort for NobleIrohCaStore {
                 "--input",
                 &inp,
                 "--chunk-bytes",
-                "32768",
+                "131072",
             ],
         );
         let _ = fs::remove_file(&tmp_path);

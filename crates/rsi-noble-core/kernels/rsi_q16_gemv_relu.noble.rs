@@ -1,5 +1,5 @@
 /// @pre writable_const 0 32
-/// @pre readable_const 1 48
+/// @pre readable_const 1 64
 /// @pre arg_bounds 2 1 4
 /// @pre arg_bounds 3 0 65536
 /// @post ret >= 0

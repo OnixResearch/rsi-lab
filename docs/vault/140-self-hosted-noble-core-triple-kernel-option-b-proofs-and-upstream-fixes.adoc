@@ -1,0 +1,64 @@
+= Vault Note 140: Self-Hosted Noble v3 Core Triple-Kernel Lean 4.35 Option-B Proofs & Noble Mantle CA Store Persistence
+:revdate: 2026-12-19
+:toc:
+
+== Executive Summary
+
+All four self-hosted native Noble v3 kernels in `crates/rsi-noble-core` (`rsi_skill_router_dot`, `rsi_paired_gate`, `rsi_q16_gemv_relu`, and `rsi_evidence_tlv_crc`) are now **mathematically proved** in pure Lean 4.35 (`0` `sorry`, `0` `admit`, `0` `bv_decide`, `0` `native_decide`, axioms strictly `["propext", "Classical.choice", "Quot.sound"]`), independently replayed across **all three pinned proof-checker kernels** (`nanoda_bin` strict `8 MiB` stack + `con-ron --verified --jobs=1` checking `4,838` declarations + `leanchecker-paranoid --fresh`), bound to SP 800-208 `LMS_SHAKE_M32_H5` `SpecProfileManifest`s, persisted inside the real **Noble Mantle CA Store** (`noble-iroh-store --backend snix`) with cross-kernel chunk deduplication, and re-verified fail-closed via `noble-witness-check verify-receipt` before `dlopen` native CPU execution (`64/64` differential parity vectors passing).
+
+== Upstream Rising-Tide Fixes (`OnixResearch/noble-lang @ 9716802a`)
+
+Rather than building local Python/Bash workarounds inside `rsi-lab`, we landed three permanent upstream fixes in `OnixResearch/noble-lang` (`9716802a54f9bae22a2eb8ead4cff88c3215992a`, `16/16 ALL_TCB_HYGIENE_GATES_PASSED`, `crates/noble-pcc/src/` untouched at `16,394 <= 16,396` prod LOC):
+
+1. **`noble-witness-check export-option-b-ssa` (`crates/noble-witness-check/src/option_b/export.rs`):** Consumer-owned sandboxed Option-B Lean 4.35 exporter running `bwrap + prlimit + seccomp` against a read-only content-addressed `VerifiedBaseOleanStage` (zero `.olean`s written into `verification/`), verifying the exported DAG against `build_consumer_store_world_obligation`, and emitting an honest `admitted: false, live_replayed: false` export summary with exact consumer-verified `target_theorem_ast_blake3` and `semantics_closure_blake3`.
+2. **`noble-tools option-b-sketch` (`crates/noble-tools/src/option_b_sketch.rs`):** Untrusted proof-sketch renderer (`render-sw-lean`) and deterministic dev/CI SP 800-208 `LMS_SHAKE_M32_H5` manifest signer (`sign-dev-manifest`), explicitly tagged `execution_admitted: false`. Fixed a `350×+` Lean 4 unifier slowdown on nested loops by emitting an explicit `theorem static_stack_bound : swStaticStackBound prog [] = <N> := rfl` rewritten via `dsimp only [List.map] at hres; rw [static_stack_bound] at hres` (dropping `RsiSkillRouterDotProof.lean` from `>600s` to `1.7s`).
+3. **`noble-iroh-store mantle-put-chunked` 64 MiB Proof Ingest Fix (`tools/noble-iroh-store/src/main.rs`):** Fixed a genuine upstream bug where `cmd_mantle_put_chunked` capped input files at `MAX_BUNDLE_BYTES` (`4 MiB`) instead of `mantle_compat::MAX_CASTORE_PAYLOAD_BYTES` (`64 MiB`), rejecting real `~57 MiB` Option-B Lean 4.35 `.ndjson` proof exports. Added a `5 MiB` regression test in `tools/noble-iroh-store/tests/mantle_cli_interop.rs` (`1/1 PASS`).
+
+== Certified Kernel Proof Scoreboard (`rsi-noble-certified-ca-slots/v1`)
+
+All four kernels share pinned semantics closure `d23daaba0e99debbf91b79a117ac63d55371d69d04c5ed728d05d7a775c6b763`, `trust_model = "lean4.35+nanoda-8MB+con-ron-verified+leanchecker-paranoid"`, `statement_authority = "consumer_generated"`, `verification_depth = "compilation_verified"`, `nanoda_stack_size_bytes = 8388608`, `con_ron_declarations_checked = 4838`, and `axioms = ["propext", "Classical.choice", "Quot.sound"]`.
+
+[cols="2,1,1,2,2,2",options="header"]
+|===
+| Kernel (`fn_name`) | StoreWorld `.bin` (B) | Static Stack (B) | `ssa_blake3` (prefix) | `receipt_blake3` (prefix) | Mantle `.ndjson` Chunks (reused/total)
+
+| `rsi_skill_router_dot`
+| `974`
+| `296`
+| `a867eead6fa5e55a`
+| `8d6f6cc221dfbcb9`
+| `0 / 438` (`57.27 MiB` base seed)
+
+| `rsi_paired_gate` (`@ct`)
+| `1,674`
+| `568`
+| `40c429ba1f2dbe3c`
+| `d6e3928b7872f85f`
+| `30 / 438` (`57.31 MiB`)
+
+| `rsi_q16_gemv_relu`
+| `1,864`
+| `584`
+| `6eab6ee6ace59b0c`
+| `528822553c939e10`
+| `30 / 438` (`57.33 MiB`)
+
+| `rsi_evidence_tlv_crc`
+| `1,740`
+| `520`
+| `be209b32f867a5c5`
+| `7ba2544208b151d3`
+| `30 / 438` (`57.32 MiB`)
+|===
+
+== Kernel Updates & Red-Team Controls (`crates/rsi-noble-core`)
+
+* Updated `rsi_q16_gemv_relu.nssa` (`@pre readable_const 1 64`) and `rsi_evidence_tlv_crc.nssa` (structured `done`/`failed` flags, zero `break_if`) so all four kernels discharge `checkStoreWorldSafe := rfl` automatically in base `X86_64StoreWorldSem`.
+* Added `crates/rsi-noble-core/src/proof.rs` (`#![forbid(unsafe_code)]`) and `LoadedNativeKernel::load_certified_from_ca_store`, which fetches `receipt.json`, `manifest.json`, and StoreWorld `.bin` from the Noble Mantle CA Store and re-verifies them via `noble-witness-check verify-receipt` strictly before `dlopen`.
+* `cargo test -p rsi-noble-core`: **`7/7 PASS` (`0.03s`)**, including `red_team_tampered_release_receipt_blocks_certified_dlopen` and `red_team_ca_store_blob_tamper_fails_closed_before_dlopen`; `cargo clippy -p rsi-noble-core --all-targets -- -D warnings`: `0` warnings.
+* Live proof-gated execution verified via `rsi-noble-ca paired-gate` (`execution_mode = "certified_triple_kernel_noble_ca_store"`, `receipt_blake3 = d6e3928b...`).
+
+== Governance Footer & Upstream Friction Audit
+
+* Campaign ledger status: `HOLD_STAY_DEV` (`v10`, `v11` in progress under `regime = "sleep_consolidation"`, `0.0` existing-campaign `α` spent, `no_advance_streak = 0`, production Harbor/Rust bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/noble-lang: missing Option-B export/sketch CLI & mantle-put-chunked 4 MiB cap -> fixed upstream in 9716802a (local commit pending user push per noble/AGENTS.md §4.5); Kiln Raft leader 504 iroh timeout on new repo claims (kiln_claims verified empty before editing)`

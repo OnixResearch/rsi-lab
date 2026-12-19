@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rsi_noble_core::{
-    compile_and_publish_nssa_to_ca_store, differential_test_battery, CaStoredKernelRecord,
-    CliNobleLower, EvalJsonArg, LoadedNativeKernel, NobleCaStorePort, NobleCoreKernelId,
-    NobleIrohCaStore,
+    certify_and_publish_kernel_to_ca_store, compile_and_publish_nssa_to_ca_store,
+    differential_test_battery, CaStoredKernelRecord, CertifiedCaKernelRecord, CliNobleLower,
+    EvalJsonArg, LoadedNativeKernel, NobleCaStorePort, NobleCoreKernelId, NobleIrohCaStore,
+    NobleProofTools,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,12 +29,107 @@ struct RsiNobleSlotManifest {
     kernels: Vec<CaStoredKernelRecord>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RsiNobleCertifiedSlotManifest {
+    schema: String,
+    store_backend: String,
+    trust_model: String,
+    kernels: Vec<CertifiedCaKernelRecord>,
+}
+
 fn arg_val(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
 fn manifest_path(state_dir: &Path) -> PathBuf {
     state_dir.join("rsi_noble_slots.json")
+}
+
+fn certified_manifest_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("rsi_noble_certified_slots.json")
+}
+
+fn verify_loaded_differential_battery(
+    id: NobleCoreKernelId,
+    loaded: &LoadedNativeKernel,
+) -> Result<(), String> {
+    for (ci, case) in differential_test_battery(id).iter().enumerate() {
+        match id {
+            NobleCoreKernelId::SkillRouterDot => {
+                let (
+                    EvalJsonArg::Buf { buf: q_v },
+                    EvalJsonArg::Buf { buf: c_v },
+                    EvalJsonArg::U64 { u64: nc },
+                    EvalJsonArg::U64 { u64: th },
+                ) = (&case.args[0], &case.args[1], &case.args[2], &case.args[3])
+                else {
+                    return Err("malformed SkillRouterDot test vector".to_owned());
+                };
+                let q: [u8; 16] = q_v.as_slice().try_into().map_err(|_| "q16 len")?;
+                let cent: [u8; 64] = c_v.as_slice().try_into().map_err(|_| "c64 len")?;
+                let got = loaded
+                    .call_skill_router_dot(&q, &cent, *nc, *th)
+                    .map_err(|e| e.to_string())?;
+                if got != case.expected_ret {
+                    return Err(format!("SkillRouterDot case {ci} mismatch"));
+                }
+            }
+            NobleCoreKernelId::PairedGate => {
+                let (
+                    EvalJsonArg::Buf { buf: p_v },
+                    EvalJsonArg::U64 { u64: n },
+                    EvalJsonArg::U64 { u64: ceil },
+                ) = (&case.args[1], &case.args[2], &case.args[3])
+                else {
+                    return Err("malformed PairedGate test vector".to_owned());
+                };
+                let pairs: [u8; 64] = p_v.as_slice().try_into().map_err(|_| "p64 len")?;
+                let mut out = [0u8; 32];
+                let got = loaded
+                    .call_paired_gate(&mut out, &pairs, *n, *ceil)
+                    .map_err(|e| e.to_string())?;
+                if got != case.expected_ret || out.as_slice() != case.expected_bufs[0].bytes.as_slice() {
+                    return Err(format!("PairedGate case {ci} mismatch"));
+                }
+            }
+            NobleCoreKernelId::Q16GemvRelu => {
+                let (
+                    EvalJsonArg::Buf { buf: io_v },
+                    EvalJsonArg::U64 { u64: rows },
+                    EvalJsonArg::U64 { u64: sc },
+                ) = (&case.args[1], &case.args[2], &case.args[3])
+                else {
+                    return Err("malformed Q16GemvRelu test vector".to_owned());
+                };
+                let io: [u8; 64] = io_v.as_slice().try_into().map_err(|_| "io64 len")?;
+                let mut out = [0u8; 32];
+                let got = loaded
+                    .call_q16_gemv_relu(&mut out, &io, *rows, *sc)
+                    .map_err(|e| e.to_string())?;
+                if got != case.expected_ret || out.as_slice() != case.expected_bufs[0].bytes.as_slice() {
+                    return Err(format!("Q16GemvRelu case {ci} mismatch"));
+                }
+            }
+            NobleCoreKernelId::EvidenceTlvCrc => {
+                let (
+                    EvalJsonArg::Buf { buf: io_v },
+                    EvalJsonArg::U64 { u64: len },
+                    EvalJsonArg::U64 { u64: mul },
+                ) = (&case.args[0], &case.args[1], &case.args[2])
+                else {
+                    return Err("malformed EvidenceTlvCrc test vector".to_owned());
+                };
+                let io: [u8; 128] = io_v.as_slice().try_into().map_err(|_| "io128 len")?;
+                let got = loaded
+                    .call_evidence_tlv_crc(&io, *len, *mul)
+                    .map_err(|e| e.to_string())?;
+                if got != case.expected_ret {
+                    return Err(format!("EvidenceTlvCrc case {ci} mismatch"));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn cmd_materialize(state_dir: &Path) -> Result<(), String> {
@@ -48,84 +144,7 @@ fn cmd_materialize(state_dir: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         let loaded =
             LoadedNativeKernel::load_from_ca_store(&ca_store, &rec).map_err(|e| e.to_string())?;
-
-        // Execute full differential parity battery natively on CPU before admitting slot
-        for (ci, case) in differential_test_battery(id).iter().enumerate() {
-            match id {
-                NobleCoreKernelId::SkillRouterDot => {
-                    let (
-                        EvalJsonArg::Buf { buf: q_v },
-                        EvalJsonArg::Buf { buf: c_v },
-                        EvalJsonArg::U64 { u64: nc },
-                        EvalJsonArg::U64 { u64: th },
-                    ) = (&case.args[0], &case.args[1], &case.args[2], &case.args[3])
-                    else {
-                        return Err("malformed SkillRouterDot test vector".to_owned());
-                    };
-                    let q: [u8; 16] = q_v.as_slice().try_into().map_err(|_| "q16 len")?;
-                    let cent: [u8; 64] = c_v.as_slice().try_into().map_err(|_| "c64 len")?;
-                    let got = loaded
-                        .call_skill_router_dot(&q, &cent, *nc, *th)
-                        .map_err(|e| e.to_string())?;
-                    if got != case.expected_ret {
-                        return Err(format!("SkillRouterDot case {ci} mismatch"));
-                    }
-                }
-                NobleCoreKernelId::PairedGate => {
-                    let (
-                        EvalJsonArg::Buf { buf: p_v },
-                        EvalJsonArg::U64 { u64: n },
-                        EvalJsonArg::U64 { u64: ceil },
-                    ) = (&case.args[1], &case.args[2], &case.args[3])
-                    else {
-                        return Err("malformed PairedGate test vector".to_owned());
-                    };
-                    let pairs: [u8; 64] = p_v.as_slice().try_into().map_err(|_| "p64 len")?;
-                    let mut out = [0u8; 32];
-                    let got = loaded
-                        .call_paired_gate(&mut out, &pairs, *n, *ceil)
-                        .map_err(|e| e.to_string())?;
-                    if got != case.expected_ret || out.as_slice() != case.expected_bufs[0].bytes.as_slice() {
-                        return Err(format!("PairedGate case {ci} mismatch"));
-                    }
-                }
-                NobleCoreKernelId::Q16GemvRelu => {
-                    let (
-                        EvalJsonArg::Buf { buf: io_v },
-                        EvalJsonArg::U64 { u64: rows },
-                        EvalJsonArg::U64 { u64: sc },
-                    ) = (&case.args[1], &case.args[2], &case.args[3])
-                    else {
-                        return Err("malformed Q16GemvRelu test vector".to_owned());
-                    };
-                    let io: [u8; 48] = io_v.as_slice().try_into().map_err(|_| "io48 len")?;
-                    let mut out = [0u8; 32];
-                    let got = loaded
-                        .call_q16_gemv_relu(&mut out, &io, *rows, *sc)
-                        .map_err(|e| e.to_string())?;
-                    if got != case.expected_ret || out.as_slice() != case.expected_bufs[0].bytes.as_slice() {
-                        return Err(format!("Q16GemvRelu case {ci} mismatch"));
-                    }
-                }
-                NobleCoreKernelId::EvidenceTlvCrc => {
-                    let (
-                        EvalJsonArg::Buf { buf: io_v },
-                        EvalJsonArg::U64 { u64: len },
-                        EvalJsonArg::U64 { u64: mul },
-                    ) = (&case.args[0], &case.args[1], &case.args[2])
-                    else {
-                        return Err("malformed EvidenceTlvCrc test vector".to_owned());
-                    };
-                    let io: [u8; 128] = io_v.as_slice().try_into().map_err(|_| "io128 len")?;
-                    let got = loaded
-                        .call_evidence_tlv_crc(&io, *len, *mul)
-                        .map_err(|e| e.to_string())?;
-                    if got != case.expected_ret {
-                        return Err(format!("EvidenceTlvCrc case {ci} mismatch"));
-                    }
-                }
-            }
-        }
+        verify_loaded_differential_battery(id, &loaded)?;
         records.push(rec);
     }
 
@@ -140,16 +159,35 @@ fn cmd_materialize(state_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_paired_gate(state_dir: &Path, pairs_csv: &str, ceiling_pct: u64) -> Result<(), String> {
-    let raw_manifest = fs::read_to_string(manifest_path(state_dir)).map_err(|e| e.to_string())?;
-    let manifest: RsiNobleSlotManifest =
-        serde_json::from_str(&raw_manifest).map_err(|e| e.to_string())?;
-    let rec = manifest
-        .kernels
-        .iter()
-        .find(|k| k.kernel_id == NobleCoreKernelId::PairedGate)
-        .ok_or_else(|| "PairedGate kernel not materialized in slot manifest".to_owned())?;
+fn cmd_certify_all(state_dir: &Path) -> Result<(), String> {
+    let lower = CliNobleLower::discover();
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let tools = NobleProofTools::discover();
+    ca_store.init_store().map_err(|e| e.to_string())?;
 
+    let mut certified = Vec::with_capacity(NobleCoreKernelId::ALL.len());
+    for (idx, id) in NobleCoreKernelId::ALL.iter().copied().enumerate() {
+        let rec = certify_and_publish_kernel_to_ca_store(&lower, &ca_store, &tools, id, idx as u32)
+            .map_err(|e| e.to_string())?;
+        let loaded = LoadedNativeKernel::load_certified_from_ca_store(&ca_store, &tools, &rec)
+            .map_err(|e| e.to_string())?;
+        verify_loaded_differential_battery(id, &loaded)?;
+        certified.push(rec);
+    }
+
+    let manifest = RsiNobleCertifiedSlotManifest {
+        schema: "rsi-noble-certified-ca-slots/v1".to_owned(),
+        store_backend: "noble-mantle-snix".to_owned(),
+        trust_model: rsi_noble_core::EXPECTED_TRIPLE_KERNEL_TRUST_MODEL.to_owned(),
+        kernels: certified,
+    };
+    let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    fs::write(certified_manifest_path(state_dir), format!("{json}\n")).map_err(|e| e.to_string())?;
+    println!("{json}");
+    Ok(())
+}
+
+fn cmd_paired_gate(state_dir: &Path, pairs_csv: &str, ceiling_pct: u64) -> Result<(), String> {
     let mut pairs = [0u8; 64];
     let mut n = 0usize;
     for tok in pairs_csv.split(',').filter(|s| !s.trim().is_empty()) {
@@ -168,8 +206,51 @@ fn cmd_paired_gate(state_dir: &Path, pairs_csv: &str, ceiling_pct: u64) -> Resul
     }
 
     let ca_store = NobleIrohCaStore::discover(state_dir);
-    let loaded =
-        LoadedNativeKernel::load_from_ca_store(&ca_store, rec).map_err(|e| e.to_string())?;
+    let cert_path = certified_manifest_path(state_dir);
+    let (loaded, execution_mode, elf_b3, ssa_b3, receipt_b3, claim_id, trust_model) =
+        if cert_path.is_file() {
+            let raw = fs::read_to_string(&cert_path).map_err(|e| e.to_string())?;
+            let cert_manifest: RsiNobleCertifiedSlotManifest =
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let rec = cert_manifest
+                .kernels
+                .iter()
+                .find(|k| k.kernel_id == NobleCoreKernelId::PairedGate)
+                .ok_or_else(|| "PairedGate kernel not in certified slot manifest".to_owned())?;
+            let tools = NobleProofTools::discover();
+            let loaded = LoadedNativeKernel::load_certified_from_ca_store(&ca_store, &tools, rec)
+                .map_err(|e| e.to_string())?;
+            (
+                loaded,
+                "certified_triple_kernel_noble_ca_store",
+                rec.store_world_elf_blake3.clone(),
+                rec.ssa_blake3.clone(),
+                Some(rec.receipt_blake3.clone()),
+                Some(rec.claim_id.clone()),
+                Some(rec.trust_model.clone()),
+            )
+        } else {
+            let raw_manifest = fs::read_to_string(manifest_path(state_dir)).map_err(|e| e.to_string())?;
+            let manifest: RsiNobleSlotManifest =
+                serde_json::from_str(&raw_manifest).map_err(|e| e.to_string())?;
+            let rec = manifest
+                .kernels
+                .iter()
+                .find(|k| k.kernel_id == NobleCoreKernelId::PairedGate)
+                .ok_or_else(|| "PairedGate kernel not materialized in slot manifest".to_owned())?;
+            let loaded = LoadedNativeKernel::load_from_ca_store(&ca_store, rec)
+                .map_err(|e| e.to_string())?;
+            (
+                loaded,
+                "native_noble_elf64_ca_store",
+                rec.elf_blob_blake3.clone(),
+                rec.ssa_blake3.clone(),
+                None,
+                None,
+                None,
+            )
+        };
+
     let mut out = [0u8; 32];
     let admit = loaded
         .call_paired_gate(&mut out, &pairs, n as u64, ceiling_pct)
@@ -181,10 +262,13 @@ fn cmd_paired_gate(state_dir: &Path, pairs_csv: &str, ceiling_pct: u64) -> Resul
     let g1_pass = u64::from_le_bytes(out[24..32].try_into().map_err(|_| "g1 slice")?);
 
     let resp = serde_json::json!({
-        "kernel": rec.fn_name,
-        "execution_mode": "native_noble_elf64_ca_store",
-        "elf_blob_blake3": rec.elf_blob_blake3,
-        "ssa_blake3": rec.ssa_blake3,
+        "kernel": loaded.record().fn_name,
+        "execution_mode": execution_mode,
+        "elf_blob_blake3": elf_b3,
+        "ssa_blake3": ssa_b3,
+        "receipt_blake3": receipt_b3,
+        "claim_id": claim_id,
+        "trust_model": trust_model,
         "n": n,
         "ceiling_pct": ceiling_pct,
         "wins": wins,
@@ -209,6 +293,7 @@ fn main() -> ExitCode {
 
     let res = match sub {
         "materialize" => cmd_materialize(&state_dir),
+        "certify-all" => cmd_certify_all(&state_dir),
         "paired-gate" => {
             let pairs = arg_val(&args, "--pairs").unwrap_or_default();
             let ceiling = arg_val(&args, "--ceiling-pct")
@@ -216,7 +301,7 @@ fn main() -> ExitCode {
                 .unwrap_or(75);
             cmd_paired_gate(&state_dir, &pairs, ceiling)
         }
-        _ => Err("usage: rsi-noble-ca <materialize --state-dir DIR | paired-gate --state-dir DIR --pairs 3,3,2,0 --ceiling-pct 75>".to_owned()),
+        _ => Err("usage: rsi-noble-ca <materialize | certify-all | paired-gate --pairs 3,3,2,0 --ceiling-pct 75> [--state-dir DIR]".to_owned()),
     };
 
     match res {

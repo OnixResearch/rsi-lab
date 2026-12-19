@@ -53,14 +53,51 @@ pub struct CompiledNobleElf {
     pub receipt: RegallocLowerReceipt,
 }
 
+/// Receipt emitted by `noble-lower compile-store-world` (`artifact` sub-object).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreWorldArtifactReceipt {
+    pub fn_name: String,
+    pub ssa_blake3: String,
+    pub linked_text_len: usize,
+    pub linked_text_blake3: String,
+    pub raw_linked_text_blake3: String,
+    pub frame_bytes: usize,
+    pub num_slots: usize,
+    pub static_stack_bound_bytes: usize,
+}
+
+/// Envelope emitted by `noble-lower compile-store-world`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreWorldLowerEnvelope {
+    pub schema: String,
+    pub status: String,
+    pub artifact: StoreWorldArtifactReceipt,
+}
+
+/// Verified StoreWorld native compilation artifact (exact proved raw `.bin` + executable ELF64 `.so`).
+#[derive(Clone, Debug)]
+pub struct CompiledStoreWorld {
+    pub bin_bytes: Vec<u8>,
+    pub elf_bytes: Vec<u8>,
+    pub receipt: StoreWorldArtifactReceipt,
+}
+
 /// Hexagonal port for compiling canonical `.nssa` into native ELF64 machine code.
 pub trait NobleLowerPort {
-    /// Compile a canonical `.nssa` source string into a verified native ELF64 `.so`.
+    /// Compile a canonical `.nssa` source string into a verified native ELF64 `.so` (regalloc).
     fn compile_nssa_to_elf(
         &self,
         nssa_source: &str,
         fn_name_override: Option<&str>,
     ) -> Result<CompiledNobleElf, NobleLowerError>;
+
+    /// Compile a canonical `.nssa` source string via StoreWorld (`compile-store-world`),
+    /// returning BOTH the exact proved raw x86-64 machine bytes `.bin` and native ELF64 `.so`.
+    fn compile_nssa_to_store_world(
+        &self,
+        nssa_source: &str,
+        fn_name_override: Option<&str>,
+    ) -> Result<CompiledStoreWorld, NobleLowerError>;
 }
 
 /// Subprocess adapter invoking `~/.local/bin/noble-lower compile-store-world-regalloc`.
@@ -160,6 +197,78 @@ impl NobleLowerPort for CliNobleLower {
                 });
             }
             Ok(CompiledNobleElf { elf_bytes, receipt })
+        })();
+
+        let _ = fs::remove_dir_all(&work_dir);
+        result
+    }
+
+    fn compile_nssa_to_store_world(
+        &self,
+        nssa_source: &str,
+        fn_name_override: Option<&str>,
+    ) -> Result<CompiledStoreWorld, NobleLowerError> {
+        let seq = LOWER_SEQ.fetch_add(1, Ordering::Relaxed);
+        let work_dir = std::env::temp_dir().join(format!(
+            "rsi_noble_sw_lower_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        fs::create_dir_all(&work_dir).map_err(NobleLowerError::TempIo)?;
+
+        let result = (|| {
+            let nssa_path = work_dir.join("kernel.nssa");
+            let elf_path = work_dir.join("kernel.so");
+            let bin_path = work_dir.join("kernel.bin");
+            let rcpt_path = work_dir.join("receipt.json");
+            fs::write(&nssa_path, nssa_source.as_bytes()).map_err(NobleLowerError::TempIo)?;
+
+            let mut cmd = Command::new(&self.binary);
+            cmd.arg("compile-store-world")
+                .arg("--ssa")
+                .arg(&nssa_path)
+                .arg("--out-elf")
+                .arg(&elf_path)
+                .arg("--out-bin")
+                .arg(&bin_path)
+                .arg("--out-json")
+                .arg(&rcpt_path);
+            if let Some(sym) = fn_name_override {
+                cmd.arg("--fn-name").arg(sym);
+            }
+
+            let out = cmd.output().map_err(|source| NobleLowerError::SpawnFailed {
+                path: self.binary.clone(),
+                source,
+            })?;
+            if !out.status.success() {
+                let err_txt = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stderr),
+                    String::from_utf8_lossy(&out.stdout)
+                );
+                return Err(NobleLowerError::CompileFailed {
+                    status: out.status.code().unwrap_or(-1),
+                    stderr: err_txt.trim().to_owned(),
+                });
+            }
+
+            let rcpt_bytes = fs::read(&rcpt_path).map_err(NobleLowerError::TempIo)?;
+            let env: StoreWorldLowerEnvelope = serde_json::from_slice(&rcpt_bytes)?;
+            let bin_bytes = fs::read(&bin_path).map_err(NobleLowerError::TempIo)?;
+            let elf_bytes = fs::read(&elf_path).map_err(NobleLowerError::TempIo)?;
+            let actual_bin_b3 = blake3::hash(&bin_bytes).to_hex().to_string();
+            if actual_bin_b3 != env.artifact.raw_linked_text_blake3 {
+                return Err(NobleLowerError::ElfDigestMismatch {
+                    expected: env.artifact.raw_linked_text_blake3,
+                    actual: actual_bin_b3,
+                });
+            }
+            Ok(CompiledStoreWorld {
+                bin_bytes,
+                elf_bytes,
+                receipt: env.artifact,
+            })
         })();
 
         let _ = fs::remove_dir_all(&work_dir);

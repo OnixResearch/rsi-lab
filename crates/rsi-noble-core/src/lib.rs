@@ -17,6 +17,7 @@ pub mod kernel;
 pub mod lower;
 pub mod native_exec;
 pub mod port;
+pub mod proof;
 
 pub use ca_store::{
     compile_and_publish_nssa_to_ca_store, CaStoredKernelRecord, MantlePutReceipt,
@@ -28,11 +29,19 @@ pub use kernel::{
     reference_skill_router_dot, EvalJsonArg, EvalJsonCase, EvalJsonRequest, EvalJsonResponse,
     ExpectedBuf, KernelAdmissionVerdict, KernelContractSpec, KernelMetrics, NobleCoreKernelId,
 };
-pub use lower::{CliNobleLower, CompiledNobleElf, NobleLowerError, NobleLowerPort, RegallocLowerReceipt};
+pub use lower::{
+    CliNobleLower, CompiledNobleElf, CompiledStoreWorld, NobleLowerError, NobleLowerPort,
+    RegallocLowerReceipt, StoreWorldArtifactReceipt, StoreWorldLowerEnvelope,
+};
 pub use native_exec::{LoadedNativeKernel, NativeExecError};
 pub use port::{
     admit_candidate_kernel, verify_all_builtin_kernels, BuiltinKernelReceipt, CliNobleToolchain,
     NobleCoreError, NobleToolchainPort,
+};
+pub use proof::{
+    certify_and_publish_kernel_to_ca_store, derive_kernel_identity_ids, kernel_proof_module_name,
+    verify_certified_kernel_from_ca_store, CertifiedCaKernelRecord, NobleProofError,
+    NobleProofTools, EXPECTED_TRIPLE_KERNEL_TRUST_MODEL,
 };
 
 #[cfg(test)]
@@ -122,7 +131,7 @@ mod tests {
                         let EvalJsonArg::Buf { buf: ref io_v } = case.args[1] else { panic!("arg1") };
                         let EvalJsonArg::U64 { u64: rows } = case.args[2] else { panic!("arg2") };
                         let EvalJsonArg::U64 { u64: sc } = case.args[3] else { panic!("arg3") };
-                        let io: [u8; 48] = io_v.as_slice().try_into().expect("io48");
+                        let io: [u8; 64] = io_v.as_slice().try_into().expect("io64");
                         let mut out = [0u8; 32];
                         let got = loaded.call_q16_gemv_relu(&mut out, &io, rows, sc).expect("exec");
                         assert_eq!(got, case.expected_ret, "Q16GemvRelu native ret mismatch on case {ci}");
@@ -315,5 +324,81 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
             v_opt,
             KernelAdmissionVerdict::AdmitOptimized { .. }
         ));
+    }
+
+    #[test]
+    fn red_team_tampered_release_receipt_blocks_certified_dlopen() {
+        let state_dir = fresh_ca_store_dir("tamper_receipt");
+        let lower = CliNobleLower::discover();
+        let ca_store = NobleIrohCaStore::discover(&state_dir);
+        let tools = NobleProofTools::discover();
+        ca_store.init_store().expect("init Noble Mantle CA store");
+
+        let spec = NobleCoreKernelId::PairedGate.spec();
+        let sw = lower
+            .compile_nssa_to_store_world(spec.nssa_source, Some(spec.fn_name))
+            .expect("compile StoreWorld PairedGate");
+        let nssa_put = ca_store
+            .put_blob_verified(spec.nssa_source.as_bytes())
+            .expect("put nssa");
+        let bin_put = ca_store.put_blob_verified(&sw.bin_bytes).expect("put bin");
+        let elf_put = ca_store.put_blob_verified(&sw.elf_bytes).expect("put elf");
+        let forged_manifest_put = ca_store
+            .put_blob_verified(b"{\"schema\":\"forged\"}\n")
+            .expect("put forged manifest");
+        let forged_receipt_put = ca_store
+            .put_blob_verified(b"{\"schema\":\"noble-pcc-release-receipt/v2\",\"trust_model\":\"forged\"}\n")
+            .expect("put forged receipt");
+
+        let (spec_id, contract_id, abi_id) = derive_kernel_identity_ids(NobleCoreKernelId::PairedGate);
+        let forged = CertifiedCaKernelRecord {
+            kernel_id: NobleCoreKernelId::PairedGate,
+            fn_name: sw.receipt.fn_name,
+            module_name: kernel_proof_module_name(NobleCoreKernelId::PairedGate).to_owned(),
+            nssa_blob_blake3: nssa_put.full_blob_blake3,
+            ssa_blake3: sw.receipt.ssa_blake3,
+            store_world_bin_blake3: bin_put.full_blob_blake3,
+            store_world_bin_len: sw.bin_bytes.len(),
+            store_world_elf_blake3: elf_put.full_blob_blake3,
+            static_stack_bound_bytes: sw.receipt.static_stack_bound_bytes as u64,
+            lean_source_blake3: "00".repeat(32),
+            ndjson_proof_blake3: "00".repeat(32),
+            ndjson_byte_len: 0,
+            ndjson_chunks_total: 0,
+            ndjson_chunks_reused: 0,
+            ndjson_chunks_written: 0,
+            spec_id,
+            contract_id,
+            abi_id,
+            lms_pubkey_hex: "00".repeat(56),
+            manifest_blob_blake3: forged_manifest_put.full_blob_blake3,
+            manifest_blake3: "00".repeat(32),
+            receipt_blob_blake3: forged_receipt_put.full_blob_blake3,
+            receipt_blake3: "00".repeat(32),
+            claim_id: "11".repeat(32),
+            target_theorem: "RsiPairedGateProof.sw_pcc_sound".to_owned(),
+            target_theorem_ast_blake3: "00".repeat(32),
+            semantics_closure_blake3: "00".repeat(32),
+            trust_model: EXPECTED_TRIPLE_KERNEL_TRUST_MODEL.to_owned(),
+            statement_authority: "consumer_generated".to_owned(),
+            verification_depth: "compilation_verified".to_owned(),
+            certified_bound_blake3: None,
+            axioms: vec!["propext".to_owned()],
+            nanoda_sha256: "00".repeat(32),
+            nanoda_stack_size_bytes: 8 * 1024 * 1024,
+            con_ron_sha256: "00".repeat(32),
+            con_ron_declarations_checked: 1,
+            leanchecker_paranoid_sha256: "00".repeat(32),
+        };
+
+        let err = LoadedNativeKernel::load_certified_from_ca_store(&ca_store, &tools, &forged)
+            .err()
+            .expect("forged/tampered ReleaseReceipt MUST fail closed before dlopen");
+        assert!(
+            matches!(err, NativeExecError::ProofVerification(_)),
+            "expected ProofVerification denial, got {err:?}"
+        );
+
+        let _ = fs::remove_dir_all(&state_dir);
     }
 }
