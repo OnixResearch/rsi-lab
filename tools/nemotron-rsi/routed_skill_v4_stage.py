@@ -1701,7 +1701,7 @@ def cmd_collect_stage_b_receipt(args: argparse.Namespace) -> int:
     if ledger_path.exists():
         ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
         already_tracked = any(e.get("stage") == "train_stage_b" for e in ledger.get("entries", []))
-    elapsed = round(float(rcpt.get("total_secs", 0.0)), 2)
+    elapsed = round(float(rcpt.get("total_elapsed_secs", rcpt.get("total_secs", 0.0))), 2)
     if not already_tracked:
         v2._track_budget(ws, pool="DEV", stage="train_stage_b", secs=elapsed)
     _enforce_dev_budget_cap(ws, stage="train_stage_b")

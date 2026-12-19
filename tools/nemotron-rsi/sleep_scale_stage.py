@@ -639,11 +639,21 @@ def _vllm_generate(
     req = urllib.request.Request(
         f"{endpoint.rstrip('/')}/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "Connection": "close"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=900.0) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    last_exc: Exception | None = None
+    data = None
+    for _attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=300.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            break
+        except (TimeoutError, urllib.error.URLError) as exc:
+            last_exc = exc
+            time.sleep(2.0)
+    if data is None:
+        raise last_exc if last_exc is not None else RuntimeError("vLLM transport failed")
     choice = data["choices"][0]
     text = str(choice["message"].get("content") or "")
     tids = tuple(int(x) for x in (choice.get("token_ids") or ()))
