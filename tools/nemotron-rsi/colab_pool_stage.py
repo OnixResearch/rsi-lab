@@ -31,6 +31,7 @@ FORBIDDEN_EXTERNAL_TOKENS: tuple[str, ...] = (
 )
 DEFAULT_TIERS = "blackwell_b200,a100_80g,a100_40g,l4_24g,t4_16g"
 _RESULT_RE = re.compile(r"__GPU_POOL_RESULT__:(\{.*\})")
+_DEV_RESULT_RE = re.compile(r"__RSI_DEV_RESULT__:(\{.*\})")
 
 
 class ColabPoolStageError(RuntimeError):
@@ -59,6 +60,18 @@ def validate_dev_only_external_job(
 def parse_gpu_pool_result_line(stdout_text: str) -> dict[str, Any]:
     """Extract the trailing `__GPU_POOL_RESULT__:{...}` summary dict if present."""
     matches = _RESULT_RE.findall(stdout_text)
+    if not matches:
+        return {}
+    try:
+        parsed = json.loads(matches[-1])
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def parse_dev_result_line(stdout_text: str) -> dict[str, Any]:
+    """Extract the trailing `__RSI_DEV_RESULT__:{...}` aggregate DEV metrics dict if present."""
+    matches = _DEV_RESULT_RE.findall(stdout_text)
     if not matches:
         return {}
     try:
@@ -162,6 +175,7 @@ def run_colab_pool_job(
         wall_secs = round(time.perf_counter() - t0, 2)
         combined = (exec_proc.stdout or "") + "\n" + (exec_proc.stderr or "")
         parsed = parse_gpu_pool_result_line(combined)
+        dev_metrics = parse_dev_result_line(combined)
         receipt: dict[str, Any] = {
             "schema": "rsi_lab.colab_pool_receipt.v1",
             "label": label or entrypoint,
@@ -174,6 +188,7 @@ def run_colab_pool_job(
             "remote_duration_secs": parsed.get("duration_secs"),
             "remote_exit_code": parsed.get("exit_code"),
             "outputs": parsed.get("outputs", []),
+            "dev_metrics": dev_metrics,
         }
         if out_receipt is not None:
             out_receipt.parent.mkdir(parents=True, exist_ok=True)

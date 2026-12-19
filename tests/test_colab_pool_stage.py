@@ -39,3 +39,5 @@ def test_parse_gpu_pool_result_line() -> None:
     assert parsed["exit_code"] == 0
     assert parsed["gpu_name"] == "NVIDIA A100-SXM4-40GB"
     assert cps.parse_gpu_pool_result_line("no marker") == {}
+    dev_out = 'log\n__RSI_DEV_RESULT__:{"arm": "l4_uniform", "g0_passed": 8, "g1_passed": 12}\n'
+    assert cps.parse_dev_result_line(dev_out) == {"arm": "l4_uniform", "g0_passed": 8, "g1_passed": 12}
