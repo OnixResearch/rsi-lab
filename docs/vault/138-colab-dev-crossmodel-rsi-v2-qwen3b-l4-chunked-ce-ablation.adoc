@@ -1,0 +1,30 @@
+= Vault Note 138: First End-to-End `colab-gpu-pool` + Lattice Cross-Model DEV Sleep-Consolidation Ablation (`Qwen2.5-Coder-3B-Instruct`, `+8.33 pp, +2W : 0L`)
+:revdate: 2026-12-18
+:status: DEV_ABLATION_COMPLETE
+:regime: sleep_consolidation
+:wave: colab-dev-crossmodel-rsi-v2
+:commit_sha: 39257ea5
+
+== 1. Executive Summary
+
+* *First End-to-End External Colab Pool RSI Run:* Executed typed Lattice DAG `workflows/colab-dev-crossmodel-rsi-v2.ncl` via `tools/nemotron-rsi/colab_pool_stage.py` + `colab-gpu-pool` (`gpu-pool-daemon.service`, isolated `--data-dir`) strictly on external `DEV`-only algorithmic Python tasks (`DataClassification::AnonymizedExternalOk`, `teacher_calls = 0`, `0%` VAL/lockbox overlap, `0.0` existing-campaign `α` spent) concurrently alongside Sprint 76 `Nemotron-NobleV3-RSI-v11` on the 3-Spark fleet.
+* *Cross-Model `G0 -> G1` Generalization Confirmed on `Qwen2.5-Coder-3B-Instruct` (`NVIDIA L4-24G`, `~5 min` / arm):*
+  ** Chunked 64-token LM-head cross-entropy in `tools/nemotron-rsi/colab_dev_bundle/dev_rsi_ablation.py` eliminated the `v1` `152k`-vocab float32 OOM (`exit_code = -9`) and cut LoRA training to **`3.48s–4.21s` per arm**.
+  ** *Uniform Control (`colab-account-2`, `alpha = 0.0`, `4` steps, `loss = 0.0405`, `kl = 0.0061`):* `DEV_GUARD_24` jumped `6/24 (25.0%) -> 8/24 (33.3%)` (**`+8.33 pp, +2W : 0L`**; `weighted_interval_gap: 4/6 -> 6/6 [100%]`, zero regressions).
+  ** *Calibrated `16×` G0-Surprise Treatment (`colab-account-3`, `alpha = 1.0, floor = 0.25, cap = 4.0`, `3` steps, `loss = 0.2519`, `kl = 0.0043`):* `DEV_GUARD_24` jumped `6/24 (25.0%) -> 8/24 (33.3%)` (**`+8.33 pp, +2W : 0L`**; `weighted_interval_gap: 4/6 -> 6/6 [100%]`, zero regressions).
+  ** *Colab A100 Capacity Observation (`colab-primary`):* Strict `--tiers a100_40g,a100_80g` returned transient Google Colab `HTTP 503 ResourceExhausted` (`requested accelerator unavailable`), confirming `L4-24G` + chunked-CE `3B` models as the reliable high-throughput external Colab DEV workhorse (`~5 min/arm`, zero OOM).
+
+== 2. Aggregate Receipt Table (`data/evidence/colab_dev_crossmodel_rsi_v2/`)
+
+[cols="2,1,1,1,1,1",options="header"]
+|===
+| Arm / Profile | GPU | Model | `G0 -> G1` (`DEV_GUARD_24`) | Paired `W : L` | Train / Total Wall
+| `colab-account-2` (uniform `α=0.0`) | `NVIDIA L4 (24G)` | `Qwen2.5-Coder-3B-Instruct` | `6/24 -> 8/24 (+8.33 pp)` | `+2W : 0L` | `4.21s` / `355.8s`
+| `colab-account-3` (`16×` surprise `α=1.0`) | `NVIDIA L4 (24G)` | `Qwen2.5-Coder-3B-Instruct` | `6/24 -> 8/24 (+8.33 pp)` | `+2W : 0L` | `3.48s` / `326.6s`
+| `colab-primary` (strict A100) | `503 unavailable` | `Qwen2.5-Coder-7B-Instruct` | `n/a` (Colab A100 exhausted) | `n/a` | `n/a` / `209.6s`
+|===
+
+== 3. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `DEV_ABLATION_COMPLETE` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched; flagship `Nemotron-NobleV3-RSI-v11` in flight on 3-Spark fleet).
+* `Upstream Friction: none (OnixResearch/colab-gpu-pool @ b523efe, OnixResearch/lattice --data-dir isolation, OnixResearch/noble-lang @ 504b1883, and OnixResearch/environment-lab @ f1faa4d all verified live)`.
