@@ -1,0 +1,55 @@
+// Generated deterministically by tools/noble-rust-to-nssa from `rsi_skill_router_dot` (UNTRUSTED transpiler; TCB verifies ONLY this .nssa + frozen spec_id).
+// @contract.post ret >= -1
+// @ensures ret >= -1
+@pre readable_const 0 16
+@pre readable_const 1 64
+@pre arg_bounds 2 1 4
+@pre arg_bounds 3 0 1048576
+fn rsi_skill_router_dot(buf.u8 %query, buf.u8 %centroids, %n_clusters: i64, %threshold: i64) -> i64 {
+  %t0 = const 1
+  %t1 = const 0
+  %t2 = i64.sub %t1, %t0
+  let mut %best_cluster = copy %t2
+  %t3 = const 0
+  let mut %best_score = copy %t3
+  for %c in 0..%n_clusters {
+    %t4 = const 3
+    %t5 = i64.and %c, %t4
+    %t6 = const 4
+    %t7 = i64.shl %t5, %t6
+    %base = copy %t7
+    %t8 = const 0
+    let mut %dot = copy %t8
+    %t9 = const 16
+    for %d in 0..%t9 {
+      %t10 = const 15
+      %t11 = i64.and %d, %t10
+      %t12 = buf.load.u8 %query, %t11
+      %qv = copy %t12
+      %t13 = i64.add %base, %d
+      %t14 = const 63
+      %t15 = i64.and %t13, %t14
+      %t16 = buf.load.u8 %centroids, %t15
+      %cv = copy %t16
+      %t17 = i64.mul %qv, %cv
+      %t18 = i64.add %dot, %t17
+      %dot = copy %t18
+    }
+    %t19 = i64.uge %dot, %threshold
+    if %t19 {
+      %t20 = const 0
+      %t21 = i64.slt %best_cluster, %t20
+      if %t21 {
+        %best_cluster = copy %c
+        %best_score = copy %dot
+      } else {
+        %t22 = i64.ugt %dot, %best_score
+        if %t22 {
+          %best_cluster = copy %c
+          %best_score = copy %dot
+        }
+      }
+    }
+  }
+  ret %best_cluster
+}

@@ -1,0 +1,97 @@
+// Generated deterministically by tools/noble-rust-to-nssa from `rsi_q16_gemv_relu` (UNTRUSTED transpiler; TCB verifies ONLY this .nssa + frozen spec_id).
+// @contract.post ret >= 0
+// @ensures ret >= 0
+@pre writable_const 0 32
+@pre readable_const 1 48
+@pre arg_bounds 2 1 4
+@pre arg_bounds 3 0 65536
+fn rsi_q16_gemv_relu(buf.u8 %out, buf.u8 %io, %rows: i64, %scale_q16: i64) -> i64 {
+  %t0 = const 0
+  let mut %total = copy %t0
+  %scale_i = copy %scale_q16
+  for %r in 0..%rows {
+    %t1 = const 0
+    let mut %dot = copy %t1
+    %t2 = const 16
+    %t3 = const 3
+    %t4 = i64.and %r, %t3
+    %t5 = const 3
+    %t6 = i64.shl %t4, %t5
+    %t7 = i64.add %t2, %t6
+    %row_byte_base = copy %t7
+    %t8 = const 16
+    for %c in 0..%t8 {
+      %t9 = const 15
+      %t10 = i64.and %c, %t9
+      %t11 = buf.load.u8 %io, %t10
+      %ab = copy %t11
+      let mut %a_val = copy %ab
+      %t12 = const 128
+      %t13 = i64.uge %ab, %t12
+      if %t13 {
+        %t14 = const 256
+        %t15 = i64.sub %a_val, %t14
+        %a_val = copy %t15
+      }
+      %t16 = const 1
+      %t17 = i64.shr %c, %t16
+      %t18 = i64.add %row_byte_base, %t17
+      %t19 = const 63
+      %t20 = i64.and %t18, %t19
+      %t21 = buf.load.u8 %io, %t20
+      %pbyte = copy %t21
+      %t22 = const 15
+      %t23 = i64.and %pbyte, %t22
+      let mut %nib = copy %t23
+      %t24 = const 1
+      %t25 = i64.and %c, %t24
+      %t26 = const 0
+      %t27 = i64.ne %t25, %t26
+      if %t27 {
+        %t28 = const 4
+        %t29 = i64.shr %pbyte, %t28
+        %t30 = const 15
+        %t31 = i64.and %t29, %t30
+        %nib = copy %t31
+      }
+      let mut %w_val = copy %nib
+      %t32 = const 8
+      %t33 = i64.uge %nib, %t32
+      if %t33 {
+        %t34 = const 16
+        %t35 = i64.sub %w_val, %t34
+        %w_val = copy %t35
+      }
+      %t36 = i64.mul %a_val, %w_val
+      %t37 = i64.add %dot, %t36
+      %dot = copy %t37
+    }
+    %t38 = i64.mul %dot, %scale_i
+    %scaled = copy %t38
+    %t39 = const 16
+    %t40 = i64.shr %scaled, %t39
+    %lsr = copy %t40
+    let mut %res = copy %lsr
+    %t41 = const 0
+    %t42 = i64.slt %scaled, %t41
+    if %t42 {
+      %t43 = const 18446462598732840960
+      %t44 = i64.or %lsr, %t43
+      %res = copy %t44
+    }
+    %t45 = const 0
+    %t46 = i64.slt %res, %t45
+    if %t46 {
+      %t47 = const 0
+      %res = copy %t47
+    }
+    %t48 = const 3
+    %t49 = i64.and %r, %t48
+    %t50 = const 3
+    %t51 = i64.shl %t49, %t50
+    buf.store.u64 %out, %t51, %res
+    %t52 = i64.add %total, %res
+    %total = copy %t52
+  }
+  ret %total
+}

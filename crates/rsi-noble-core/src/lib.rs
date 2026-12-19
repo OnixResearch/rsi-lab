@@ -1,20 +1,35 @@
-#![forbid(unsafe_code)]
-//! Self-hosted Noble v3 Functional Core for `rsi-lab` (Stage 1 of True Self-Hosted RSI).
+//! Self-hosted native Noble v3 Functional Core for `rsi-lab`.
 //!
-//! Ports core deterministic `rsi-lab` kernels into canonical Noble v3 Rust-subset sources
-//! (`kernels/*.noble.rs`), verifies their formal `@pre`/`@post`/`@ct` contracts and 100%
-//! bit-exact differential parity via `noble-rust-to-nssa`, and provides the zero-trust
-//! [`admit_candidate_kernel`] gate for self-hosted kernel optimization.
+//! End-to-end native Noble pipeline:
+//! 1. Canonical native Noble SSA sources (`kernels/*.nssa`, zero transpiler in the TCB).
+//! 2. Native x86-64 ELF64 `.so` lowering via `noble-lower compile-store-world-regalloc` ([`lower`]).
+//! 3. Immutable BLAKE3 content-addressed persistence in the real **Noble Mantle CA Store**
+//!    (`noble-iroh-store --backend snix`, [`ca_store`]).
+//! 4. Anti-TOCTOU BLAKE3-pinned `dlopen` & native CPU execution of the compiled Noble machine code
+//!    fetched directly from the Noble CA store ([`native_exec`]), with 100% differential parity
+//!    against pure-Rust reference oracles ([`kernel`]).
+//!
+//! `kernel`, `port`, `lower`, and `ca_store` are strictly `#![forbid(unsafe_code)]`; all FFI
+//! lives inside the isolated [`native_exec`] module.
 
+pub mod ca_store;
 pub mod kernel;
+pub mod lower;
+pub mod native_exec;
 pub mod port;
 
+pub use ca_store::{
+    compile_and_publish_nssa_to_ca_store, CaStoredKernelRecord, MantlePutReceipt,
+    NobleCaStoreError, NobleCaStorePort, NobleIrohCaStore,
+};
 pub use kernel::{
     build_eval_request, differential_test_battery, evaluate_candidate_admission,
     reference_evidence_tlv_crc, reference_paired_gate, reference_q16_gemv_relu,
     reference_skill_router_dot, EvalJsonArg, EvalJsonCase, EvalJsonRequest, EvalJsonResponse,
     ExpectedBuf, KernelAdmissionVerdict, KernelContractSpec, KernelMetrics, NobleCoreKernelId,
 };
+pub use lower::{CliNobleLower, CompiledNobleElf, NobleLowerError, NobleLowerPort, RegallocLowerReceipt};
+pub use native_exec::{LoadedNativeKernel, NativeExecError};
 pub use port::{
     admit_candidate_kernel, verify_all_builtin_kernels, BuiltinKernelReceipt, CliNobleToolchain,
     NobleCoreError, NobleToolchainPort,
@@ -22,7 +37,24 @@ pub use port::{
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
+
+    static TEST_STORE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn fresh_ca_store_dir(tag: &str) -> std::path::PathBuf {
+        let seq = TEST_STORE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "rsi_noble_ca_test_{}_{}_{}",
+            tag,
+            std::process::id(),
+            seq
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
 
     #[test]
     fn all_four_self_hosted_noble_kernels_pass_contracts_and_differential_parity() {
@@ -37,6 +69,129 @@ mod tests {
                 assert!(r.ct_checked, "rsi_paired_gate must pass @ct constant-time verification");
             }
         }
+    }
+
+    #[test]
+    fn native_nssa_lower_to_noble_ca_store_and_execute_all_64_vectors_on_cpu() {
+        let state_dir = fresh_ca_store_dir("native_exec_64");
+        let lower = CliNobleLower::discover();
+        let ca_store = NobleIrohCaStore::discover(&state_dir);
+        ca_store.init_store().expect("init Noble Mantle CA store");
+
+        for id in NobleCoreKernelId::ALL {
+            let spec = id.spec();
+            let (rec, _compiled) =
+                compile_and_publish_nssa_to_ca_store(&lower, &ca_store, id, spec.nssa_source)
+                    .expect("compile .nssa -> ELF64 and publish into Noble CA store");
+
+            // Confirm .nssa round-trips byte-for-byte from Noble CA store
+            let fetched_nssa = ca_store
+                .get_blob_verified(&rec.nssa_blob_blake3)
+                .expect("fetch .nssa from Noble CA store");
+            assert_eq!(fetched_nssa, spec.nssa_source.as_bytes());
+
+            // Load compiled ELF64 .so directly from Noble CA store and execute natively on CPU!
+            let loaded = LoadedNativeKernel::load_from_ca_store(&ca_store, &rec)
+                .expect("dlopen CA-store-verified Noble ELF64 kernel");
+
+            let cases = differential_test_battery(id);
+            assert!(cases.len() >= 16);
+            for (ci, case) in cases.iter().enumerate() {
+                match id {
+                    NobleCoreKernelId::SkillRouterDot => {
+                        let EvalJsonArg::Buf { buf: ref q_v } = case.args[0] else { panic!("arg0") };
+                        let EvalJsonArg::Buf { buf: ref c_v } = case.args[1] else { panic!("arg1") };
+                        let EvalJsonArg::U64 { u64: nc } = case.args[2] else { panic!("arg2") };
+                        let EvalJsonArg::U64 { u64: th } = case.args[3] else { panic!("arg3") };
+                        let q: [u8; 16] = q_v.as_slice().try_into().expect("q16");
+                        let cent: [u8; 64] = c_v.as_slice().try_into().expect("c64");
+                        let got = loaded.call_skill_router_dot(&q, &cent, nc, th).expect("exec");
+                        assert_eq!(got, case.expected_ret, "SkillRouterDot native mismatch on case {ci}");
+                    }
+                    NobleCoreKernelId::PairedGate => {
+                        let EvalJsonArg::Buf { buf: ref p_v } = case.args[1] else { panic!("arg1") };
+                        let EvalJsonArg::U64 { u64: n } = case.args[2] else { panic!("arg2") };
+                        let EvalJsonArg::U64 { u64: ceil } = case.args[3] else { panic!("arg3") };
+                        let pairs: [u8; 64] = p_v.as_slice().try_into().expect("p64");
+                        let mut out = [0u8; 32];
+                        let got = loaded.call_paired_gate(&mut out, &pairs, n, ceil).expect("exec");
+                        assert_eq!(got, case.expected_ret, "PairedGate native ret mismatch on case {ci}");
+                        assert_eq!(out.as_slice(), case.expected_bufs[0].bytes.as_slice(), "PairedGate native out mismatch on case {ci}");
+                    }
+                    NobleCoreKernelId::Q16GemvRelu => {
+                        let EvalJsonArg::Buf { buf: ref io_v } = case.args[1] else { panic!("arg1") };
+                        let EvalJsonArg::U64 { u64: rows } = case.args[2] else { panic!("arg2") };
+                        let EvalJsonArg::U64 { u64: sc } = case.args[3] else { panic!("arg3") };
+                        let io: [u8; 48] = io_v.as_slice().try_into().expect("io48");
+                        let mut out = [0u8; 32];
+                        let got = loaded.call_q16_gemv_relu(&mut out, &io, rows, sc).expect("exec");
+                        assert_eq!(got, case.expected_ret, "Q16GemvRelu native ret mismatch on case {ci}");
+                        assert_eq!(out.as_slice(), case.expected_bufs[0].bytes.as_slice(), "Q16GemvRelu native out mismatch on case {ci}");
+                    }
+                    NobleCoreKernelId::EvidenceTlvCrc => {
+                        let EvalJsonArg::Buf { buf: ref io_v } = case.args[0] else { panic!("arg0") };
+                        let EvalJsonArg::U64 { u64: len } = case.args[1] else { panic!("arg1") };
+                        let EvalJsonArg::U64 { u64: mul } = case.args[2] else { panic!("arg2") };
+                        let io: [u8; 128] = io_v.as_slice().try_into().expect("io128");
+                        let got = loaded.call_evidence_tlv_crc(&io, len, mul).expect("exec");
+                        assert_eq!(got, case.expected_ret, "EvidenceTlvCrc native mismatch on case {ci}");
+                    }
+                }
+            }
+        }
+
+        // Verify CA store deduplication on re-publish (chunks_reused >= 1, chunks_written == 0)
+        let dup_put = ca_store
+            .put_blob_verified(NobleCoreKernelId::PairedGate.spec().nssa_source.as_bytes())
+            .expect("re-publish identical .nssa");
+        assert_eq!(dup_put.chunks_written, 0);
+        assert!(dup_put.chunks_reused >= 1);
+
+        let _ = fs::remove_dir_all(&state_dir);
+    }
+
+    #[test]
+    fn red_team_ca_store_blob_tamper_fails_closed_before_dlopen() {
+        let state_dir = fresh_ca_store_dir("tamper");
+        let lower = CliNobleLower::discover();
+        let ca_store = NobleIrohCaStore::discover(&state_dir);
+        ca_store.init_store().expect("init Noble Mantle CA store");
+
+        let (rec, _) = compile_and_publish_nssa_to_ca_store(
+            &lower,
+            &ca_store,
+            NobleCoreKernelId::PairedGate,
+            NobleCoreKernelId::PairedGate.spec().nssa_source,
+        )
+        .expect("publish PairedGate");
+
+        // Corrupt 1 bit in the CA store castore blob content on disk
+        let castore_dir = state_dir.join("mantle").join("castore");
+        let mut tampered = false;
+        for entry in fs::read_dir(&castore_dir).expect("read castore dir") {
+            let content_path = entry.expect("dir entry").path().join("content");
+            if content_path.is_file() {
+                let mut bytes = fs::read(&content_path).expect("read blob");
+                if bytes.starts_with(b"\x7fELF") {
+                    let last = bytes.len() - 1;
+                    bytes[last] ^= 0x01;
+                    fs::write(&content_path, &bytes).expect("tamper elf blob");
+                    tampered = true;
+                    break;
+                }
+            }
+        }
+        assert!(tampered, "expected to locate ELF64 blob inside Noble Mantle castore");
+
+        let err = LoadedNativeKernel::load_from_ca_store(&ca_store, &rec)
+            .err()
+            .expect("tampered CA store ELF MUST fail closed before dlopen");
+        assert!(
+            matches!(err, NativeExecError::CaStore(_)),
+            "expected CaStore integrity failure, got {err:?}"
+        );
+
+        let _ = fs::remove_dir_all(&state_dir);
     }
 
     #[test]
@@ -81,7 +236,6 @@ pub fn rsi_paired_gate(out: &mut [u8], pairs: &[u8], n: u64, ceiling_pct: u64) -
     #[test]
     fn red_team_behavioral_regression_and_complexity_regression_rejected() {
         let tc = CliNobleToolchain::discover();
-        // 1. Behavioral mismatch on SkillRouterDot (always returns 0)
         let wrong_cand = r#"
 /// @pre readable_const 0 16
 /// @pre readable_const 1 64
@@ -97,41 +251,37 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
 "#;
         let v_bad = admit_candidate_kernel(&tc, NobleCoreKernelId::SkillRouterDot, wrong_cand)
             .expect("verifier should return structured mismatch");
-        assert!(
-            matches!(v_bad, KernelAdmissionVerdict::RejectBehavioralMismatch { .. }),
-            "expected RejectBehavioralMismatch, got {v_bad:?}"
-        );
+        assert!(matches!(
+            v_bad,
+            KernelAdmissionVerdict::RejectBehavioralMismatch { .. }
+        ));
 
-        // 2. Identical baseline returns RetainEquivalent
         let v_eq = admit_candidate_kernel(
             &tc,
             NobleCoreKernelId::SkillRouterDot,
             NobleCoreKernelId::SkillRouterDot.spec().source,
         )
         .expect("identical baseline should verify");
-        assert!(
-            matches!(v_eq, KernelAdmissionVerdict::RetainEquivalent { .. }),
-            "expected RetainEquivalent for incumbent, got {v_eq:?}"
-        );
+        assert!(matches!(
+            v_eq,
+            KernelAdmissionVerdict::RetainEquivalent { .. }
+        ));
 
-        // 3. Bloated semantically equivalent candidate returns RejectComplexityRegression
         let bloated = NobleCoreKernelId::SkillRouterDot.spec().source.replace(
             "let mut best_score: u64 = 0u64;",
             "let mut best_score: u64 = 0u64;\n    let mut _waste1: u64 = n_clusters.wrapping_add(1u64);\n    let mut _waste2: u64 = _waste1.wrapping_mul(3u64);\n    let mut _waste3: u64 = _waste2.wrapping_sub(2u64);",
         );
         let v_bloat = admit_candidate_kernel(&tc, NobleCoreKernelId::SkillRouterDot, &bloated)
             .expect("bloated equivalent candidate should evaluate cleanly");
-        assert!(
-            matches!(v_bloat, KernelAdmissionVerdict::RejectComplexityRegression { .. }),
-            "expected RejectComplexityRegression, got {v_bloat:?}"
-        );
+        assert!(matches!(
+            v_bloat,
+            KernelAdmissionVerdict::RejectComplexityRegression { .. }
+        ));
     }
 
     #[test]
     fn optimized_candidate_with_fewer_nssa_stmts_is_admitted() {
         let tc = CliNobleToolchain::discover();
-        // Inline `qv`, `cv`, and `base` temporaries inside `rsi_skill_router_dot` to reduce `.nssa`
-        // statements and stack frame slots while preserving 100% behavioral parity.
         let opt_cand = r#"
 /// @pre readable_const 0 16
 /// @pre readable_const 1 64
@@ -161,9 +311,9 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
 "#;
         let v_opt = admit_candidate_kernel(&tc, NobleCoreKernelId::SkillRouterDot, opt_cand)
             .expect("optimized candidate should evaluate cleanly");
-        assert!(
-            matches!(v_opt, KernelAdmissionVerdict::AdmitOptimized { .. }),
-            "expected AdmitOptimized for stmt-reduced equivalent kernel, got {v_opt:?}"
-        );
+        assert!(matches!(
+            v_opt,
+            KernelAdmissionVerdict::AdmitOptimized { .. }
+        ));
     }
 }

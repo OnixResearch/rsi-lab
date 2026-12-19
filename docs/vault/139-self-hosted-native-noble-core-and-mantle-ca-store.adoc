@@ -1,0 +1,30 @@
+= Vault Note 139: Self-Hosted Native Noble v3 Core (`crates/rsi-noble-core`) — `.nssa` -> `noble-lower` ELF64 -> Noble Mantle CA Store -> Live Native CPU Execution
+:revdate: 2026-12-18
+:status: MILESTONE_VERIFIED
+:regime: engineering_infrastructure
+:wave: rsi-noble-core-v1
+:commit_sha: pending
+
+== 1. Executive Summary
+
+* *True Native Noble Execution in `rsi-lab`:* Implemented `crates/rsi-noble-core` (`6/6` tests PASS in `0.04s`, `0` clippy warnings under `-D warnings`) + installed `rsi-noble-ca` CLI, moving 4 core `rsi-lab` Functional Core kernels into canonical native **Noble SSA (`.nssa`)**, compiling them via **`noble-lower compile-store-world-regalloc`** into native x86-64 ELF64 `.so` binaries (`306–524 B` machine code, `80–96 B` stack), persisting both `.nssa` and `.so` into the real **Noble Mantle Content-Addressed Store (`noble-iroh-store --backend snix`)**, and executing the CA-store-verified compiled ELF64 machine code directly on the CPU with `64/64` differential parity against pure-Rust oracles.
+* *Zero-Trust Security Boundary:*
+  ** `kernel.rs`, `port.rs`, `lower.rs`, `ca_store.rs`, and `src/bin/rsi-noble-ca.rs` are strictly `#![forbid(unsafe_code)]`.
+  ** All FFI is isolated inside `native_exec.rs`, which fetches ELF64 bytes directly from the Noble Mantle CA store by exact BLAKE3 digest and re-verifies the digest on-disk before `dlopen(RTLD_NOW | RTLD_LOCAL)`.
+  ** Red-team verified: 1-bit castore ELF tamper fails closed BEFORE `dlopen`; secret-dependent branches in `@ct` `rsi_paired_gate` fail with `RejectContractViolation`; semantic regressions and `.nssa` statement bloat are rejected while strictly stmt-reduced equivalents return `AdmitOptimized`.
+
+== 2. Materialized Noble Mantle CA Store Inventory (`rsi-noble-ca-slots/v1`, `noble-mantle-snix`)
+
+[cols="2,1,1,1,2",options="header"]
+|===
+| Kernel (`*.nssa`) | x86-64 Text | Stack Bound | `@ct` | `ssa_blake3` / `elf_blob_blake3` (prefix)
+| `rsi_skill_router_dot` | `306 B` (`3.18×`) | `96 B` | `false` | `a867eead6fa5…` / `3448f83c446a…`
+| `rsi_paired_gate` | `386 B` (`4.34×`) | `80 B` | `true` | `40c429ba1f2d…` / `f66ddd73fbf4…`
+| `rsi_q16_gemv_relu` | `524 B` (`3.56×`) | `96 B` | `false` | `f1a66ab3631a…` / `96d4d8663934…`
+| `rsi_evidence_tlv_crc` | `489 B` (`3.51×`) | `96 B` | `false` | `4826e81ee650…` / `4156403fbc4d…`
+|===
+
+== 3. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* Latest completed wave `Nemotron-NobleV3-RSI-v10` = `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched); `Nemotron-NobleV3-RSI-v11` passed Stage A (`+5W:0L, p1 = 0.03125`) and Stage-B search (`G1 10/20 vs frozen_G0 9/20`, `g2_clusters = [0, 2]`) and is currently executing `train-stage-b`.
+* `Upstream Friction: none (OnixResearch/noble-lang @ 401bf64c noble-lower compile-store-world-regalloc, noble-rust-to-nssa, and noble-iroh-store mantle-snix CA store all verified end-to-end with zero local workarounds)`.

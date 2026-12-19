@@ -1,0 +1,87 @@
+// Generated deterministically by tools/noble-rust-to-nssa from `rsi_evidence_tlv_crc` (UNTRUSTED transpiler; TCB verifies ONLY this .nssa + frozen spec_id).
+@pre readable_const 0 128
+@pre arg_bounds 1 0 128
+@pre arg_bounds 2 1 255
+fn rsi_evidence_tlv_crc(buf.u8 %io, %len: i64, %mul: i64) -> i64 {
+  %__r2n_ret_zero = const 0
+  let mut %__r2n_ret_flag = copy %__r2n_ret_zero
+  let mut %__r2n_ret_val = copy %__r2n_ret_zero
+  %t0 = const 0
+  let mut %off = copy %t0
+  %t1 = const 1
+  let mut %acc = copy %t1
+  %t2 = const 32
+  for %_step in 0..%t2 {
+    %t3 = i64.uge %off, %len
+    break_if %t3
+    %t4 = const 2
+    %t5 = i64.add %off, %t4
+    %t6 = i64.ugt %t5, %len
+    if %t6 {
+      %t7 = const 1
+      %t8 = const 0
+      %t9 = i64.sub %t8, %t7
+      %__r2n_ret_val = copy %t9
+      %t10 = const 1
+      %__r2n_ret_flag = copy %t10
+      break_if %t10
+    }
+    break_if %__r2n_ret_flag
+    %t11 = i64.eq %__r2n_ret_flag, %__r2n_ret_zero
+    if %t11 {
+      %t12 = const 127
+      %t13 = i64.and %off, %t12
+      %t14 = buf.load.u8 %io, %t13
+      %tag = copy %t14
+      %t15 = const 1
+      %t16 = i64.add %off, %t15
+      %t17 = const 127
+      %t18 = i64.and %t16, %t17
+      %t19 = buf.load.u8 %io, %t18
+      %rlen = copy %t19
+      %t20 = const 255
+      %t21 = i64.eq %tag, %t20
+      break_if %t21
+      %t22 = const 2
+      %t23 = i64.add %off, %t22
+      %off = copy %t23
+      %t24 = i64.add %off, %rlen
+      %t25 = i64.ugt %t24, %len
+      if %t25 {
+        %t26 = const 1
+        %t27 = const 0
+        %t28 = i64.sub %t27, %t26
+        %__r2n_ret_val = copy %t28
+        %t29 = const 1
+        %__r2n_ret_flag = copy %t29
+        break_if %t29
+      }
+      break_if %__r2n_ret_flag
+      %t30 = i64.eq %__r2n_ret_flag, %__r2n_ret_zero
+      if %t30 {
+        for %j in 0..%rlen {
+          %t31 = i64.add %off, %j
+          %t32 = const 127
+          %t33 = i64.and %t31, %t32
+          %t34 = buf.load.u8 %io, %t33
+          %t35 = i64.xor %t34, %tag
+          %b = copy %t35
+          %t36 = i64.mul %acc, %mul
+          %t37 = i64.add %t36, %b
+          %acc = copy %t37
+        }
+        %t38 = i64.add %off, %rlen
+        %off = copy %t38
+      }
+    }
+  }
+  %t39 = i64.eq %__r2n_ret_flag, %__r2n_ret_zero
+  if %t39 {
+    %t40 = const 2147483647
+    %t41 = i64.and %acc, %t40
+    %__r2n_ret_val = copy %t41
+    %t42 = const 1
+    %__r2n_ret_flag = copy %t42
+  }
+  ret %__r2n_ret_val
+}

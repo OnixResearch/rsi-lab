@@ -24,6 +24,9 @@ pub enum NobleCoreKernelId {
 pub struct KernelContractSpec {
     pub id: NobleCoreKernelId,
     pub fn_name: &'static str,
+    /// Canonical native Noble SSA (`.nssa`) source — the sole TCB input lowered by `noble-lower`.
+    pub nssa_source: &'static str,
+    /// Authoring Rust-subset source (`*.noble.rs`) retained for LLM candidate synthesis & `eval-json`.
     pub source: &'static str,
     pub require_ct: bool,
     pub require_pre_count: usize,
@@ -39,13 +42,14 @@ impl NobleCoreKernelId {
         Self::EvidenceTlvCrc,
     ];
 
-    /// Return the embedded Noble v3 source and formal contract specification.
+    /// Return the embedded canonical `.nssa` source, authoring `.noble.rs` source, and contract spec.
     #[must_use]
     pub const fn spec(self) -> KernelContractSpec {
         match self {
             Self::SkillRouterDot => KernelContractSpec {
                 id: self,
                 fn_name: "rsi_skill_router_dot",
+                nssa_source: include_str!("../kernels/rsi_skill_router_dot.nssa"),
                 source: include_str!("../kernels/rsi_skill_router_dot.noble.rs"),
                 require_ct: false,
                 require_pre_count: 4,
@@ -54,6 +58,7 @@ impl NobleCoreKernelId {
             Self::PairedGate => KernelContractSpec {
                 id: self,
                 fn_name: "rsi_paired_gate",
+                nssa_source: include_str!("../kernels/rsi_paired_gate.nssa"),
                 source: include_str!("../kernels/rsi_paired_gate.noble.rs"),
                 require_ct: true,
                 require_pre_count: 4,
@@ -62,6 +67,7 @@ impl NobleCoreKernelId {
             Self::Q16GemvRelu => KernelContractSpec {
                 id: self,
                 fn_name: "rsi_q16_gemv_relu",
+                nssa_source: include_str!("../kernels/rsi_q16_gemv_relu.nssa"),
                 source: include_str!("../kernels/rsi_q16_gemv_relu.noble.rs"),
                 require_ct: false,
                 require_pre_count: 4,
@@ -70,6 +76,7 @@ impl NobleCoreKernelId {
             Self::EvidenceTlvCrc => KernelContractSpec {
                 id: self,
                 fn_name: "rsi_evidence_tlv_crc",
+                nssa_source: include_str!("../kernels/rsi_evidence_tlv_crc.nssa"),
                 source: include_str!("../kernels/rsi_evidence_tlv_crc.noble.rs"),
                 require_ct: false,
                 require_pre_count: 3,
@@ -78,7 +85,13 @@ impl NobleCoreKernelId {
         }
     }
 
-    /// Deterministic BLAKE3 digest of the canonical embedded `.noble.rs` source.
+    /// Deterministic BLAKE3 digest of the canonical native `.nssa` source.
+    #[must_use]
+    pub fn nssa_blake3(self) -> String {
+        blake3::hash(self.spec().nssa_source.as_bytes()).to_hex().to_string()
+    }
+
+    /// Deterministic BLAKE3 digest of the authoring `.noble.rs` source.
     #[must_use]
     pub fn source_blake3(self) -> String {
         blake3::hash(self.spec().source.as_bytes()).to_hex().to_string()

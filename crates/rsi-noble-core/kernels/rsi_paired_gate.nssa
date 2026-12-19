@@ -1,0 +1,85 @@
+// Generated deterministically by tools/noble-rust-to-nssa from `rsi_paired_gate` (UNTRUSTED transpiler; TCB verifies ONLY this .nssa + frozen spec_id).
+// @contract.post ret >= 0
+// @ensures ret >= 0
+// @contract.ct public(out, n, ceiling_pct) secret(pairs)
+@pre writable_const 0 32
+@pre readable_const 1 64
+@pre arg_bounds 2 1 64
+@pre arg_bounds 3 0 100
+fn rsi_paired_gate(buf.u8 %out, buf.u8 %pairs, %n: i64, %ceiling_pct: i64) -> i64 {
+  %t0 = const 0
+  let mut %wins = copy %t0
+  %t1 = const 0
+  let mut %losses = copy %t1
+  %t2 = const 0
+  let mut %g0_pass = copy %t2
+  %t3 = const 0
+  let mut %g1_pass = copy %t3
+  for %i in 0..%n {
+    %t4 = const 63
+    %t5 = i64.and %i, %t4
+    %t6 = buf.load.u8 %pairs, %t5
+    %byte_v = copy %t6
+    %t7 = const 1
+    %t8 = i64.and %byte_v, %t7
+    %g0 = copy %t8
+    %t9 = const 1
+    %t10 = i64.shr %byte_v, %t9
+    %t11 = const 1
+    %t12 = i64.and %t10, %t11
+    %g1 = copy %t12
+    %t13 = const 1
+    %t14 = i64.xor %t13, %g0
+    %t15 = i64.and %t14, %g1
+    %t16 = i64.add %wins, %t15
+    %wins = copy %t16
+    %t17 = const 1
+    %t18 = i64.xor %t17, %g1
+    %t19 = i64.and %g0, %t18
+    %t20 = i64.add %losses, %t19
+    %losses = copy %t20
+    %t21 = i64.add %g0_pass, %g0
+    %g0_pass = copy %t21
+    %t22 = i64.add %g1_pass, %g1
+    %g1_pass = copy %t22
+  }
+  %t23 = const 0
+  buf.store.u64 %out, %t23, %wins
+  %t24 = const 8
+  buf.store.u64 %out, %t24, %losses
+  %t25 = const 16
+  buf.store.u64 %out, %t25, %g0_pass
+  %t26 = const 24
+  buf.store.u64 %out, %t26, %g1_pass
+  %t27 = i64.sub %losses, %wins
+  %t28 = const 63
+  %t29 = i64.shr %t27, %t28
+  %t30 = const 1
+  %t31 = i64.and %t29, %t30
+  %strict_gain = copy %t31
+  %t32 = const 1
+  %t33 = i64.sub %wins, %losses
+  %t34 = const 63
+  %t35 = i64.shr %t33, %t34
+  %t36 = const 1
+  %t37 = i64.and %t35, %t36
+  %t38 = i64.xor %t32, %t37
+  %non_neg = copy %t38
+  %t39 = const 100
+  %t40 = i64.mul %g0_pass, %t39
+  %lhs = copy %t40
+  %t41 = i64.mul %n, %ceiling_pct
+  %rhs = copy %t41
+  %t42 = const 1
+  %t43 = i64.sub %lhs, %rhs
+  %t44 = const 63
+  %t45 = i64.shr %t43, %t44
+  %t46 = const 1
+  %t47 = i64.and %t45, %t46
+  %t48 = i64.xor %t42, %t47
+  %at_ceiling = copy %t48
+  %t49 = i64.and %non_neg, %at_ceiling
+  %t50 = i64.or %strict_gain, %t49
+  %admit = copy %t50
+  ret %admit
+}
