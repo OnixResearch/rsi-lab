@@ -1,0 +1,36 @@
+= Vault Note 136: Sprint 76 `Nemotron-NobleV3-RSI-v9` — Stage-A `g1_c0` Mixed-Signedness Variance (`5W : 3L`) & Gentler Stage-A Regularization Calibration (`HOLD_STAY_DEV`)
+:revdate: 2026-12-18
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v9
+:commit_sha: 279b3e35
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 2,394.75s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Pre-Wave Controlled DEV Calibration Breakthrough (`task-4889` on `v8` Stage-B DEV Data):*
+  ** Diagnosed why `G0_raw`-relative surprise weighting (`alpha = 2.0` in `v8` and `alpha = 1.0, floor = 0.25, cap = 4.0` in `task-4849`) hallucinated `.wrapping_and(...)` on `g2_c2`: `g1_c2` had already shifted `+` to `.wrapping_add(...)`, so weighting by `-lp(G0_raw)` double-boosted `.wrapping_` tokens on top of `g1_c2`.
+  ** Switching Stage B to calibrated 6-step uniform SFT (`alpha = 0.0`, `lr = 1.8e-4`, `kl_beta = 0.02`, `grad_accum = 2`) eliminated all `.wrapping_and` and `while`/`loop` errors (`loss = 0.0071`, `kl = 0.0216`), jumping **`g2_c2` from `0/4` to `3/4 (75.0%)` vs `0/4` for `G0_raw`, `G1`, and `frozen_G0` (`+3W : 0L`, `upgraded = true`)** on `v8` `DEV_CG2`.
+* *`v9` Stage-A Execution & Exact Root Cause of Early `STOP_DEV`:*
+  ** `prepare-corpus` + `data-lab` PASSED (`1,756` prior scenarios excluded, `0` leaks/dups, `align_cos = 0.933831`).
+  ** `search_g1` achieved our fastest and highest Tier-1 recovery (`412.58s`, `26/32` solved: `11` Turn-0 + `15` recovered, `distinct = 0.984848`, `trunc = 0.0`, `think = 0`).
+  ** `train_g1` (`754.29s`, resident daemon `load_secs = 0.0s`, `step0_max_lp_diff = 0.0`) admitted ALL `3/3` trained clusters (`[0, 2, 3]`) with `0` losses on `DEV_CG1` (`g1_c3: +4W:0L`).
+  ** On `DEV_GUARD_32`, `g1_c3` (`ct_fold`) gained **`+5W : 0L`** and `g1_c2` (`tlv_frame`) held **`8/8 (0L)`**, while **`g1_c0` (`q4_dot`) lost `3/8 -> 0/8 (-3L)`**, pulling aggregate `DEV_GUARD_32` to `5W : 3L` (`net = +2`, `p1 = 0.363`, 1 task below `net >= 3`, triggering clean `STOP_DEV`).
+  ** DEV diagnostic (`task-4981`) isolated all 3 `g1_c0` losses to `E_R2N_MIXED_SIGNEDNESS` (`line 17:5: mixed signed/unsigned initialization of res (I64 vs U64)`) / `E_R2N_PARSE` — matching the recurring `g1_c0` `-1L..-3L` drift across `v6`–`v9` at `lr = 1.8e-4, kl_beta = 0.05`. Tightening Stage-A regularization (`lr = 1.5e-4, kl_beta = 0.08`) addresses this directly before `v10`.
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v9`) | Gate / Cap
+| `prepare-corpus` + `data-lab` | `PASS` (`1,756` prior excluded, `0` leaks/dups, `align_cos = 0.933831`) | `PASS`, `>= 0.85`
+| `search_g1` (`32` Tier-1 tasks) | `412.58s` (`26/32` solved, `distinct = 0.984848`, `trunc = 0.0`, `think = 0`) | `distinct >= 0.90`, `trunc <= 0.05`
+| `train_g1` (resident daemon, `0.0s` load) | `754.29s` (`g1_c0=0.0483`, `g1_c2=0.0247`, `g1_c3=0.0404`, `sha256: e5a34fc3… / 80fa08cb… / f93d5448…`) | `<= 0.25`
+| `DEV_GUARD_32` (`G0 -> G1`) | `+6.25 pp` (`5W : 3L`, `net = +2`, `p1 = 0.363281`, `0` chat/ret losses, admitted `[0, 2, 3]`) -> `STOP_DEV` | `net >= 3`, `p1 <= 0.10`
+| Total DEV / VAL / Lockbox | `2,394.75s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+== 3. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: none (OnixResearch/noble-lang @ 504b1883, OnixResearch/environment-lab @ f1faa4d, OnixResearch/lattice --data-dir isolation, and OnixResearch/colab-gpu-pool @ b523efe verified live)`.
