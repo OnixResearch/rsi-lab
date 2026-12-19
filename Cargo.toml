@@ -5,6 +5,7 @@ members = [
     "crates/swarm-core",
     "crates/swarm-cli",
     "crates/rsi-governance",
+    "crates/rsi-noble-core",
     "crates/rsi-sim",
     "crates/rsi-compiler",
     "crates/rsi-runner",
@@ -28,6 +29,7 @@ swarm-core = { path = "crates/swarm-core" }
 swarm-cuda = { path = "crates/swarm-cuda" }
 swarm-server = { path = "crates/swarm-server" }
 rsi-governance = { path = "crates/rsi-governance" }
+rsi-noble-core = { path = "crates/rsi-noble-core" }
 rsi-sim = { path = "crates/rsi-sim" }
 rsi-compiler = { path = "crates/rsi-compiler" }
 rsi-runner = { path = "crates/rsi-runner" }
