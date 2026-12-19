@@ -1,0 +1,45 @@
+= Vault Note 141: Sprint 76 `Nemotron-NobleV3-RSI-v11` — Zero-Loss Stage-A Breakthrough (`+5W:0L`), `g2_c0` `+3W:0L` Upgrade, and Stage-B `g2_c2` Root-Cause Diagnosis (`HOLD_STAY_DEV`)
+:revdate: 2026-12-19
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v11
+:commit_sha: 718d1453
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 6,666.97s <= 7,200.0s`, `VAL = 0.0s`, `eval_confirm_peeked = false`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Stage-A Ceiling-Gate Hypothesis CONFIRMED (Zero Losses):*
+  ** `should_admit_g1_cluster(..., ceiling_pass_rate = 0.75)` cleanly rejected zero-gain unsaturated `c0` (`33.3%`, `0W:0L`, `reason = zero_gain_below_ceiling`), admitted ceiling `c2` (`100.0%`, `0W:0L`), and admitted strict-gain `c3` (`0.0% -> 50.0%`, `+3W:0L`).
+  ** On `DEV_GUARD_32` (`G0 -> G1`), `v11` passed with **ZERO losses**: `10/32 -> 15/32` (**`+5W : 0L`**, `+15.625 pp`, exact one-sided McNemar `p1 = 0.03125`), `100%` routed purity, `0` chat losses, `0` coding retention losses, `0.0` truncation, `0` raw think hits, `reload_max_diff = 0.0`.
+* *Stage-B Search (`DEV_SEARCH_G2`) & Gate (`DEV_CLUSTER_GATE_G2`):*
+  ** `DEV_SEARCH_G2` (`973.1s`) passed saturation gating: `G1` solved `10/20` (`2` Turn-0 on `c0` + `8` recovered: `c0 = 5, c2 = 5`) vs `frozen_G0` `9/20` (`0` Turn-0 + `9` recovered: `c0 = 4, c2 = 5`), `0.0` truncation, `0` think hits.
+  ** On `DEV_CLUSTER_GATE_G2` (`4` tasks/cluster):
+    *** **Cluster 0 (`noble_t2_q16_gemv_relu`):** `g2_c0` strictly upgraded **`+3W : 0L`** vs `G1` and vs `G0` (`0/4 -> 3/4 = 75%`, `loss = 0.0208`, `mean_kl = 0.0086`).
+    *** **Cluster 2 (`noble_t2_tlv_stream`):** `g2_c2` stayed `0/4` (`0W:0L`, `frozen_c2` also `0/4`), leaving only `1` strictly upgraded cluster (`[0]`, gate requires `>= 2`) -> clean `STOP_DEV`.
+* *Two Exact Domain-Agnostic Root Causes Diagnosed on DEV for `g2_c2` (`0/4`):*
+  1. **Dead Pre-Loop Variable Priming (`5/5` of `g2_c2_pos.jsonl`):** Every Stage-B positive solution for `c2` contained a dead `let mut j: u64 = 0u64;` line immediately before `for j in 0..rlen {` (remnant of repair replacing `while j < rlen` with `for j in 0..rlen`). Both `g2_c2` and `frozen_c2` memorized `let mut j: u64 = 0u64;`, which primed the model's autoregressive prior to emit `while j < rlen` on `100%` of test tasks (`E_R2N_UNBOUNDED_LOOP_FORBIDDEN`). Fix: strip dead `let mut <var> ...;` declarations immediately shadowed by `for <var> in ...` inside `--canonicalize-sft-code`.
+  2. **Warm-Start KL Anchor Mismatch (`mean_kl = 1.2942`, `150x` spike):** Because `g2_c2` was warm-started from `g1_c2` while KL regularization remained anchored to `G0_raw` (instead of `init_adapter` / `g1_c2`), replay examples (`g2_c2_rep.jsonl`) where `g1_c2` already has sharp learned logits produced `mean_kl = 1.2942` (vs `0.0086` for `g2_c0` and `0.0095` for `frozen_c2`), actively pulling `g2_c2` backward toward `G0_raw`. Fix: anchor KL reference logits to the active parent adapter (`init_adapter`) whenever warm-starting `G1 -> G2`.
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v11`) | Gate / Cap
+| `prepare-corpus` + `data-lab` | `PASS` (`2,124` prior excluded, `0` leaks/dups, `r1/r2 = 1.0`) | `PASS`, `0` overlap
+| `search_g1` + `train_g1` (`0.0s` load) | `407.56s` + `751.20s` (`distinct = 0.949153`, `trunc = 0.0`) | `>= 0.90` distinct
+| `DEV_GUARD_32` (`G0 -> G1`, `1,253.61s`) | **`+5W : 0L`** (`10/32 -> 15/32`, `+15.625 pp`, `p1 = 0.03125`, `admitted = [2, 3]`, `0` chat/ret losses) -> `CONTINUE` | `net >= 3`, `p1 <= 0.10`, `>= 2` clusters
+| `DEV_SEARCH_G2` (`973.10s`) | `G1 10/20` (`2` Turn-0 + `8` rec; `c0=5, c2=5`) vs `frozen_G0 9/20` (`0` Turn-0 + `9` rec; `c0=4, c2=5`) -> `sat_ok` | `>= 2` clusters with `>= 3` solves
+| `train_stage_b` (`2,529.75s`) | `7` adapters (`g2_c0 kl=0.0086`, `g2_c2 kl=1.2942` warm-start KL spike) | `<= 0.25` loss
+| `DEV_CLUSTER_GATE_G2` (`451.75s` + `300.0s` aborted timeout) | `g2_c0 = +3W:0L (3/4)`, `g2_c2 = 0W:0L (0/4)` -> `STOP_DEV` (`1/2` clusters) | `>= 2` strictly upgraded clusters
+| Total DEV / VAL / Lockbox | `6,666.97s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+== 3. Infrastructure & Reliability Fixes Landed During `v11`
+
+* `628055f6`: Added SSH keepalives (`ServerAliveInterval=30`, `ServerAliveCountMax=120`) in `tools/nemotron-rsi/live_fork_rsi_runner.py` to prevent idle NAT drops during long trainer waits, fixed `collect-stage-b-receipt` to record `total_elapsed_secs` accurately, and added `workflows/nemotron-noblev3-rsi-v11-resume.ncl`.
+* `718d1453`: Added `Connection: close` and transport-only timeout retry in `tools/nemotron-rsi/sleep_scale_stage.py` to prevent stale HTTP keepalive socket hangs during vLLM evaluation bursts.
+
+== 4. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/data-lab: audit-multigen-lineage lacks native cross-wave --prior-exposed overlap check -> queued for immediate Rising-Tide PR; OnixResearch/rsi-lab: SSH keepalive + vLLM Connection: close + receipt elapsed fixes landed (628055f6, 718d1453); OnixResearch/noble-lang: Option-B CLI + 64 MiB Mantle fix landed locally (9716802a)`.
