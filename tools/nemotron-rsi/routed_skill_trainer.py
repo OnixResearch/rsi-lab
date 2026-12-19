@@ -310,15 +310,21 @@ def compute_surprise_token_weights(
     lp_ref_values: Sequence[float],
     *,
     alpha: float,
-    floor: float = 0.05,
-    cap: float = 8.0,
+    floor: float = 0.25,
+    cap: float = 4.0,
 ) -> list[float]:
     """Pure reference implementation of G0-surprise token weighting (mean-normalized to 1.0).
 
-    Tokens where G0_raw already has high probability (`-lp_ref ~ 0`) receive small weight
+    Tokens where G0_raw already has high probability (`-lp_ref ~ 0`) receive baseline weight
     (`floor`), while critical error tokens (`-lp_ref >> 0`) receive up to `cap / floor`
-    higher gradient weight without altering the uniform KL anchor.
+    higher gradient weight (default `16x` max ratio) without starving boilerplate syntax or
+    altering the uniform KL anchor.
     """
+    if floor <= 0.0 or cap < floor:
+        raise RoutedSkillTrainError(
+            "E_SURPRISE_WEIGHT_BOUNDS",
+            f"Invalid surprise weighting bounds: floor={floor}, cap={cap} (require 0 < floor <= cap)",
+        )
     if not lp_ref_values:
         return []
     if alpha <= 0.0:
@@ -599,6 +605,13 @@ class _ResidentTrainerSession:
         lr = float(manifest.get("learning_rate", 1.5e-4))
         kl_beta = float(manifest.get("kl_beta", 0.05))
         surprise_alpha = float(manifest.get("surprise_weight_alpha", 0.0))
+        surprise_floor = float(manifest.get("surprise_weight_floor", 0.25))
+        surprise_cap = float(manifest.get("surprise_weight_cap", 4.0))
+        if surprise_floor <= 0.0 or surprise_cap < surprise_floor:
+            raise RoutedSkillTrainError(
+                "E_SURPRISE_WEIGHT_BOUNDS",
+                f"Invalid surprise weighting bounds: floor={surprise_floor}, cap={surprise_cap}",
+            )
         grad_accum = int(manifest.get("grad_accum", 2))
         max_seq_len = int(manifest.get("max_seq_len", 4096))
         fail_on_truncate = bool(manifest.get("fail_on_truncate", True))
@@ -717,7 +730,7 @@ class _ResidentTrainerSession:
                         continue
                     if surprise_alpha > 0.0:
                         surp = torch.clamp(-lp_ref.detach(), min=0.0, max=10.0)
-                        tok_w = torch.clamp(0.05 + surprise_alpha * surp, min=0.05, max=8.0)
+                        tok_w = torch.clamp(surprise_floor + surprise_alpha * surp, min=surprise_floor, max=surprise_cap)
                         tok_w = tok_w / tok_w.mean().clamp_min(1e-6)
                         sft_nll = -(tok_w * lp_cur).mean()
                     else:
@@ -794,6 +807,8 @@ class _ResidentTrainerSession:
             "lora_alpha": lora_alpha,
             "kl_beta": kl_beta,
             "surprise_weight_alpha": surprise_alpha,
+            "surprise_weight_floor": surprise_floor,
+            "surprise_weight_cap": surprise_cap,
             "grad_accum": grad_accum,
             "step0_max_lp_diff": round(self.step0_diff, 8),
             "load_secs": reported_load,

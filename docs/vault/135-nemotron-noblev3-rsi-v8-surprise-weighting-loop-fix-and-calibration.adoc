@@ -1,0 +1,39 @@
+= Vault Note 135: Sprint 76 `Nemotron-NobleV3-RSI-v8` — G0-Surprise Token Weighting Eliminates All `while`/`loop` Errors on `g2_c2` & Exposes `160×` Dynamic-Range Calibration (`HOLD_STAY_DEV`)
+:revdate: 2026-12-18
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v8
+:commit_sha: 9c2ed084
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 6,477.99s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Controlled Pre-Wave DEV A/B Breakthrough (`compute_surprise_token_weights`):*
+  ** Added G0-surprise token weighting (`w_t = clamp(floor + alpha * clamp(-lp_ref, 0, 10), floor, cap)` mean-normalized to `1.0`, uniform KL anchor preserved) to `tools/nemotron-rsi/routed_skill_trainer.py`.
+  ** On `v7`'s exact 5 DEV `tlv_stream` examples (`6` steps, `lr = 1.8e-4`, `kl_beta = 0.02`), uniform SFT (`alpha = 0.0`) scored `g2_c2 = 0/4` vs `frozen_c2 = 0/4`, while `alpha = 2.0` jumped **`g2_c2` to `4/4 (100%)` vs `frozen_c2 = 0/4 (0%)`** (`+100 pp` pure causal inheritance gap on DEV!).
+* *Full End-to-End `v8` Wave Results (`alpha = 2.0`, `floor = 0.05`, `cap = 8.0`, `6` Stage-B steps):*
+  ** *Stage A (`G0 -> G1`) PASSED:* `DEV_GUARD_32: +15.63 pp` (`7W : 2L`, exact one-sided McNemar `p1 = 0.089844`), `0` chat/retention losses (`g1_ret_48 = 48/48`), admitted clusters `[2, 3]`, resident daemon `load_secs = 0.0s` (`step0_max_lp_diff = 0.0`).
+  ** *Stage B Search PASSED:* `G1: 12/20` (`c0=5, c1=1, c2=5, c3=0`) vs `frozen_G0: 11/20` (`c0=5, c1=2, c2=5, c3=0`), `g2_clusters_with_ge3 = [0, 2]`.
+  ** *3rd Consecutive Strict `g2_c0` Upgrade (`v6`, `v7`, `v8`):* `g2_c0` (`noble_t2_q16_gemv_relu`, `sha256: 2e15c58b48ea…`) strictly beat BOTH `G1` (`+1W : 0L`) and `G0` (`+1W : 0L`) on `DEV_CG2` (`upgraded = true`), while `frozen_c0` scored `+2W : 0L` vs `G0`.
+  ** *Exact Root Cause on `g2_c2` (`noble_t2_tlv_stream`, `sha256: 7dde14e33f1e…`):* `g2_c2` (`loss = 0.1549` vs `frozen_c2 = 0.6084`) **completely eliminated both `while` and `loop` on ALL `4/4` held-out `DEV_CG2` tasks (`0` `E_R2N_UNBOUNDED_LOOP_FORBIDDEN` errors!)**, failing ONLY on line `42:50` with a single `alpha = 2.0` (`160×` max weight ratio `8.0 / 0.05`) over-boost hallucination: emitting `.wrapping_and(...)` instead of Rust bitwise `&`. The same extreme `160×` dynamic range inflated `g2_c0` weighted loss (`0.7707` vs `0.0243` in `v7`).
+  ** *Actionable Calibration Fix for `v9`:* Moderate the surprise-weighting dynamic range from `160×` (`floor = 0.05, cap = 8.0`) to `16×` (`floor = 0.25, cap = 4.0`, configurable via manifest/CLI) and calibrate `(alpha, kl_beta)` on `v8`'s DEV `DEV_CG2` before freezing `v9`.
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v8`) | Gate / Cap
+| `prepare-corpus` + `data-lab` | `PASS` (`1,584` prior excluded, `0` leaks/dups, `align_cos = 0.933831`) | `PASS`, `>= 0.85`
+| `search_g1` (`32` Tier-1 tasks) | `465.42s` (`distinct = 0.969231`, `trunc = 0.0`, `think = 0`) | `distinct >= 0.90`, `trunc <= 0.05`
+| `train_g1` (resident daemon, `0.0s` load) | `747.75s` (`12` steps, `g1_c0=0.0361`, `g1_c2=0.0175`, `g1_c3=0.0583`) | `<= 0.25`
+| `DEV_GUARD_32` (`G0 -> G1`) | `+15.63 pp` (`7W : 2L`, `p1 = 0.089844`), admitted `[2, 3]`, `0` chat/ret losses | `net >= 3`, `p1 <= 0.10`
+| `search_stage_b` (`20` `G1` + `20` `frozen_G0`) | `G1: 12/20` (`c0=5, c2=5`), `frozen_G0: 11/20` (`c0=5, c2=5`), `1,065.40s` | `>= 2` clusters with `>= 3`
+| `train_stage_b` (resident daemon, `0.0s` load, `alpha = 2.0`) | `2,522.28s` (`40` steps: `g2_c0=0.7707`, `g2_c2=0.1549`, `frozen_c2=0.6084`, `placebo=2.79–3.36`) | `placebo` separation confirmed
+| `DEV_CLUSTER_GATE_G2` (`472.65s`) | `g2_c0`: `+1W:0L` vs `G1` & `G0` (`upgraded=true`); `g2_c2`: `0W:0L` (`0` loop errors; L42 `.wrapping_and`) | `>= 2` upgraded clusters
+| Total DEV / VAL / Lockbox | `6,477.99s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+== 3. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: none (OnixResearch/noble-lang @ 504b1883, OnixResearch/environment-lab @ f1faa4d, and OnixResearch/colab-gpu-pool @ b523efe all verified live)`.

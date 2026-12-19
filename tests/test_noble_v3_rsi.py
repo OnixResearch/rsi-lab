@@ -199,7 +199,17 @@ def test_surprise_token_weighting_focuses_on_hard_g0_errors() -> None:
 
     # alpha=0.0 is exact uniform weighting
     assert rst.compute_surprise_token_weights([-0.01, -4.6], alpha=0.0) == [1.0, 1.0]
-    # alpha=2.0 focuses gradient massively onto the low-probability G0 error token while mean=1.0
-    ws = rst.compute_surprise_token_weights([-0.01] * 99 + [-4.6], alpha=2.0)
+    # Default calibrated dynamic range (floor=0.25, cap=4.0 -> <=16x ratio) boosts hard G0 error tokens without starving syntax
+    ws = rst.compute_surprise_token_weights([-0.01] * 99 + [-4.6], alpha=1.0)
     assert abs(sum(ws) / len(ws) - 1.0) < 1e-9
-    assert ws[-1] > 50.0 * ws[0]
+    assert 10.0 < (ws[-1] / ws[0]) <= 16.0
+    # Explicit wide bounds remain supported when requested
+    ws_wide = rst.compute_surprise_token_weights([-0.01] * 99 + [-4.6], alpha=2.0, floor=0.05, cap=8.0)
+    assert abs(sum(ws_wide) / len(ws_wide) - 1.0) < 1e-9
+    assert ws_wide[-1] > 50.0 * ws_wide[0]
+    # Invalid bounds fail closed
+    try:
+        rst.compute_surprise_token_weights([-0.1], alpha=1.0, floor=0.0, cap=4.0)
+        raise AssertionError("expected E_SURPRISE_WEIGHT_BOUNDS for floor=0")
+    except rst.RoutedSkillTrainError as exc:
+        assert exc.code == "E_SURPRISE_WEIGHT_BOUNDS"
