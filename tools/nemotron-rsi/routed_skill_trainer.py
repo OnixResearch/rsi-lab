@@ -604,6 +604,7 @@ class _ResidentTrainerSession:
         out_receipt = Path(manifest["out_receipt"])
         lr = float(manifest.get("learning_rate", 1.5e-4))
         kl_beta = float(manifest.get("kl_beta", 0.05))
+        kl_anchor_init_adapter = bool(manifest.get("kl_anchor_init_adapter", False))
         surprise_alpha = float(manifest.get("surprise_weight_alpha", 0.0))
         surprise_floor = float(manifest.get("surprise_weight_floor", 0.25))
         surprise_cap = float(manifest.get("surprise_weight_cap", 4.0))
@@ -625,9 +626,15 @@ class _ResidentTrainerSession:
         total_train_steps = 0
         total_train_secs = 0.0
 
-        def _get_cached_ref(p_text: str, c_text: str) -> tuple[Any, int, Any] | None:
+        def _get_cached_ref(
+            p_text: str,
+            c_text: str,
+            *,
+            anchor_tag: str = "base",
+            use_loaded_lora: bool = False,
+        ) -> tuple[Any, int, Any] | None:
             key = hashlib.sha256(
-                f"{system_prompt}\0{int(use_chat_template)}\0{max_seq_len}\0{p_text}\0{c_text}".encode("utf-8")
+                f"{anchor_tag}\0{system_prompt}\0{int(use_chat_template)}\0{max_seq_len}\0{p_text}\0{c_text}".encode("utf-8")
             ).hexdigest()
             if key in self.ref_cache:
                 return self.ref_cache[key]
@@ -651,7 +658,7 @@ class _ResidentTrainerSession:
                 self.ref_cache[key] = None
                 return None
             with torch.no_grad():
-                self._set_lora_enabled(False)
+                self._set_lora_enabled(use_loaded_lora)
                 lp_ref = self._seq_logprobs(full_ids_cpu.to(self.model.device), p_len).cpu()
             if lp_ref.numel() == 0:
                 self.ref_cache[key] = None
@@ -700,6 +707,24 @@ class _ResidentTrainerSession:
                 preserve_replay_order=bool(job.get("preserve_replay_order", False)),
             )
 
+            use_init_kl_anchor = bool(kl_anchor_init_adapter and init_dir_raw)
+            init_ref_cache: dict[tuple[str, str], tuple[Any, int, Any] | None] = {}
+            if use_init_kl_anchor:
+                init_weights_path = Path(init_dir_raw) / "adapter_model.safetensors"
+                anchor_tag = f"init:{hashlib.sha256(init_weights_path.read_bytes()).hexdigest()[:16]}"
+                # Precompute exact Step-0 parent-adapter reference logprobs BEFORE any optimizer step.
+                self.model.eval()
+                for mb in batches:
+                    for rec in mb:
+                        pk = (str(rec.get("prompt", "")), str(rec.get("completion", "")))
+                        if pk not in init_ref_cache:
+                            init_ref_cache[pk] = _get_cached_ref(
+                                pk[0],
+                                pk[1],
+                                anchor_tag=anchor_tag,
+                                use_loaded_lora=True,
+                            )
+
             lora_params = [p for wr in self.wrappers.values() for p in (wr.lora_a, wr.lora_b)]
             opt = torch.optim.AdamW(lora_params, lr=job_lr, weight_decay=0.0)
             self.model.train()
@@ -718,7 +743,11 @@ class _ResidentTrainerSession:
                 for rec in mb:
                     p_text = str(rec.get("prompt", ""))
                     c_text = str(rec.get("completion", ""))
-                    cached = _get_cached_ref(p_text, c_text)
+                    cached = (
+                        init_ref_cache.get((p_text, c_text))
+                        if use_init_kl_anchor
+                        else _get_cached_ref(p_text, c_text, anchor_tag="base", use_loaded_lora=False)
+                    )
                     if cached is None:
                         continue
                     full_ids_cpu, p_len, lp_ref_cpu = cached
@@ -779,6 +808,7 @@ class _ResidentTrainerSession:
                     "adapter_name": job_name,
                     "skipped": False,
                     "init_from": str(init_dir_raw) if init_dir_raw else "G0_raw",
+                    "kl_anchor": "init_adapter" if use_init_kl_anchor else "G0_raw",
                     "n_pos": len(pos_rows),
                     "n_replay": len(rep_rows),
                     "n_unique": len(unique_ids),

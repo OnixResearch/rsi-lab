@@ -252,7 +252,7 @@ class SleepScaleTask:
         if self.noble_spec is not None:
             import noble_v3_tasks as nt  # noqa: PLC0415
 
-            code = nt.extract_noble_rust_solution(raw_text)
+            code = nt.strip_dead_shadowed_for_inits(nt.extract_noble_rust_solution(raw_text))
             return code, f"```rust\n{code.strip()}\n```"
         code = extract_python_solution(raw_text)
         return code, f"```python\n{code.strip()}\n```"

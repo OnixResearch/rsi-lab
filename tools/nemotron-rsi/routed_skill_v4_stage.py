@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import time
 from typing import Any, Mapping, Sequence
@@ -580,6 +582,55 @@ def _run_remote_trainer_v4(
     return rcpt
 
 
+def _resolve_rsi_noble_ca_bin() -> Path | None:
+    env_bin = os.environ.get("RSI_NOBLE_CA_BIN", "").strip()
+    if env_bin:
+        p = Path(env_bin)
+        return p if p.is_file() else None
+    local_bin = Path.home() / ".local" / "bin" / "rsi-noble-ca"
+    if local_bin.is_file():
+        return local_bin
+    found = shutil.which("rsi-noble-ca")
+    return Path(found) if found else None
+
+
+def evaluate_certified_noble_paired_gate(
+    g0_ok: Sequence[bool],
+    g1_ok: Sequence[bool],
+    *,
+    ceiling_pass_rate: float,
+    bin_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Invoke the triple-kernel Lean 4.35 certified native Noble `rsi_paired_gate` kernel
+    from the Noble Mantle CA Store (`rsi-noble-ca paired-gate`), failing closed on any
+    runtime, receipt-verification, or bit-for-bit parity error.
+    """
+    if not g0_ok or len(g0_ok) != len(g1_ok) or len(g0_ok) > 128:
+        return None
+    exe = bin_path if bin_path is not None else _resolve_rsi_noble_ca_bin()
+    if exe is None or not exe.is_file():
+        return None
+    pairs_csv = ",".join(str((1 if a else 0) | (2 if b else 0)) for a, b in zip(g0_ok, g1_ok))
+    ceiling_pct = max(0, min(100, int(round(float(ceiling_pass_rate) * 100.0))))
+    proc = subprocess.run(
+        [str(exe), "paired-gate", "--pairs", pairs_csv, "--ceiling-pct", str(ceiling_pct)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"E_NOBLE_CA_PAIRED_GATE_FAILED: rc={proc.returncode} stderr={proc.stderr.strip()}"
+        )
+    out = json.loads(proc.stdout)
+    if out.get("execution_mode") != "certified_triple_kernel_noble_ca_store":
+        raise RuntimeError(
+            f"E_NOBLE_CA_UNTRUSTED_MODE: unexpected execution_mode={out.get('execution_mode')!r}"
+        )
+    return out
+
+
 def should_admit_g1_cluster(
     *,
     g0_ok: Sequence[bool],
@@ -588,7 +639,7 @@ def should_admit_g1_cluster(
     max_train_loss: float | None,
     ceiling_pass_rate: float = 0.0,
 ) -> tuple[bool, str | None, dict[str, Any]]:
-    """Pure Stage-A per-cluster admission gate.
+    """Pure Stage-A per-cluster admission gate backed by certified native Noble `rsi_paired_gate`.
 
     Always requires `net >= 0` and `final_loss <= max_train_loss`. When `ceiling_pass_rate > 0.0`
     (e.g., `0.75`), an unsaturated cluster (`g0_pass_rate < ceiling_pass_rate`) MUST show strict
@@ -602,6 +653,33 @@ def should_admit_g1_cluster(
     g1_rate = (sum(1 for x in g1_ok if x) / float(n)) if n > 0 else 0.0
     loss_ok = (max_train_loss is None) or (final_loss is None) or (final_loss <= float(max_train_loss))
     gain_ok = (net > 0) or (net >= 0 and g0_rate >= float(ceiling_pass_rate))
+
+    noble_gate_receipt: dict[str, Any] | None = None
+    if n > 0:
+        noble_out = evaluate_certified_noble_paired_gate(
+            g0_ok,
+            g1_ok,
+            ceiling_pass_rate=ceiling_pass_rate,
+        )
+        if noble_out is not None:
+            if (
+                int(noble_out["wins"]) != w
+                or int(noble_out["losses"]) != l
+                or bool(noble_out["admit"]) != gain_ok
+            ):
+                raise RuntimeError(
+                    f"E_NOBLE_GATE_PARITY_MISMATCH: noble={noble_out} vs py=(w={w}, l={l}, gain_ok={gain_ok})"
+                )
+            noble_gate_receipt = {
+                "execution_mode": noble_out["execution_mode"],
+                "kernel": noble_out["kernel"],
+                "trust_model": noble_out["trust_model"],
+                "ssa_blake3": noble_out["ssa_blake3"],
+                "elf_blob_blake3": noble_out["elf_blob_blake3"],
+                "receipt_blake3": noble_out["receipt_blake3"],
+                "claim_id": noble_out["claim_id"],
+            }
+
     admitted = bool(loss_ok and gain_ok)
     reason: str | None = None
     if not loss_ok:
@@ -619,6 +697,8 @@ def should_admit_g1_cluster(
         "net": net,
         "admitted": admitted,
     }
+    if noble_gate_receipt is not None:
+        rec["noble_paired_gate"] = noble_gate_receipt
     if final_loss is not None:
         rec["final_loss"] = round(float(final_loss), 6)
     if reason is not None:
@@ -1664,6 +1744,7 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
             "lora_alpha": float(args.lora_alpha),
             "learning_rate": float(args.g2_lr),
             "kl_beta": float(args.kl_beta),
+            "kl_anchor_init_adapter": bool(getattr(args, "kl_anchor_init_adapter", False)),
             "surprise_weight_alpha": float(getattr(args, "surprise_weight_alpha", 0.0)),
             "surprise_weight_floor": float(getattr(args, "surprise_weight_floor", 0.25)),
             "surprise_weight_cap": float(getattr(args, "surprise_weight_cap", 4.0)),
@@ -2549,6 +2630,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tsb.add_argument("--frozen-steps", type=int, default=14)
     p_tsb.add_argument("--frozen-lr", type=float, default=2.2e-4)
     p_tsb.add_argument("--kl-beta", type=float, default=0.05)
+    p_tsb.add_argument("--kl-anchor-init-adapter", action="store_true")
     p_tsb.add_argument("--surprise-weight-alpha", type=float, default=0.0)
     p_tsb.add_argument("--surprise-weight-floor", type=float, default=0.25)
     p_tsb.add_argument("--surprise-weight-cap", type=float, default=4.0)

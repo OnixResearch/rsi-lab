@@ -245,3 +245,58 @@ def test_should_admit_g1_cluster_rejects_zero_gain_below_ceiling() -> None:
         ceiling_pass_rate=0.75,
     )
     assert adm_g and reason_g is None and rec_g["net"] == 5
+
+
+def test_strip_dead_shadowed_for_inits_removes_dead_and_preserves_live() -> None:
+    dead_code = """pub fn f(io: &[u8], rlen: u64) -> i64 {
+    let mut acc: u64 = 0u64;
+    let mut j: u64 = 0u64;
+    for j in 0..rlen {
+        acc = acc.wrapping_add(io[j & 127u64] as u64);
+    }
+    return acc as i64;
+}"""
+    cleaned = nt.strip_dead_shadowed_for_inits(dead_code)
+    assert "let mut j" not in cleaned
+    assert "for j in 0..rlen {" in cleaned
+    assert "let mut acc: u64 = 0u64;" in cleaned
+
+    live_code = """pub fn g(rlen: u64) -> i64 {
+    let mut j: u64 = 42u64;
+    for j in 0..rlen {
+        let _x: u64 = j;
+    }
+    return j as i64;
+}"""
+    preserved = nt.strip_dead_shadowed_for_inits(live_code)
+    assert "let mut j: u64 = 42u64;" in preserved
+
+    rhs_ref_code = """pub fn h(n: u64) -> i64 {
+    let mut j: u64 = n;
+    for j in 0..j {
+        let _x: u64 = j;
+    }
+    return 0i64;
+}"""
+    preserved_rhs = nt.strip_dead_shadowed_for_inits(rhs_ref_code)
+    assert "let mut j: u64 = n;" in preserved_rhs
+
+
+def test_should_admit_g1_cluster_uses_certified_noble_ca_store_when_installed() -> None:
+    import routed_skill_v4_stage as v4  # noqa: PLC0415
+
+    adm, reason, rec = v4.should_admit_g1_cluster(
+        g0_ok=[True, True, False, False, False, False],
+        g1_ok=[True, True, True, True, True, False],
+        final_loss=0.03,
+        max_train_loss=0.25,
+        ceiling_pass_rate=0.75,
+    )
+    assert adm and reason is None and rec["wins"] == 3 and rec["losses"] == 0
+    if v4._resolve_rsi_noble_ca_bin() is not None:
+        ng = rec["noble_paired_gate"]
+        assert ng["execution_mode"] == "certified_triple_kernel_noble_ca_store"
+        assert ng["kernel"] == "rsi_paired_gate"
+        assert len(ng["receipt_blake3"]) == 64
+
+

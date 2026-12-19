@@ -113,6 +113,67 @@ class NobleV3Spec:
     cases_json: tuple[dict[str, Any], ...]
 
 
+_RE_LET_INIT = re.compile(
+    r"^\s*let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*[^;]+;\s*$"
+)
+_RE_FOR_LOOP = re.compile(r"^\s*for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+")
+
+
+def strip_dead_shadowed_for_inits(code: str) -> str:
+    """Drop dead `let [mut] <v> ...;` lines immediately shadowed by `for <v> in ... {`.
+
+    Domain-agnostic Rust dead-code cleanup: when multi-turn repair converts a
+    `let mut j: u64 = 0u64; while j < n { ... }` loop into `for j in 0..n { ... }`,
+    it can leave the dead `let mut j: u64 = 0u64;` immediately above the `for` header.
+    During SFT, that dead declaration primes the model's autoregressive prior to emit
+    forbidden `while j < n` loops. Only drops the `let` line when `<v>` is shadowed by
+    the immediately following `for <v>` and is never referenced after that `for` block.
+    """
+    lines = code.splitlines()
+    drop: set[int] = set()
+    n = len(lines)
+    for i in range(n):
+        m_let = _RE_LET_INIT.match(lines[i])
+        if not m_let:
+            continue
+        var = m_let.group(1)
+        j = i + 1
+        while j < n and not lines[j].strip():
+            j += 1
+        if j >= n:
+            continue
+        m_for = _RE_FOR_LOOP.match(lines[j])
+        if not m_for or m_for.group(1) != var:
+            continue
+        # Rust evaluates the `for` iterator expression BEFORE shadowing `var`, so
+        # preserve `let mut j = n; for j in 0..j { ... }`!
+        for_rhs = lines[j].split(" in ", 1)[1]
+        if re.search(rf"\b{re.escape(var)}\b", for_rhs):
+            continue
+        # Find closing brace of the `for` block to check post-loop references.
+        depth = 0
+        opened = False
+        end_k = n
+        for k in range(j, n):
+            for ch in lines[k]:
+                if ch == "{":
+                    depth += 1
+                    opened = True
+                elif ch == "}":
+                    depth -= 1
+            if opened and depth <= 0:
+                end_k = k + 1
+                break
+        if not opened or end_k > n:
+            continue
+        rest = "\n".join(lines[end_k:])
+        if not re.search(rf"\b{re.escape(var)}\b", rest):
+            drop.add(i)
+    if not drop:
+        return code
+    return "\n".join(line for idx, line in enumerate(lines) if idx not in drop)
+
+
 def extract_noble_rust_solution(raw_text: str) -> str:
     """Extract the Noble Rust-subset function from a model completion."""
     text = raw_text.strip()
