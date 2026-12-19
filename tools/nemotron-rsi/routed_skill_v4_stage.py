@@ -580,6 +580,52 @@ def _run_remote_trainer_v4(
     return rcpt
 
 
+def should_admit_g1_cluster(
+    *,
+    g0_ok: Sequence[bool],
+    g1_ok: Sequence[bool],
+    final_loss: float | None,
+    max_train_loss: float | None,
+    ceiling_pass_rate: float = 0.0,
+) -> tuple[bool, str | None, dict[str, Any]]:
+    """Pure Stage-A per-cluster admission gate.
+
+    Always requires `net >= 0` and `final_loss <= max_train_loss`. When `ceiling_pass_rate > 0.0`
+    (e.g., `0.75`), an unsaturated cluster (`g0_pass_rate < ceiling_pass_rate`) MUST show strict
+    improvement (`net > 0`) to be admitted, preventing zero-gain (`0W:0L`) adapters from injecting
+    uncompensated regression risk while preserving near-ceiling clusters (`>= ceiling_pass_rate`)
+    for `G1 -> G2` warm-start inheritance.
+    """
+    n = len(g0_ok)
+    w, l, net = sss.paired_discordant_counts(g0_ok, g1_ok)
+    g0_rate = (sum(1 for x in g0_ok if x) / float(n)) if n > 0 else 0.0
+    g1_rate = (sum(1 for x in g1_ok if x) / float(n)) if n > 0 else 0.0
+    loss_ok = (max_train_loss is None) or (final_loss is None) or (final_loss <= float(max_train_loss))
+    gain_ok = (net > 0) or (net >= 0 and g0_rate >= float(ceiling_pass_rate))
+    admitted = bool(loss_ok and gain_ok)
+    reason: str | None = None
+    if not loss_ok:
+        reason = "train_loss_above_cap"
+    elif net < 0:
+        reason = "negative_net_gain"
+    elif not gain_ok:
+        reason = "zero_gain_below_ceiling"
+    rec: dict[str, Any] = {
+        "routed_n": n,
+        "g0_pass_rate": round(g0_rate, 6),
+        "g1_pass_rate": round(g1_rate, 6),
+        "wins": w,
+        "losses": l,
+        "net": net,
+        "admitted": admitted,
+    }
+    if final_loss is not None:
+        rec["final_loss"] = round(float(final_loss), 6)
+    if reason is not None:
+        rec["reason"] = reason
+    return admitted, reason, rec
+
+
 def evaluate_v4_confirm_gate(
     *,
     arm_tier2_ok: Mapping[str, Sequence[bool]],
@@ -1160,6 +1206,7 @@ def _gate_g1_after_serve(
         if not j.get("skipped") and "final_loss" in j
     }
     max_train_loss = getattr(args, "max_train_loss", None)
+    g1_ceiling_rate = float(getattr(args, "g1_ceiling_pass_rate", 0.0))
     admitted: list[int] = []
     cg_details: dict[str, Any] = {}
     for cid in ALL_CIDS:
@@ -1168,17 +1215,15 @@ def _gate_g1_after_serve(
         if aname not in adapter_map or len(idxs) < MIN_CLUSTER_GATE_ROUTED:
             cg_details[str(cid)] = {"routed_n": len(idxs), "admitted": False, "reason": "insufficient_samples_or_not_trained"}
             continue
-        w, l, net = sss.paired_discordant_counts([g0_cg1_ok[i] for i in idxs], [cgate_eval["ok"][i] for i in idxs])
-        fl = loss_by_adapter.get(aname)
-        loss_ok = (max_train_loss is None) or (fl is None) or (fl <= float(max_train_loss))
-        ok_adm = (net >= 0) and loss_ok
+        ok_adm, _reason, rec_det = should_admit_g1_cluster(
+            g0_ok=[g0_cg1_ok[i] for i in idxs],
+            g1_ok=[cgate_eval["ok"][i] for i in idxs],
+            final_loss=loss_by_adapter.get(aname),
+            max_train_loss=max_train_loss,
+            ceiling_pass_rate=g1_ceiling_rate,
+        )
         if ok_adm:
             admitted.append(cid)
-        rec_det: dict[str, Any] = {"routed_n": len(idxs), "wins": w, "losses": l, "net": net, "admitted": ok_adm}
-        if fl is not None:
-            rec_det["final_loss"] = round(fl, 6)
-        if not loss_ok:
-            rec_det["reason"] = "train_loss_above_cap"
         cg_details[str(cid)] = rec_det
 
     r1_final = r1.with_admitted(admitted_clusters=admitted, adapter_names=adapter_names_by_c)
@@ -2456,6 +2501,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tg1.add_argument("--surprise-weight-cap", type=float, default=4.0)
     p_tg1.add_argument("--grad-accum", type=int, default=1)
     p_tg1.add_argument("--max-train-loss", type=float, default=None)
+    p_tg1.add_argument("--g1-ceiling-pass-rate", type=float, default=0.0)
     p_tg1.add_argument("--lora-rank", type=int, default=16)
     p_tg1.add_argument("--lora-alpha", type=float, default=32.0)
     p_tg1.add_argument("--g1-pos-all-solved", action="store_true")

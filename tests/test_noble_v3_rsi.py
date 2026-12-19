@@ -213,3 +213,35 @@ def test_surprise_token_weighting_focuses_on_hard_g0_errors() -> None:
         raise AssertionError("expected E_SURPRISE_WEIGHT_BOUNDS for floor=0")
     except rst.RoutedSkillTrainError as exc:
         assert exc.code == "E_SURPRISE_WEIGHT_BOUNDS"
+
+
+def test_should_admit_g1_cluster_rejects_zero_gain_below_ceiling() -> None:
+    import routed_skill_v4_stage as v4  # noqa: PLC0415
+
+    # Unsaturated cluster (G0=3/6=50% < 75%) with 0W:0L is rejected when ceiling_pass_rate=0.75
+    adm, reason, rec = v4.should_admit_g1_cluster(
+        g0_ok=[True, True, True, False, False, False],
+        g1_ok=[True, True, True, False, False, False],
+        final_loss=0.03,
+        max_train_loss=0.25,
+        ceiling_pass_rate=0.75,
+    )
+    assert not adm and reason == "zero_gain_below_ceiling" and rec["net"] == 0
+    # Near-ceiling cluster (G0=5/6=83.3% >= 75%) with 0W:0L IS admitted to preserve mastery for G2 inheritance
+    adm_c, reason_c, _ = v4.should_admit_g1_cluster(
+        g0_ok=[True, True, True, True, True, False],
+        g1_ok=[True, True, True, True, True, False],
+        final_loss=0.02,
+        max_train_loss=0.25,
+        ceiling_pass_rate=0.75,
+    )
+    assert adm_c and reason_c is None
+    # Strict positive gain (0/6 -> 5/6) is always admitted regardless of G0 baseline
+    adm_g, reason_g, rec_g = v4.should_admit_g1_cluster(
+        g0_ok=[False] * 6,
+        g1_ok=[True, True, True, True, True, False],
+        final_loss=0.05,
+        max_train_loss=0.25,
+        ceiling_pass_rate=0.75,
+    )
+    assert adm_g and reason_g is None and rec_g["net"] == 5

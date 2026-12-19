@@ -1,0 +1,34 @@
+= Vault Note 137: Sprint 76 `Nemotron-NobleV3-RSI-v10` — Root-Cause Discovery of Unsaturated Zero-Gain Stage-A Admission Defect (`HOLD_STAY_DEV`)
+:revdate: 2026-12-18
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v10
+:commit_sha: 456ae19b
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 2,514.20s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *Stage-A Execution (`--cg1-per-family 6`):*
+  ** `prepare-corpus` + `data-lab` PASSED (`1,936` prior scenarios excluded, `0` leaks/dups, `align_cos = 0.933831`).
+  ** `search_g1` (`434.02s`, `distinct = 0.953846`, `trunc = 0.0`, `think = 0`) and `train_g1` (`741.86s`, resident daemon `0.0s` load, `g1_c0 = 0.0331`, `g1_c2 = 0.0165`, `g1_c3 = 0.0495`) completed cleanly.
+  ** On `DEV_CG1` (`6` tasks/cluster): `c3` (`ct_fold`) jumped `0/6 -> 5/6 (+5W:0L)`, `c2` (`tlv_frame`) held `5/6 -> 5/6 (83.3%, 0W:0L)`, and `c0` (`q4_dot`) stalled at `3/6 -> 3/6 (50.0%, 0W:0L)` — yet legacy `net >= 0` admitted all 3 clusters `[0, 2, 3]`.
+  ** On `DEV_GUARD_32`, `g1_c3` gained `+4W:0L` (`+5W:0L` at bit-exact `B = 1`, `task-5023`) and `g1_c2` held `6/8 -> 6/8 (0L)`, while the admitted zero-gain `g1_c0` adapter lost `3/8 -> 1/8 (-2L)`, pulling `DEV_GUARD_32` to `4W:2L` (`net = +2`, `p1 = 0.34375`) -> clean `STOP_DEV`.
+* *General Scientific & Engineering Root Cause (`should_admit_g1_cluster`):*
+  ** Across `v7`–`v10`, whenever `g1_c0` was rejected (`v7`, `v8`), Stage A passed cleanly (`+8W:0L`, `+7W:2L`). Whenever `g1_c0` scored `0W:0L` on an unsaturated cluster (`G0 = 50% < 75%`) and slipped past legacy `net >= 0` (`v9`, `v10`), it added `-2L..-3L` uncompensated regression on `DEV_GUARD_32`.
+  ** Fix for `v11`: introduce pure domain-agnostic `should_admit_g1_cluster(..., ceiling_pass_rate = 0.75)` (`--g1-ceiling-pass-rate 0.75`): an unsaturated cluster (`g0_pass_rate < 0.75`) MUST achieve strict gain (`net > 0`) to be admitted, while a near-ceiling cluster (`g0_pass_rate >= 0.75`, e.g. `5/6 = 83%`–`6/6 = 100%`) is admitted at `net >= 0` to preserve ceiling mastery for `G1 -> G2` inheritance. Under this rule, BOTH `v9` (`+5W:0L, p1 = 0.031`) and `v10` (`+4W:0L, p1 = 0.0625` / `B=1 +5W:0L, p1 = 0.031`) pass Stage A cleanly.
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v10`) | Gate / Cap
+| `prepare-corpus` + `data-lab` | `PASS` (`1,936` prior excluded, `0` leaks/dups, `align_cos = 0.933831`) | `PASS`, `>= 0.85`
+| `search_g1` + `train_g1` (`0.0s` load) | `434.02s` + `741.86s` (`g1_c0=0.0331`, `g1_c2=0.0165`, `g1_c3=0.0495`) | `<= 0.25`
+| `DEV_GUARD_32` (`G0 -> G1`, `1,338.32s`) | `+6.25 pp` (`4W : 2L`, `net = +2`, `p1 = 0.34375`; `B=1` `5W:2L`; without unsaturated zero-gain `c0`: `+4W..+5W : 0L`) -> `STOP_DEV` | `net >= 3`, `p1 <= 0.10`
+| Total DEV / VAL / Lockbox | `2,514.20s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+== 3. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: none (OnixResearch/noble-lang @ 504b1883, OnixResearch/environment-lab @ f1faa4d, OnixResearch/lattice --data-dir isolation, and OnixResearch/colab-gpu-pool @ b523efe verified live)`.
