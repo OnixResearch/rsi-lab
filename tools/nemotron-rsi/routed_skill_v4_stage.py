@@ -1682,6 +1682,33 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_collect_stage_b_receipt(args: argparse.Namespace) -> int:
+    """Wait for an already-submitted Stage-B trainer daemon job on FORK_HOST, fetch its receipt, and track exact DEV worker-seconds."""
+    ws = Path(args.ws_dir).resolve()
+    rem_work, rem_adapters, _ = _remote_paths(ws)
+    out_receipt = f"{rem_work}/train_StageB_receipt.json"
+    wait_cmd = (
+        f"set -euo pipefail; "
+        f"while [ ! -f {out_receipt} ]; do sleep 1; done; "
+        f"chmod -R a+rX {rem_adapters} 2>/dev/null || true; "
+        f"cat {out_receipt}"
+    )
+    raw = lfr._ssh(lfr.FORK_HOST, wait_cmd, timeout=3600)
+    rcpt = json.loads(raw)
+    v2._write_json(ws / "train_StageB_receipt.json", rcpt)
+    ledger_path = ws / "budget_ledger.json"
+    already_tracked = False
+    if ledger_path.exists():
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+        already_tracked = any(e.get("stage") == "train_stage_b" for e in ledger.get("entries", []))
+    elapsed = round(float(rcpt.get("total_secs", 0.0)), 2)
+    if not already_tracked:
+        v2._track_budget(ws, pool="DEV", stage="train_stage_b", secs=elapsed)
+    _enforce_dev_budget_cap(ws, stage="train_stage_b")
+    print(json.dumps({"collected": True, "elapsed_secs": elapsed, "jobs_count": len(rcpt.get("jobs", []))}, indent=2), flush=True)
+    return 0
+
+
 def cmd_eval_stage_b(args: argparse.Namespace) -> int:
     """Gate `g2_c0..3` & `frozen_c0..3` on `DEV_CLUSTER_GATE_G2 (16)`, verify `>=2` upgraded + DEV cap + placebo integrity, then run bit-exact `B=1` `EVAL_CONFIRM`."""
     ws = Path(args.ws_dir).resolve()
@@ -2531,6 +2558,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tsb.add_argument("--lora-rank", type=int, default=16)
     p_tsb.add_argument("--lora-alpha", type=float, default=32.0)
     p_tsb.set_defaults(func=cmd_train_stage_b)
+
+    p_csb = sub.add_parser("collect-stage-b-receipt")
+    p_csb.add_argument("--ws-dir", required=True)
+    p_csb.set_defaults(func=cmd_collect_stage_b_receipt)
 
     p_esb = sub.add_parser("eval-stage-b")
     p_esb.add_argument("--ws-dir", required=True)

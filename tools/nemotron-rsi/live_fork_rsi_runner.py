@@ -79,7 +79,19 @@ def _sha256_file(path: Path) -> str:
 
 def _ssh(host: str, cmd: str, *, timeout: int = 3600) -> str:
     proc = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, cmd],
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ServerAliveInterval=30",
+            "-o",
+            "ServerAliveCountMax=120",
+            host,
+            cmd,
+        ],
         capture_output=True,
         text=True,
         timeout=timeout,
