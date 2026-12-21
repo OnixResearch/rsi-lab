@@ -356,6 +356,7 @@ def run_inner_search_loop(
                         "prompt": prompt0,
                         "completion": canon_t if canonicalize_completion_code else resp_t.text,
                         "code": code_t,
+                        "turn0_rejected": prev_code,
                         "turn": turn,
                         "used_helpers": n_helpers,
                         "teacher_calls": 0,

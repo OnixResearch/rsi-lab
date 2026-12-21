@@ -192,27 +192,8 @@ def extract_noble_rust_solution(raw_text: str) -> str:
     return text
 
 
-def verify_noble_solution(
-    raw_text: str,
-    *,
-    noble_spec: NobleV3Spec,
-    binary: Path = NOBLE_BIN,
-) -> sst.PyVerifyResult:
-    """Verify a candidate Noble Rust-subset kernel via `noble-rust-to-nssa eval-json`."""
-    total = len(noble_spec.cases_json)
-    src = extract_noble_rust_solution(raw_text)
-    if not src or ("pub fn " not in src and "fn " not in src):
-        return sst.PyVerifyResult(
-            ok=False,
-            err_code="E_NOBLE_EXTRACT",
-            passed_cases=0,
-            total_cases=total,
-            first_failure_feedback=(
-                f"Could not extract a `pub fn {noble_spec.fn_name}(...) -> i64` implementation. "
-                "Emit ONLY the complete Rust function (with `/// @pre`/`/// @post`/`/// @ct` comments) inside one ```rust block."
-            ),
-        )
-    req_payload = {
+def _build_noble_eval_request(src: str, noble_spec: NobleV3Spec) -> dict[str, Any]:
+    return {
         "source": src,
         "expected_fn": noble_spec.fn_name,
         "require_ct": noble_spec.require_ct,
@@ -222,49 +203,10 @@ def verify_noble_solution(
         "max_nssa_branches": noble_spec.max_nssa_branches,
         "cases": list(noble_spec.cases_json),
     }
-    try:
-        proc = subprocess.run(
-            [str(binary), "eval-json"],
-            input=json.dumps(req_payload),
-            text=True,
-            capture_output=True,
-            timeout=10.0,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return sst.PyVerifyResult(
-            ok=False,
-            err_code="E_NOBLE_TIMEOUT",
-            passed_cases=0,
-            total_cases=total,
-            first_failure_feedback="noble-rust-to-nssa eval-json timed out (>10s).",
-        )
-    except OSError as exc:
-        return sst.PyVerifyResult(
-            ok=False,
-            err_code="E_NOBLE_EXEC",
-            passed_cases=0,
-            total_cases=total,
-            first_failure_feedback=f"Failed to invoke {binary}: {exc}",
-        )
-    if proc.returncode != 0:
-        return sst.PyVerifyResult(
-            ok=False,
-            err_code="E_NOBLE_CLI_ERR",
-            passed_cases=0,
-            total_cases=total,
-            first_failure_feedback=(proc.stderr or proc.stdout or f"exit={proc.returncode}")[:600],
-        )
-    try:
-        resp = json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        return sst.PyVerifyResult(
-            ok=False,
-            err_code="E_NOBLE_JSON",
-            passed_cases=0,
-            total_cases=total,
-            first_failure_feedback=f"Malformed eval-json stdout: {exc}",
-        )
+
+
+def _parse_noble_eval_response(resp: dict[str, Any], noble_spec: NobleV3Spec) -> sst.PyVerifyResult:
+    total = len(noble_spec.cases_json)
     if bool(resp.get("ok")):
         return sst.PyVerifyResult(
             ok=True,
@@ -309,23 +251,132 @@ def verify_noble_solution(
     )
 
 
+def verify_noble_solution(
+    raw_text: str,
+    *,
+    noble_spec: NobleV3Spec,
+    binary: Path = NOBLE_BIN,
+) -> sst.PyVerifyResult:
+    """Verify a candidate Noble Rust-subset kernel via `noble-rust-to-nssa eval-json`."""
+    total = len(noble_spec.cases_json)
+    src = extract_noble_rust_solution(raw_text)
+    if not src or ("pub fn " not in src and "fn " not in src):
+        return sst.PyVerifyResult(
+            ok=False,
+            err_code="E_NOBLE_EXTRACT",
+            passed_cases=0,
+            total_cases=total,
+            first_failure_feedback=(
+                f"Could not extract a `pub fn {noble_spec.fn_name}(...) -> i64` implementation. "
+                "Emit ONLY the complete Rust function (with `/// @pre`/`/// @post`/`/// @ct` comments) inside one ```rust block."
+            ),
+        )
+    req_payload = _build_noble_eval_request(src, noble_spec)
+    try:
+        proc = subprocess.run(
+            [str(binary), "eval-json"],
+            input=json.dumps(req_payload),
+            text=True,
+            capture_output=True,
+            timeout=10.0,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return sst.PyVerifyResult(
+            ok=False,
+            err_code="E_NOBLE_TIMEOUT",
+            passed_cases=0,
+            total_cases=total,
+            first_failure_feedback="noble-rust-to-nssa eval-json timed out (>10s).",
+        )
+    except OSError as exc:
+        return sst.PyVerifyResult(
+            ok=False,
+            err_code="E_NOBLE_EXEC",
+            passed_cases=0,
+            total_cases=total,
+            first_failure_feedback=f"Failed to invoke {binary}: {exc}",
+        )
+    if proc.returncode != 0:
+        return sst.PyVerifyResult(
+            ok=False,
+            err_code="E_NOBLE_CLI_ERR",
+            passed_cases=0,
+            total_cases=total,
+            first_failure_feedback=(proc.stderr or proc.stdout or f"exit={proc.returncode}")[:600],
+        )
+    try:
+        resp = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        return sst.PyVerifyResult(
+            ok=False,
+            err_code="E_NOBLE_JSON",
+            passed_cases=0,
+            total_cases=total,
+            first_failure_feedback=f"Malformed eval-json stdout: {exc}",
+        )
+    return _parse_noble_eval_response(resp, noble_spec)
+
+
 def verify_noble_batch_fast(
     items: Sequence[tuple[str, NobleV3Spec]],
     *,
     max_workers: int = 12,
     binary: Path = NOBLE_BIN,
 ) -> list[sst.PyVerifyResult]:
-    """Verify a batch of Noble v3 Rust-subset candidates in parallel (<5ms/item)."""
+    """Verify a batch of Noble v3 Rust-subset candidates in ONE parallel `eval-batch` process."""
     if not items:
         return []
-    workers = max(1, min(max_workers, len(items)))
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        return list(
-            ex.map(
-                lambda it: verify_noble_solution(it[0], noble_spec=it[1], binary=binary),
-                items,
+    out: list[sst.PyVerifyResult | None] = [None] * len(items)
+    batch_indices: list[int] = []
+    batch_reqs: list[dict[str, Any]] = []
+
+    for idx, (raw_text, noble_spec) in enumerate(items):
+        total = len(noble_spec.cases_json)
+        src = extract_noble_rust_solution(raw_text)
+        if not src or ("pub fn " not in src and "fn " not in src):
+            out[idx] = sst.PyVerifyResult(
+                ok=False,
+                err_code="E_NOBLE_EXTRACT",
+                passed_cases=0,
+                total_cases=total,
+                first_failure_feedback=(
+                    f"Could not extract a `pub fn {noble_spec.fn_name}(...) -> i64` implementation. "
+                    "Emit ONLY the complete Rust function (with `/// @pre`/`/// @post`/`/// @ct` comments) inside one ```rust block."
+                ),
             )
+            continue
+        batch_indices.append(idx)
+        batch_reqs.append(_build_noble_eval_request(src, noble_spec))
+
+    if batch_reqs:
+        workers = max(1, min(max_workers, len(batch_reqs)))
+        ndjson = "\n".join(json.dumps(r, separators=(",", ":")) for r in batch_reqs) + "\n"
+        timeout_secs = max(30.0, 2.0 * len(batch_reqs))
+        proc = subprocess.run(
+            [str(binary), "eval-batch", "--jobs", str(workers)],
+            input=ndjson,
+            text=True,
+            capture_output=True,
+            timeout=timeout_secs,
+            check=False,
         )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"noble-rust-to-nssa eval-batch failed (rc={proc.returncode}): {(proc.stderr or proc.stdout)[:400]}"
+            )
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        if len(lines) != len(batch_reqs):
+            raise RuntimeError(
+                f"noble-rust-to-nssa eval-batch row mismatch: expected {len(batch_reqs)}, got {len(lines)}"
+            )
+        for pos, line in enumerate(lines):
+            idx = batch_indices[pos]
+            resp = json.loads(line)
+            out[idx] = _parse_noble_eval_response(resp, items[idx][1])
+
+    assert all(r is not None for r in out)
+    return [r for r in out if r is not None]
 
 
 def _u64(x: int) -> int:

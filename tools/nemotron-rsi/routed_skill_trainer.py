@@ -608,11 +608,23 @@ class _ResidentTrainerSession:
         surprise_alpha = float(manifest.get("surprise_weight_alpha", 0.0))
         surprise_floor = float(manifest.get("surprise_weight_floor", 0.25))
         surprise_cap = float(manifest.get("surprise_weight_cap", 4.0))
+        repair_diff_weight = float(manifest.get("repair_diff_weight", 1.0))
+        repair_context_weight = float(manifest.get("repair_context_weight", 1.5))
+        repair_boilerplate_weight = float(manifest.get("repair_boilerplate_weight", 0.25))
         if surprise_floor <= 0.0 or surprise_cap < surprise_floor:
             raise RoutedSkillTrainError(
                 "E_SURPRISE_WEIGHT_BOUNDS",
                 f"Invalid surprise weighting bounds: floor={surprise_floor}, cap={surprise_cap}",
             )
+        if repair_diff_weight < 1.0 or repair_context_weight <= 0.0 or repair_boilerplate_weight <= 0.0:
+            raise RoutedSkillTrainError(
+                "E_REPAIR_DIFF_WEIGHT_BOUNDS",
+                f"Invalid repair_diff_weight bounds: diff={repair_diff_weight}, ctx={repair_context_weight}, bp={repair_boilerplate_weight}",
+            )
+        diff_mask_fn = None
+        if repair_diff_weight > 1.0:
+            from repair_diff_distill import compute_token_diff_weights as diff_mask_fn
+        diff_weight_cache: dict[tuple[str, str], Any] = {}
         grad_accum = int(manifest.get("grad_accum", 2))
         max_seq_len = int(manifest.get("max_seq_len", 4096))
         fail_on_truncate = bool(manifest.get("fail_on_truncate", True))
@@ -731,6 +743,7 @@ class _ResidentTrainerSession:
             t_j = time.perf_counter()
             losses: list[float] = []
             kls: list[float] = []
+            repair_diff_pairs_used = 0
 
             for step_i, mb in enumerate(batches):
                 lr_mult = cosine_lr_multiplier(step_i, len(batches))
@@ -757,9 +770,42 @@ class _ResidentTrainerSession:
                     lp_cur = self._seq_logprobs(full_ids, p_len)
                     if lp_cur.numel() == 0:
                         continue
+                    tok_w = None
                     if surprise_alpha > 0.0:
                         surp = torch.clamp(-lp_ref.detach(), min=0.0, max=10.0)
                         tok_w = torch.clamp(surprise_floor + surprise_alpha * surp, min=surprise_floor, max=surprise_cap)
+                    if diff_mask_fn is not None and not placebo_shuf:
+                        rej_text = str(rec.get("turn0_rejected") or "").strip()
+                        if rej_text and rej_text != c_text.strip():
+                            dk = (rej_text, c_text)
+                            if dk not in diff_weight_cache:
+                                comp_ids = full_ids_cpu[0, p_len:].tolist()
+                                rej_full_ids_cpu, rej_p_len = tokenize_training_pair(
+                                    self.tokenizer,
+                                    p_text,
+                                    rej_text,
+                                    max_seq_len=max_seq_len,
+                                    model_arch=model_arch,
+                                    system_prompt=system_prompt,
+                                    use_chat_template=use_chat_template,
+                                )
+                                rej_ids = rej_full_ids_cpu[0, rej_p_len:].tolist()
+                                mask_res = diff_mask_fn(
+                                    rej_ids,
+                                    comp_ids,
+                                    diff_weight=repair_diff_weight,
+                                    context_weight=repair_context_weight,
+                                    boilerplate_weight=repair_boilerplate_weight,
+                                    context_radius=2,
+                                    normalize_mean=True,
+                                )
+                                diff_weight_cache[dk] = torch.tensor(mask_res.weights, dtype=torch.float32)
+                            dw_cpu = diff_weight_cache[dk]
+                            if dw_cpu.numel() == lp_cur.numel():
+                                dw = dw_cpu.to(device=lp_cur.device, dtype=lp_cur.dtype)
+                                tok_w = dw if tok_w is None else (tok_w * dw)
+                                repair_diff_pairs_used += 1
+                    if tok_w is not None:
                         tok_w = tok_w / tok_w.mean().clamp_min(1e-6)
                         sft_nll = -(tok_w * lp_cur).mean()
                     else:
@@ -817,6 +863,7 @@ class _ResidentTrainerSession:
                     "realized_epochs": round((len(losses) * grad_accum) / max(1.0, float(len(unique_ids))), 3),
                     "final_loss": round(losses[-1], 6) if losses else 0.0,
                     "mean_kl": round(sum(kls) / max(1, len(kls)), 6),
+                    "repair_diff_pairs_used": repair_diff_pairs_used,
                     "delta_frob": round(frob, 6),
                     "verdict_corr": verdict_corr,
                     "elapsed_secs": j_secs,
@@ -839,6 +886,9 @@ class _ResidentTrainerSession:
             "surprise_weight_alpha": surprise_alpha,
             "surprise_weight_floor": surprise_floor,
             "surprise_weight_cap": surprise_cap,
+            "repair_diff_weight": repair_diff_weight,
+            "repair_context_weight": repair_context_weight,
+            "repair_boilerplate_weight": repair_boilerplate_weight,
             "grad_accum": grad_accum,
             "step0_max_lp_diff": round(self.step0_diff, 8),
             "load_secs": reported_load,

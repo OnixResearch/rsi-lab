@@ -1620,6 +1620,31 @@ def cmd_search_stage_b(args: argparse.Namespace) -> int:
     return 0
 
 
+def _lint_noble_sft_jsonl(ws: Path, jsonl_path: Path, tag: str) -> None:
+    """Fail-closed pre-GPU static SFT hygiene check via `data-lab lint-noble-sft` (<10ms)."""
+    if str(_load_run_cfg(ws).get("ladder", "")) != "noble_t1_to_t2":
+        return
+    if not jsonl_path.is_file() or jsonl_path.stat().st_size == 0:
+        return
+    data_lab_bin = Path.home() / ".local" / "bin" / "data-lab"
+    if not data_lab_bin.is_file():
+        return
+    out_dir = ws / "sft_hygiene_lint" / f"{tag}_{int(time.time() * 1000)}"
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [str(data_lab_bin), "lint-noble-sft", "--input", str(jsonl_path), "--corpus-id", tag, "--out", str(out_dir)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise rsr.RoutedSkillError(
+            "E_NOBLE_SFT_HYGIENE_FAIL",
+            f"data-lab lint-noble-sft rejected {jsonl_path.name}: {(proc.stderr or proc.stdout).strip()[:500]}",
+        )
+
+
 def cmd_train_stage_b(args: argparse.Namespace) -> int:
     """Single-load train `g2_c0..3` (warm-started from `g1_c{c}`), `14`-step cold `frozen_c0..3`, & cross-cluster deranged `placebo_c0..3`."""
     ws = Path(args.ws_dir).resolve()
@@ -1714,15 +1739,24 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
             pl_rep_eff = list(pl_rep_c[cid])
 
         g2_eligible = cid in g2_eligible_set
+        arms_mode = str(getattr(args, "stage_b_arms", "all"))
         for tag, p_rows, r_rows, max_st, job_lr, init_dir, out_sub, shuf, eligible in (
             (f"g2_c{cid}", g2_sft_eff, g2_rep_eff, int(args.g2_steps), float(args.g2_lr), g1_init, "g2", False, g2_eligible),
             (f"frozen_c{cid}", fr_sft_eff, fr_rep_eff, int(args.frozen_steps), float(args.frozen_lr), None, "frozen", False, len(fr_sft_eff) >= MIN_RECOVERED_MISSES_PER_CLUSTER),
             (f"placebo_c{cid}", pl_sft_eff, pl_rep_eff, int(args.g2_steps), float(args.g2_lr), g1_init, "placebo", True, g2_eligible and len(pl_sft_eff) >= 2),
         ):
+            if arms_mode == "g2_only" and out_sub != "g2":
+                continue
+            if arms_mode == "controls_only" and out_sub == "g2":
+                continue
             pl = ws / f"{tag}_pos.jsonl"
             rl = ws / f"{tag}_rep.jsonl"
             pl.write_text("\n".join(json.dumps(x, sort_keys=True) for x in p_rows) + ("\n" if p_rows else ""), encoding="utf-8")
             rl.write_text("\n".join(json.dumps(x, sort_keys=True) for x in r_rows) + ("\n" if r_rows else ""), encoding="utf-8")
+            if eligible and not shuf:
+                _lint_noble_sft_jsonl(ws, pl, f"{tag}_pos")
+                if r_rows:
+                    _lint_noble_sft_jsonl(ws, rl, f"{tag}_rep")
             lfr._rsync_to(pl, lfr.FORK_HOST, f"{rem_work}/sb_data/{tag}_pos.jsonl")
             lfr._rsync_to(rl, lfr.FORK_HOST, f"{rem_work}/sb_data/{tag}_rep.jsonl")
             if eligible:
@@ -1744,16 +1778,18 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
     v2._write_json(ws / "skillbank_g2" / "warmstart_map.json", warmstart_map)
     arch = _model_arch(ws)
     bdir = str(args.base_model_dir or _base_model_dir(ws))
+    arms_mode = str(getattr(args, "stage_b_arms", "all"))
+    run_tag = "StageB" if arms_mode == "all" else f"StageB_{arms_mode}"
     t0 = time.perf_counter()
     rcpt = _run_remote_trainer_v4(
         ws,
-        tag="StageB",
+        tag=run_tag,
         manifest={
             "model_arch": arch,
             "system_prompt": _system_prompt_for_ws(ws),
             "use_chat_template": (arch == "qwen4_moe_fp8" or str(_load_run_cfg(ws).get("ladder", "")) == "noble_t1_to_t2"),
             "base_model_dir": bdir,
-            "out_receipt": f"{rem_work}/train_StageB_receipt.json",
+            "out_receipt": f"{rem_work}/train_{run_tag}_receipt.json",
             "lora_rank": int(args.lora_rank),
             "lora_alpha": float(args.lora_alpha),
             "learning_rate": float(args.g2_lr),
@@ -1762,18 +1798,110 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
             "surprise_weight_alpha": float(getattr(args, "surprise_weight_alpha", 0.0)),
             "surprise_weight_floor": float(getattr(args, "surprise_weight_floor", 0.25)),
             "surprise_weight_cap": float(getattr(args, "surprise_weight_cap", 4.0)),
+            "repair_diff_weight": float(getattr(args, "repair_diff_weight", 1.0)),
             "grad_accum": max(1, int(args.grad_accum)),
             "max_seq_len": TRAINER_MAX_SEQ_LEN,
             "fail_on_truncate": True,
-            "max_epochs": 2.0,
+            "max_epochs": float(getattr(args, "max_stage_b_epochs", 2.0)),
             "jobs": jobs,
         },
         ssh_timeout_s=7200,
     )
+    if arms_mode != "all":
+        merged_path = ws / "train_StageB_receipt.json"
+        if merged_path.is_file():
+            prev = json.loads(merged_path.read_text(encoding="utf-8"))
+            by_name = {j["adapter_name"]: j for j in prev.get("jobs", [])}
+            for j in rcpt.get("jobs", []):
+                by_name[j["adapter_name"]] = j
+            merged = dict(rcpt)
+            merged["jobs"] = list(by_name.values())
+            merged["total_train_steps"] = int(prev.get("total_train_steps", 0)) + int(rcpt.get("total_train_steps", 0))
+            merged["total_train_secs"] = round(float(prev.get("total_train_secs", 0.0)) + float(rcpt.get("total_train_secs", 0.0)), 2)
+            v2._write_json(merged_path, merged)
+        else:
+            v2._write_json(merged_path, rcpt)
     elapsed = round(time.perf_counter() - t0, 2)
-    v2._track_budget(ws, pool="DEV", stage="train_stage_b", secs=elapsed)
+    v2._track_budget(ws, pool="DEV", stage=f"train_stage_b" if arms_mode == "all" else f"train_stage_b_{arms_mode}", secs=elapsed)
     _enforce_dev_budget_cap(ws, stage="train_stage_b")
-    print(json.dumps({"jobs_count": len(jobs), "elapsed_secs": elapsed, "mean_secs_per_step": rcpt.get("mean_secs_per_step")}, indent=2), flush=True)
+    print(json.dumps({"arms_mode": arms_mode, "jobs_count": len(jobs), "elapsed_secs": elapsed, "mean_secs_per_step": rcpt.get("mean_secs_per_step")}, indent=2), flush=True)
+    return 0
+
+
+def cmd_gate_stage_b_g2_only(args: argparse.Namespace) -> int:
+    """Lazy G2-First Stage-B Gate: evaluate ONLY `g2_c0..3` vs `G0` & `G1` on DEV_CLUSTER_GATE_G2 before spending GPU training controls."""
+    ws = Path(args.ws_dir).resolve()
+    corpus = _load_corpus_for_ws(ws)
+    base = json.loads((ws / "stage_baseline.json").read_text(encoding="utf-8"))
+    sb_rcpt = json.loads((ws / "train_StageB_receipt.json").read_text(encoding="utf-8"))
+    r1 = rsr.UnsupervisedSkillRouter.load(ws / "skillbank_g1" / "router.json")
+    r2_pre = rsr.UnsupervisedSkillRouter.load(ws / "skillbank_g2" / "router_prelim.json")
+
+    _, rem_adapters, _ = _remote_paths(ws)
+    trained_g2 = {
+        j["adapter_name"]: j["adapter_dir"]
+        for j in sb_rcpt["jobs"]
+        if not j.get("skipped") and str(j.get("adapter_name", "")).startswith("g2_c")
+    }
+    g1_dirs = {f"g1_c{c}": f"{rem_adapters}/g1/g1_c{c}" for c in r1.admitted_clusters}
+
+    t0 = time.perf_counter()
+    eval_ep = _eval_endpoint(ws)
+    bdir = str(args.base_model_dir or _base_model_dir(ws))
+    arch = _model_arch(ws)
+    base_mid = _base_model_id(ws)
+    _serve_adapters(ws, trained_g2 | g1_dirs, base_model_dir=bdir, max_loras=16)
+
+    g0_ok = base["dev_cluster_gate_g2_16"]["ok"]
+    g1_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r1, max_workers=12, model_arch=arch)
+    g1_ok = g1_cg2_ev["ok"]
+    g2_cand_names = {c: f"g2_c{c}" for c in ALL_CIDS if f"g2_c{c}" in trained_g2}
+    r_g2_cand = r2_pre.with_admitted(admitted_clusters=list(g2_cand_names.keys()), adapter_names=g2_cand_names)
+    g2_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_g2_cand, max_workers=12, model_arch=arch)
+
+    g2_strictly_upgraded: list[int] = []
+    det_g2: dict[str, Any] = {}
+    for c in ALL_CIDS:
+        idxs = [i for i, rc in enumerate(g2_cg2_ev["routed_clusters"]) if rc == c]
+        kn = f"g2_c{c}"
+        fallback_nm = f"g1_c{c}" if c in r1.admitted_clusters else "base_model"
+        if kn not in trained_g2 or len(idxs) < MIN_CLUSTER_GATE_ROUTED:
+            det_g2[str(c)] = {"routed_n": len(idxs), "upgraded": False, "selected": fallback_nm}
+            continue
+        w0, l0, net0 = sss.paired_discordant_counts([g0_ok[i] for i in idxs], [g2_cg2_ev["ok"][i] for i in idxs])
+        if c not in r1.admitted_clusters:
+            w1, l1, net1 = w0, l0, net0
+        else:
+            w1, l1, net1 = sss.paired_discordant_counts([g1_ok[i] for i in idxs], [g2_cg2_ev["ok"][i] for i in idxs])
+        upgraded = (net0 >= 0) and (net1 >= 0) and (net0 > 0 or net1 > 0)
+        if upgraded:
+            g2_strictly_upgraded.append(c)
+        det_g2[str(c)] = {
+            "routed_n": len(idxs),
+            "wins_vs_g0": w0,
+            "losses_vs_g0": l0,
+            "net_vs_g0": net0,
+            "wins_vs_g1": w1,
+            "losses_vs_g1": l1,
+            "net_vs_g1": net1,
+            "upgraded": upgraded,
+            "selected": kn if upgraded else fallback_nm,
+        }
+
+    elapsed = round(time.perf_counter() - t0, 2)
+    v2._track_budget(ws, pool="DEV", stage="gate_stage_b_g2_only", secs=elapsed)
+    _enforce_dev_budget_cap(ws, stage="gate_stage_b_g2_only")
+    decision = "CONTINUE" if len(g2_strictly_upgraded) >= MIN_UPGRADED_G2 else "STOP_DEV"
+    out = {
+        "decision": decision,
+        "g2_strictly_upgraded": g2_strictly_upgraded,
+        "cluster_gate_g2": det_g2,
+        "elapsed_secs": elapsed,
+    }
+    v2._write_json(ws / "stage_b_g2_preflight_gate.json", out)
+    if decision == "STOP_DEV":
+        v2._write_json(ws / "stage_b_gate_stop_dev.json", out)
+    print(decision, flush=True)
     return 0
 
 
@@ -2649,12 +2777,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tsb.add_argument("--surprise-weight-alpha", type=float, default=0.0)
     p_tsb.add_argument("--surprise-weight-floor", type=float, default=0.25)
     p_tsb.add_argument("--surprise-weight-cap", type=float, default=4.0)
+    p_tsb.add_argument("--repair-diff-weight", type=float, default=1.0)
+    p_tsb.add_argument("--max-stage-b-epochs", type=float, default=2.0)
+    p_tsb.add_argument("--stage-b-arms", choices=("all", "g2_only", "controls_only"), default="all")
     p_tsb.add_argument("--grad-accum", type=int, default=1)
     p_tsb.add_argument("--replay-t1-ratio", type=int, default=1)
     p_tsb.add_argument("--stage-b-pos-all-solved", action="store_true")
     p_tsb.add_argument("--lora-rank", type=int, default=16)
     p_tsb.add_argument("--lora-alpha", type=float, default=32.0)
     p_tsb.set_defaults(func=cmd_train_stage_b)
+
+    p_gsb2 = sub.add_parser("gate-stage-b-g2-only")
+    p_gsb2.add_argument("--ws-dir", required=True)
+    p_gsb2.add_argument("--base-model-dir", default=None)
+    p_gsb2.set_defaults(func=cmd_gate_stage_b_g2_only)
 
     p_csb = sub.add_parser("collect-stage-b-receipt")
     p_csb.add_argument("--ws-dir", required=True)
