@@ -612,6 +612,29 @@ def build_envlab_python_algo_submission(
 # OpenAI-Compatible Local vLLM Client (for live Spark GPU execution)
 # ---------------------------------------------------------------------------
 
+def _prefix_cache_reset_url(endpoint: str) -> str:
+    base = endpoint.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[:-3]
+    return f"{base}/reset_prefix_cache"
+
+
+def reset_vllm_prefix_cache(endpoint: str, timeout_s: float = 15.0) -> bool:
+    """Clear vLLM prefix cache before bit-exact B=1 eval calls.
+
+    Prevents hybrid Mamba/Transformer `--mamba-ssm-cache-dtype float16` prefix-cache
+    hits from perturbing greedy argmax relative to a cold FP32/BF16 prefill.
+    """
+    req = urllib.request.Request(_prefix_cache_reset_url(endpoint), data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return 200 <= int(getattr(resp, "status", 200)) < 300
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise
+
+
 def _vllm_generate(
     endpoint: str,
     model_id: str,

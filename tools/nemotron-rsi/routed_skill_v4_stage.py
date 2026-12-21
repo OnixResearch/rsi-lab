@@ -255,10 +255,12 @@ def _eval_split_b1_sharded(
             for p in prompts
         ]
         mids = [base_model_id if d.adapter_name == "base_model" else d.adapter_name for d in decs]
-        resps = [
-            sss._vllm_generate(ep, mids[k], prompts[k], temperature=0.0, seed=seed + orig_idxs[k], model_arch=model_arch)
-            for k in range(len(sub_tasks))
-        ]
+        resps = []
+        for k in range(len(sub_tasks)):
+            sss.reset_vllm_prefix_cache(ep)
+            resps.append(
+                sss._vllm_generate(ep, mids[k], prompts[k], temperature=0.0, seed=seed + orig_idxs[k], model_arch=model_arch)
+            )
         verdicts = sst.verify_tasks_batch_fast(
             [(r.text, t) for r, t in zip(resps, sub_tasks)],
             max_workers=8,
@@ -385,12 +387,14 @@ def _eval_split_routed_dedup_b1(
     eval_idxs = sorted(uncached_idxs + probe_idxs)
 
     sub_tasks = [tasks[i] for i in eval_idxs]
-    sub_resps = [
-        sss._vllm_generate(
-            endpoint, mids[oi], prompts[oi], temperature=0.0, seed=seed + oi, model_arch=model_arch
+    sub_resps = []
+    for oi in eval_idxs:
+        sss.reset_vllm_prefix_cache(endpoint)
+        sub_resps.append(
+            sss._vllm_generate(
+                endpoint, mids[oi], prompts[oi], temperature=0.0, seed=seed + oi, model_arch=model_arch
+            )
         )
-        for oi in eval_idxs
-    ]
     sub_verdicts = sst.verify_tasks_batch_fast(
         [(r.text, t) for r, t in zip(sub_resps, sub_tasks)],
         max_workers=8,
@@ -2602,10 +2606,12 @@ def cmd_blind_lockbox(args: argparse.Namespace) -> int:
             ]
             mids = [base_mid if d.adapter_name == "base_model" else d.adapter_name for d in decs]
             if arm_name == "G0_raw" or not same_srv or not base_cache:
-                resps = [
-                    sss._vllm_generate(ep, mids[i], prompts[i], temperature=0.0, seed=20261217 + i, model_arch=arch)
-                    for i in range(len(prompts))
-                ]
+                resps = []
+                for i in range(len(prompts)):
+                    sss.reset_vllm_prefix_cache(ep)
+                    resps.append(
+                        sss._vllm_generate(ep, mids[i], prompts[i], temperature=0.0, seed=20261217 + i, model_arch=arch)
+                    )
                 parity_probes = 0
                 cached_reused = 0
             else:
@@ -2617,6 +2623,7 @@ def cmd_blind_lockbox(args: argparse.Namespace) -> int:
                 eval_set = set(uncached_idxs) | probe_set
                 resps = [base_cache[(mids[i], i)] if i in cached_set else None for i in range(len(prompts))]  # type: ignore[misc]
                 for i in sorted(eval_set):
+                    sss.reset_vllm_prefix_cache(ep)
                     r = sss._vllm_generate(ep, mids[i], prompts[i], temperature=0.0, seed=20261217 + i, model_arch=arch)
                     if i in probe_set and r.text != base_cache[(mids[i], i)].text:
                         raise rsr.RoutedSkillError(

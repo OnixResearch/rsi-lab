@@ -511,12 +511,14 @@ def _eval_split_routed_v2(
     ]
     model_ids = [base_model_id if d.adapter_name == "base_model" else d.adapter_name for d in decisions]
     if max_workers <= 1:
-        resps = [
-            sss._vllm_generate(
-                endpoint, model_ids[i], prompts[i], temperature=0.0, seed=seed + i, model_arch=model_arch
+        resps = []
+        for i in range(len(prompts)):
+            sss.reset_vllm_prefix_cache(endpoint)
+            resps.append(
+                sss._vllm_generate(
+                    endpoint, model_ids[i], prompts[i], temperature=0.0, seed=seed + i, model_arch=model_arch
+                )
             )
-            for i in range(len(prompts))
-        ]
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             resps = list(
