@@ -1,0 +1,21 @@
+= Nemotron-NobleV3-RSI-v19: Verified `repair_temp = 0.95` 3-Cluster Admission (`[1, 2, 3]`) & Stage-A 5-Step `ct_fold` Overfit Diagnosis
+:wave: Nemotron-NobleV3-RSI-v19
+:sprint: 76
+:date: 2026-12-21
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2691.79
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v19` (`3cd10f11`) proved that raising `--repair-temp` to `0.95` cleanly fixes `v18`'s distinctness abort (`distinct = 0.9661`, `trunc = 0.0%`, `think = 0`, `28/32` Stage-A solves) and unlocks **3/4 admitted Stage-A clusters (`[1, 2, 3]`: `slab_op`, `tlv_frame`, `ct_fold`)** while preserving our `-405s` `ret_coding_48`-calibrated `tau` speedup (`gate_g1 = 1,027.45s`, `0` ret/chat losses).
+`v19` held cleanly on DEV (`HOLD_STAY_DEV`, `dev_secs = 2,691.79s`, `val_secs = 0.0s`, `0` lockbox calls) with `DEV_GUARD_40` `17/40 -> 16/40 (2W:3L)` because increasing Stage-A `--max-steps` from `4` (`1.0` epoch) to `5` (`1.25` epochs) pushed `g1_c3` (`ct_fold`) KL to `0.01630` (50% higher than `v12`/`v14`/`v15`'s `0.007–0.011`) and caused `0W:2L` overfitting on `ct_fold`, while `4`-step `g1_c1` (`slab_op`, `kl = 0.00558`) won `+2W:1L` and `g1_c2` held `9/10 -> 9/10`.
+`Nemotron-NobleV3-RSI-v20` restores Stage-A's proven `--max-steps 4` (`1.0`-epoch sweet spot) while keeping `--repair-turns 3 --repair-temp 0.95` (3-cluster admission), `--guard-per-family 12` (`DEV_GUARD_48`, `24` active learning guard tasks across `c1` + `c3`), `--expand-continual-router`, and `v16`'s 5/5-IUT Stage-B recipe.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
