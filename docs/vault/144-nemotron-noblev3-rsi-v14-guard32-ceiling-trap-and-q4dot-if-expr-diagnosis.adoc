@@ -1,0 +1,65 @@
+= Nemotron-NobleV3-RSI-v14: Stage-A `DEV_GUARD_32` Headroom Ceiling Trap & `q4_dot` If-Expression Failure Diagnosis
+:wave: Nemotron-NobleV3-RSI-v14
+:sprint: 76
+:date: 2026-12-21
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2536.29
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v14` ran cleanly as a 21-node native `OnixResearch/lattice @ 9a7219a7` DAG (`workflows/nemotron-noblev3-rsi-v14.ncl`, `0` failures, `42m22s` wall time) with our SHA-256-verified `trainer_daemon_code/` trainer (`repair_diff_weight = 3.0`, `load_secs = 0.0`), `noble-rust-to-nssa eval-batch`, and pre-GPU `data-lab lint-noble-sft @ 47599e42`.
+Both Stage-A fixes we tested worked on their target metrics: tightening `--kl-beta` to `0.07` locked ceiling cluster `c2` (`tlv_frame`) at `6/6 -> 6/6 (100%)` and `8/8 -> 8/8 (100%)`, and `g1_c3` (`ct_fold`) scored `+3W:0L` on `dev_cluster_gate_g1` (`0.167 -> 0.667`), admitting `[2, 3]` with `0` losses across `DEV_GUARD_32`, `RET_CODING_48`, and `OOF_CHAT_64` (`0.0%` trunc, `0` think hits).
+Yet `v14` cleanly held at Stage A (`HOLD_STAY_DEV`, `dev_secs = 2,536.29s`, `val_secs = 0.0s`, `0` blind lockbox calls) and a 2-task DEV diagnostic probe exposed two crystal-clear mechanistic root causes:
+
+1. **Mathematical Headroom Ceiling Trap in `DEV_GUARD_32` (`--guard-per-family 8`):** On `v14`'s `DEV_GUARD_32`, `admitted_clusters = [2, 3]` routed only `tlv_frame` (`G0 = 8/8`, `0` possible wins) and `ct_fold` (`G0 = 5/8`, leaving only `3` possible wins). Because `evaluate_g1_v2_dev_gate` requires `p1 <= 0.10` (at least `4W:0L`, since `binom(3, 3, 0.5) = 0.125 > 0.10`), passing `DEV_GUARD_32` was mathematically impossible on this draw even for a `100%`-accurate `G1`! Meanwhile across all `14` `ct_fold` DEV tasks (`dev_cgate_g1` + `dev_guard_32`), `g1_c3` actually scored `+4W:0L` (`p1 = 0.0625`), bringing `g1_c3`'s cumulative `v11..v14` `dev_cgate_g1` score to `+13W:0L` (`p = 0.00012`).
+2. **`q4_dot` (`g1_c0`) If-Expression Prefix Trap Under `repair_diff_weight = 3.0`:** A 2-task DEV probe comparing `G0_raw` vs `g1_c0` on `dev_cgate_g1_0012` revealed why `g1_c0` dropped `5/6 -> 0/6 (0W:5L)`: `g1_c0_pos.jsonl` Row `[1]` used `let mut res: i64 = if scaled < 0i64 { ... } else { ... };` (valid only when `let lsr` is hoisted above `if`). Weighting that repaired row `3.0x` taught `g1_c0` to open `let mut res: i64 = if scaled < 0i64 {`, after which the base model's Rust prior autocompleted `let lsr: u64 = ...;` *inside* the `if` branch, failing Noble's parser on `100%` of tasks.
+
+== Verified Aggregate Receipts (`v14`, 100% DEV)
+
+[cols="2,1,2",options="header"]
+|===
+| Metric | Value | Notes
+
+| Verdict
+| `HOLD_STAY_DEV`
+| Clean lattice branch `g1-dev-gate -> dev-hold-seal` (`21/21` nodes, `0` failures)
+
+| Frozen Commit & Hygiene
+| `rsi-lab @ 778bc158`, `data-lab @ 47599e42`
+| `STAGE0_APPROVE`; `2,696` prior fingerprints excluded across `52` manifests (`v1..v13`); `data-lab lint-noble-sft` passed on all clusters
+
+| Stage-A Search (`search_g1`)
+| `18/40` Turn-0 + `12/40` recovered (`30/40` solved)
+| `514.44s`, `distinct = 0.9861`, `trunc = 0.0%`, `think_hits = 0`; `c1` (`slab_op`) got `0/10` at `repair_turns = 2`
+
+| Stage-A Train (`train_g1`)
+| `3` clusters (`c0, c2, c3`), `12` steps, `repair_diff_weight = 3.0`, `kl_beta = 0.07`
+| `767.27s`, `load_secs = 0.0`, `rdiff_pairs = 4 / 0 / 7`, `E_STALE_TRAINER_DAEMON` verified live
+
+| Stage-A Cluster Gate (`dev_cluster_gate_g1`)
+| `c0: 0.833 -> 0.000 (0W:5L)`, `c1: skip`, `c2: 1.000 -> 1.000 (0W:0L)`, `c3: 0.167 -> 0.667 (+3W:0L)`
+| `admitted_clusters = [2, 3]`; live certified triple-kernel Noble CA Store `.so` (`rsi_paired_gate`)
+
+| Stage-A Guard (`DEV_GUARD_32`)
+| `17/32 (53.1%) -> 18/32 (56.25%)` (`+1W:0L`, `p1 = 0.50`)
+| `ct_fold` `5/8 -> 6/8` (only `3` headroom tasks left), `tlv_frame` `8/8 -> 8/8`; `0` ret/chat losses, `0.0%` trunc
+
+| Budget & Lockbox Custody
+| `dev_worker_secs = 2,536.29s`, `val_worker_secs = 0.0s`, `lockbox_calls = 0`
+| `eval_confirm_peeked = false`, `existing_campaign_alpha_spent = 0.0`, adapters unloaded cleanly
+|===
+
+== Mechanism & Design Changes for `v15`
+
+1. **Eliminate the `DEV_GUARD` Headroom Ceiling Trap (`--guard-per-family 12`, `DEV_GUARD_48`):** Increasing per-family guard tasks from `8` to `12` leaves `>= 7` headroom tasks on `ct_fold` even on high `G0` draws (`5/12`), allowing `4W:0L` (`8.33% >= 6.0%`, `p1 = 0.0625 <= 0.10`) cleanly without relaxing any statistical threshold.
+2. **Unlock Multi-Error Self-Repair (`--repair-turns 3` in Both `search-g1` and `search-stage-b`, `--g1-per-family 8`, `--g2-per-family 6`):** Gives `slab_op` (Tier 1) and `ct_tag_select` / `slab_batch` / `q16_gemv_relu` (Tier 2) two full compiler-feedback repair turns instead of one while staying safely inside the `7,200s` DEV cap.
+3. **Stage-A Uniform SFT + `kl_beta = 0.07`, Stage-B Moderate Repair-Diff Weighting (`--repair-diff-weight 2.0`):** Restores `v12`'s proven Stage-A `+7W:0L` unweighted SFT (`repair_diff_weight = 1.0`) paired with `v14`'s `c2`-locking `kl_beta = 0.07`, while keeping moderate `--repair-diff-weight 2.0` + `--surprise-weight-alpha 1.5` + `--kl-anchor-init-adapter` (`kl_beta = 0.02`, `max_stage_b_epochs = 3.0`, Lazy `G2`-First) in Stage B.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice` (`9a7219a7`), `noble-lang` (`7cb81a55`, local `main`), `environment-lab` (`275e495`), `data-lab` (`47599e42`), and `inference-lab` (`1ee9f9b`) clean with zero runtime defects during `v14`.
