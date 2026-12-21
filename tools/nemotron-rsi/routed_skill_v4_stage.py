@@ -1857,6 +1857,33 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
     return 0
 
 
+def _eval_cg2_routed_only(
+    eval_ep: str,
+    base_mid: str,
+    tasks: Sequence[Any],
+    *,
+    router: rsr.UnsupervisedSkillRouter,
+    g0_ok: Sequence[bool],
+    arch: str,
+    only_clusters: set[int] | None = None,
+) -> dict[str, Any]:
+    """Evaluate only tasks routed to an active adapter on `dev_cluster_gate_g2_16`; reuse `g0_ok` for unrouted `base_model` indices."""
+    routed_clusters: list[int | None] = []
+    eval_indices: list[int] = []
+    for i, t in enumerate(tasks):
+        dec = router.route(t.format_prompt())
+        routed_clusters.append(dec.cluster_id)
+        if dec.cluster_id is not None and (only_clusters is None or dec.cluster_id in only_clusters):
+            eval_indices.append(i)
+    ok_merged = [bool(x) for x in g0_ok]
+    if eval_indices:
+        sub_tasks = [tasks[i] for i in eval_indices]
+        sub_ev = v2._eval_split_routed_v2(eval_ep, base_mid, sub_tasks, router=router, max_workers=12, model_arch=arch)
+        for idx, ok_val in zip(eval_indices, sub_ev["ok"]):
+            ok_merged[idx] = bool(ok_val)
+    return {"ok": ok_merged, "routed_clusters": routed_clusters}
+
+
 def cmd_gate_stage_b_g2_only(args: argparse.Namespace) -> int:
     """Lazy G2-First Stage-B Gate: evaluate ONLY `g2_c0..3` vs `G0` & `G1` on DEV_CLUSTER_GATE_G2 before spending GPU training controls."""
     ws = Path(args.ws_dir).resolve()
@@ -1872,6 +1899,11 @@ def cmd_gate_stage_b_g2_only(args: argparse.Namespace) -> int:
         for j in sb_rcpt["jobs"]
         if not j.get("skipped") and str(j.get("adapter_name", "")).startswith("g2_c")
     }
+    g2_adapter_sha256s = {
+        str(j["adapter_name"]): str(j.get("weights_sha256", ""))
+        for j in sb_rcpt["jobs"]
+        if not j.get("skipped") and str(j.get("adapter_name", "")).startswith("g2_c")
+    }
     g1_dirs = {f"g1_c{c}": f"{rem_adapters}/g1/g1_c{c}" for c in r1.admitted_clusters}
 
     t0 = time.perf_counter()
@@ -1883,11 +1915,13 @@ def cmd_gate_stage_b_g2_only(args: argparse.Namespace) -> int:
     decision = "STOP_DEV"
     try:
         g0_ok = base["dev_cluster_gate_g2_16"]["ok"]
-        g1_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r1, max_workers=12, model_arch=arch)
-        g1_ok = g1_cg2_ev["ok"]
         g2_cand_names = {c: f"g2_c{c}" for c in ALL_CIDS if f"g2_c{c}" in trained_g2}
         r_g2_cand = r2_pre.with_admitted(admitted_clusters=list(g2_cand_names.keys()), adapter_names=g2_cand_names)
-        g2_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_g2_cand, max_workers=12, model_arch=arch)
+        g1_cg2_ev = _eval_cg2_routed_only(
+            eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r1, g0_ok=g0_ok, arch=arch, only_clusters=set(g2_cand_names.keys())
+        )
+        g1_ok = g1_cg2_ev["ok"]
+        g2_cg2_ev = _eval_cg2_routed_only(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_g2_cand, g0_ok=g0_ok, arch=arch)
 
         g2_strictly_upgraded: list[int] = []
         det_g2: dict[str, Any] = {}
@@ -1927,6 +1961,9 @@ def cmd_gate_stage_b_g2_only(args: argparse.Namespace) -> int:
             "g2_strictly_upgraded": g2_strictly_upgraded,
             "cluster_gate_g2": det_g2,
             "elapsed_secs": elapsed,
+            "g2_adapter_sha256s": g2_adapter_sha256s,
+            "g1_ok": g1_ok,
+            "g2_cg2_ev": g2_cg2_ev,
         }
         v2._write_json(ws / "stage_b_g2_preflight_gate.json", out)
         if decision == "STOP_DEV":
@@ -2029,13 +2066,42 @@ def _eval_stage_b_body(
         g0_ok = g0_cg2_ev["ok"]
     else:
         g0_ok = base["dev_cluster_gate_g2_16"]["ok"]
-    g1_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r1, max_workers=12, model_arch=arch)
-    g1_ok = g1_cg2_ev["ok"]
 
-    # Gate g2_c0..3: strictly upgraded iff trained AND net_vs_g0 >= 0 AND net_vs_g1 >= 0 (else retains g1_c{c} or base_model)
+    # Gate g2_c0..3: reuse SHA-256-verified Lazy-G2 preflight evaluation when present to avoid duplicate DEV GPU calls.
     g2_cand_names = {c: f"g2_c{c}" for c in ALL_CIDS if f"g2_c{c}" in trained_dirs}
     r_g2_cand = r2_pre.with_admitted(admitted_clusters=list(g2_cand_names.keys()), adapter_names=g2_cand_names)
-    g2_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_g2_cand, max_workers=12, model_arch=arch)
+    preflight_path = ws / "stage_b_g2_preflight_gate.json"
+    reused_preflight = False
+    g1_ok: list[bool] = []
+    g2_cg2_ev: dict[str, Any] = {}
+    if preflight_path.is_file():
+        pf = json.loads(preflight_path.read_text(encoding="utf-8"))
+        sb_rcpt_now = json.loads((ws / "train_StageB_receipt.json").read_text(encoding="utf-8"))
+        cur_g2_shas = {
+            str(j["adapter_name"]): str(j.get("weights_sha256", ""))
+            for j in sb_rcpt_now.get("jobs", [])
+            if not j.get("skipped") and str(j.get("adapter_name", "")).startswith("g2_c")
+        }
+        pf_g1 = pf.get("g1_ok")
+        pf_g2 = pf.get("g2_cg2_ev")
+        if (
+            cur_g2_shas
+            and pf.get("g2_adapter_sha256s") == cur_g2_shas
+            and isinstance(pf_g1, list)
+            and len(pf_g1) == len(corpus.dev_cluster_gate_g2_16)
+            and isinstance(pf_g2, dict)
+            and len(pf_g2.get("ok", [])) == len(corpus.dev_cluster_gate_g2_16)
+            and len(pf_g2.get("routed_clusters", [])) == len(corpus.dev_cluster_gate_g2_16)
+        ):
+            g1_ok = [bool(x) for x in pf_g1]
+            g2_cg2_ev = {"ok": [bool(x) for x in pf_g2["ok"]], "routed_clusters": list(pf_g2["routed_clusters"])}
+            reused_preflight = True
+    if not reused_preflight:
+        g1_cg2_ev = _eval_cg2_routed_only(
+            eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r1, g0_ok=g0_ok, arch=arch, only_clusters=set(g2_cand_names.keys())
+        )
+        g1_ok = g1_cg2_ev["ok"]
+        g2_cg2_ev = _eval_cg2_routed_only(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_g2_cand, g0_ok=g0_ok, arch=arch)
 
     g2_final_adm: list[int] = []
     g2_final_names: dict[int, str] = {}
@@ -2082,7 +2148,7 @@ def _eval_stage_b_body(
     # Gate frozen_c0..3 independently on DEV_CLUSTER_GATE_G2 (net_vs_g0 >= 0; rejected -> base_model)
     fr_cand_names = {c: f"frozen_c{c}" for c in ALL_CIDS if f"frozen_c{c}" in trained_dirs}
     r_fr_cand = r2_pre.with_admitted(admitted_clusters=list(fr_cand_names.keys()), adapter_names=fr_cand_names)
-    fr_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_fr_cand, max_workers=12, model_arch=arch)
+    fr_cg2_ev = _eval_cg2_routed_only(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_fr_cand, g0_ok=g0_ok, arch=arch)
 
     fr_final_adm: list[int] = []
     fr_final_names: dict[int, str] = {}

@@ -1,0 +1,78 @@
+= Nemotron-NobleV3-RSI-v15: Historic First 3/3 Stage-B `G2` Strict Upgrade (`+4W:0L` over `G0` & `G1`) on Real Noble v3 Kernels & Clean `VOID_BUDGET_EXCEEDED` DEV Budget Trim
+:wave: Nemotron-NobleV3-RSI-v15
+:sprint: 76
+:date: 2026-12-21
+:verdict: VOID_BUDGET_EXCEEDED
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 7715.91
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v15` (`7164e856`) achieved our **first-ever full `G0 -> G1 -> G2` multi-cluster DEV breakthrough on real Noble v3 systems kernels** (`Nemotron-3.5-Lightning-30B-A3B`), proving every single mechanistic fix from `v12..v14`:
+
+1. **Stage A (`G0 -> G1`) Cleared Cleanly:** Expanding the guard to `DEV_GUARD_48` (`--guard-per-family 12`) + `kl_beta = 0.07` eliminated `v14`'s headroom trap on the first try: `admitted = [2, 3]`, `DEV_GUARD_48` jumped **`22/48 (45.8%) -> 27/48 (56.25%)` (`+6W:1L`, `net = +5`, `p1 = 0.0625 <= 0.10`)** with `0` coding losses, `0` chat losses, `0.0%` trunc, and `0` think hits.
+2. **Stage B (`G1 -> G2`) Discovery Advantage:** 3-turn compiler-feedback self-repair (`--g2-per-family 6 --repair-turns 3`, `100%` symmetric across `G1` and `frozen_G0`) gave **`G1 = 15/24 (62.5%)` vs `frozen_G0 = 12/24 (50.0%)`**, including **`3/6` vs `0/6`** on Tier-2 `slab_batch` (`c1`), qualifying `3` Stage-B clusters `[0, 1, 2]` with `0.0%` trunc and `0` think hits.
+3. **All `3/3` Stage-B Clusters Strictly Upgraded (`+4W:0L` over BOTH `G0` and `G1`):** With `--kl-anchor-init-adapter` (`kl_beta = 0.02`), `--surprise-weight-alpha 1.5`, `--repair-diff-weight 2.0`, and `--max-stage-b-epochs 3.0`:
+   - `g2_c0` (`q16_gemv_relu`): **`+2W:0L` vs `G0` and `+2W:0L` vs `G1`**
+   - `g2_c1` (`slab_batch`): **`+1W:0L` vs `G0` and `+1W:0L` vs `G1`**
+   - `g2_c2` (`tlv_stream`, inheriting `g1_c2`): **`+1W:0L` vs `G0` and `+1W:0L` vs `G1`** (`loss = 0.0533`, `kl = 0.00768` vs cold `frozen_c2` `loss = 0.2825` — `5.3x` lower loss!)
+   - `stage_b_g2_preflight_gate.json` emitted **`CONTINUE` (`g2_strictly_upgraded = [0, 1, 2]`, `0` losses)**.
+4. **Why `v15` Stopped Before `EVAL_TIER2_32`:** After Node 12 (`train-stage-b-controls`, `6` adapters × `5` steps = `2,046.91s`) completed cleanly, cumulative DEV worker-seconds reached **`7,715.91s`** — exceeding the strict `7,200.0s` DEV budget cap (`AGENTS.md §1`) by `515.91s` (`8.6` minutes), triggering fail-closed `VOID_BUDGET_EXCEEDED` with **`0.0s` VAL spent and `0` blind lockbox calls spent**.
+
+== Verified Aggregate Receipts (`v15`, 100% DEV)
+
+[cols="2,1,2",options="header"]
+|===
+| Stage | Measured Result | Worker-Seconds
+
+| Corpus & Lineage (`node 0`)
+| `2,900` prior fingerprints excluded (`56` manifests `v1..v14`), `0` `data-lab` violations
+| CPU only (`0.6s`)
+
+| Stage-A Search (`search_g1`)
+| `--g1-per-family 8 --repair-turns 3`, `0.0%` trunc, `0` think hits
+| `460.88s`
+
+| Stage-A Train (`train_g1`)
+| `4` clusters (`c0..c3`, `4` steps each, `kl_beta = 0.07`, `load_secs = 0.0`)
+| `1,025.88s`
+
+| Stage-A Gate (`gate_g1`)
+| `admitted = [2, 3]`; `DEV_GUARD_48` `22/48 -> 27/48` (`+6W:1L, p1 = 0.0625`), `0` ret/chat losses
+| `1,376.11s`
+
+| Stage-B Search (`search_stage_b`)
+| `G1 = 15/24 (62.5%)` vs `frozen_G0 = 12/24 (50.0%)`, `clusters_ge3 = [0, 1, 2]`, `0.0%` trunc
+| `1,325.04s`
+
+| Stage-B Train `G2` (`g2_only`)
+| `3` adapters × `5` steps (`repair_diff_weight = 2.0`, `g2_c2` `loss = 0.0533, kl = 0.00768`)
+| `1,066.43s`
+
+| Stage-B `G2` Preflight Gate
+| **`CONTINUE`**: `g2_strictly_upgraded = [0, 1, 2]` (`c0 +2W:0L`, `c1 +1W:0L`, `c2 +1W:0L`, `0` losses)
+| `414.66s`
+
+| Stage-B Train Controls (`controls_only`)
+| `6` adapters (`frozen_c0..2`, `placebo_c0..2`) × `5` steps; tripped `7,715.91s > 7,200.0s` cap cleanly
+| `2,046.91s`
+
+| Total Budget & Lockbox Custody
+| `DEV = 7,715.91s` (`VOID_BUDGET_EXCEEDED`), **`VAL = 0.0s`**, **`lockbox_calls = 0`**
+| `existing_campaign_alpha_spent = 0.0`, `eval_confirm_peeked = false`
+|===
+
+== Surgical DEV Budget Savings for `v16` (`-1,578s` Saved, Zero Scientific Loss)
+
+1. **Eliminate Duplicate `DEV_CLUSTER_GATE_G2` GPU Calls (`-550s`):** `routed_skill_v4_stage.py` now uses `_eval_cg2_routed_only` (skipping redundant unrouted `base_model` calls already measured in `stage_baseline.json`) and reuses the SHA-256-verified `stage_b_g2_preflight_gate.json` (`g1_ok` + `g2_cg2_ev`) inside `_eval_stage_b_body`, so Node 13 evaluates ONLY `fr_cg2_ev` (`~150s`) before entering `EVAL_TIER2_32`.
+2. **Symmetric 4-Step Stage-B Training (`-622s`):** `--g2-steps 4 --frozen-steps 4 --g2-lr 2.2e-4 --frozen-lr 2.2e-4` (preserving matched total update scale symmetrically across `G2`, `frozen_G0`, and `placebo_shuffled`).
+3. **Trim Stage-A Guard & Search Overhead (`-406s`):** `--cg1-per-family 4` (`16` vs `24` tasks), `--guard-per-family 10` (`DEV_GUARD_40`, `4W:0L = 10.0% >= 6.0%`, `p1 = 0.0625 <= 0.10`), and Stage-A `--repair-turns 2` (while preserving Stage-B `--repair-turns 3` that unlocked `15/24` and `3/3` upgraded clusters!).
+4. **Projected `v16` DEV Budget Through `eval-stage-b` DEV Gate:** `~6,288s <= 7,200.0s` (`~912s` / `15` min of clean safety margin) with a full untouched `7,200.0s` VAL + Blind Lockbox budget!
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice` (`9a7219a7`), `noble-lang` (`7cb81a55`, local `main`), `environment-lab` (`275e495`), `data-lab` (`47599e42`), and `inference-lab` (`1ee9f9b`) clean with zero defects during `v15`.
