@@ -1,0 +1,22 @@
+= Nemotron-NobleV3-RSI-v18: Fast Node-1 `VOID_HARNESS_DEFECT` (`distinct = 0.8889 < 0.90` at `repair_turns = 3, temp = 0.80`) & `repair_temp = 0.95` Fix
+:wave: Nemotron-NobleV3-RSI-v18
+:sprint: 76
+:date: 2026-12-21
+:verdict: VOID_HARNESS_DEFECT
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 545.0
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v18` (`0bcb82ae`) failed fast at Node 1 (`search-g1-and-datalab`, `9m5s`, `0.0s` VAL, `0` blind lockbox calls) with our strict instrument guard:
+`[VOID_HARNESS_DEFECT] search_g1 trunc=0.0 think=0 distinct=0.888889` (`< 0.90`).
+Adding a 3rd repair turn at `repair_temp = 0.80` caused a handful of stuck tasks to repeat the same candidate across turns (`distinct = 0.8889`, `trunc = 0.0%`, `think = 0`).
+`Nemotron-NobleV3-RSI-v19` raises `--repair-temp` from `0.80` to `0.95` (symmetrically across Stage A and Stage B, where Nemotron has maintained `0.0%` truncation across all `v1..v18` waves) while preserving every `v18` improvement (`--expand-continual-router` 8-slot non-destructive router, `--cg1-per-family 6`, `--guard-per-family 10`, Stage-A `--repair-turns 3 --max-steps 5`, and `v16`'s 5/5-IUT Stage-B recipe).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
