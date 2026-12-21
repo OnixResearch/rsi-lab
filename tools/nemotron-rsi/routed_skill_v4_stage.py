@@ -1169,31 +1169,45 @@ def cmd_train_and_gate_g1(args: argparse.Namespace) -> int:
     arch = _model_arch(ws)
     base_mid = _base_model_id(ws)
     bdir = str(args.base_model_dir or _base_model_dir(ws))
-    t_tr = time.perf_counter()
-    train_rcpt = _run_remote_trainer_v4(
-        ws,
-        tag="G1",
-        manifest={
-            "model_arch": arch,
-            "system_prompt": _system_prompt_for_ws(ws),
-            "use_chat_template": (arch == "qwen4_moe_fp8" or str(_load_run_cfg(ws).get("ladder", "")) == "noble_t1_to_t2"),
-            "base_model_dir": bdir,
-            "out_receipt": f"{rem_work}/train_G1_receipt.json",
-            "lora_rank": int(args.lora_rank),
-            "lora_alpha": float(args.lora_alpha),
-            "learning_rate": float(args.lr),
-            "kl_beta": float(args.kl_beta),
-            "surprise_weight_alpha": float(getattr(args, "surprise_weight_alpha", 0.0)),
-            "surprise_weight_floor": float(getattr(args, "surprise_weight_floor", 0.25)),
-            "surprise_weight_cap": float(getattr(args, "surprise_weight_cap", 4.0)),
-            "grad_accum": max(1, int(args.grad_accum)),
-            "max_seq_len": TRAINER_MAX_SEQ_LEN,
-            "fail_on_truncate": True,
-            "max_epochs": 2.0,
-            "jobs": jobs,
-        },
-    )
-    v2._track_budget(ws, pool="DEV", stage="train_g1", secs=time.perf_counter() - t_tr)
+    local_g1_rcpt = ws / "train_G1_receipt.json"
+    if bool(getattr(args, "reuse_g1_receipt", False)) and local_g1_rcpt.is_file():
+        train_rcpt = json.loads(local_g1_rcpt.read_text(encoding="utf-8"))
+        rcpt_names = {str(j.get("adapter_name")) for j in train_rcpt.get("jobs", []) if not j.get("skipped")}
+        expected_names = {str(j["adapter_name"]) for j in jobs}
+        if rcpt_names != expected_names:
+            raise RuntimeError(
+                f"E_G1_RECEIPT_MISMATCH: existing receipt adapters {sorted(rcpt_names)} != expected {sorted(expected_names)}"
+            )
+        reused_secs = float(train_rcpt.get("total_elapsed_secs", 0.0) or 0.0)
+        if reused_secs <= 0.0:
+            reused_secs = sum(float(j.get("elapsed_secs", 0.0) or 0.0) for j in train_rcpt.get("jobs", []))
+        v2._track_budget(ws, pool="DEV", stage="train_g1", secs=reused_secs)
+    else:
+        t_tr = time.perf_counter()
+        train_rcpt = _run_remote_trainer_v4(
+            ws,
+            tag="G1",
+            manifest={
+                "model_arch": arch,
+                "system_prompt": _system_prompt_for_ws(ws),
+                "use_chat_template": (arch == "qwen4_moe_fp8" or str(_load_run_cfg(ws).get("ladder", "")) == "noble_t1_to_t2"),
+                "base_model_dir": bdir,
+                "out_receipt": f"{rem_work}/train_G1_receipt.json",
+                "lora_rank": int(args.lora_rank),
+                "lora_alpha": float(args.lora_alpha),
+                "learning_rate": float(args.lr),
+                "kl_beta": float(args.kl_beta),
+                "surprise_weight_alpha": float(getattr(args, "surprise_weight_alpha", 0.0)),
+                "surprise_weight_floor": float(getattr(args, "surprise_weight_floor", 0.25)),
+                "surprise_weight_cap": float(getattr(args, "surprise_weight_cap", 4.0)),
+                "grad_accum": max(1, int(args.grad_accum)),
+                "max_seq_len": TRAINER_MAX_SEQ_LEN,
+                "fail_on_truncate": True,
+                "max_epochs": 2.0,
+                "jobs": jobs,
+            },
+        )
+        v2._track_budget(ws, pool="DEV", stage="train_g1", secs=time.perf_counter() - t_tr)
 
     t_ev = time.perf_counter()
     eval_ep = _eval_endpoint(ws)
@@ -2613,6 +2627,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tg1.add_argument("--lora-rank", type=int, default=16)
     p_tg1.add_argument("--lora-alpha", type=float, default=32.0)
     p_tg1.add_argument("--g1-pos-all-solved", action="store_true")
+    p_tg1.add_argument("--reuse-g1-receipt", action="store_true")
     p_tg1.set_defaults(func=cmd_train_and_gate_g1)
 
     p_ssb = sub.add_parser("search-stage-b")

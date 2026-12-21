@@ -222,9 +222,14 @@ def _default_http_json(
         raise HotLoraError("E_VLLM_HOT_LORA_HTTP_FAIL", f"{method} {url} transport error: {exc}") from exc
 
 
+def _ssh_proxy_jump_args() -> list[str]:
+    jump = os.environ.get("RSI_SSH_PROXY_JUMP", "").strip()
+    return ["-J", jump] if jump else []
+
+
 def _default_ssh_run(host: str, cmd: str, timeout_s: int) -> str:
     proc = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, cmd],
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *_ssh_proxy_jump_args(), host, cmd],
         capture_output=True,
         text=True,
         timeout=timeout_s,
@@ -249,13 +254,14 @@ def _default_pipe_copy(
     src_cmd = f"tar -C {qdir} -cf - {qfiles}"
     # Clean target dir before extracting so retries leave zero stale files.
     dst_cmd = f"rm -rf {qdir} && mkdir -p {qdir} && tar -C {qdir} -xf - && chmod -R a+rX {qdir}"
+    jump_args = _ssh_proxy_jump_args()
     p_src = subprocess.Popen(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", src_host, src_cmd],
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *jump_args, src_host, src_cmd],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     p_dst = subprocess.Popen(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", dst_host, dst_cmd],
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *jump_args, dst_host, dst_cmd],
         stdin=p_src.stdout,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

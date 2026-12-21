@@ -77,6 +77,11 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _ssh_proxy_jump_args() -> list[str]:
+    jump = os.environ.get("RSI_SSH_PROXY_JUMP", "").strip()
+    return ["-J", jump] if jump else []
+
+
 def _ssh(host: str, cmd: str, *, timeout: int = 3600) -> str:
     proc = subprocess.run(
         [
@@ -89,6 +94,7 @@ def _ssh(host: str, cmd: str, *, timeout: int = 3600) -> str:
             "ServerAliveInterval=30",
             "-o",
             "ServerAliveCountMax=120",
+            *_ssh_proxy_jump_args(),
             host,
             cmd,
         ],
@@ -106,8 +112,13 @@ def _ssh(host: str, cmd: str, *, timeout: int = 3600) -> str:
 
 
 def _rsync_to(local_path: Path, host: str, remote_path: str) -> None:
+    cmd = ["rsync", "-az"]
+    jump = os.environ.get("RSI_SSH_PROXY_JUMP", "").strip()
+    if jump:
+        cmd.extend(["-e", f"ssh -o BatchMode=yes -J {jump}"])
+    cmd.extend([str(local_path), f"{host}:{remote_path}"])
     subprocess.run(
-        ["rsync", "-az", str(local_path), f"{host}:{remote_path}"],
+        cmd,
         check=True,
         timeout=300,
     )
