@@ -1149,6 +1149,10 @@ def cmd_train_and_gate_g1(args: argparse.Namespace) -> int:
         eff_rep = [] if g1_pos_all_solved else rep_by_c[cid]
         pl.write_text("\n".join(json.dumps(x, sort_keys=True) for x in eff_pos) + ("\n" if eff_pos else ""), encoding="utf-8")
         rl.write_text("\n".join(json.dumps(x, sort_keys=True) for x in eff_rep) + ("\n" if eff_rep else ""), encoding="utf-8")
+        if len(eff_pos) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
+            _lint_noble_sft_jsonl(ws, pl, f"{aname}_pos")
+            if eff_rep:
+                _lint_noble_sft_jsonl(ws, rl, f"{aname}_rep")
         lfr._rsync_to(pl, lfr.FORK_HOST, f"{rem_work}/g1_data/g1_c{cid}_pos.jsonl")
         lfr._rsync_to(rl, lfr.FORK_HOST, f"{rem_work}/g1_data/g1_c{cid}_rep.jsonl")
         if len(eff_pos) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
@@ -1626,9 +1630,12 @@ def _lint_noble_sft_jsonl(ws: Path, jsonl_path: Path, tag: str) -> None:
         return
     if not jsonl_path.is_file() or jsonl_path.stat().st_size == 0:
         return
-    data_lab_bin = Path.home() / ".local" / "bin" / "data-lab"
+    data_lab_bin = Path(os.environ.get("DATA_LAB_BIN", "") or str(Path.home() / ".local" / "bin" / "data-lab"))
     if not data_lab_bin.is_file():
-        return
+        raise rsr.RoutedSkillError(
+            "E_DATALAB_MISSING",
+            f"Required data-lab binary not found at {data_lab_bin} for pre-GPU Noble SFT hygiene lint",
+        )
     out_dir = ws / "sft_hygiene_lint" / f"{tag}_{int(time.time() * 1000)}"
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
@@ -1807,22 +1814,36 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
         },
         ssh_timeout_s=7200,
     )
-    if arms_mode != "all":
+    req_rdw = float(getattr(args, "repair_diff_weight", 1.0))
+    got_rdw = float(rcpt.get("repair_diff_weight", 1.0))
+    if abs(got_rdw - req_rdw) > 1e-6:
+        raise rsr.RoutedSkillError(
+            "E_STALE_TRAINER_DAEMON",
+            f"Trainer receipt repair_diff_weight={got_rdw} != requested {req_rdw}; restart resident trainer daemon from latest main!",
+        )
+    if arms_mode == "g2_only":
+        v2._write_json(ws / "train_StageB_receipt.json", rcpt)
+    elif arms_mode == "controls_only":
         merged_path = ws / "train_StageB_receipt.json"
         if merged_path.is_file():
             prev = json.loads(merged_path.read_text(encoding="utf-8"))
             by_name = {j["adapter_name"]: j for j in prev.get("jobs", [])}
             for j in rcpt.get("jobs", []):
                 by_name[j["adapter_name"]] = j
+            merged_jobs = list(by_name.values())
+            tot_steps = sum(int(j.get("executed_steps", 0)) for j in merged_jobs if not j.get("skipped"))
+            tot_train_secs = round(sum(float(j.get("elapsed_secs", 0.0)) for j in merged_jobs if not j.get("skipped")), 2)
             merged = dict(rcpt)
-            merged["jobs"] = list(by_name.values())
-            merged["total_train_steps"] = int(prev.get("total_train_steps", 0)) + int(rcpt.get("total_train_steps", 0))
-            merged["total_train_secs"] = round(float(prev.get("total_train_secs", 0.0)) + float(rcpt.get("total_train_secs", 0.0)), 2)
+            merged["jobs"] = merged_jobs
+            merged["total_train_steps"] = tot_steps
+            merged["total_train_secs"] = tot_train_secs
+            merged["total_elapsed_secs"] = tot_train_secs
+            merged["mean_secs_per_step"] = round(tot_train_secs / max(1, tot_steps), 3)
             v2._write_json(merged_path, merged)
         else:
             v2._write_json(merged_path, rcpt)
     elapsed = round(time.perf_counter() - t0, 2)
-    v2._track_budget(ws, pool="DEV", stage=f"train_stage_b" if arms_mode == "all" else f"train_stage_b_{arms_mode}", secs=elapsed)
+    v2._track_budget(ws, pool="DEV", stage="train_stage_b" if arms_mode == "all" else f"train_stage_b_{arms_mode}", secs=elapsed)
     _enforce_dev_budget_cap(ws, stage="train_stage_b")
     print(json.dumps({"arms_mode": arms_mode, "jobs_count": len(jobs), "elapsed_secs": elapsed, "mean_secs_per_step": rcpt.get("mean_secs_per_step")}, indent=2), flush=True)
     return 0
@@ -1851,56 +1872,60 @@ def cmd_gate_stage_b_g2_only(args: argparse.Namespace) -> int:
     arch = _model_arch(ws)
     base_mid = _base_model_id(ws)
     _serve_adapters(ws, trained_g2 | g1_dirs, base_model_dir=bdir, max_loras=16)
+    decision = "STOP_DEV"
+    try:
+        g0_ok = base["dev_cluster_gate_g2_16"]["ok"]
+        g1_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r1, max_workers=12, model_arch=arch)
+        g1_ok = g1_cg2_ev["ok"]
+        g2_cand_names = {c: f"g2_c{c}" for c in ALL_CIDS if f"g2_c{c}" in trained_g2}
+        r_g2_cand = r2_pre.with_admitted(admitted_clusters=list(g2_cand_names.keys()), adapter_names=g2_cand_names)
+        g2_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_g2_cand, max_workers=12, model_arch=arch)
 
-    g0_ok = base["dev_cluster_gate_g2_16"]["ok"]
-    g1_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r1, max_workers=12, model_arch=arch)
-    g1_ok = g1_cg2_ev["ok"]
-    g2_cand_names = {c: f"g2_c{c}" for c in ALL_CIDS if f"g2_c{c}" in trained_g2}
-    r_g2_cand = r2_pre.with_admitted(admitted_clusters=list(g2_cand_names.keys()), adapter_names=g2_cand_names)
-    g2_cg2_ev = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_g2_cand, max_workers=12, model_arch=arch)
+        g2_strictly_upgraded: list[int] = []
+        det_g2: dict[str, Any] = {}
+        for c in ALL_CIDS:
+            idxs = [i for i, rc in enumerate(g2_cg2_ev["routed_clusters"]) if rc == c]
+            kn = f"g2_c{c}"
+            fallback_nm = f"g1_c{c}" if c in r1.admitted_clusters else "base_model"
+            if kn not in trained_g2 or len(idxs) < MIN_CLUSTER_GATE_ROUTED:
+                det_g2[str(c)] = {"routed_n": len(idxs), "upgraded": False, "selected": fallback_nm}
+                continue
+            w0, l0, net0 = sss.paired_discordant_counts([g0_ok[i] for i in idxs], [g2_cg2_ev["ok"][i] for i in idxs])
+            if c not in r1.admitted_clusters:
+                w1, l1, net1 = w0, l0, net0
+            else:
+                w1, l1, net1 = sss.paired_discordant_counts([g1_ok[i] for i in idxs], [g2_cg2_ev["ok"][i] for i in idxs])
+            upgraded = (net0 >= 0) and (net1 >= 0) and (net0 > 0 or net1 > 0)
+            if upgraded:
+                g2_strictly_upgraded.append(c)
+            det_g2[str(c)] = {
+                "routed_n": len(idxs),
+                "wins_vs_g0": w0,
+                "losses_vs_g0": l0,
+                "net_vs_g0": net0,
+                "wins_vs_g1": w1,
+                "losses_vs_g1": l1,
+                "net_vs_g1": net1,
+                "upgraded": upgraded,
+                "selected": kn if upgraded else fallback_nm,
+            }
 
-    g2_strictly_upgraded: list[int] = []
-    det_g2: dict[str, Any] = {}
-    for c in ALL_CIDS:
-        idxs = [i for i, rc in enumerate(g2_cg2_ev["routed_clusters"]) if rc == c]
-        kn = f"g2_c{c}"
-        fallback_nm = f"g1_c{c}" if c in r1.admitted_clusters else "base_model"
-        if kn not in trained_g2 or len(idxs) < MIN_CLUSTER_GATE_ROUTED:
-            det_g2[str(c)] = {"routed_n": len(idxs), "upgraded": False, "selected": fallback_nm}
-            continue
-        w0, l0, net0 = sss.paired_discordant_counts([g0_ok[i] for i in idxs], [g2_cg2_ev["ok"][i] for i in idxs])
-        if c not in r1.admitted_clusters:
-            w1, l1, net1 = w0, l0, net0
-        else:
-            w1, l1, net1 = sss.paired_discordant_counts([g1_ok[i] for i in idxs], [g2_cg2_ev["ok"][i] for i in idxs])
-        upgraded = (net0 >= 0) and (net1 >= 0) and (net0 > 0 or net1 > 0)
-        if upgraded:
-            g2_strictly_upgraded.append(c)
-        det_g2[str(c)] = {
-            "routed_n": len(idxs),
-            "wins_vs_g0": w0,
-            "losses_vs_g0": l0,
-            "net_vs_g0": net0,
-            "wins_vs_g1": w1,
-            "losses_vs_g1": l1,
-            "net_vs_g1": net1,
-            "upgraded": upgraded,
-            "selected": kn if upgraded else fallback_nm,
+        elapsed = round(time.perf_counter() - t0, 2)
+        v2._track_budget(ws, pool="DEV", stage="gate_stage_b_g2_only", secs=elapsed)
+        _enforce_dev_budget_cap(ws, stage="gate_stage_b_g2_only")
+        decision = "CONTINUE" if len(g2_strictly_upgraded) >= MIN_UPGRADED_G2 else "STOP_DEV"
+        out = {
+            "decision": decision,
+            "g2_strictly_upgraded": g2_strictly_upgraded,
+            "cluster_gate_g2": det_g2,
+            "elapsed_secs": elapsed,
         }
-
-    elapsed = round(time.perf_counter() - t0, 2)
-    v2._track_budget(ws, pool="DEV", stage="gate_stage_b_g2_only", secs=elapsed)
-    _enforce_dev_budget_cap(ws, stage="gate_stage_b_g2_only")
-    decision = "CONTINUE" if len(g2_strictly_upgraded) >= MIN_UPGRADED_G2 else "STOP_DEV"
-    out = {
-        "decision": decision,
-        "g2_strictly_upgraded": g2_strictly_upgraded,
-        "cluster_gate_g2": det_g2,
-        "elapsed_secs": elapsed,
-    }
-    v2._write_json(ws / "stage_b_g2_preflight_gate.json", out)
-    if decision == "STOP_DEV":
-        v2._write_json(ws / "stage_b_gate_stop_dev.json", out)
+        v2._write_json(ws / "stage_b_g2_preflight_gate.json", out)
+        if decision == "STOP_DEV":
+            v2._write_json(ws / "stage_b_gate_stop_dev.json", out)
+    finally:
+        if _use_hot_lora_parent(ws):
+            _unload_fleet(ws)
     print(decision, flush=True)
     return 0
 

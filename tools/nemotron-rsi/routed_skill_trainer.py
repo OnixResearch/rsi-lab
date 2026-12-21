@@ -776,6 +776,9 @@ class _ResidentTrainerSession:
                         tok_w = torch.clamp(surprise_floor + surprise_alpha * surp, min=surprise_floor, max=surprise_cap)
                     if diff_mask_fn is not None and not placebo_shuf:
                         rej_text = str(rec.get("turn0_rejected") or "").strip()
+                        if rej_text:
+                            if c_text.lstrip().startswith("```") and not rej_text.startswith("```"):
+                                rej_text = f"```rust\n{rej_text}\n```"
                         if rej_text and rej_text != c_text.strip():
                             dk = (rej_text, c_text)
                             if dk not in diff_weight_cache:
@@ -802,7 +805,7 @@ class _ResidentTrainerSession:
                                 diff_weight_cache[dk] = torch.tensor(mask_res.weights, dtype=torch.float32)
                             dw_cpu = diff_weight_cache[dk]
                             if dw_cpu.numel() == lp_cur.numel():
-                                dw = dw_cpu.to(device=lp_cur.device, dtype=lp_cur.dtype)
+                                dw = dw_cpu.to(device=lp_cur.device, dtype=lp_cur.dtype).view_as(lp_cur)
                                 tok_w = dw if tok_w is None else (tok_w * dw)
                                 repair_diff_pairs_used += 1
                     if tok_w is not None:
