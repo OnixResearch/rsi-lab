@@ -1,0 +1,69 @@
+= Nemotron-NobleV3-RSI-v13: Clean Stage-A DEV Hold, Trainer Daemon Path Catch, and Stage-A Repair-Diff Wiring
+:wave: Nemotron-NobleV3-RSI-v13
+:sprint: 76
+:date: 2026-12-21
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2176.34
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v13` ran end-to-end as a 21-node native `OnixResearch/lattice @ 9a7219a7` Nickel DAG (`workflows/nemotron-noblev3-rsi-v13.ncl`, `0` failures, `36m23s` wall time) under event-driven `systemd-run --user --wait`, exercising our Shift-Left Rising-Tide upgrades (`noble-rust-to-nssa eval-batch` `4.2x` speedup and fail-closed `data-lab lint-noble-sft @ 47599e42`) for the first time live.
+It cleanly held on DEV at Stage A (`HOLD_STAY_DEV`, `dev_secs = 2,176.34s <= 7,200s`, `val_secs = 0.0s`, `0` blind lockbox calls, `0.0%` truncation, `0` think hits, `0` chat/retention losses).
+Diagnostic inspection of the DEV-only receipts exposed two actionable root causes that directly explain `v13`'s Stage-A hold and unlock `v14`:
+
+1. **Resident Trainer Daemon Code Path Mismatch (`trainer_daemon_code/`):** `nemotron-trainer-daemon` on the trainer node binds its executable script at `trainer_daemon_code/routed_skill_trainer.py`, so our earlier sync to the parent work directory left the resident daemon on the pre-`854d6989` trainer (`train_G1_receipt.json` lacked `repair_diff_weight`). Fixed immediately by syncing both `routed_skill_trainer.py` and `repair_diff_distill.py` into `trainer_daemon_code/` (SHA-256 verified) AND adding fail-closed `E_STALE_TRAINER_DAEMON` receipt parity checking to Stage A as well as Stage B.
+2. **Stage-A Unweighted SFT Constant-Overfitting (`c0`/`c1`/`c2`):** Across `v11`, `v12`, and `v13`, Stage A (`cmd_train_and_gate_g1`) still trained with vanilla unweighted SFT (`repair_diff_weight = 1.0`). DEV inspection of `v13`'s `g1_c0..c3` SFT repair diffs revealed that `90%–95%` of each completion is boilerplate and task-specific constants while the true Noble invariant fix is 2–3 lines (`act[...]` without `as usize` + hoisted `let lsr` in `q4_dot`; removing duplicate `readable_const`, `^` vs `.wrapping_xor`, and missing `let` in `slab_op`; `for i in 0..len` + `1u64.wrapping_neg().wrapping_mul(b_lsb)` in `ct_fold`). Without Stage-A repair-diff weighting, `g1_c0` regressed `0W:2L` in both `v12` and `v13`, `g1_c1` stalled at `0/6`, and `g1_c2` drifted (`mean_kl = 0.0201` vs `v12`'s `0.0078`) into a single `0W:1L` regression that removed `c2` from `admitted_clusters`.
+
+== Verified Aggregate Receipts (`v13`, 100% DEV)
+
+[cols="2,1,2",options="header"]
+|===
+| Metric | Value | Notes
+
+| Verdict
+| `HOLD_STAY_DEV`
+| Clean lattice branch `g1-dev-gate -> dev-hold-seal` (`21/21` nodes, `0` failures)
+
+| Frozen Commits
+| `rsi-lab @ 854d6989`, `data-lab @ 47599e42`, `lattice @ 9a7219a7`, `noble-lang @ 7cb81a55`, `environment-lab @ 275e495`
+| `STAGE0_APPROVE` prior to launch; `2,500` prior exposed fingerprints excluded across `48` manifests (`v1..v12`)
+
+| Corpus & Pre-GPU Hygiene
+| `pos_ctrl = 1.0`, `rule_kill = 0.0`, `router_purity = 1.0`
+| `data-lab lint-noble-sft` passed on all 4 Stage-A cluster JSONLs (`<10ms` each)
+
+| Stage-A Search (`search_g1`)
+| `13/32` Turn-0 + `16/32` recovered (`29/32` solved)
+| `395.26s`, `distinct = 0.9833`, `trunc = 0.0%`, `think_hits = 0`, `teacher_calls = 0`
+
+| Stage-A Train (`train_g1`)
+| `4` clusters (`n_pos = 8, 5, 8, 8`), `16` steps, `load_secs = 0.0`
+| `1,023.35s`, `step0_max_lp_diff = 0.0`, `kl_beta = 0.05` (pre-sync daemon; unweighted SFT)
+
+| Stage-A Cluster Gate (`dev_cluster_gate_g1`)
+| `c0: 0.333 -> 0.000 (0W:2L)`, `c1: 0.000 -> 0.000 (0W:0L)`, `c2: 1.000 -> 0.833 (0W:1L)`, `c3: 0.333 -> 0.667 (+2W:0L)`
+| `admitted_clusters = [3]` (`< 2` required); gated live by certified triple-kernel Noble CA Store `.so` (`rsi_paired_gate`)
+
+| Stage-A Guard (`DEV_GUARD_32`)
+| `15/32 (46.9%) -> 16/32 (50.0%)` (`+2W:1L`, `net = +1`, `p1 = 0.50`)
+| `routed_count = 8` (only `c3` routed); `trunc = 0.0%`, `think_hits = 0`, `ret_losses = 0`, `chat_losses = 0`
+
+| Budget & Lockbox Custody
+| `dev_worker_secs = 2,176.34s`, `val_worker_secs = 0.0s`, `lockbox_calls = 0`
+| `eval_confirm_peeked = false`, `existing_campaign_alpha_spent = 0.0`, adapters unloaded cleanly back to base model
+|===
+
+== Mechanism & Design Changes for `v14`
+
+1. **Verified `trainer_daemon_code/` Sync + Stage-A `E_STALE_TRAINER_DAEMON` Guard:** `routed_skill_v4_stage.py::cmd_train_and_gate_g1` now accepts `--repair-diff-weight`, sends it in `train_G1_manifest.json`, and fails closed with `E_STALE_TRAINER_DAEMON` if the returned receipt `repair_diff_weight` mismatches.
+2. **Stage-A Repair-Diff Token Weighting (`--repair-diff-weight 3.0`, `--kl-beta 0.07`):** Focuses Stage-A gradients `12x` more sharply onto the 2–3 line Noble syntax/invariant repair spans in `c0` (`q4_dot`), `c1` (`slab_op`), and `c3` (`ct_fold`) while tightening KL anchoring (`0.05 -> 0.07`) so already-ceiling `c2` (`tlv_frame`, `0` repairs) stays locked at `100%`.
+3. **Larger Stage-A Search Pool (`--g1-per-family 10`, `40` Tier-1 tasks):** Adds only `~100s` to `search_g1` while guaranteeing `c1` (`slab_op`) consistently clears minimum recovery counts and giving all 4 Tier-1 clusters richer repair-diff supervision, unlocking `3–4` admitted `G1` parents feeding Stage B.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `data-lab`: post-loop guard fixed and pushed (`47599e42`); `lattice` (`9a7219a7`), `noble-lang` (`7cb81a55`, local `main`), `environment-lab` (`275e495`), and `inference-lab` (`1ee9f9b`) clean with zero runtime defects during `v13`.

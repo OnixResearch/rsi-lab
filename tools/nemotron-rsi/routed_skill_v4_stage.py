@@ -1204,6 +1204,7 @@ def cmd_train_and_gate_g1(args: argparse.Namespace) -> int:
                 "surprise_weight_alpha": float(getattr(args, "surprise_weight_alpha", 0.0)),
                 "surprise_weight_floor": float(getattr(args, "surprise_weight_floor", 0.25)),
                 "surprise_weight_cap": float(getattr(args, "surprise_weight_cap", 4.0)),
+                "repair_diff_weight": float(getattr(args, "repair_diff_weight", 1.0)),
                 "grad_accum": max(1, int(args.grad_accum)),
                 "max_seq_len": TRAINER_MAX_SEQ_LEN,
                 "fail_on_truncate": True,
@@ -1211,6 +1212,13 @@ def cmd_train_and_gate_g1(args: argparse.Namespace) -> int:
                 "jobs": jobs,
             },
         )
+        req_rdw_g1 = float(getattr(args, "repair_diff_weight", 1.0))
+        got_rdw_g1 = float(train_rcpt.get("repair_diff_weight", -1.0))
+        if req_rdw_g1 > 1.0 and abs(got_rdw_g1 - req_rdw_g1) > 1e-6:
+            raise rsr.RoutedSkillError(
+                "E_STALE_TRAINER_DAEMON",
+                f"Stage-A trainer receipt repair_diff_weight={got_rdw_g1} != requested {req_rdw_g1}; sync trainer_daemon_code and restart resident trainer daemon!",
+            )
         v2._track_budget(ws, pool="DEV", stage="train_g1", secs=time.perf_counter() - t_tr)
 
     t_ev = time.perf_counter()
@@ -2774,6 +2782,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tg1.add_argument("--surprise-weight-alpha", type=float, default=0.0)
     p_tg1.add_argument("--surprise-weight-floor", type=float, default=0.25)
     p_tg1.add_argument("--surprise-weight-cap", type=float, default=4.0)
+    p_tg1.add_argument("--repair-diff-weight", type=float, default=1.0)
     p_tg1.add_argument("--grad-accum", type=int, default=1)
     p_tg1.add_argument("--max-train-loss", type=float, default=None)
     p_tg1.add_argument("--g1-ceiling-pass-rate", type=float, default=0.0)
