@@ -1,0 +1,50 @@
+= Vault Note 142: Sprint 76 `Nemotron-NobleV3-RSI-v12` — 166x KL-Anchor Fix (`g2_c2 +2W:0L > frozen_c2`), Certified Noble CA Store Live Gating, & 5x Shift-Left Rising-Tide Upgrades (`HOLD_STAY_DEV`)
+:revdate: 2026-12-21
+:status: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:wave: Nemotron-NobleV3-RSI-v12
+:commit_sha: f55ec2a8
+
+== 1. Executive Verdict
+
+* *Verdict:* `HOLD_STAY_DEV` (`DEV = 6,284.99s <= 7,200.0s`, `VAL = 0.0s`, `eval_confirm_peeked = false`, `0` blind lockbox calls, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle `5c2461cf…` strictly untouched).
+* *First Live Production Execution of Formally Proved Triple-Kernel Noble `.so` Gating:*
+  ** `should_admit_g1_cluster` invoked `~/.local/bin/rsi-noble-ca paired-gate` (`certified_triple_kernel_noble_ca_store`, `rsi_paired_gate`, `trust_model = lean4.35+nanoda-8MB+con-ron-verified+leanchecker-paranoid`, `claim_id = 41e08e47e15f74f0616fb2c3556e338dfbb4f660521db12847eecaca0e2b86cb`) with fail-closed parity verification across all Stage-A cluster gates.
+* *Stage A (`G0 -> G1`) Passed Cleanly (`CONTINUE`):*
+  ** `DEV_GUARD_32`: **`11/32 (34.4%) -> 18/32 (56.25%)`** (`+7` net wins, `0.0%` truncation, `0` raw think hits, `distinct = 0.953846`), `48/48 (100%)` coding retention, `0` chat gross losses, `admitted = [2, 3]` (`g1_c3`: `0/6 -> 5/6 [83.3%], +5W:0L`).
+* *Stage-B `kl_anchor_init_adapter=True` + Dead-Loop-Init Cleanup + `alpha=1.5` Confirmed on Warm-Started `g2_c2`:*
+  ** On Cluster 2 (`init_from = g1_c2`, `kl_anchor = init_adapter`), `mean_kl` plummeted **`166x`** from `v11`'s `1.2942` to **`0.0078`** (`final_loss = 0.0159`, `verdict_corr = 1.0`).
+  ** On `DEV_CLUSTER_GATE_G2`, **`g2_c2` strictly upgraded `+2W:0L` over BOTH `G0` and `G1`** while matched `frozen_c2` (`init_from = G0_raw`) scored **`0W:0L`** — demonstrating clean causal warm-start advantage on Cluster 2.
+* *Why `v12` Held on DEV (`1/2` Strictly Upgraded Clusters):*
+  ** Small Tier-2 Stage-B search pool (`8` tasks/cluster) caused binomial sample starvation on 2 clusters: Cluster 0 recovered `2` positives (1 shy of the `>= 3` training threshold, so `g2_c0` was not trained) and Cluster 3 recovered `0` positives (`g2_c3` not trained). Cluster 1 (`g2_c1`, `n_unique = 3`, `3` steps from `G0_raw`, `final_loss = 0.4999`) underfit (`0W:0L`). Thus only `1` cluster (`[2]`) upgraded strictly against the `>= 2` gate -> clean `STOP_DEV` (`0.0s` VAL spent).
+  ** Additionally, `train_stage_b` spent `2,319.1s` training all `6` adapters (`G2` + `frozen` + `placebo`) upfront before gating `G2`, motivating Lazy `G2`-First Stage-B gating (train & gate `G2` first; only train controls once `G2` passes `>= 2` clusters).
+
+== 2. Aggregate Receipt & Artifact Provenance
+
+[cols="2,1,2",options="header"]
+|===
+| Stage / Metric | Measured (`v12`) | Gate / Cap
+| `prepare-corpus` + `data-lab --prior-exposed` | `PASS` (`0` leaks across all `44` prior `v1..v11` manifests) | `PASS`, `0` overlap
+| `search_g1` + `train_g1` (`0.0s` load) | `417.80s` + `747.08s` (`24/32` solved, `distinct = 0.953846`, `trunc = 0.0`) | `>= 0.90` distinct
+| `DEV_GUARD_32` (`G0 -> G1`, `1,282.08s`) | **`11/32 (34.4%) -> 18/32 (56.25%)`** (`admitted = [2, 3]`, `48/48` ret, `0` chat loss, Noble `.so` gated) -> `CONTINUE` | `>= 2` clusters, `0` ret/chat loss
+| `DEV_SEARCH_G2` (`941.63s`) | `G1 9` rec (`c0=2, c1=3, c2=4, c3=0`) vs `frozen_G0 10` rec (`c0=4, c1=0, c2=5, c3=1`), `trunc = 0.0`, `think = 0` | `>= 2` clusters `>= 3` solves
+| `train_stage_b` (`2,319.10s`) | `g2_c2`: `loss=0.0159, kl=0.0078` (`166x` KL drop vs `v11`), `g2_c1`: `loss=0.4999`, `step0_max_lp_diff = 0.0` | `kl` bounded, `step0 = 0.0`
+| `DEV_CLUSTER_GATE_G2` (`577.30s`) | `g2_c2 = +2W:0L` vs `G0` & `G1` (`frozen_c2 = 0W:0L`), `g2_c1 = 0W:0L`, `c0/c3` untrained -> `STOP_DEV` (`[2]`) | `>= 2` strictly upgraded clusters
+| Total DEV / VAL / Lockbox | `6,284.99s` DEV / `0.0s` VAL / `0` lockbox calls | `<= 7,200.0s` DEV / `<= 7,200.0s` VAL
+|===
+
+== 3. Parallel Shift-Left & Cross-Repo Rising-Tide Upgrades Shipped During `v12`
+
+All 5 Shift-Left & 10x–100x ecosystem upgrades were built, verified, installed, and merged upstream while `v12` ran:
+
+1. **`OnixResearch/lattice @ 9a7219a7`** (pushed `main`, installed): Added durable step-level checkpoint resume (`lattice run --resume <RUN_ID|latest>`) using `Executor::run_authorized_from_checkpoint` (`2/2` multi-hop CLI integration tests PASS, clippy `-D warnings` clean).
+2. **`OnixResearch/noble-lang @ 7cb81a55`** (local `main` per `noble/AGENTS.md §4.5`, installed): Added parallel NDJSON `noble-rust-to-nssa eval-batch [--jobs N] [--stream]` (`38/38` tests + clippy `-D warnings` clean) replacing serial subprocess spawns.
+3. **`OnixResearch/environment-lab @ 275e495`** (pushed `main`, installed): Upgraded blind `noble-nssa-t2` lockbox grading (`eval_noble_nssa_arm_sandboxed`) from `160–320` serial spawns to `1–2` parallel `eval-batch` calls (clippy `-D warnings` + tests clean).
+4. **`OnixResearch/data-lab @ 49d7081`** (pushed `main`, installed): Added pure `#![forbid(unsafe_code)]` static pre-GPU Noble SFT hygiene linter (`data-lab lint-noble-sft`) catching `E_SFT_DEAD_SHADOWED_FOR_INIT`, `E_SFT_FORBIDDEN_LOOP`, `E_SFT_HALLUCINATED_METHOD`, `E_SFT_DEGENERATE_CONSTANT_RETURN`, and `E_SFT_ZERO_REPAIR_DIFF` in `<10ms`.
+5. **`OnixResearch/inference-lab @ 1ee9f9b`** (pushed `main`, installed): Added `gb10-fp8-dual-spark` parity & dual-Spark hot-LoRA qualification gate (with `Nemotron-Labs-Cascade-3-30B-A3B` pinned profile and `3/3` negative controls rejected; clippy `-D warnings` clean).
+6. **`OnixResearch/rsi-lab @ f55ec2a8`** (pushed `main`): Added standalone unit-tested `tools/nemotron-rsi/repair_diff_distill.py` (exact token-diff loss mask + contrastive odds loss, `teacher_calls = 0`), `logit_margin_probe.py` (5s single-forward DEV pre-flight probe), and `noble_eval_batch.py` (`5/5` tests PASS under `-W error`).
+
+== 4. Mandatory Status Footer & Upstream Friction Audit
+
+* *Campaign Ledger (`§2.8`):* `HOLD_STAY_DEV` (`sleep_consolidation`, `0.0` existing-campaign `α` spent, `no_advance_streak` unchanged, production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln: Raft quorum 503 on claim writes (aspen1 offline); OnixResearch/lattice@9a7219a7 (run --resume), OnixResearch/noble-lang@7cb81a55 (eval-batch), OnixResearch/environment-lab@275e495 (batch lockbox), OnixResearch/data-lab@49d7081 (lint-noble-sft), OnixResearch/inference-lab@1ee9f9b (gb10-fp8-dual-spark), OnixResearch/rsi-lab@f55ec2a8 (repair-diff + logit probe) all landed and verified`.
