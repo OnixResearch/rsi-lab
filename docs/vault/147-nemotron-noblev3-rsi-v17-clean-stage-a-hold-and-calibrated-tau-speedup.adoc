@@ -1,0 +1,58 @@
+= Nemotron-NobleV3-RSI-v17: Clean Stage-A DEV Hold & Verified `-405s` `gate_g1` Speedup from `ret_coding_48`-Calibrated `tau`
+:wave: Nemotron-NobleV3-RSI-v17
+:sprint: 76
+:date: 2026-12-21
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2064.27
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v17` (`c049df98`) ran our new 8-slot non-destructive continual router (`--expand-continual-router`) + `ret_coding_48`-calibrated `tau` (`r1_tau = 0.255`, `r2_tau = 0.267`, `r2_exp_tau = 0.234`) live for the first time.
+The `ret_coding_48`-calibrated `tau` immediately paid off with `0/48` false routes on `RET_CODING_48`, slashing `gate_g1` from `1,331.74s` (`v16`) down to **`927.01s`** (`-405s` DEV saved!).
+`v17` held cleanly on Stage-A DEV (`HOLD_STAY_DEV`, `dev_secs = 2,064.27s`, `val_secs = 0.0s`, `0` blind lockbox calls, `0.0%` trunc, `0` think hits, `0` ret/chat losses) because Stage-A `--repair-turns 2` skipped `c1` (`slab_op`) and `4`-step training left `g1_c3` (`ct_fold`) slightly underfit (`final_loss = 0.0730`, `2W:1L` on `cg1` and `2W:3L` on `DEV_GUARD_40`).
+Reinvesting `~260s` of our `-405s` `gate_g1` savings into Stage-A `--repair-turns 3` + `--max-steps 5` gives `v18` deeper Stage-A convergence and `c1` (`slab_op`) + `c3` (`ct_fold`) admission while staying `> 1,000s` under the `7,200.0s` DEV cap.
+
+== Verified Aggregate Receipts (`v17`, 100% DEV)
+
+[cols="2,1,2",options="header"]
+|===
+| Metric | Value | Notes
+
+| Verdict
+| `HOLD_STAY_DEV`
+| Clean lattice branch `g1-dev-gate -> dev-hold-seal` (`21/21` nodes, `0` failures, `34m31s`)
+
+| Frozen Commit & Hygiene
+| `rsi-lab @ c049df98`, `data-lab @ 47599e42`
+| `STAGE0_APPROVE`; `3,300` prior fingerprints excluded across `64` manifests (`v1..v16`)
+
+| Stage-A Search (`search_g1`)
+| `18/32` Turn-0 + `8/32` recovered (`26/32`), `383.27s`
+| `0.0%` trunc, `0` think hits, `distinct = 0.9245`; `c1` (`slab_op`) skipped at `--repair-turns 2`
+
+| Stage-A Train (`train_g1`)
+| `3` clusters (`c0, c2, c3`), `4` steps, `kl_beta = 0.07`, `753.99s`
+| `g1_c2` `loss = 0.0172, kl = 0.00654`; `g1_c3` `loss = 0.0730` (highest Stage-A loss in `v11..v17`)
+
+| Stage-A Gate (`gate_g1`)
+| `admitted = [2, 3]`; `DEV_GUARD_40`: `13/40 -> 12/40` (`2W:3L, p1 = 0.8125`)
+| `927.01s` (`-405s` faster than `v16` via `0/48` `RET_CODING_48` routing!); `0` ret/chat losses, `0.0%` trunc
+
+| Budget & Lockbox Custody
+| `dev_worker_secs = 2,064.27s`, `val_worker_secs = 0.0s`, `lockbox_calls = 0`
+| `eval_confirm_peeked = false`, `existing_campaign_alpha_spent = 0.0`, adapters unloaded cleanly
+|===
+
+== Mechanism & Design Changes for `v18`
+
+1. **Reinvest `-405s` `gate_g1` Savings Into Stage-A `--repair-turns 3` + `--max-steps 5`:** Unlocks `c1` (`slab_op`) recovery and prevents `g1_c3` (`ct_fold`) underfit (`loss = 0.0730 -> ~0.03–0.04`) while keeping projected DEV around `~6,160s <= 7,200.0s`.
+2. **Preserve Full `v17` Continual Architecture & `v16` 5/5-IUT Stage-B Recipe:** Keeps `--expand-continual-router` (8-slot `fit_expanded` + `ret_coding_48`-calibrated `tau` + `tier_local_groups`), `--cg1-per-family 6`, `--guard-per-family 10`, Stage-B `--g2-per-family 6 --repair-turns 3`, symmetric `4`-step `lr = 2.2e-4` with `--kl-anchor-init-adapter --surprise-weight-alpha 1.5 --repair-diff-weight 2.0`, and per-request `B = 1` `/reset_prefix_cache`.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
