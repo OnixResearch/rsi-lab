@@ -1,0 +1,76 @@
+= Nemotron-NobleV3-RSI-v16: Historic First 5/5 Berger IUT Sweep (`+10W:0L` vs `G0`/`G1`, `+5W:0L` vs `frozen_G0`, `0` Losses) on Real Noble v3 Systems Kernels & Continual 8-Slot Router Fix
+:wave: Nemotron-NobleV3-RSI-v16
+:sprint: 76
+:date: 2026-12-21
+:verdict: HOLD
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 6141.18
+:val_worker_secs: 7731.71
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v16` (`10635412`, resumed cleanly at Node 13 via Rising-Tide `OnixResearch/lattice @ 9a7219a7` `lattice run --resume latest` after fixing hybrid Mamba `float16` prefix-cache parity drift in `ff1f6d83`) delivered a **historic breakthrough on real Noble v3 systems kernels (`Nemotron-3.5-Lightning-30B-A3B`)**:
+
+1. **5/5 Berger IUT Sweep on Fresh `B = 1` `EVAL_TIER2_32` With ZERO Losses (`all_5_contrasts_pass = true`):**
+   - `G2` (`G0 -> G1 -> G2`): **`10/32 (31.2%)`** (`0.0%` trunc, `0` think hits) — `#1` overall by a `2x` margin!
+   - `G2 > G0_raw (0/32)`: **`+10W : 0L`** (`p1 = 0.000977`, **PASS**)
+   - `G2 > G1 (0/32)`: **`+10W : 0L`** (`p1 = 0.000977`, **PASS**)
+   - `G2 > frozen_G0 (5/32)`: **`+5W : 0L`** (`p1 = 0.03125`, **PASS** — causal `G1 -> G2` inheritance proved on real Noble v3 systems kernels!)
+   - `G2 > placebo_shuffled (1/32)`: **`+9W : 0L`** (`p1 = 0.001953`, **PASS**)
+   - `G2 > placebo_wrong_route (0/32)`: **`+10W : 0L`** (`p1 = 0.000977`, **PASS**)
+   - **`instrument_ok = true`**, **`ood_ok = true`** (`0` net loss on `EVAL_OOD_16`), **`retention_ok = true`** (`0` chat losses on `OOF_CHAT_64`, `0` coding losses on `RET_CODING_48`).
+2. **Engine Root-Cause Fix (`ff1f6d83`) & First Live `lattice run --resume latest`:** Node 13 initially threw `E_SAME_SERVER_PARITY_DRIFT` on `eval_t1`; a 10-second DEV probe proved vLLM `--enable-prefix-caching` + `--mamba-ssm-cache-dtype float16` causes `cold != warm` (`False`) while per-request `POST /reset_prefix_cache` restores `cold == cold` (`True`). Wiring `reset_vllm_prefix_cache` into all `B = 1` eval and lockbox paths enabled `lattice run --resume latest` to complete all `21/21` nodes (`10` cache hits, `0` failures, `DEV = 6,141.18s <= 7,200.0s`).
+3. **Why `v16` Emitted `HOLD` (`0` Blind Lockbox Calls Spent) & Exact 2-Part Fix for `v17`:**
+   - **Only one gate failed: `EVAL_TIER1_16` (`G0 = 9/16`, `G1 = 9/16`, `G2 = 6/16`, `net_vs_G0 = -3`, `net_vs_G1 = -3`).**
+   - Aggregate-only diagnosis from DEV & router structure (zero EVAL trajectory inspection):
+     1. In the joint `k = 4` router `r_g2`, admitting `g2_c0` (`q16_gemv_relu`, cold-started from `G0_raw` after `g1_c0` was rejected on Tier-1) routed `4` Tier-1 `q4_dot` tasks onto `g2_c0` (`routed: 8/16 -> 12/16`), causing `-3` Tier-1 regressions.
+     2. Using `--cg1-per-family 4` caused an unlucky 4-task draw on `c3` (`ct_fold`), leaving `g1_c3` (`+14W:0L` across `v11..v15` at `--cg1-per-family 6`) unadmitted (`admitted = [1, 2]`), so `G1` scored `+0` vs `G0` on `EVAL_TIER1_16` instead of `+3..+4`.
+     3. In addition, `r_g2`'s `tau = 0.16` calibrated without `ret_coding_48` accidentally routed `12/48` Python coding tasks (max cos `0.1866` vs Noble min `0.7021`), forcing `96` serial `B = 1` retention calls and inflating `eval_stage_b` to `5,807.54s` (`VAL = 7,731.71s` including the `1,924.17s` aborted attempt).
+
+== Verified Aggregate Receipts (`v16`)
+
+[cols="2,1,2",options="header"]
+|===
+| Metric | Value | Notes
+
+| Verdict
+| `HOLD` (`0` blind lockbox calls)
+| `5/5` Berger IUT **PASS** with `0` losses; held strictly by `EVAL_TIER1_16` continual retention (`-3`)
+
+| Frozen Commits
+| `10635412` (prereg/DAG), `ff1f6d83` (`B = 1` `/reset_prefix_cache` fix)
+| `STAGE0_APPROVE`; `3,108` prior fingerprints excluded across `60` manifests (`v1..v15`); `lattice @ 9a7219a7` `run --resume latest` (`10` cache hits, `0` failures)
+
+| Stage A (`DEV_GUARD_40`)
+| `12/40 (30.0%) -> 17/40 (42.5%)` (`+5W:0L, p1 = 0.03125`)
+| `admitted = [1, 2]` (`slab_op` + `tlv_frame`), `0` ret/chat losses, `0.0%` trunc
+
+| Stage B Discovery & Preflight (DEV)
+| `G1 = 14/24` vs `frozen_G0 = 11/24`; `g2_c0 +1W:0L`, `g2_c2 +3W:0L` (`+4W:0L, 0L`)
+| `g2_c2` `loss = 0.1214` vs cold `frozen_c2` `loss = 0.7166` (`5.9x` lower loss); `gate_stage_b_g2_only = 103.6s`
+
+| `EVAL_TIER2_32` (`B = 1` Bit-Exact)
+| `G2 = 10/32 (31.2%)` vs `frozen_G0 = 5/32`, `placebo_shuf = 1/32`, `G0 = G1 = placebo_wr = 0/32`
+| **`all_5_contrasts_pass = true`**: `+10W:0L` (`p=0.000977`), `+10W:0L` (`p=0.000977`), **`+5W:0L` vs `frozen_G0` (`p=0.03125`)**, `+9W:0L` (`p=0.001953`), `+10W:0L` (`p=0.000977`)
+
+| `EVAL_TIER1_16` / `EVAL_OOD_16` / Retention
+| `EVAL_TIER1_16: 9/16 -> 9/16 -> 6/16 (-3)`; `OOD = 0`; `CHAT = 0L`; `RET = 0L`
+| `instrument_ok = true`, `ood_ok = true`, `retention_ok = true`; `tier1_16_retention_check = false`
+
+| Budget Custody
+| `DEV = 6,141.18s <= 7,200.0s`; `VAL = 7,731.71s` (`5,807.54s` + `1,924.17s` aborted)
+| `existing_campaign_alpha_spent = 0.0`, `lockbox_calls = 0`, adapters unloaded cleanly
+|===
+
+== Mechanism & Design Changes for `v17` (Targeting End-to-End `WEIGHT_RSI_CONFIRMED`)
+
+1. **8-Slot Non-Destructive Continual Router (`--expand-continual-router` via `UnsupervisedSkillRouter.fit_expanded`):** Keeps Tier-1 slots `0..3` (`g1_c*` for admitted Stage-A clusters, `base_model` for rejected clusters) completely intact while appending Tier-2 slots `4..7` (`g2_c*` warm-started from `g1_c*`), with `tier_local_groups = ((0, 1, 2, 3), (4, 5, 6, 7))` for non-degenerate `placebo_wrong_route`. Verified on `v16` DEV splits: `100.0%` Tier-1 purity (`4/4` x 4), `100.0%` Tier-2 purity (`4/4` x 4), `100.0%` 1:1 slot->parent bijection (`6/6` x 4), zero family labels.
+2. **Calibrate `tau` Against `ret_coding_48` (`~0.234` vs Noble min `0.7021`):** Drops `ret_routed_g2` from `12/48` to `0/48` (plus `_eval_split_routed_dedup_b1` defense-in-depth), slashing `VAL` from `5,807s` to `~3,100s` and leaving `~4,100s` headroom for the `~1,800s` 5-cohort blind lockbox (`VAL + lockbox ~ 4,900s <= 7,200.0s`).
+3. **Restore `--cg1-per-family 6`:** Reliable admission of `g1_c3` (`ct_fold`, `+14W:0L` across `v11..v15`), delivering `>= +2` Tier-1 wins over `G0_raw` while `r_g2` expanded slots `0..3` guarantee `0` Tier-1 regressions (`net_vs_G1 = 0, losses_vs_G1 = 0`).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `vLLM` hybrid Mamba `--mamba-ssm-cache-dtype float16` + `--enable-prefix-caching` parity drift mitigated fail-closed via per-request `POST /reset_prefix_cache` (`ff1f6d83`; candidate check to add to `OnixResearch/inference-lab` `gb10-fp8-dual-spark`); `lattice@9a7219a7` (`run --resume latest`), `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42` clean.

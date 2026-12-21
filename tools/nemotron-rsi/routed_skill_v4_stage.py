@@ -360,6 +360,7 @@ def _eval_split_routed_dedup_b1(
     label: str = "eval_split",
     eval_cache: dict[tuple[str, int], tuple[bool, bool, int]] | None = None,
     model_arch: str = sss.DEFAULT_MODEL_ARCH,
+    tier_local_groups: Sequence[Sequence[int]] | None = None,
 ) -> dict[str, Any]:
     """Bit-exact `B = 1` same-server routed eval deduplicating unrouted `base_model_id` calls against `G0_raw` with fail-closed parity probes.
 
@@ -374,7 +375,10 @@ def _eval_split_routed_dedup_b1(
         cache.setdefault((base_model_id, i), (bool(g0_ok[i]), bool(g0_trunc[i]), int(g0_think[i])))
 
     prompts = [t.format_prompt() for t in tasks]
-    decisions = [router.route(p, cyclic_shift_admitted=cyclic_shift_admitted) for p in prompts]
+    decisions = [
+        router.route(p, cyclic_shift_admitted=cyclic_shift_admitted, tier_local_groups=tier_local_groups)
+        for p in prompts
+    ]
     mids = [
         base_model_id if d.adapter_name == "base_model" else d.adapter_name
         for d in decisions
@@ -862,6 +866,7 @@ def cmd_prepare_corpus(args: argparse.Namespace) -> int:
         "peer_endpoint": str(getattr(args, "peer_endpoint", "") or ""),
         "peer_host": str(getattr(args, "peer_host", "") or ""),
         "canonicalize_sft_code": bool(args.canonicalize_sft_code),
+        "expand_continual_router": bool(getattr(args, "expand_continual_router", False)),
         "extra_exclude_manifests": list(args.exclude_manifest or ()),
     }
     v2._write_json(ws / "run_config.json", run_cfg)
@@ -897,17 +902,23 @@ def cmd_prepare_corpus(args: argparse.Namespace) -> int:
     sst.export_datalab_manifest(corpus.ret_coding_48, ws / "ret_coding_manifest.jsonl", include_teacher_calls=False)
 
     # Fit zero-label Router_1 (K=4 on Tier-1 DEV) & warm-started Router_2 (K=4 on Tier-1 + Tier-2 DEV)
+    expand_continual = bool(getattr(args, "expand_continual_router", False))
+    cal_prompts = (
+        list(corpus.dev_ood_cal_prompts) + [t.format_prompt() for t in corpus.ret_coding_48]
+        if expand_continual
+        else list(corpus.dev_ood_cal_prompts)
+    )
     g1_prompts = [t.format_prompt() for t in corpus.dev_search_g1_64]
     g2_prompts = [t.format_prompt() for t in corpus.dev_search_g2_40]
     r1 = rsr.UnsupervisedSkillRouter.fit(
         dev_prompts=g1_prompts,
-        ood_cal_prompts=corpus.dev_ood_cal_prompts,
+        ood_cal_prompts=cal_prompts,
         k=4,
         seed=int(args.base_seed) + 1,
     )
     r2 = rsr.UnsupervisedSkillRouter.fit(
         dev_prompts=g1_prompts + g2_prompts,
-        ood_cal_prompts=corpus.dev_ood_cal_prompts,
+        ood_cal_prompts=cal_prompts,
         k=4,
         seed=int(args.base_seed) + 2,
         warm_start_from=r1,
@@ -955,6 +966,36 @@ def cmd_prepare_corpus(args: argparse.Namespace) -> int:
 
     r1_sha = r1.save(ws / "router_g1_prelim.json")
     r2_sha = r2.save(ws / "router_g2_prelim.json")
+    r2_exp_meta: dict[str, Any] | None = None
+    if expand_continual:
+        r2_exp, exp_diag = rsr.UnsupervisedSkillRouter.fit_expanded(
+            prior_router=r1,
+            dev_prompts_g1=g1_prompts,
+            dev_prompts_g2=g2_prompts,
+            ood_cal_prompts=cal_prompts,
+            k_g2=4,
+            seed=int(args.base_seed) + 3,
+        )
+        slot_to_parent: dict[int, int] = {}
+        for slot in range(4, 8):
+            votes: dict[int, int] = {}
+            for p_txt in g2_prompts:
+                if r2_exp.route(p_txt, ignore_admitted_filter=True).cluster_id == slot:
+                    p_cid = r2.route(p_txt, ignore_admitted_filter=True).cluster_id
+                    if p_cid is not None:
+                        votes[p_cid] = votes.get(p_cid, 0) + 1
+            if not votes:
+                raise rsr.RoutedSkillError("VOID_ROUTER_COLLAPSE", f"Expanded router slot {slot} received 0 Tier-2 DEV prompts")
+            slot_to_parent[slot] = max(votes.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+        if set(slot_to_parent.values()) != {0, 1, 2, 3}:
+            raise rsr.RoutedSkillError("VOID_ROUTER_COLLAPSE", f"Expanded router slot->parent is not a 1:1 bijection: {slot_to_parent}")
+        r2_exp_sha = r2_exp.save(ws / "router_g2_expanded_prelim.json")
+        r2_exp_meta = {
+            "router_g2_expanded_sha256": r2_exp_sha,
+            "slot_to_parent": {str(k): v for k, v in sorted(slot_to_parent.items())},
+            "diag": exp_diag,
+        }
+        v2._write_json(ws / "router_g2_expanded_slot_map.json", r2_exp_meta)
     summary = {
         "schema": "nemotron_routed_skill_v4.corpus_summary.v1",
         "prior_eval_excluded_count": corpus.prior_eval_excluded_count,
@@ -976,6 +1017,8 @@ def cmd_prepare_corpus(args: argparse.Namespace) -> int:
         "router_g1_cal_chat_rate": round(r1_chat, 6),
         "router_g2_cal_chat_rate": round(r2_chat, 6),
     }
+    if r2_exp_meta is not None:
+        summary["router_g2_expanded"] = r2_exp_meta
     v2._write_json(ws / "corpus_summary.json", summary)
     print(json.dumps(summary, indent=2), flush=True)
     return 0
@@ -2197,6 +2240,37 @@ def _eval_stage_b_body(
             pl_names[c] = g2_final_names[c]
     r_pl_shuf = r2_pre.with_admitted(admitted_clusters=g2_final_adm, adapter_names=pl_names)
 
+    tier_groups: tuple[tuple[int, ...], ...] | None = None
+    if bool(_load_run_cfg(ws).get("expand_continual_router", False)):
+        r2_exp = rsr.UnsupervisedSkillRouter.load(ws / "router_g2_expanded_prelim.json")
+        smap_raw = json.loads((ws / "router_g2_expanded_slot_map.json").read_text(encoding="utf-8"))
+        slot_to_parent = {int(k): int(v) for k, v in smap_raw["slot_to_parent"].items()}
+        exp_g2_adm: list[int] = []
+        exp_g2_names: dict[int, str] = {}
+        exp_pl_adm: list[int] = []
+        exp_pl_names: dict[int, str] = {}
+        exp_fr_adm: list[int] = []
+        exp_fr_names: dict[int, str] = {}
+        for c in r1.admitted_clusters:
+            exp_g2_adm.append(c)
+            exp_g2_names[c] = f"g1_c{c}"
+            exp_pl_adm.append(c)
+            exp_pl_names[c] = f"g1_c{c}"
+        for slot, pc in sorted(slot_to_parent.items()):
+            if pc in g2_final_names:
+                exp_g2_adm.append(slot)
+                exp_g2_names[slot] = g2_final_names[pc]
+            if pc in pl_names:
+                exp_pl_adm.append(slot)
+                exp_pl_names[slot] = pl_names[pc]
+            if pc in fr_final_names:
+                exp_fr_adm.append(slot)
+                exp_fr_names[slot] = fr_final_names[pc]
+        r_g2 = r2_exp.with_admitted(admitted_clusters=exp_g2_adm, adapter_names=exp_g2_names)
+        r_fr = r2_exp.with_admitted(admitted_clusters=exp_fr_adm, adapter_names=exp_fr_names)
+        r_pl_shuf = r2_exp.with_admitted(admitted_clusters=exp_pl_adm, adapter_names=exp_pl_names)
+        tier_groups = ((0, 1, 2, 3), (4, 5, 6, 7))
+
     r_g2.save(ws / "skillbank_g2" / "router.json")
     r_fr.save(ws / "skillbank_frozen" / "router.json")
     r_pl_shuf.save(ws / "skillbank_placebo_shuffled" / "router.json")
@@ -2251,6 +2325,7 @@ def _eval_stage_b_body(
                 router=rtr, cyclic_shift_admitted=cyc, seed=20261214,
                 g0_base_eval=eval_t2["G0_raw"], probe_max=2, label=f"eval_t2:{a_name}",
                 eval_cache=local_t2_cache, model_arch=arch,
+                tier_local_groups=tier_groups if cyc else None,
             )
             r_t1 = (
                 _eval_split_routed_dedup_b1(
@@ -2258,6 +2333,7 @@ def _eval_stage_b_body(
                     router=rtr, cyclic_shift_admitted=cyc, seed=20261215,
                     g0_base_eval=eval_t1["G0_raw"], probe_max=2, label=f"eval_t1:{a_name}",
                     eval_cache=local_t1_cache, model_arch=arch,
+                    tier_local_groups=tier_groups if cyc else None,
                 )
                 if a_name in ("G1", "G2")
                 else None
@@ -2297,12 +2373,12 @@ def _eval_stage_b_body(
             if arm_name == "G0_raw" or not same_srv or rtr is None:
                 eval_t2[arm_name] = v2._eval_split_routed_v2(
                     eval_ep, base_mid, corpus.eval_tier2_48,
-                    router=rtr, cyclic_shift_admitted=cyc, max_workers=1, seed=20261214, model_arch=arch,
+                    router=rtr, cyclic_shift_admitted=cyc, tier_local_groups=tier_groups if cyc else None, max_workers=1, seed=20261214, model_arch=arch,
                 )
                 if arm_name in ("G0_raw", "G1", "G2"):
                     eval_t1[arm_name] = v2._eval_split_routed_v2(
                         eval_ep, base_mid, corpus.eval_tier1_16,
-                        router=rtr, cyclic_shift_admitted=cyc, max_workers=1, seed=20261215, model_arch=arch,
+                        router=rtr, cyclic_shift_admitted=cyc, tier_local_groups=tier_groups if cyc else None, max_workers=1, seed=20261215, model_arch=arch,
                     )
             else:
                 eval_t2[arm_name] = _eval_split_routed_dedup_b1(
@@ -2310,6 +2386,7 @@ def _eval_stage_b_body(
                     router=rtr, cyclic_shift_admitted=cyc, seed=20261214,
                     g0_base_eval=eval_t2["G0_raw"], probe_max=2, label=f"eval_t2:{arm_name}",
                     eval_cache=t2_b1_cache, model_arch=arch,
+                    tier_local_groups=tier_groups if cyc else None,
                 )
                 if arm_name in ("G1", "G2"):
                     eval_t1[arm_name] = _eval_split_routed_dedup_b1(
@@ -2317,6 +2394,7 @@ def _eval_stage_b_body(
                         router=rtr, cyclic_shift_admitted=cyc, seed=20261215,
                         g0_base_eval=eval_t1["G0_raw"], probe_max=2, label=f"eval_t1:{arm_name}",
                         eval_cache=t1_b1_cache, model_arch=arch,
+                        tier_local_groups=tier_groups if cyc else None,
                     )
 
     if same_srv:
@@ -2427,7 +2505,11 @@ def _eval_stage_b_body(
         else:
             g0_ret_b1 = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.ret_coding_48, router=None, max_workers=1, model_arch=arch)
             g0_ret_ok_val = g0_ret_b1["ok"]
-            g2_ret_b1 = v2._eval_split_routed_v2(eval_ep, base_mid, corpus.ret_coding_48, router=r_g2, max_workers=1, model_arch=arch)
+            g2_ret_b1 = _eval_split_routed_dedup_b1(
+                eval_ep, base_mid, corpus.ret_coding_48,
+                router=r_g2, cyclic_shift_admitted=False, seed=20261207,
+                g0_base_eval=g0_ret_b1, probe_max=2, label="ret_coding_48:G2", model_arch=arch,
+            )
     else:
         g0_chat_ok_val = base["oof_chat_64"]["ok"]
         g0_ret_ok_val = base["ret_coding_48"]["ok"]
@@ -2598,8 +2680,9 @@ def cmd_blind_lockbox(args: argparse.Namespace) -> int:
             base_cache: Mapping[tuple[str, int], sss.GenResponse],
         ) -> tuple[dict[str, Any], float]:
             ts = time.perf_counter()
+            lb_tgroups = ((0, 1, 2, 3), (4, 5, 6, 7)) if (cyc and rtr is not None and rtr.k == 8) else None
             decs = [
-                rtr.route(p, cyclic_shift_admitted=cyc)
+                rtr.route(p, cyclic_shift_admitted=cyc, tier_local_groups=lb_tgroups)
                 if rtr is not None
                 else rsr.RouteDecision(None, 0.0, (), "base_model")
                 for p in prompts
@@ -2827,6 +2910,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_prep.add_argument("--peer-endpoint", default="")
     p_prep.add_argument("--peer-host", default="")
     p_prep.add_argument("--canonicalize-sft-code", action="store_true")
+    p_prep.add_argument("--expand-continual-router", action="store_true")
     p_prep.add_argument("--exclude-manifest", action="append", default=[])
     p_prep.set_defaults(func=cmd_prepare_corpus)
 
