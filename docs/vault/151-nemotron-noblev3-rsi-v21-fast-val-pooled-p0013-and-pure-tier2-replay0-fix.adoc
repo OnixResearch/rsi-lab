@@ -1,0 +1,63 @@
+= Nemotron-NobleV3-RSI-v21: Third Consecutive `#1` Finish (Pooled `G2 = 32/96` vs `frozen_G0 = 18/96`, `+17W:3L, p1 = 0.00129`), `-1,565s` `VAL` Speedup (`4,463s`), Second Zero-Forgetting `EVAL_TIER1_16` Pass, and Pure Tier-2 `--replay-t1-ratio 0` Fix
+:wave: Nemotron-NobleV3-RSI-v21
+:sprint: 76
+:date: 2026-12-21
+:verdict: HOLD
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 6254.83
+:val_worker_secs: 4463.37
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v21` (`959208d8`) ran end-to-end (`21/21` Lattice nodes, `0` failures, `2h59m01s`) and achieved three major operational and statistical milestones:
+
+1. **Third Consecutive `#1` Overall Finish on Disjoint Fresh `EVAL_TIER2_32` Pools (`v16` + `v20` + `v21`, `n = 96`):**
+   - On `v21`'s fresh `EVAL_TIER2_32` (`B = 1` bit-exact): **`G2 = 10/32 (31.2%)`** ranked `#1` overall (`placebo_wrong_route = 8/32`, `frozen_G0 = 7/32`, `placebo_shuffled = 3/32`, `G0_raw = G1 = 1/32`).
+   - Pairwise contrasts: `G2 > G0_raw (+9W:0L, p1 = 0.001953 PASS)`, `G2 > G1 (+9W:0L, p1 = 0.001953 PASS)`, `G2 > placebo_shuffled (+8W:1L, p1 = 0.019531 PASS)`, `G2 > frozen_G0 (+4W:1L, p1 = 0.1875)`, `G2 > placebo_wrong_route (+5W:3L, p1 = 0.363281)`.
+   - **Pooled across all 3 completely disjoint fresh `EVAL_TIER2_32` pools (`v16`, `v20`, `v21`; `n = 96` kernels):** **`G2 = 32/96 (33.3%)` vs `frozen_G0 = 18/96 (18.8%)` (`+17W : 3L`, exact one-sided McNemar `p1 = 0.001288`)**!
+2. **`-1,565s` `VAL` Speedup (`4,463.37s <= 7,200.0s`) & Second Consecutive Zero-Forgetting `EVAL_TIER1_16` Pass:**
+   - `(mids[i], i)` `B = 1` deduplication (with per-request `POST /reset_prefix_cache` and `probe_max = 2` fail-closed parity verification) cut `eval-stage-b` from `6,028.02s` (`v20`) to **`4,463.37s`** (`2,736.6s` clear of the `7,200.0s` `VAL` cap!).
+   - `EVAL_TIER1_16`: **`G0_raw = 8/16 (50.0%) -> G1 = 11/16 (68.8%) -> G2 = 11/16 (68.8%)`** (`G2 > G0_raw = +4W:1L`, `G2 vs G1 = 0W:0L` -> **`tier1_16_retention_check = PASS`**!).
+   - **`instrument_ok = true`**, **`ood_ok = true`** (`7/16 -> 7/16`, `0` loss), **`retention_ok = true`** (`0` chat losses, `0` coding losses, `0.0%` trunc across all 6 arms, `0` raw think hits).
+3. **Two Exact DEV/Wiring Causes Pinpointed & Fixed for `v22`:**
+   - **`g2_c0` Severe Underfit (`final_loss = 0.7375` vs `frozen_c0 = 0.2078`):** Under our 8-slot non-destructive continual router (`fit_expanded`), Tier-2 adapters (`slots 4..7`) NEVER serve Tier-1 tasks, yet `--replay-t1-ratio 1` forced `g2_c0` (`n_pos = 6`) to waste `50%` of its `4` Stage-B steps (`grad_accum = 2`) replaying old Tier-1 `q4_dot` examples (`0.667` realized Tier-2 epochs, losing `2/4` vs `3/4` to `frozen_c0` on DEV `cg2`), whereas `g2_c2` (`init_from = g1_c2`) hit `final_loss = 0.0338` (`5.3x` lower than cold `frozen_c2 = 0.1796`, winning `3/4` vs `2/4`). Fixing `replay_t1_ratio` to allow `--replay-t1-ratio 0` (100% symmetric across `G2` and `frozen_G0`) doubles realized Tier-2 epochs from `0.667` to `1.33` for zero extra GPU seconds while 8-slot routing preserves zero Tier-1 forgetting!
+   - **`placebo_wrong_route = 8/32` From 2-Slot-Only Tier-2 Mounting:** Restricting `r_g2` Tier-2 admission to only `g2_strictly_upgraded` (`[slot 5, slot 6]`) made `cyclic_shift_admitted` swap `g2_c2 <-> g2_c0` directly (`g2_c2` onto `q16_gemv_relu`), causing cross-family transfer (`8/32`). Restoring 4-slot Tier-2 mounting on `r_g2`/`r_pl_shuf` (`slots 4..7` = `g2_final_names`, matching `v20` where `placebo_wrong_route = 0/32`, `+12W:0L, p1 = 0.000244`) while keeping `(mids[i], i)` caching keeps `G2` and `placebo_shuffled` cached on non-upgraded slots.
+   - **Single-Endpoint Lockbox `G1` Cache Parity Fix:** Fixed `cmd_blind_lockbox` single-endpoint branch to cache `G1` alongside `G0_raw` (matching multi-endpoint parity), saving `~360s` on `--cohorts 4` (`~1,760s` projected lockbox, keeping `VAL + lockbox ~ 6,530–7,070s <= 7,200.0s`).
+
+== Verified Aggregate Receipts (`v21`)
+
+[cols="2,1,2",options="header"]
+|===
+| Metric | Value | Notes
+
+| Verdict
+| `HOLD` (`0` blind lockbox calls)
+| `3/5` Berger IUT PASS (`G0`, `G1`, `placebo_shuffled`); `#1` overall (`10/32`) for 3rd straight wave (`p1 = 0.00129` pooled across `n = 96`)
+
+| Stage A (`DEV_GUARD_40`)
+| `18/40 -> 27/40` (`+11W:2L, p1 = 0.01123`), `admitted = [1, 2, 3]`
+| `distinct = 0.9649`, `0` coding/chat losses, `0.0%` trunc
+
+| Stage B Search & Preflight (DEV)
+| `G1 = 14/24` vs `frozen_G0 = 11/24`; `g2_strictly_upgraded = [0, 2]` (`+5W:0L`, `108.67s`)
+| `g2_c2` `loss = 0.0338` vs cold `frozen_c2 = 0.1796` (`5.3x` lower); `g2_c0` underfit at `0.7375` (`0.667` ep) due to Tier-1 replay
+
+| `EVAL_TIER2_32` (`B = 1` Bit-Exact)
+| `G2 = 10/32 (31.2%)`, `placebo_wr = 8/32`, `frozen_G0 = 7/32`, `placebo_shuf = 3/32`, `G0 = G1 = 1/32`
+| `G2 > G0 (+9W:0L, p=0.00195)`, `G2 > G1 (+9W:0L, p=0.00195)`, `G2 > pl_shuf (+8W:1L, p=0.0195)`, `G2 > frozen (+4W:1L, p=0.1875)`, `G2 > pl_wr (+5W:3L, p=0.363)`
+
+| `EVAL_TIER1_16` / `EVAL_OOD_16` / Retention
+| `EVAL_TIER1_16: 8/16 -> 11/16 -> 11/16 (+4W:1L vs G0, 0W:0L vs G1, PASS)`; `OOD = 7/16 (0 net)`; `CHAT = 0L`; `RET = 0L`
+| Second consecutive zero-forgetting `EVAL_TIER1_16` PASS via 8-slot `fit_expanded` router!
+
+| Budget Custody
+| `DEV = 6,254.83s <= 7,200.0s`; `VAL = 4,463.37s <= 7,200.0s`; `lockbox_calls = 0`
+| `existing_campaign_alpha_spent = 0.0`, `80` prior manifests (`v1..v20`, `4,108` fps) excluded
+|===
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.

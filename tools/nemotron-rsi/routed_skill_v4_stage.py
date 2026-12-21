@@ -362,10 +362,10 @@ def _eval_split_routed_dedup_b1(
     model_arch: str = sss.DEFAULT_MODEL_ARCH,
     tier_local_groups: Sequence[Sequence[int]] | None = None,
 ) -> dict[str, Any]:
-    """Bit-exact `B = 1` same-server routed eval deduplicating unrouted `base_model_id` calls against `G0_raw` with fail-closed parity probes.
+    """Bit-exact `B = 1` same-server routed eval deduplicating `(mid, idx)` calls with fail-closed parity probes.
 
-    LoRA-routed calls (`mid != base_model_id`) always execute live on GPU and are never cached across arms,
-    preventing vLLM `--max-loras` LRU slot-eviction BF16 tie-break drift (`E_SAME_SERVER_PARITY_DRIFT` caught in v30).
+    Safe and bit-exact when all loaded adapters fit within `max_loras` (zero LRU eviction) and every
+    live request executes after `reset_vllm_prefix_cache` with `probe_max` live parity probes.
     """
     cache = eval_cache if eval_cache is not None else {}
     g0_ok = list(g0_base_eval["ok"])
@@ -1775,34 +1775,34 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
         g1_init = f"{rem_adapters}/g1/g1_c{cid}" if cid in r1.admitted_clusters else None
         warmstart_map[str(cid)] = {"init_from": g1_init, "g1_admitted": cid in r1.admitted_clusters}
 
-        # G2 replay interleaves Tier-1 mastery FIRST with Tier-2 Turn-0 solves so short Stage-B runs prevent Tier-1 forgetting!
-        t1_ratio = max(1, int(getattr(args, "replay_t1_ratio", 1)))
+        # G2 replay interleaves Tier-1 mastery FIRST with Tier-2 Turn-0 solves (or disables Tier-1 replay when t1_ratio == 0 under 8-slot non-destructive routing).
+        t1_ratio = max(0, int(getattr(args, "replay_t1_ratio", 1)))
         pos_all_solved = bool(getattr(args, "stage_b_pos_all_solved", False))
-        t1_rep_pool = list(g1_pos_c[cid]) + list(g1_rep_c[cid][:4])
+        t1_rep_pool = [] if t1_ratio == 0 else (list(g1_pos_c[cid]) + list(g1_rep_c[cid][:4]))
         if pos_all_solved:
             # Arm-C recipe (DEV-verified in Sprint 70): keep ALL verified Stage-B solves (fixes + Turn-0)
-            # in `pos` and cap prior-tier continual replay to `max(4, len(pos))` in `rep` for exact 50/50
-            # new-tier/prior-tier balance at every step — applied identically to G2 and frozen_G0!
+            # in `pos` and cap prior-tier continual replay to `max(4, len(pos))` in `rep` (or empty when
+            # `t1_ratio == 0` under 8-slot continual routing) — applied identically to G2 and frozen_G0!
             g2_sft_eff = list(g2_pos_c[cid]) + list(g2_rep_c[cid])
-            g2_rep_eff = t1_rep_pool[: max(4, len(g2_sft_eff))]
+            g2_rep_eff = [] if t1_ratio == 0 else t1_rep_pool[: max(4, len(g2_sft_eff))]
             if len(fr_pos_c[cid]) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
                 fr_sft_eff = list(fr_pos_c[cid]) + list(fr_rep_c[cid])
-                fr_rep_eff = t1_rep_pool[: max(4, len(fr_sft_eff))]
+                fr_rep_eff = [] if t1_ratio == 0 else t1_rep_pool[: max(4, len(fr_sft_eff))]
             else:
                 fr_sft_eff = list(fr_pos_c[cid]) + list(fr_rep_c[cid]) + list(g1_pos_c[cid])
-                fr_rep_eff = list(g1_rep_c[cid])[: max(4, len(fr_sft_eff))]
+                fr_rep_eff = [] if t1_ratio == 0 else list(g1_rep_c[cid])[: max(4, len(fr_sft_eff))]
             pl_sft_eff = list(pl_pos_c[cid]) + list(pl_rep_c[cid])
             pl_rep_eff: list[dict[str, Any]] = []
         else:
             g2_sft_eff = list(g2_pos_c[cid])
-            g2_rep_eff = interleave_stage_b_replay(t1_rep_pool, g2_rep_c[cid], t1_per_cycle=t1_ratio)
+            g2_rep_eff = list(g2_rep_c[cid]) if t1_ratio == 0 else interleave_stage_b_replay(t1_rep_pool, g2_rep_c[cid], t1_per_cycle=t1_ratio)
             # Un-handicapped cold-start frozen_G0: identical interleaved replay balance for 100% fair comparison!
             if len(fr_pos_c[cid]) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
                 fr_sft_eff = list(fr_pos_c[cid])
-                fr_rep_eff = interleave_stage_b_replay(t1_rep_pool, fr_rep_c[cid], t1_per_cycle=t1_ratio)
+                fr_rep_eff = list(fr_rep_c[cid]) if t1_ratio == 0 else interleave_stage_b_replay(t1_rep_pool, fr_rep_c[cid], t1_per_cycle=t1_ratio)
             else:
                 fr_sft_eff = list(fr_pos_c[cid]) + list(g1_pos_c[cid])
-                fr_rep_eff = interleave_stage_b_replay(g1_rep_c[cid], fr_rep_c[cid], t1_per_cycle=t1_ratio)
+                fr_rep_eff = list(fr_rep_c[cid]) if t1_ratio == 0 else interleave_stage_b_replay(g1_rep_c[cid], fr_rep_c[cid], t1_per_cycle=t1_ratio)
             pl_sft_eff = list(pl_pos_c[cid])
             pl_rep_eff = list(pl_rep_c[cid])
 
@@ -2263,10 +2263,10 @@ def _eval_stage_b_body(
             exp_pl_adm.append(c)
             exp_pl_names[c] = f"g1_c{c}"
         for slot, pc in sorted(slot_to_parent.items()):
-            if pc in g2_strictly_upgraded and pc in g2_final_names:
+            if pc in g2_final_names:
                 exp_g2_adm.append(slot)
                 exp_g2_names[slot] = g2_final_names[pc]
-            if pc in g2_strictly_upgraded and pc in pl_names:
+            if pc in pl_names:
                 exp_pl_adm.append(slot)
                 exp_pl_names[slot] = pl_names[pc]
             if pc in fr_final_names:
@@ -2801,9 +2801,9 @@ def cmd_blind_lockbox(args: argparse.Namespace) -> int:
                 info, _ = _eval_lb_arm(eval_ep, arm_name, rtr, cyc, lb_cache)
                 resps = info["resps"]
                 decs = info["decs"]
-                if same_srv and arm_name == "G0_raw":
-                    for i, r in enumerate(resps):
-                        lb_cache[(base_mid, i)] = r
+                if same_srv and arm_name in ("G0_raw", "G1"):
+                    for i, (m_i, r_i) in enumerate(zip(info["mids"], resps)):
+                        lb_cache[(m_i, i)] = r_i
                 arm_codes[arm_name] = {str(t["task_id"]): r.text for t, r in zip(public_tasks, resps)}
                 arm_trunc[arm_name] = round(sum(1 for r in resps if r.finish_reason == "length") / max(1, len(resps)), 6)
                 arm_think[arm_name] = sum(sss.check_raw_think_token_ids(r.token_ids, model_arch=arch) for r in resps)
