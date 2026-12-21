@@ -384,7 +384,7 @@ def _eval_split_routed_dedup_b1(
         for d in decisions
     ]
     routed_idxs = [i for i, d in enumerate(decisions) if d.cluster_id is not None]
-    cached_idxs = [i for i in range(len(tasks)) if mids[i] == base_model_id and (base_model_id, i) in cache]
+    cached_idxs = [i for i in range(len(tasks)) if (mids[i], i) in cache]
     uncached_idxs = [i for i in range(len(tasks)) if i not in set(cached_idxs)]
     probe_idxs = cached_idxs[:probe_max]
     probe_set = set(probe_idxs)
@@ -407,7 +407,7 @@ def _eval_split_routed_dedup_b1(
     trunc_flags = [False] * len(tasks)
     think_counts = [0] * len(tasks)
     for i in cached_idxs:
-        ok_c, tr_c, th_c = cache[(base_model_id, i)]
+        ok_c, tr_c, th_c = cache[(mids[i], i)]
         ok_list[i] = ok_c
         trunc_flags[i] = tr_c
         think_counts[i] = th_c
@@ -416,13 +416,12 @@ def _eval_split_routed_dedup_b1(
         ok_v = bool(sub_verdicts[k].ok)
         tr_v = sub_resps[k].finish_reason == "length"
         th_v = int(sss.check_raw_think_token_ids(sub_resps[k].token_ids, model_arch=model_arch))
-        if oi in probe_set and (ok_v, tr_v, th_v) != cache[(base_model_id, oi)]:
+        if oi in probe_set and (ok_v, tr_v, th_v) != cache[(mids[oi], oi)]:
             raise rsr.RoutedSkillError(
                 "E_SAME_SERVER_PARITY_DRIFT",
                 f"Cached same-server B=1 parity flip on {label} mid={mids[oi]} idx={oi}",
             )
-        if mids[oi] == base_model_id:
-            cache[(base_model_id, oi)] = (ok_v, tr_v, th_v)
+        cache[(mids[oi], oi)] = (ok_v, tr_v, th_v)
         ok_list[oi] = ok_v
         trunc_flags[oi] = tr_v
         think_counts[oi] = th_v
@@ -1577,9 +1576,16 @@ def cmd_search_stage_b(args: argparse.Namespace) -> int:
     arch = _model_arch(ws)
     base_mid = _base_model_id(ws)
 
+    fallback_after_turn = int(getattr(args, "g1_fallback_base_after_turn", 0) or 0)
+    search_seed = 20261213
+
     def _gen_g1_routed(prompt: str, temp: float, sd: int) -> sss.GenResponse:
-        dec = r1.route(prompt)
-        mid = base_mid if dec.adapter_name == "base_model" else dec.adapter_name
+        turn_idx = (sd - search_seed) % 17
+        if fallback_after_turn > 0 and turn_idx >= fallback_after_turn:
+            mid = base_mid
+        else:
+            dec = r1.route(prompt)
+            mid = base_mid if dec.adapter_name == "base_model" else dec.adapter_name
         return sss._vllm_generate(eval_ep, mid, prompt, temperature=temp, seed=sd, model_arch=arch)
 
     def _gen_g0(prompt: str, temp: float, sd: int) -> sss.GenResponse:
@@ -2257,10 +2263,10 @@ def _eval_stage_b_body(
             exp_pl_adm.append(c)
             exp_pl_names[c] = f"g1_c{c}"
         for slot, pc in sorted(slot_to_parent.items()):
-            if pc in g2_final_names:
+            if pc in g2_strictly_upgraded and pc in g2_final_names:
                 exp_g2_adm.append(slot)
                 exp_g2_names[slot] = g2_final_names[pc]
-            if pc in pl_names:
+            if pc in g2_strictly_upgraded and pc in pl_names:
                 exp_pl_adm.append(slot)
                 exp_pl_names[slot] = pl_names[pc]
             if pc in fr_final_names:
@@ -2954,6 +2960,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_ssb.add_argument("--repair-turns", type=int, default=2)
     p_ssb.add_argument("--repair-temp", type=float, default=DEFAULT_REPAIR_TEMP)
     p_ssb.add_argument("--stage-b-pos-all-solved", action="store_true")
+    p_ssb.add_argument("--g1-fallback-base-after-turn", type=int, default=0)
     p_ssb.set_defaults(func=cmd_search_stage_b)
 
     p_tsb = sub.add_parser("train-stage-b")

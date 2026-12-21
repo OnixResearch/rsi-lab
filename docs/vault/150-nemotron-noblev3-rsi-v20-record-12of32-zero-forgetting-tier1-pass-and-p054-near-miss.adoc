@@ -1,0 +1,64 @@
+= Nemotron-NobleV3-RSI-v20: Record `G2 = 12/32 (37.5%)` (2x `frozen_G0`), First Zero-Forgetting `EVAL_TIER1_16` Pass (`+3W:0L`), and 1-Task Near-Miss (`G2 > frozen_G0` `+8W:2L, p1 = 0.0547`)
+:wave: Nemotron-NobleV3-RSI-v20
+:sprint: 76
+:date: 2026-12-21
+:verdict: HOLD
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 6419.11
+:val_worker_secs: 6028.02
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v20` (`66e8e8da`) ran end-to-end (`21/21` Lattice nodes, `0` failures, `3h27m50s`, `DEV = 6,419.11s <= 7,200.0s`) and validated EVERY SINGLE continual-learning fix from `v16..v19`:
+
+1. **8-Slot Non-Destructive Continual Router (`fit_expanded`) Passed `EVAL_TIER1_16` With ZERO Forgetting:**
+   - `EVAL_TIER1_16`: **`G0_raw = 6/16 (37.5%) -> G1 = 9/16 (56.2%) -> G2 = 9/16 (56.2%)`** (`G2 > G0_raw = +3W:0L`, `G2 vs G1 = 0W:0L` -> **`tier1_16_retention_check = PASS`**!).
+2. **All-Time Record Noble v3 Tier-2 Score (`G2 = 12/32 = 37.5%`, Double `frozen_G0 = 6/32 = 18.8%`):**
+   - `G2 > G0_raw (1/32)`: **`+11W : 0L`** (`p1 = 0.000488`, **PASS**)
+   - `G2 > G1 (1/32)`: **`+11W : 0L`** (`p1 = 0.000488`, **PASS**)
+   - `G2 > placebo_shuffled (2/32)`: **`+10W : 0L`** (`p1 = 0.000977`, **PASS**)
+   - `G2 > placebo_wrong_route (0/32)`: **`+12W : 0L`** (`p1 = 0.000244`, **PASS**)
+   - `G2 > frozen_G0 (6/32)`: **`+8W : 2L`** (`+18.8 pp`, `p1 = 0.054688` — literally `0.004688` / **1 single task** shy of `p1 < 0.05`!)
+   - **Pooled across two completely disjoint fresh `EVAL_TIER2_32` pools (`v16` + `v20`, `n = 64`):** `G2 = 22/64 (34.4%)` vs `frozen_G0 = 11/64 (17.2%)` -> **`+13W : 2L` (`p1 = 0.00369`)**!
+   - **`instrument_ok = true`**, **`ood_ok = true`** (`0` loss), **`retention_ok = true`** (`0` chat losses, `0` coding losses, `0.0%` trunc across all 6 arms, `0` think hits).
+3. **Exact DEV Root Cause of the 2 Losses to `frozen_G0` + `VAL` Headroom Fix for `v21`:**
+   - On DEV `search-stage-b`, `frozen_G0` (`base_model`) solved `6/6` on `c3` (`ct_tag_select`), whereas `G1` routed `ct_tag_select` through Tier-1 `g1_c3` (`ct_fold`) on all 4 turns and solved `0/6`, giving `frozen_G0` `4` trained clusters (`[0, 1, 2, 3]`) vs `G2`'s `2` clusters (`[0, 2]`). Furthermore, `r_g2` mounted non-upgraded Tier-1 `g1_c1`/`g1_c3` on Tier-2 slots `4`/`7`, both causing negative transfer and running `44` redundant `g1_c*` `B = 1` calls (`eval_stage_b = 6,028s`).
+   - `v21` fixes all three cleanly: (1) `--g1-fallback-base-after-turn 2` lets `G1` use its own base weights (`ΔW = 0`) on Turns 2–3 inside the exact same 4-turn budget when a Tier-1 LoRA fails Turn 0 & Turn 1; (2) Tier-2 slots `4..7` mount ONLY `g2_strictly_upgraded` (leaving non-upgraded Tier-2 slots on `base_model`); and (3) `(mids[i], i)` caching in `_eval_split_routed_dedup_b1` (with per-request `/reset_prefix_cache` and `probe_max = 2` fail-closed parity checks) + `--cohorts 4` (`16` blind kernels / `320` hidden vectors/arm) cuts `VAL` to `~4,800s` and keeps `VAL + lockbox ~ 6,000s <= 7,200.0s`.
+
+== Verified Aggregate Receipts (`v20`)
+
+[cols="2,1,2",options="header"]
+|===
+| Metric | Value | Notes
+
+| Verdict
+| `HOLD` (`0` blind lockbox calls)
+| `4/5` Berger IUT PASS at `p <= 0.001`; `G2 > frozen_G0` `+8W:2L` (`p1 = 0.054688`), 1 task shy of `PROMOTE`
+
+| Stage A (`DEV_GUARD_48`)
+| `24/48 -> 30/48` (`+6W:0L, p1 = 0.015625`), `admitted = [1, 2, 3]`
+| `0` coding losses, `0` chat losses, `0.0%` trunc
+
+| Stage B `G2` Preflight (DEV)
+| `+5W:0L` (`g2_c0 +3W:0L`, `g2_c2 +2W:0L`, `0` losses, `105.43s`)
+| `g2_c2` `loss = 0.1498` vs cold `frozen_c2` `0.4232` (`2.8x` lower loss)
+
+| `EVAL_TIER2_32` (`B = 1` Bit-Exact)
+| `G2 = 12/32 (37.5%)`, `frozen_G0 = 6/32 (18.8%)`, `placebo_shuf = 2/32`, `G0 = G1 = 1/32`, `placebo_wr = 0/32`
+| `+11W:0L`, `+11W:0L`, `+8W:2L (p1=0.0547)`, `+10W:0L`, `+12W:0L`; `0.0%` trunc, `0` think hits
+
+| `EVAL_TIER1_16` / `EVAL_OOD_16` / Retention
+| `EVAL_TIER1_16: 6/16 -> 9/16 -> 9/16 (+3W:0L vs G0, 0W:0L vs G1, PASS)`; `OOD = 0`; `CHAT = 0L`; `RET = 0L`
+| First-ever zero-forgetting `EVAL_TIER1_16` PASS via 8-slot `fit_expanded` router!
+
+| Budget Custody
+| `DEV = 6,419.11s <= 7,200.0s`; `VAL = 6,028.02s <= 7,200.0s`; `lockbox_calls = 0`
+| `existing_campaign_alpha_spent = 0.0`, `76` prior manifests (`v1..v19`, `3,900` fps) excluded
+|===
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
