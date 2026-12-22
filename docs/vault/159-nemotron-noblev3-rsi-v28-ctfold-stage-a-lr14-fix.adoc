@@ -1,0 +1,22 @@
+= Nemotron-NobleV3-RSI-v28: `slab_op` `+4W:0L` & `tlv_frame` `12/12`, Pinpointing `ct_fold` (`g1_c3`) Overfit at Stage-A `lr = 1.8e-4` (`2,736s` DEV, `0.0s` VAL)
+:wave: Nemotron-NobleV3-RSI-v28
+:sprint: 76
+:date: 2026-12-22
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2735.66
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v28` (`0eccd8b8`) stopped cleanly on DEV in `45m42s` (`2,735.66s` DEV, **`0.0s` VAL**, **`0` lockbox calls**), admitting `[1, 2, 3]` (`c1 +3W:0L`, `c2 5/6`, `c3 +4W:0L`, `0` coding/chat losses) and revealing the exact root cause of both `v27` and `v28`'s Stage-A `DEV_GUARD_48` holds:
+
+- Across BOTH `v27` and `v28`, `slab_op` (`+2W:0L`, `+4W:0L`) and `tlv_frame` (`11/12`, `12/12`) had **`0` losses**, while **100% of the `DEV_GUARD_48` losses (`3L` in `v27`, `3L` in `v28`) came from `g1_c3` (`ct_fold`) overfitting at Stage-A `--lr 1.8e-4`**.
+- **Fix for `v29`:** Lower Stage-A `--lr` from `1.8e-4` to **`1.4e-4`** (keeping `--max-steps 4 --kl-beta 0.07` and `--replay-t1-ratio 1` + `v26` winning stack) on fresh seed `2028113301` (`112` prior manifests `v1..v28` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.

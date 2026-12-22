@@ -28246,3 +28246,9 @@ All three standalone Live-Rust sealed evaluations ran on `gb10-node-2` under `sy
 - **Commits & Receipts:** Pre-VAL freeze `30539b56` (`STAGE0_APPROVE`, `104` prior `v1..v26` manifests excluded); native 21-node `lattice @ 9a7219a7` DAG `workflows/nemotron-noblev3-rsi-v27.ncl` (`43m47s`, `0` failures); durable note `docs/vault/158-nemotron-noblev3-rsi-v27-stage-a-seed-variance-hold.adoc`.
 - **Measured Receipts (`v27` → `HOLD_STAY_DEV`, `0.0s` VAL):** Admitted `[1, 2, 3]` (`c1 +2W:0L`, `c2 6/6`, `c3 +5W:0L`, `0` coding/chat losses, `distinct = 0.9643`, `0.0%` trunc), stopped cleanly on `DEV_GUARD_48` seed variance (`+4W:3L`). Rolling fresh seed `v28` (`--base-seed 2028113201`, `108` prior manifests excluded).
 - **Upstream Friction:** `kiln: Raft quorum 503 on claim writes (aspen1 offline); lattice@9a7219a7, noble-lang@7cb81a55, environment-lab@275e495, data-lab@47599e42, inference-lab@1ee9f9b clean`.
+
+### Sprint 76 — `Nemotron-NobleV3-RSI-v28` (`slab_op` `+4W:0L`, `tlv_frame` `12/12`, Pinpointing `ct_fold` `lr = 1.8e-4` Overfit, `2,736s` DEV, `0.0s` VAL, `0` Lockbox Calls) (2026-12-22)
+
+- **Commits & Receipts:** Pre-VAL freeze `0eccd8b8` (`STAGE0_APPROVE`, `108` prior `v1..v27` manifests excluded); `45m42s` (`HOLD_STAY_DEV`, `0.0s` VAL); durable note `docs/vault/159-nemotron-noblev3-rsi-v28-ctfold-stage-a-lr14-fix.adoc`.
+- **Measured Receipts (`v28` → `HOLD_STAY_DEV`):** Admitted `[1, 2, 3]` (`0` coding/chat losses); `DEV_GUARD_48` `+6W:3L` (`slab_op` `1/12 → 5/12 [+4W:0L]`, `tlv_frame` `12/12`, while `ct_fold` caused all `3` losses in both `v27` and `v28`). Motivated lowering Stage-A `--lr 1.8e-4 → 1.4e-4` in `v29`.
+- **Upstream Friction:** `kiln: Raft quorum 503 on claim writes (aspen1 offline); lattice@9a7219a7, noble-lang@7cb81a55, environment-lab@275e495, data-lab@47599e42, inference-lab@1ee9f9b clean`.
