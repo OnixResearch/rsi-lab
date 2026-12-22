@@ -1,0 +1,23 @@
+= Nemotron-NobleV3-RSI-v27: Clean 3-Cluster Admission `[1, 2, 3]` (`c3: 1/6 -> 6/6, c1: 0/6 -> 2/6`) & Fast `DEV_GUARD_48` Seed-Variance Stop (`2,620s` DEV, `0.0s` VAL, `0` Lockbox Calls)
+:wave: Nemotron-NobleV3-RSI-v27
+:sprint: 76
+:date: 2026-12-22
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2620.36
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v27` (`30539b56`) completed cleanly in `43m47s` (`21/21` Lattice nodes, `0` failures, `DEV = 2,620.36s <= 7,200.0s`, **`VAL = 0.0s`**, **`0` lockbox calls spent**):
+
+- `search-g1`: `16` base + `12` self-repaired = `28/32`, `distinct = 0.9643`, `0.0%` trunc, `0` think hits.
+- `cluster_gate_g1` (certified Noble `.so` `rsi_paired_gate`): admitted all 3 target clusters `[1, 2, 3]` (`c1: 0/6 -> 2/6 +2W:0L`, `c2: 6/6 -> 6/6`, `c3: 1/6 -> 6/6 +5W:0L`, `0` coding/chat losses).
+- `DEV_GUARD_48` stopped cleanly on seed variance (`+4W:3L, p1 = 0.50`, `HOLD_STAY_DEV`, `0.0s` VAL). Zero code/instrument defects; rolling fresh seed `v28` (`--base-seed 2028113201`, `108` prior manifests `v1..v27` excluded) with the identical `--replay-t1-ratio 1` + `v26` winning stack.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
