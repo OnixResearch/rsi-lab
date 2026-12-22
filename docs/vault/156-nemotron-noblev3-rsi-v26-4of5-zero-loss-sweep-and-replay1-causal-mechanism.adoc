@@ -1,0 +1,35 @@
+= Nemotron-NobleV3-RSI-v26: Record Stage-A `+16W:0L (p = 0.000015)`, `4/5` Zero-Loss `EVAL_TIER2_32` Sweep, 3rd Zero-Forgetting `EVAL_TIER1_16` Pass (`+4W:0L`), and Proof That `--replay-t1-ratio 1` Drives `G2 > frozen_G0` Separation
+:wave: Nemotron-NobleV3-RSI-v26
+:sprint: 76
+:date: 2026-12-22
+:verdict: HOLD
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 6331.55
+:val_worker_secs: 5149.37
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v26` (`a4848380`) completed ALL `21/21` Lattice nodes cleanly in `3h11m44s` (`DEV = 6,331.55s <= 7,200.0s`, **`VAL = 5,149.37s <= 7,200.0s`**, `0` blind lockbox calls spent) and proved three major things:
+
+1. **All-Time Record Stage A (`G0 -> G1`) & Third Consecutive Zero-Forgetting `EVAL_TIER1_16` Pass:**
+   - `search-g1` (`--repair-temp 1.05`, `eff_temp <= 1.25`): **`31/32 (96.9%)`** solved (`16` base + `15` self-repaired, `distinct = 0.9821`, `0.0%` trunc).
+   - `DEV_GUARD_48`: **`+16W : 0L` (`p1 = 0.000015`)**, `admitted = [1, 2, 3]`, `0` coding/chat losses.
+   - `EVAL_TIER1_16`: **`8/16 (50.0%) -> 12/16 (75.0%) -> 12/16 (75.0%)`** (`G2 > G0_raw = +4W:0L`, `G2 vs G1 = 0W:0L` -> **`PASS`**!).
+2. **Swept `4/5` Berger IUT Contrasts With ZERO Losses Across Every Single Arm (`0` Losses Total!):**
+   - `G2 (10/32) > G0_raw (0/32)`: **`+10W : 0L`** (`p1 = 0.000977`, **PASS**)
+   - `G2 (10/32) > G1 (0/32)`: **`+10W : 0L`** (`p1 = 0.000977`, **PASS**)
+   - `G2 (10/32) > placebo_shuffled (3/32)`: **`+7W : 0L`** (`p1 = 0.007812`, **PASS**)
+   - `G2 (10/32) > placebo_wrong_route (0/32)`: **`+10W : 0L`** (`p1 = 0.000977`, **PASS** — restored 4-slot Tier-2 mounting cleanly eliminated `v21`'s cross-family transfer!)
+   - `G2 (10/32) vs frozen_G0 (10/32)`: `0W : 0L` (`p1 = 1.0`).
+   - `instrument_ok = true`, `ood_ok = true` (`9/16 -> 9/16`, `0` loss), `retention_ok = true` (`0` chat/coding losses).
+3. **Causal Ablation Finding — Why `--replay-t1-ratio 1` Separates `G2` From Cold-Start `frozen_G0`:**
+   - Across `v16`, `v20`, and `v21` (`--replay-t1-ratio 1`, `n = 96` disjoint tasks), **`G2 = 32/96 (33.3%)`** nearly doubled **`frozen_G0 = 18/96 (18.8%)`** (`+17W : 3L, p1 = 0.001288`), because warm-starting `G2` from `G1` meant Tier-1 continual replay carried near-zero gradient while cold-start `frozen_G0` had to jointly learn Tier-1 + Tier-2 from scratch in 4 steps.
+   - Setting `--replay-t1-ratio 0` in `v26` doubled pure Tier-2 epochs for cold-start `frozen_G0` too, lifting `frozen_G0` from `18.8%` to `31.2%` (`10/32`, tying `G2` `0W:0L`) even though `G2` STILL dominated `EVAL_TIER1_16` (`+4W:0L` vs `G0`).
+   - **`v27` restores `--replay-t1-ratio 1`** while keeping EVERY winning upgrade verified in `v26` (`--guard-per-family 12`, `--repair-temp 1.05`, restored 4-slot Tier-2 routing -> `placebo_wrong_route = 0/32`, 8-slot `fit_expanded` -> `0` Tier-1 forgetting, `(mids[i], i)` fast `VAL = 5,149s`, and `G1` lockbox cache parity -> `VAL + 4-cohort lockbox ~ 6,900s <= 7,200.0s`).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.

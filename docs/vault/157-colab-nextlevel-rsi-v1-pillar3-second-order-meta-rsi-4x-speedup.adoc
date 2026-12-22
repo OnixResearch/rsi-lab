@@ -1,0 +1,22 @@
+= Sprint 77 `colab-nextlevel-rsi-v1` (Pillar 3): First Live Second-Order Code-Level Meta-RSI on Google Colab (`NVIDIA L4`, `7.53x -> 29.69x` Unseen RSI Kernel Speedup)
+:wave: colab-nextlevel-rsi-v1
+:sprint: 77
+:date: 2026-12-22
+:verdict: DEV_PILLAR3_PASS
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+
+== Bottom Line
+
+Running concurrently alongside Sprint 76 `Nemotron-NobleV3-RSI-v26` via `OnixResearch/colab-gpu-pool` (`DataClassification::AnonymizedExternalOk`, strictly DEV-only, `0%` VAL/lockbox overlap, `0` teacher calls), **Arm 3 (`colab-account-3`, `NVIDIA L4 24GB`, `Qwen2.5-Coder-3B-Instruct`, `114.7s` GPU time, `$0.05` cost)** completed our first live **Second-Order Code-Level Meta-RSI** loop (`tools/nemotron-rsi/colab_nextlevel_bundle/colab_meta_rsi_optimizer.py`):
+
+- **Self-Optimization on Own RSI Core Loops:** `G0` optimized 2 core RSI hot loops passing BOTH `100%` exact numerical parity (`atol = 1e-5`) and live `>= 2.0x` speedup (`meta_train_sliding_surprise: 43.86x`, `meta_train_sparse_cosine: 77.06x`), then consolidated those verified code optimizations into its own LoRA weights (`2` steps, `kl = 0.000845`, `0` teacher calls) -> **`G1_meta`**.
+- **Unseen Held-Out Meta-RSI Guard (`4` unseen RSI/inference micro-kernels):**
+  - Untrained **`G0`**: `2/4` passed (`kv_cache_hit_count: 28.65x`, `count_novel_repair_tokens: 112.30x`; failed `ledger_range_totals` and `topk_skill_indices`), **geomean speedup = `7.53x`**.
+  - Self-trained **`G1_meta`**: **`3/4` passed (`+2W : 1L`, net `+1`)**, unlocking BOTH **`ledger_range_totals` (`95.38x`)** AND **`topk_skill_indices` (`283.69x`)** while retaining `kv_cache_hit_count` (`28.71x`), lifting **geometric mean speedup `3.94x` from `7.53x -> 29.69x`**!
+- Arms 1 & 2 (`colab-primary`, `colab-account-2`) hit transient Colab `503 ResourceExhausted` retrying `a100_80g/a100_40g` without `t4_16g` fallback. Fixed in `colab-nextlevel-rsi-v2` (`0740da4b`) with `--tiers l4_24g,t4_16g,a100_40g` + automatic `bf16`/`fp16` detection in `colab_rsi_core.py`.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `colab-gpu-pool`, `lattice@9a7219a7` clean.
