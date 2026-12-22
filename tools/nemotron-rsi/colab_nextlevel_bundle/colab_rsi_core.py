@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+from contextlib import contextmanager
+import copy
 from dataclasses import dataclass
 import gc
 import json
 import math
 import random
 import re
-from typing import Any, Mapping, Sequence
+import signal
+from typing import Any, Iterator, Mapping, Sequence
 
 SYSTEM_PROMPT_CODE = (
     "You are an expert algorithms & systems engineer. "
@@ -70,22 +73,46 @@ def audit_python_ast(code: str, fn_name: str) -> tuple[bool, str]:
     return True, ""
 
 
-def verify_task(task: DevTask, raw_text: str) -> tuple[bool, str]:
+@contextmanager
+def time_limit(seconds: int) -> Iterator[None]:
+    """Fail-closed SIGALRM wall-clock guard so untrusted candidate code cannot hang a Colab GPU lease."""
+    if not hasattr(signal, "SIGALRM") or seconds <= 0:
+        yield
+        return
+
+    def _on_alarm(_signum: int, _frame: Any) -> None:
+        raise TimeoutError(f"candidate execution timed out after {seconds}s")
+
+    prev_handler = signal.signal(signal.SIGALRM, _on_alarm)
+    prev_timer = signal.alarm(int(seconds))
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, prev_handler)
+        if prev_timer > 0:
+            signal.alarm(prev_timer)
+
+
+def verify_task(task: DevTask, raw_text: str, *, timeout_secs: int = 2) -> tuple[bool, str]:
     code = extract_python_code(raw_text)
     ok_ast, err_ast = audit_python_ast(code, task.fn_name)
     if not ok_ast:
         return False, err_ast
     ns: dict[str, Any] = {"__builtins__": __builtins__}
     try:
-        exec(compile(code, "<candidate>", "exec"), ns, ns)  # noqa: S102
+        with time_limit(timeout_secs):
+            exec(compile(code, "<candidate>", "exec"), ns, ns)  # noqa: S102
     except Exception as exc:  # noqa: BLE001
         return False, f"Runtime error on import: {type(exc).__name__}: {exc}"
     fn = ns.get(task.fn_name)
     if not callable(fn):
         return False, f"`{task.fn_name}` is not callable"
     for idx, (args, expected) in enumerate(task.cases):
+        call_args = copy.deepcopy(args)
         try:
-            got = fn(*args)
+            with time_limit(timeout_secs):
+                got = fn(*call_args)
         except Exception as exc:  # noqa: BLE001
             return False, f"Case {idx} raised {type(exc).__name__}: {exc}"
         if got != expected:
@@ -352,7 +379,12 @@ def train_kl_lora_adapter(
 
     model.set_adapter(adapter_name)
     model.train()
-    model.gradient_checkpointing_enable()
+    try:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    except TypeError:
+        model.gradient_checkpointing_enable()
+    if hasattr(model, "enable_input_require_grads"):
+        model.enable_input_require_grads()
     model.config.use_cache = False
     trainable = [p for n, p in model.named_parameters() if p.requires_grad and f".{adapter_name}." in n]
 

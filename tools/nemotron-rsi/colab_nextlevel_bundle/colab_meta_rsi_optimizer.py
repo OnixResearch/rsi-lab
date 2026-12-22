@@ -16,6 +16,7 @@ Strictly DEV-only (`DataClassification::AnonymizedExternalOk`, `teacher_calls = 
 from __future__ import annotations
 
 import argparse
+import copy
 from dataclasses import dataclass
 import json
 import math
@@ -58,7 +59,14 @@ def _values_close(a: Any, b: Any, atol: float = 1e-5) -> bool:
     return a == b
 
 
-def verify_and_bench_opt(task: OptTask, raw_text: str, *, bench_iters: int = 3) -> tuple[bool, float, str]:
+def verify_and_bench_opt(
+    task: OptTask,
+    raw_text: str,
+    *,
+    bench_iters: int = 3,
+    case_timeout_secs: int = 2,
+    bench_timeout_secs: int = 5,
+) -> tuple[bool, float, str]:
     code = core.extract_python_code(raw_text)
     ok_ast, err_ast = core.audit_python_ast(code, task.fn_name)
     if not ok_ast:
@@ -68,7 +76,8 @@ def verify_and_bench_opt(task: OptTask, raw_text: str, *, bench_iters: int = 3) 
     ns_cand: dict[str, Any] = {"__builtins__": __builtins__}
     exec(compile(task.slow_code, "<slow_ref>", "exec"), ns_slow, ns_slow)  # noqa: S102
     try:
-        exec(compile(code, "<cand_opt>", "exec"), ns_cand, ns_cand)  # noqa: S102
+        with core.time_limit(case_timeout_secs):
+            exec(compile(code, "<cand_opt>", "exec"), ns_cand, ns_cand)  # noqa: S102
     except Exception as exc:  # noqa: BLE001
         return False, 0.0, f"import_err:{type(exc).__name__}: {exc}"
 
@@ -77,31 +86,45 @@ def verify_and_bench_opt(task: OptTask, raw_text: str, *, bench_iters: int = 3) 
     if not callable(cand_fn):
         return False, 0.0, "not_callable"
 
-    # 1. Exact correctness check across all edge-case test inputs
+    # 1. Exact correctness check across all edge-case test inputs (deep-copied so in-place mutation never leaks)
     for idx, args in enumerate(task.test_cases):
-        expected = slow_fn(*args)
+        expected = slow_fn(*copy.deepcopy(args))
+        cand_args = copy.deepcopy(args)
         try:
-            got = cand_fn(*args)
+            with core.time_limit(case_timeout_secs):
+                got = cand_fn(*cand_args)
         except Exception as exc:  # noqa: BLE001
             return False, 0.0, f"case_{idx}_err:{type(exc).__name__}: {exc}"
         if not _values_close(got, expected, atol=task.atol):
             return False, 0.0, f"case_{idx}_mismatch: expected={expected!r} got={got!r}"
 
-    # 2. Exact parity + live wall-clock benchmark on large workload
-    exp_b = slow_fn(*task.bench_args)
-    got_b = cand_fn(*task.bench_args)
+    # 2. Exact parity + live wall-clock benchmark on large workload (deep-copied outside timing window!)
+    exp_b = slow_fn(*copy.deepcopy(task.bench_args))
+    cand_bench_args = copy.deepcopy(task.bench_args)
+    try:
+        with core.time_limit(bench_timeout_secs):
+            got_b = cand_fn(*cand_bench_args)
+    except Exception as exc:  # noqa: BLE001
+        return False, 0.0, f"bench_err:{type(exc).__name__}: {exc}"
     if not _values_close(got_b, exp_b, atol=task.atol):
         return False, 0.0, "bench_parity_mismatch"
 
     t_slow_runs = []
     t_cand_runs = []
     for _ in range(bench_iters):
+        slow_in = copy.deepcopy(task.bench_args)
         t0 = time.perf_counter()
-        slow_fn(*task.bench_args)
+        slow_fn(*slow_in)
         t_slow_runs.append(time.perf_counter() - t0)
-        t1 = time.perf_counter()
-        cand_fn(*task.bench_args)
-        t_cand_runs.append(time.perf_counter() - t1)
+
+        cand_in = copy.deepcopy(task.bench_args)
+        try:
+            with core.time_limit(bench_timeout_secs):
+                t1 = time.perf_counter()
+                cand_fn(*cand_in)
+                t_cand_runs.append(time.perf_counter() - t1)
+        except Exception as exc:  # noqa: BLE001
+            return False, 0.0, f"bench_err:{type(exc).__name__}: {exc}"
 
     slow_med = sorted(t_slow_runs)[len(t_slow_runs) // 2]
     cand_med = max(1e-9, sorted(t_cand_runs)[len(t_cand_runs) // 2])

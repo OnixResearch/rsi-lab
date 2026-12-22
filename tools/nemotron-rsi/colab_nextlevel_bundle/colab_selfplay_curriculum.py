@@ -13,6 +13,7 @@ Strictly DEV-only (`DataClassification::AnonymizedExternalOk`, `teacher_calls = 
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import random
@@ -84,7 +85,8 @@ def validate_proposed_task(obj: dict[str, Any], task_id: str, domain: str) -> tu
 
     ns: dict[str, Any] = {"__builtins__": __builtins__}
     try:
-        exec(compile(ref_code, "<proposed_ref>", "exec"), ns, ns)  # noqa: S102
+        with core.time_limit(2):
+            exec(compile(ref_code, "<proposed_ref>", "exec"), ns, ns)  # noqa: S102
     except Exception as exc:  # noqa: BLE001
         return None, f"ref_import_err:{type(exc).__name__}"
     fn = ns.get(fn_name)
@@ -95,8 +97,10 @@ def validate_proposed_task(obj: dict[str, Any], task_id: str, domain: str) -> tu
     outputs_seen: set[str] = set()
     for raw_in in test_inputs[:8]:
         args = tuple(raw_in) if isinstance(raw_in, list) else (raw_in,)
+        call_args = copy.deepcopy(args)
         try:
-            res = fn(*args)
+            with core.time_limit(2):
+                res = fn(*call_args)
         except Exception as exc:  # noqa: BLE001
             return None, f"ref_exec_err:{type(exc).__name__}"
         # Require JSON-serializable deterministic scalar/list output
