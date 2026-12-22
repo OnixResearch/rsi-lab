@@ -1,0 +1,24 @@
+= Nemotron-NobleV3-RSI-v25: `--repair-temp 1.05` Delivers Record `30/32 (93.8%)` Stage-A Search & `1/6 -> 6/6` `ct_fold` Lift, Clean `DEV_GUARD_40` Headroom Stop (`2,271s` DEV, `0.0s` VAL)
+:wave: Nemotron-NobleV3-RSI-v25
+:sprint: 76
+:date: 2026-12-22
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2270.61
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v25` (`33b257a5`) validated our Stage-0-hardened `--repair-temp 1.05` (`eff_temp <= 1.25`) search recipe in `37m58s` (`21/21` Lattice nodes, `0` failures, `DEV = 2,270.61s <= 7,200.0s`, **`VAL = 0.0s`**, **`0` lockbox calls spent**):
+
+- **`search-g1` Record Recovery:** `12` base solves + **`18` self-repaired misses = `30/32 (93.8%)`**, `distinct_ratio = 0.9375`, `0.0%` trunc, `0` raw think hits (`426.09s`).
+- **`cluster_gate_g1` (Certified Noble `.so` `rsi_paired_gate`):** `c3` (`ct_fold`) jumped **`1/6 (16.7%) -> 6/6 (100%, +5W:0L)`** and `c2` (`tlv_frame`) held **`6/6 (100%)`** (`admitted = [2, 3]`, `0` coding/chat losses).
+- **Clean DEV-Only Headroom Stop:** On `DEV_GUARD_40` (`n = 10/fam`), `tlv_frame` was already `10/10 -> 10/10` (`0` headroom) and `ct_fold` had only `5` unsolved tasks (`5/10 -> 7/10`, `+3W:1L`, `p1 = 0.3125`), tripping `guard_ok = false` cleanly on DEV with `0.0s` VAL spent.
+- **Fix for `v26`:** Restore **`--guard-per-family 12`** (`DEV_GUARD_48`, proven in `v20` with `+6W:0L, p1 = 0.0156` and `DEV = 6,419s <= 7,200.0s`, only `~60s` extra DEV) to give `ct_fold` `+20%` headroom while keeping `--repair-temp 1.05`, `--replay-t1-ratio 0`, restored 4-slot Tier-2 routing, symmetric 2-fix Stage-B gate, and `G1` lockbox caching on fresh seed `2028113001` (`100` prior manifests `v1..v25` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
