@@ -1,0 +1,24 @@
+= Nemotron-NobleV3-RSI-v23: Fast Stage-A Seed-Variance Stop (`HOLD_STAY_DEV`, `2,269s` DEV, `0.0s` VAL, `0` Lockbox Calls)
+:wave: Nemotron-NobleV3-RSI-v23
+:sprint: 76
+:date: 2026-12-22
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2269.22
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v23` (`0c30446f`) completed cleanly in `37m56s` (`21/21` Lattice nodes, `0` failures, `DEV = 2,269.22s <= 7,200.0s`, **`VAL = 0.0s`**, **`0` lockbox calls spent**), stopping fail-closed at Node 3 (`g1-dev-gate` -> `HOLD_STAY_DEV`) due to Stage-A seed variance on `--base-seed 2028112701`:
+
+- `search-g1`: `16` base solves + `13` self-repaired misses (`29/32`, `distinct = 0.9655`, `0.0%` trunc, `0` think hits).
+- `cluster_gate_g1` (certified triple-kernel Noble `.so` `rsi_paired_gate`): `c3` (`ct_fold`) admitted (`3/6 -> 5/6, +2W:0L`), `c2` (`tlv_frame`) held `4/6 -> 4/6` (`0W:0L`, `1` task shy of the `>= 0.75` ceiling rule), `c1` (`slab_op`) `1/6 -> 0/6`, `c0` (`q4_dot`) `3/6 -> 1/6`.
+- With only `1` admitted cluster (`[3] < 2`), `DEV_GUARD_40` still gained `+4W:1L` (`+7.5 pp`, `0` coding/chat losses, `0.0%` trunc), and `g1-dev-gate` properly halted on DEV with `0.0s` VAL spent.
+- No code defects occurred (`instrument_ok = true`, `retention_ok = true`, `route_ok = true`, `difficulty_ok = true`). Proceeding immediately to fresh seed `v24` (`--base-seed 2028112801`, `92` prior manifests `v1..v23` excluded) with the identical validated `--replay-t1-ratio 0` + restored 4-slot Tier-2 + symmetric 2-fix gate recipe.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
