@@ -328,7 +328,7 @@ def run_inner_search_loop(
                     turn_idx=turn,
                     helper_snippets=helpers,
                 )
-            eff_temp = min(1.0, repair_temp + (0.12 if stuck else 0.0))
+            eff_temp = min(1.25, repair_temp + (0.12 if stuck else 0.0))
             jobs.append((idx, task, prompt0, rprompt, len(helpers), prior_code, eff_temp))
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:

@@ -8,7 +8,7 @@
 
 ## 1. Hypotheses & Changes From `v24` (Vault Note 154)
 
-`v24` tripped Node 1's fail-closed `distinct_ratio >= 0.90` gate in `7m34s` (`distinct = 0.8772`, `453s` DEV, `0.0s` VAL) at `--repair-temp 0.95`. `v25` raises `--repair-temp` symmetrically from `0.95` to **`1.05`** across `prepare-corpus`, `search-g1`, and `search-stage-b` (same `3` repair turns, `100%` symmetric across `G1` and `frozen_G0`) with zero code changes from `0c30446f`, on fresh seed `2028112901` (`96` prior manifests `v1..v24` excluded).
+`v24` tripped Node 1's fail-closed `distinct_ratio >= 0.90` gate in `7m34s` (`distinct = 0.8772`, `453s` DEV, `0.0s` VAL) at `--repair-temp 0.95`. Stage-0 review caught that `tools/nemotron-rsi/sleep_scale_stage.py:331` clamped `eff_temp` at `1.0` (crippling the `+0.12` stuck anti-anchoring boost!). `v25` raises the `eff_temp` clamp ceiling from `1.0` to `1.25` and raises `--repair-temp` symmetrically from `0.95` to **`1.05`** (`1.17` when stuck) across `prepare-corpus`, `search-g1`, and `search-stage-b` (same `3` repair turns, `100%` symmetric across `G1` and `frozen_G0`) on fresh seed `2028112901` (`96` prior manifests `v1..v24` excluded).
 
 ## 2. Splits, Zero-Overlap Hygiene & Compute Caps
 
