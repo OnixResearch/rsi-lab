@@ -13,6 +13,7 @@ Strictly DEV-only (`DataClassification::AnonymizedExternalOk`, `teacher_calls = 
 from __future__ import annotations
 
 import argparse
+import ast
 import copy
 import hashlib
 import json
@@ -24,11 +25,10 @@ from typing import Any, Sequence
 import colab_rsi_core as core
 
 PROPOSER_SYSTEM_PROMPT = (
-    "You are an expert algorithmic problem designer. "
-    "Emit ONLY these three sections in exact order:\n"
-    "SPEC:\n<2-4 clear sentences describing the function signature, inputs, and exact math/algorithm>\n"
-    "```python\n<complete self-contained Python 3 function def ...>\n```\n"
-    "```json\n<JSON array of 6 diverse argument-lists, e.g. [[[1,2,3]], [[4,5]], ...]>\n```"
+    "You are an expert algorithmic problem designer. Emit ONLY these 3 exact sections following this example:\n"
+    "SPEC:\nImplement `mix_bytes(xs: list[int]) -> int`. XOR each byte `x` at index `i` with `(i * 7 + 13) & 0xFF` and return the sum modulo 65536.\n"
+    "```python\ndef mix_bytes(xs: list[int]) -> int:\n    return sum(((x ^ (i * 7 + 13)) & 0xFF) for i, x in enumerate(xs)) & 0xFFFF\n```\n"
+    "```json\n[[[1, 2, 3]], [[10, 20, 30]], [[255, 0, 128]], [[7, 7, 7, 7]], [[100, 200]], [[42, 99]]]\n```"
 )
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.S | re.I)
@@ -72,10 +72,16 @@ def extract_proposal_sections(raw: str) -> dict[str, Any] | None:
         lb, rb = jtxt.find("["), jtxt.rfind("]")
         if lb < 0 or rb <= lb:
             return None
+        snippet = jtxt[lb : rb + 1]
         try:
-            test_inputs = json.loads(jtxt[lb : rb + 1])
+            test_inputs = json.loads(snippet)
         except json.JSONDecodeError:
-            return None
+            try:
+                test_inputs = ast.literal_eval(snippet)
+            except (SyntaxError, ValueError):
+                return None
+        if isinstance(test_inputs, tuple):
+            test_inputs = list(test_inputs)
         if not isinstance(test_inputs, list):
             return None
         return {"fn_name": fn_name, "spec": spec, "ref_code": ref_code, "test_inputs": test_inputs}

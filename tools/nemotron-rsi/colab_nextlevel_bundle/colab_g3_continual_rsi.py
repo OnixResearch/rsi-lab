@@ -408,7 +408,8 @@ def run_g3_experiment(args: argparse.Namespace) -> int:
     tok, model, lora_cfg = core.load_hf_peft_host(model_id, initial_adapter="init_stub")
 
     # Baseline G0 across ALL 3 tiers
-    g0_guard = {tier: _eval_tier(tok, model, corpus["guard"][tier], None, args.eval_batch_size) for tier in (1, 2, 3)}
+    mnt = int(args.max_new_tokens)
+    g0_guard = {tier: _eval_tier(tok, model, corpus["guard"][tier], None, args.eval_batch_size, max_new_tokens=mnt) for tier in (1, 2, 3)}
     print(f"[pillar1_g3] G0 guard: T1={sum(g0_guard[1])}/{len(g0_guard[1])} T2={sum(g0_guard[2])}/{len(g0_guard[2])} T3={sum(g0_guard[3])}/{len(g0_guard[3])}", flush=True)
 
     router = core.DynamicContinualRouter(tau=0.20)
@@ -419,7 +420,7 @@ def run_g3_experiment(args: argparse.Namespace) -> int:
         gen_tag = f"G{tier}"
         parent_router = router if tier > 1 else None
         by_fam, s_stats = _search_and_repair(
-            tok, model, corpus["search"][tier], router=parent_router, repair_turns=args.repair_turns, batch_size=args.eval_batch_size
+            tok, model, corpus["search"][tier], router=parent_router, repair_turns=args.repair_turns, batch_size=args.eval_batch_size, max_new_tokens=mnt
         )
         train_stats = []
         for base_fam in ("interval", "bitpack"):
@@ -446,7 +447,7 @@ def run_g3_experiment(args: argparse.Namespace) -> int:
                 prev_adapter_by_basefam[base_fam] = ad_name
 
         # Evaluate current generation on its target tier + continual retention on all prior tiers!
-        guard_scores = {tt: _eval_tier(tok, model, corpus["guard"][tt], router, args.eval_batch_size) for tt in range(1, tier + 1)}
+        guard_scores = {tt: _eval_tier(tok, model, corpus["guard"][tt], router, args.eval_batch_size, max_new_tokens=mnt) for tt in range(1, tier + 1)}
         gen_logs[gen_tag] = {
             "search": s_stats,
             "train": train_stats,
@@ -458,7 +459,7 @@ def run_g3_experiment(args: argparse.Namespace) -> int:
 
     # Matched-budget frozen_G0 control on Tier-3 (cold-start from G0, identical search turns & optimizer steps)
     fr_by_fam, fr_s_stats = _search_and_repair(
-        tok, model, corpus["search"][3], router=None, repair_turns=args.repair_turns, batch_size=args.eval_batch_size
+        tok, model, corpus["search"][3], router=None, repair_turns=args.repair_turns, batch_size=args.eval_batch_size, max_new_tokens=mnt
     )
     fr_router = core.DynamicContinualRouter(tau=0.20)
     fr_train = []
@@ -482,7 +483,7 @@ def run_g3_experiment(args: argparse.Namespace) -> int:
         if pairs:
             fam_prompts = [t.prompt for t in corpus["search"][3] if t.family == fam_key]
             fr_router.add_slot(ad_name, fam_prompts, tier=3, family=fam_key)
-    fr_t3_ok = _eval_tier(tok, model, corpus["guard"][3], fr_router, args.eval_batch_size)
+    fr_t3_ok = _eval_tier(tok, model, corpus["guard"][3], fr_router, args.eval_batch_size, max_new_tokens=mnt)
 
     g3_t3_ok = gen_logs["G3"]["guard_ok_raw"]["T3"]
     g3_t2_ok = gen_logs["G3"]["guard_ok_raw"]["T2"]
@@ -539,6 +540,7 @@ def main() -> int:
     ap.add_argument("--lr", type=float, default=1.8e-4)
     ap.add_argument("--kl-beta", type=float, default=0.03)
     ap.add_argument("--eval-batch-size", type=int, default=4)
+    ap.add_argument("--max-new-tokens", type=int, default=384)
     args = ap.parse_args()
     if args.self_test:
         return run_self_test()
