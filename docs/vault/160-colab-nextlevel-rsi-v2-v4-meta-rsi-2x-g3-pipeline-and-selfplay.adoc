@@ -1,0 +1,25 @@
+= Sprint 77 `colab-nextlevel-rsi-v2..v4`: 2× Cross-Architecture Meta-RSI Verification (`4.0×` Speedup on Both `L4 BF16` & `T4 FP16`), Live `G0→G1→G2→G3` Warm-Start Pipeline (`216/216` LoRA Tensors), and Self-Play Parser Diagnostics
+:wave: colab-nextlevel-rsi-v4
+:sprint: 77
+:date: 2026-12-22
+:verdict: DEV_SUITE_COMPLETE
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+
+== Bottom Line
+
+Running strictly DEV-only (`DataClassification::AnonymizedExternalOk`, `0%` VAL/lockbox overlap, `0` teacher calls) across all 3 Google Colab Pro profiles via `OnixResearch/colab-gpu-pool` concurrently alongside Sprint 76 `Nemotron-NobleV3-RSI-v26..v29` on the DGX Spark fleet, `v2..v4` completed all 3 next-level pillars end-to-end with zero OOMs (`5/5` Lattice nodes clean in `v4`):
+
+1. **Pillar 3 — Second-Order Code-Level Meta-RSI (`2×` Independently Verified Across GPU Architectures & Precisions!):**
+   - `v1` (`NVIDIA L4 BF16`, `114.7s`, `$0.05`): `G0 = 2/4 (7.53×)` -> **`G1_meta = 3/4 (29.69×, +2W:1L, 3.94× speedup jump)`** on unseen RSI/inference micro-kernels (`ledger_range_totals 95.4×`, `topk_skill_indices 283.7×`).
+   - `v2` (`Tesla T4 FP16`, fresh seed `2029070302`, `378.1s`): `G0 = 2/4 (7.33×)` -> **`G1_meta = 3/4 (29.32×, +2W:1L, 4.00× speedup jump)`** (`ledger_range_totals 95.7×`, `topk_skill_indices 266.6×`).
+2. **Pillar 1 — `G0 → G1 → G2 → G3` Continual Stacking & Auto-Expanding Router (`v4`, `Tesla T4`, `1,640s`):**
+   - Verified end-to-end 3-generation pipeline + **216/216 LoRA tensors warm-copied across `G1 → G2 → G3`** + `DynamicContinualRouter` with **`0` Tier-1 forgetting (`3/6 → 3/6 → 3/6 → 3/6`)**.
+   - Quantified the `3B` capability floor: `Qwen2.5-Coder-3B` solves `T1` (`3/6`) but `0/6` on multi-round Feistel / 3D-DP `T2`/`T3` (requiring `7B/30B` capacity on A100/Sparks for `T2→T3` climb).
+3. **Pillar 2 — Autonomous Self-Play Curriculum (`v4`, `NVIDIA L4`, `261.7s`):**
+   - 1-shot fenced + `ast.literal_eval` proposer lifted parse success from `0%` (`v2`) → `31%` (`v3`, first valid self-proposed task) → **`62.5%` (`10/16` parsed in `v4`)**, isolating `7/10` remaining rejections to single-arg list wrapping (`ref_exec_err:TypeError/ValueError`, solvable by `inspect.signature` auto-unwrapping in `v5`).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `colab-gpu-pool`, `lattice@9a7219a7` clean.

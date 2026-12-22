@@ -28252,3 +28252,9 @@ All three standalone Live-Rust sealed evaluations ran on `gb10-node-2` under `sy
 - **Commits & Receipts:** Pre-VAL freeze `0eccd8b8` (`STAGE0_APPROVE`, `108` prior `v1..v27` manifests excluded); `45m42s` (`HOLD_STAY_DEV`, `0.0s` VAL); durable note `docs/vault/159-nemotron-noblev3-rsi-v28-ctfold-stage-a-lr14-fix.adoc`.
 - **Measured Receipts (`v28` → `HOLD_STAY_DEV`):** Admitted `[1, 2, 3]` (`0` coding/chat losses); `DEV_GUARD_48` `+6W:3L` (`slab_op` `1/12 → 5/12 [+4W:0L]`, `tlv_frame` `12/12`, while `ct_fold` caused all `3` losses in both `v27` and `v28`). Motivated lowering Stage-A `--lr 1.8e-4 → 1.4e-4` in `v29`.
 - **Upstream Friction:** `kiln: Raft quorum 503 on claim writes (aspen1 offline); lattice@9a7219a7, noble-lang@7cb81a55, environment-lab@275e495, data-lab@47599e42, inference-lab@1ee9f9b clean`.
+
+### Sprint 77 — `colab-nextlevel-rsi-v2..v4` (2× Cross-Architecture Meta-RSI `4.0×` Speedup on L4 BF16 & T4 FP16 + Live `G0→G1→G2→G3` Pipeline + Self-Play Diagnostics) (2026-12-22)
+
+- **Commits & Receipts:** `0740da4b` (`v2`), `372b26eb` (`v3`), `5286b944` (`v4`); `data/evidence/colab_nextlevel_rsi_v2/arm3_pillar3_meta.json`, `data/evidence/colab_nextlevel_rsi_v4/summary.json`; durable note `docs/vault/160-colab-nextlevel-rsi-v2-v4-meta-rsi-2x-g3-pipeline-and-selfplay.adoc`.
+- **Measured Receipts (`DEV_SUITE_COMPLETE`, `0` teacher calls, `0%` VAL/lockbox overlap):** Pillar 3 reproduced **`4.00×` unseen RSI kernel speedup (`7.33× → 29.32×`, `2/4 → 3/4`)** on `Tesla T4 FP16` matching `v1`'s `NVIDIA L4 BF16` (`7.53× → 29.69×`); Pillar 1 verified end-to-end `G0→G1→G2→G3` (`216/216` LoRA tensors warm-copied, `0` Tier-1 forgetting) and quantified the `3B` capability floor on `T2`/`T3`; Pillar 2 reached `62.5%` (`10/16`) fenced-proposal parsing on `L4` (`262s`).
+- **Upstream Friction:** `kiln: Raft quorum 503 on claim writes (aspen1 offline); colab-gpu-pool, lattice@9a7219a7 clean`.
