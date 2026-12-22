@@ -222,9 +222,10 @@ def load_hf_peft_host(model_id: str, *, initial_adapter: str = "init_stub") -> t
         tok.pad_token = tok.eos_token
     tok.padding_side = "left"
 
+    dtype = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else torch.float16
     base = AutoModelForCausalLM.from_pretrained(
         model_id,
-        torch_dtype=torch.bfloat16,
+        torch_dtype=dtype,
         device_map="auto",
         trust_remote_code=True,
     )
