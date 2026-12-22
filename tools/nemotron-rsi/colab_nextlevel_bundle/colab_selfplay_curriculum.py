@@ -25,11 +25,15 @@ import colab_rsi_core as core
 
 PROPOSER_SYSTEM_PROMPT = (
     "You are an expert algorithmic problem designer. "
-    "Output ONLY a valid JSON object inside a single ```json code block with exact keys: "
-    "`title`, `fn_name`, `spec`, `ref_code`, `test_inputs` (a JSON list of >= 6 argument-lists)."
+    "Emit ONLY these three sections in exact order:\n"
+    "SPEC:\n<2-4 clear sentences describing the function signature, inputs, and exact math/algorithm>\n"
+    "```python\n<complete self-contained Python 3 function def ...>\n```\n"
+    "```json\n<JSON array of 6 diverse argument-lists, e.g. [[[1,2,3]], [[4,5]], ...]>\n```"
 )
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.S | re.I)
+_PY_BLOCK_RE = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
+_DEF_NAME_RE = re.compile(r"^\s*def\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(", re.M)
 
 PROPOSER_DOMAINS: tuple[tuple[str, str], ...] = (
     (
@@ -51,7 +55,31 @@ PROPOSER_DOMAINS: tuple[tuple[str, str], ...] = (
 )
 
 
-def extract_json_object(raw: str) -> dict[str, Any] | None:
+def extract_proposal_sections(raw: str) -> dict[str, Any] | None:
+    """Parse plain fenced SPEC + ```python + ```json[test_inputs] (or legacy JSON object fallback)."""
+    py_m = _PY_BLOCK_RE.search(raw)
+    if py_m:
+        ref_code = py_m.group(1).strip()
+        fn_m = _DEF_NAME_RE.search(ref_code)
+        if not fn_m:
+            return None
+        fn_name = fn_m.group(1)
+        spec_raw = raw[: py_m.start()].strip()
+        spec = re.sub(r"^\s*SPEC\s*:\s*", "", spec_raw, flags=re.I).strip()
+        after_py = raw[py_m.end() :]
+        jm = _JSON_BLOCK_RE.search(after_py)
+        jtxt = jm.group(1).strip() if jm else after_py.strip()
+        lb, rb = jtxt.find("["), jtxt.rfind("]")
+        if lb < 0 or rb <= lb:
+            return None
+        try:
+            test_inputs = json.loads(jtxt[lb : rb + 1])
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(test_inputs, list):
+            return None
+        return {"fn_name": fn_name, "spec": spec, "ref_code": ref_code, "test_inputs": test_inputs}
+
     m = _JSON_BLOCK_RE.search(raw)
     txt = m.group(1).strip() if m else raw.strip()
     start = txt.find("{")
@@ -345,9 +373,9 @@ def run_selfplay_experiment(args: argparse.Namespace) -> int:
     seen_hashes: set[str] = set()
     reject_reasons: dict[str, int] = {}
     for idx, (dom, raw_p) in enumerate(zip(prop_domains, raw_props)):
-        obj = extract_json_object(raw_p)
+        obj = extract_proposal_sections(raw_p)
         if obj is None:
-            reject_reasons["json_parse_fail"] = reject_reasons.get("json_parse_fail", 0) + 1
+            reject_reasons["section_parse_fail"] = reject_reasons.get("section_parse_fail", 0) + 1
             continue
         task, reason = validate_proposed_task(obj, f"sp_{dom}_{idx:02d}", dom)
         if task is None:

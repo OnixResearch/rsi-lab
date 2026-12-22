@@ -339,8 +339,11 @@ def _search_and_repair(
     router: core.DynamicContinualRouter | None,
     repair_turns: int,
     batch_size: int,
+    max_new_tokens: int = 512,
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
-    t0_outs, _ = core.generate_routed(tok, model, [t.prompt for t in tasks], router, temperature=0.0, batch_size=batch_size)
+    t0_outs, _ = core.generate_routed(
+        tok, model, [t.prompt for t in tasks], router, temperature=0.0, max_new_tokens=max_new_tokens, batch_size=batch_size
+    )
     by_fam: dict[str, list[tuple[str, str]]] = {}
     pending: list[tuple[core.DevTask, str, str]] = []
     t0_ok = 0
@@ -363,7 +366,9 @@ def _search_and_repair(
         ]
         # Turn 1 uses current router; Turn 2 falls back to base_model (symmetric base self-fallback)
         rtr_use = router if turn == 1 else None
-        outs, _ = core.generate_routed(tok, model, rprompts, rtr_use, temperature=0.75 + 0.1 * turn, batch_size=batch_size)
+        outs, _ = core.generate_routed(
+            tok, model, rprompts, rtr_use, temperature=0.75 + 0.1 * turn, max_new_tokens=max_new_tokens, batch_size=batch_size
+        )
         nxt: list[tuple[core.DevTask, str, str]] = []
         for (t, _, _), raw in zip(pending, outs):
             ok, err = core.verify_task(t, raw)
@@ -382,8 +387,11 @@ def _eval_tier(
     tasks: Sequence[core.DevTask],
     router: core.DynamicContinualRouter | None,
     batch_size: int,
+    max_new_tokens: int = 512,
 ) -> list[bool]:
-    outs, _ = core.generate_routed(tok, model, [t.prompt for t in tasks], router, temperature=0.0, batch_size=batch_size)
+    outs, _ = core.generate_routed(
+        tok, model, [t.prompt for t in tasks], router, temperature=0.0, max_new_tokens=max_new_tokens, batch_size=batch_size
+    )
     return [core.verify_task(t, raw)[0] for t, raw in zip(tasks, outs)]
 
 
