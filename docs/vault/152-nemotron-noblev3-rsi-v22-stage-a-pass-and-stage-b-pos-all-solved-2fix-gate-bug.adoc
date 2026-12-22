@@ -1,0 +1,46 @@
+= Nemotron-NobleV3-RSI-v22: Clean Stage-A Pass (`+6W:0L, p1 = 0.0156`), `6/6` Stage-B `c0` + `6/6` `c2` Solve, and Fix for `stage_b_cluster_has_sufficient_fixes` False-Negative Gate
+:wave: Nemotron-NobleV3-RSI-v22
+:sprint: 76
+:date: 2026-12-22
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 3634.24
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v22` (`f37f7f7d`) passed Stage A cleanly (`DEV_GUARD_40`: `16/40 -> 22/40`, **`+6W:0L, p1 = 0.015625`**, `admitted = [2, 3]`, `0` coding/chat losses, `0.0%` trunc) and solved **`6/6 = 100%`** on BOTH `c0` (`q16_gemv_relu`: `4` Turn-0 + `2` fixes) and `c2` (`tlv_stream`: `0` Turn-0 + `6` fixes) in Stage-B DEV search (`g2_total_solved = 13/24`, `0.0%` trunc, `0` think hits), then tripped a clean DEV-only stop at Node 6 (`stage-b-sat-gate` -> `HOLD_STAY_DEV`, `DEV = 3,634.24s <= 7,200.0s`, **`VAL = 0.0s`**, **`0` lockbox calls spent**).
+
+=== Root Cause Found & Fixed for `v23`
+- In `tools/nemotron-rsi/routed_skill_v4_stage.py::stage_b_cluster_has_sufficient_fixes`, the `--stage-b-pos-all-solved` rule (`n_fixes >= 2 and (n_fixes + n_turn0) >= 3`) was inadvertently gated on `g1_admitted = True`. Because `c0` was not admitted in Stage A (`admitted = [2, 3]`), solving **`4/6` on Turn 0 + recovering `2/2` remaining misses (`6/6 = 100%`, max possible!)** was rejected as "insufficient fixes" (`g2_clusters_with_ge3 = [2]`), preventing Stage-B from ever running our new `--replay-t1-ratio 0` training recipe!
+- Fixed `stage_b_cluster_has_sufficient_fixes` so `pos_all_solved=True` qualifies any cluster with `n_fixes >= 2 and (n_fixes + n_turn0) >= 3` symmetrically across `G2` and `frozen_G0` (while keeping `n_fixes <= 1` strictly blocked), verified with a unit test in `tests/test_routed_skill_rsi_v4.py`.
+
+== Verified Aggregate Receipts (`v22`)
+
+[cols="2,1,2",options="header"]
+|===
+| Metric | Value | Notes
+
+| Verdict
+| `HOLD_STAY_DEV` (`0.0s` VAL, `0` lockbox calls)
+| Stopped at Node 6 (`stage-b-sat-gate`) due to `g1_admitted` false-negative on `c0` (`6/6` solved: `4` T0 + `2` fixes)
+
+| Stage A (`DEV_GUARD_40`)
+| `16/40 -> 22/40` (`+6W:0L, p1 = 0.015625`), `admitted = [2, 3]`
+| `distinct = 0.9672`, `0` coding/chat losses, `0.0%` trunc, certified triple-kernel Noble `.so` gate
+
+| Stage B Search (DEV)
+| `G1 = 13/24` (`c0 = 6/6 [4 T0 + 2 fix]`, `c2 = 6/6 [0 T0 + 6 fix]`, `c1 = 1/6`) vs `frozen_G0 = 14/24`
+| `0.0%` trunc, `0` think hits, `1,266.82s`
+
+| Budget Custody
+| `DEV = 3,634.24s <= 7,200.0s`; `VAL = 0.0s`; `lockbox_calls = 0`
+| `existing_campaign_alpha_spent = 0.0`, `84` prior manifests (`v1..v21`, `4,308` fps) excluded
+|===
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7` (`--resume latest` verified again cleanly with `2` cache hits), `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.

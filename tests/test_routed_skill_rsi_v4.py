@@ -506,9 +506,12 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
         # High-mastery admitted G1 (>=75% Turn-0 solved, e.g. 9/12 or 10/12) allows >=2 fixes (supports 4 steps <= 2.0 epochs)
         self.assertTrue(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=9, n_total=12, g1_admitted=True))
         self.assertTrue(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=10, n_total=12, g1_admitted=True))
-        # Non-admitted cluster (e.g. c2) or only 1 fix must stay blocked
+        # Non-admitted cluster (e.g. c2) or only 1 fix must stay blocked when pos_all_solved=False
         self.assertFalse(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=10, n_total=12, g1_admitted=False))
         self.assertFalse(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=1, n_turn0=11, n_total=12, g1_admitted=True))
+        # Under --stage-b-pos-all-solved, 6/6 solved (4 Turn-0 + 2 fixes) qualifies symmetrically even if g1_admitted=False, while 1 fix stays blocked
+        self.assertTrue(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=2, n_turn0=4, n_total=6, g1_admitted=False, pos_all_solved=True))
+        self.assertFalse(v4.stage_b_cluster_has_sufficient_fixes(n_fixes=1, n_turn0=5, n_total=6, g1_admitted=False, pos_all_solved=True))
 
         # Verify cross-cluster derangement works cleanly with active_cids including a 2-fix high-mastery cluster
         import routed_skill_v2_stage as v2

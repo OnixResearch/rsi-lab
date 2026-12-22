@@ -292,10 +292,10 @@ def stage_b_cluster_has_sufficient_fixes(
     g1_admitted: bool,
     pos_all_solved: bool = False,
 ) -> bool:
-    """Require >= 3 Stage-B fixes normally, or >= 2 when an admitted G1 parent solved >= 60% zero-shot (or >= 3 total solves under --stage-b-pos-all-solved)."""
+    """Require >= 3 Stage-B fixes normally, or >= 2 when >= 3 total solves exist under --stage-b-pos-all-solved (or an admitted G1 parent solved >= 60% zero-shot)."""
     if int(n_fixes) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
         return True
-    if g1_admitted and pos_all_solved and int(n_fixes) >= 2 and (int(n_fixes) + int(n_turn0)) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
+    if pos_all_solved and int(n_fixes) >= 2 and (int(n_fixes) + int(n_turn0)) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
         return True
     if g1_admitted and int(n_total) > 0 and int(n_fixes) >= 2 and (float(n_turn0) / float(n_total)) >= 0.60:
         return True
@@ -1785,7 +1785,14 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
             # `t1_ratio == 0` under 8-slot continual routing) — applied identically to G2 and frozen_G0!
             g2_sft_eff = list(g2_pos_c[cid]) + list(g2_rep_c[cid])
             g2_rep_eff = [] if t1_ratio == 0 else t1_rep_pool[: max(4, len(g2_sft_eff))]
-            if len(fr_pos_c[cid]) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
+            fr_ok = stage_b_cluster_has_sufficient_fixes(
+                n_fixes=len(fr_pos_c[cid]),
+                n_turn0=len(fr_rep_c[cid]),
+                n_total=t2_per_c,
+                g1_admitted=False,
+                pos_all_solved=True,
+            )
+            if fr_ok:
                 fr_sft_eff = list(fr_pos_c[cid]) + list(fr_rep_c[cid])
                 fr_rep_eff = [] if t1_ratio == 0 else t1_rep_pool[: max(4, len(fr_sft_eff))]
             else:
