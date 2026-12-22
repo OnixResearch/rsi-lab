@@ -18,6 +18,7 @@ pub mod lower;
 pub mod native_exec;
 pub mod port;
 pub mod proof;
+pub mod rlvr_m2_ultra;
 
 pub use ca_store::{
     compile_and_publish_nssa_to_ca_store, CaStoredKernelRecord, MantlePutReceipt,
@@ -42,6 +43,11 @@ pub use proof::{
     certify_and_publish_kernel_to_ca_store, derive_kernel_identity_ids, kernel_proof_module_name,
     verify_certified_kernel_from_ca_store, CertifiedCaKernelRecord, NobleProofError,
     NobleProofTools, EXPECTED_TRIPLE_KERNEL_TRUST_MODEL,
+};
+pub use rlvr_m2_ultra::{
+    compute_rlvr_reward, select_promoted_schedule, verify_rlvr_receipt, verify_tool_exec_receipt,
+    NobleRlvrAutotuneReceipt, NobleRlvrCandidate, NobleRlvrError, NobleVerifyExecReceipt,
+    NOBLE_RLVR_AUTOTUNE_SCHEMA_V1,
 };
 
 #[cfg(test)]
