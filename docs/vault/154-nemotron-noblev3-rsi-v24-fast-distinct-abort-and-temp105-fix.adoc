@@ -1,0 +1,22 @@
+= Nemotron-NobleV3-RSI-v24: Fast Node-1 Distinctness Abort (`distinct = 0.877 < 0.90` at `repair_temp = 0.95`, `453s` DEV, `0.0s` VAL) & Symmetric `--repair-temp 1.05` Fix
+:wave: Nemotron-NobleV3-RSI-v24
+:sprint: 76
+:date: 2026-12-22
+:verdict: VOID_HARNESS_DEFECT
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 453.23
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v24` (`d186143f`) tripped the fail-closed Node-1 (`search-g1`) distinctness gate in `7m34s` (`453.23s` DEV, **`0.0s` VAL**, **`0` lockbox calls spent**): `17` base solves + `11` recovered misses (`28/32`), `0.0%` trunc, `0` raw think hits, `distinct_ratio = 0.877193 < 0.90` (`50/57` distinct raw outputs across 3 repair turns at `--repair-temp 0.95`).
+
+=== Fix for `v25`
+- Raise `--repair-temp` symmetrically from `0.95` to **`1.05`** across `prepare-corpus`, `search-g1`, and `search-stage-b` (same `3` repair turns, `100%` symmetric across `G1` and `frozen_G0`) on fresh seed `2028112901` (`96` prior manifests `v1..v24` excluded), keeping our exact validated `--replay-t1-ratio 0` + restored 4-slot Tier-2 + symmetric 2-fix gate + `G1` lockbox cache recipe.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
