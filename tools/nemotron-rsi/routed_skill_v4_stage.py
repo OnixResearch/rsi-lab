@@ -308,6 +308,30 @@ def stage_b_frozen_cluster_admitted(*, net_vs_g0: int) -> bool:
     return int(net_vs_g0) > 0
 
 
+def stage_b_control_eligibility(
+    *,
+    cid: int,
+    fr_has_sufficient_t2_fixes: bool,
+    fr_sft_count: int,
+    pos_all_solved: bool,
+    g2_eligible: bool,
+    pl_sft_count: int,
+    preflight_upgraded_cids: set[int] | None,
+) -> tuple[bool, bool]:
+    """Return `(frozen_eligible, placebo_eligible)` symmetrically for Stage-B control training.
+
+    - Under `pos_all_solved`, `frozen_c{cid}` uses the exact same `stage_b_cluster_has_sufficient_fixes`
+      Tier-2 bar as `g2_c{cid}` (never wasting DEV GPU training Tier-1-only fallback adapters on clusters
+      with 0 Tier-2 solves).
+    - When Lazy-G2 preflight (`stage_b_g2_preflight_gate.json`) already selected `g2_strictly_upgraded`,
+      `placebo_c{cid}` only trains for upgraded clusters (exact 1:1 set used in `r_pl_shuf`).
+    """
+    fr_elig = bool(fr_has_sufficient_t2_fixes) if pos_all_solved else (int(fr_sft_count) >= MIN_RECOVERED_MISSES_PER_CLUSTER)
+    pl_in_scope = True if preflight_upgraded_cids is None else (int(cid) in preflight_upgraded_cids)
+    pl_elig = bool(g2_eligible and pl_in_scope and int(pl_sft_count) >= 2)
+    return fr_elig, pl_elig
+
+
 def validate_pooled_baseline_instruments(
     splits: Sequence[Mapping[str, Any]],
     *,
@@ -1820,6 +1844,14 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
     warmstart_map: dict[str, Any] = {}
 
     g2_eligible_set = set(g2_eligible_cids)
+    arms_mode = str(getattr(args, "stage_b_arms", "all"))
+    pf_upgraded_set: set[int] | None = None
+    pf_path = ws / "stage_b_g2_preflight_gate.json"
+    if arms_mode == "controls_only" and pf_path.is_file():
+        pf_data = json.loads(pf_path.read_text(encoding="utf-8"))
+        pf_raw = pf_data.get("g2_strictly_upgraded")
+        if isinstance(pf_raw, list) and pf_raw:
+            pf_upgraded_set = {int(c) for c in pf_raw}
     for cid in ALL_CIDS:
         g1_init = f"{rem_adapters}/g1/g1_c{cid}" if cid in r1.admitted_clusters else None
         warmstart_map[str(cid)] = {"init_from": g1_init, "g1_admitted": cid in r1.admitted_clusters}
@@ -1828,6 +1860,7 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
         t1_ratio = max(0, int(getattr(args, "replay_t1_ratio", 1)))
         pos_all_solved = bool(getattr(args, "stage_b_pos_all_solved", False))
         t1_rep_pool = [] if t1_ratio == 0 else (list(g1_pos_c[cid]) + list(g1_rep_c[cid][:4]))
+        fr_ok = False
         if pos_all_solved:
             # Arm-C recipe (DEV-verified in Sprint 70): keep ALL verified Stage-B solves (fixes + Turn-0)
             # in `pos` and cap prior-tier continual replay to `max(4, len(pos))` in `rep` (or empty when
@@ -1841,12 +1874,8 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
                 g1_admitted=False,
                 pos_all_solved=True,
             )
-            if fr_ok:
-                fr_sft_eff = list(fr_pos_c[cid]) + list(fr_rep_c[cid])
-                fr_rep_eff = [] if t1_ratio == 0 else t1_rep_pool[: max(4, len(fr_sft_eff))]
-            else:
-                fr_sft_eff = list(fr_pos_c[cid]) + list(fr_rep_c[cid]) + list(g1_pos_c[cid])
-                fr_rep_eff = [] if t1_ratio == 0 else list(g1_rep_c[cid])[: max(4, len(fr_sft_eff))]
+            fr_sft_eff = list(fr_pos_c[cid]) + list(fr_rep_c[cid])
+            fr_rep_eff = [] if t1_ratio == 0 else t1_rep_pool[: max(4, len(fr_sft_eff))]
             pl_sft_eff = list(pl_pos_c[cid]) + list(pl_rep_c[cid])
             pl_rep_eff: list[dict[str, Any]] = []
         else:
@@ -1854,6 +1883,7 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
             g2_rep_eff = list(g2_rep_c[cid]) if t1_ratio == 0 else interleave_stage_b_replay(t1_rep_pool, g2_rep_c[cid], t1_per_cycle=t1_ratio)
             # Un-handicapped cold-start frozen_G0: identical interleaved replay balance for 100% fair comparison!
             if len(fr_pos_c[cid]) >= MIN_RECOVERED_MISSES_PER_CLUSTER:
+                fr_ok = True
                 fr_sft_eff = list(fr_pos_c[cid])
                 fr_rep_eff = list(fr_rep_c[cid]) if t1_ratio == 0 else interleave_stage_b_replay(t1_rep_pool, fr_rep_c[cid], t1_per_cycle=t1_ratio)
             else:
@@ -1863,11 +1893,19 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
             pl_rep_eff = list(pl_rep_c[cid])
 
         g2_eligible = cid in g2_eligible_set
-        arms_mode = str(getattr(args, "stage_b_arms", "all"))
+        fr_eligible, pl_eligible = stage_b_control_eligibility(
+            cid=cid,
+            fr_has_sufficient_t2_fixes=fr_ok,
+            fr_sft_count=len(fr_sft_eff),
+            pos_all_solved=pos_all_solved,
+            g2_eligible=g2_eligible,
+            pl_sft_count=len(pl_sft_eff),
+            preflight_upgraded_cids=pf_upgraded_set,
+        )
         for tag, p_rows, r_rows, max_st, job_lr, init_dir, out_sub, shuf, eligible in (
             (f"g2_c{cid}", g2_sft_eff, g2_rep_eff, int(args.g2_steps), float(args.g2_lr), g1_init, "g2", False, g2_eligible),
-            (f"frozen_c{cid}", fr_sft_eff, fr_rep_eff, int(args.frozen_steps), float(args.frozen_lr), None, "frozen", False, len(fr_sft_eff) >= MIN_RECOVERED_MISSES_PER_CLUSTER),
-            (f"placebo_c{cid}", pl_sft_eff, pl_rep_eff, int(args.g2_steps), float(args.g2_lr), g1_init, "placebo", True, g2_eligible and len(pl_sft_eff) >= 2),
+            (f"frozen_c{cid}", fr_sft_eff, fr_rep_eff, int(args.frozen_steps), float(args.frozen_lr), None, "frozen", False, fr_eligible),
+            (f"placebo_c{cid}", pl_sft_eff, pl_rep_eff, int(args.g2_steps), float(args.g2_lr), g1_init, "placebo", True, pl_eligible),
         ):
             if arms_mode == "g2_only" and out_sub != "g2":
                 continue

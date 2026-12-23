@@ -1,0 +1,23 @@
+= Nemotron-NobleV3-RSI-v37: Zero-Loss Stage-A Pass (`+7W:0L`, `p = 0.0078`) & Double `+3W:0L` Stage-B Upgrade (`g2_c0` & `g2_c2`), Halted Fail-Closed `105.5s` Over DEV Cap (`0.0s` VAL)
+:wave: Nemotron-NobleV3-RSI-v37
+:sprint: 76
+:date: 2026-12-23
+:verdict: VOID_BUDGET_EXCEEDED_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 7305.53
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v37` (`953954be`, fresh seed `2028114101`, `144` prior manifests `v1..v36` excluded via `OnixResearch/data-lab @ c0944e6` with `0` violations) delivered our **2nd consecutive zero-loss Stage-A pass** (`--max-steps 5 --lr 1.35e-4 --kl-beta 0.09 --repair-turns 4`) AND strong dual-cluster Stage-B upgrades before tripping the fail-closed `7,200.0s` DEV budget cap by **`105.53s`** (`7,305.53s`, `0.0s` VAL, `0` lockbox calls):
+
+- **2-for-2 Zero-Loss Stage-A Recipe:** `search-g1 38/40 (95.0%, 0.0% trunc, 0.986 distinct, 504s)`, admitted `[1, 2, 3]` (`slab_op +2W:1L`, `tlv_frame 6/6`, `ct_fold +4W:0L`, `q4_dot 0W:0L`), and **`DEV_GUARD_48 +7W : 0L (+14.6 pp, p1 = 0.007812)`** with `0` coding/chat losses.
+- **Strong Stage-B Preflight:** `g2_c0` upgraded **`+3W : 0L`** and `g2_c2` upgraded **`+3W : 0L`** (`g2_strictly_upgraded = [0, 2]`).
+- **Exact `446s` Dead-Weight DEV Waste Found & Eliminated for `v38`:** `train_stage_b_controls_only` spent `242.22s` training `placebo_c1` (never mounted because `g2_c1` had already been rejected at Node 9 preflight!) plus `203.65s` training `frozen_c3` on Tier-1-only rows despite `0` Tier-2 solves. Adding `stage_b_control_eligibility` (pruning unused non-upgraded `placebo_c*` and symmetric `frozen_c*` Tier-2 eligibility) saves `~446s` DEV (`7,305s -> ~6,859s <= 7,200.0s`) with zero behavioral change, launching immediately in **`Nemotron-NobleV3-RSI-v38`** with our upgraded `noble-nssa-t2-ood` (`6` cohorts, `--strict-lockbox-gate`).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft quorum 503 (`aspen1` offline); `environment-lab@80b3600`, `data-lab@c0944e6`, `lattice@9a7219a7`, `noble-lang@7cb81a55` clean.

@@ -723,6 +723,29 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
             self.assertTrue(summary["ood_ok"])
             self.assertFalse(summary["frozen_ok"])
 
+    def test_stage_b_control_eligibility_prunes_unused_placebo_and_zero_t2_frozen(self) -> None:
+        # Cluster 1: frozen has 4 real T2 fixes (eligible!), but G2 preflight upgraded only {0, 2} -> placebo_c1 pruned!
+        fr1, pl1 = v4.stage_b_control_eligibility(
+            cid=1, fr_has_sufficient_t2_fixes=True, fr_sft_count=4, pos_all_solved=True,
+            g2_eligible=True, pl_sft_count=3, preflight_upgraded_cids={0, 2},
+        )
+        self.assertTrue(fr1)
+        self.assertFalse(pl1)
+        # Cluster 3: frozen has 0 T2 solves -> pruned symmetrically with G2!
+        fr3, pl3 = v4.stage_b_control_eligibility(
+            cid=3, fr_has_sufficient_t2_fixes=False, fr_sft_count=0, pos_all_solved=True,
+            g2_eligible=False, pl_sft_count=0, preflight_upgraded_cids={0, 2},
+        )
+        self.assertFalse(fr3)
+        self.assertFalse(pl3)
+        # Cluster 2: both frozen and placebo eligible when cid in preflight_upgraded_cids
+        fr2, pl2 = v4.stage_b_control_eligibility(
+            cid=2, fr_has_sufficient_t2_fixes=True, fr_sft_count=6, pos_all_solved=True,
+            g2_eligible=True, pl_sft_count=5, preflight_upgraded_cids={0, 2},
+        )
+        self.assertTrue(fr2)
+        self.assertTrue(pl2)
+
 
 if __name__ == "__main__":
     unittest.main()
