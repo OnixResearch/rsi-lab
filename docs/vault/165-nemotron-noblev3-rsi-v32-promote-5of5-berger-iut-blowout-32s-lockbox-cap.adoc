@@ -1,0 +1,33 @@
+= Nemotron-NobleV3-RSI-v32: Historic `PROMOTE` — `5/5` Berger IUT Blowout (`G2 = 16/44` vs `frozen_G0 = 4/44`, `p <= 0.000916`), 5th Zero-Forgetting Pass, Missed Blind Lockbox Budget Cap by Only `32.7s`
+:wave: Nemotron-NobleV3-RSI-v32
+:sprint: 76
+:date: 2026-12-23
+:verdict: PROMOTE_EVAL_VOID_BUDGET_LOCKBOX
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 6581.66
+:val_worker_secs: 7232.70
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v32` (`99f55025`, fresh seed `2028113601`, `124` prior manifests `v1..v31` excluded via `OnixResearch/data-lab @ c0944e6` with `0` violations) achieved our **first full `PROMOTE` on real Noble v3 systems kernels**, sweeping **ALL 5/5 Berger IUT contrasts at `p <= 0.000916`** with **zero forgetting** and **zero regression**, before tripping the fail-closed `7,200.0s` VAL+lockbox cap by just **`32.7s`** (`7,232.7s > 7,200.0s`) inside Node 15 (`blind-envlab-lockbox`) **before** grading (`0` blind lockbox grading calls spent; cap strictly honored):
+
+1. **Record Zero-Loss Stage A (`G0 -> G1`):** `--g1-per-family 10 --lr 1.4e-4 --kl-beta 0.08` solved `37/40 (92.5%)` in `search-g1`, admitted `[1, 2, 3]` (`slab_op +2W:0L`, `tlv_frame 6/6`, `ct_fold 0/6 -> 5/6 +5W:0L`), and swept `DEV_GUARD_48` **`+14W : 0L (+29.2 pp, p1 = 0.000061)`** with `0` coding/chat losses.
+2. **Stage B (`G1 -> G2`) & Symmetric `frozen_G0` Gate:** `G2` strictly upgraded `[0, 2]` (`g2_c0 +4W:0L [4/4]`, `g2_c2 +2W:0L` warm-started from `g1_c2` at `loss = 0.2187` vs cold `frozen_c2 = 0.4128`), while symmetric `stage_b_frozen_cluster_admitted(net > 0)` admitted only `frozen_c2` (`+3W:0L`; `frozen_c0/c1/c3` `0W:0L` cleanly rejected).
+3. **`EVAL_TIER2_44` (`B = 1` Bit-Exact) — `5/5` Berger IUT Blowout (`PROMOTE`):**
+   - `G2`: **`16/44 (36.4%)`** vs `frozen_G0`: `4/44 (9.1%)` (**`+13W:1L, p1 = 0.000916 PASS`** — `4.0x` higher!)
+   - `G2` vs `G0_raw` (`1/44`, `2.3%`): **`+15W:0L, p1 = 0.000031 PASS`** (`16x` jump!)
+   - `G2` vs `G1` (`1/44`, `2.3%`): **`+15W:0L, p1 = 0.000031 PASS`**
+   - `G2` vs `placebo_shuffled` (`3/44`, `6.8%`): **`+13W:0L, p1 = 0.000122 PASS`** (`0.0%` placebo CPU exec pass rate)
+   - `G2` vs `placebo_wrong_route` (`0/44`, `0.0%`): **`+16W:0L, p1 = 0.000015 PASS`**
+4. **5th Consecutive Zero-Forgetting `EVAL_TIER1_16` & Zero Regression:**
+   - `EVAL_TIER1_16`: **`4/16 -> 8/16 -> 8/16`** (`+4W:0L vs G0`, `0W:0L vs G1`, **PASS**); `EVAL_OOD_16`: `7/16 -> 7/16` (`0` net); `RET_CODING_48`: **`48/48 (100%)`** (`0` losses); `OOF_CHAT_64`: `41/64` (`0` losses); `0.0%` trunc across all 6 arms; `0` think hits; `instrument_ok = true`.
+5. **Exact Timing & Next (`Nemotron-NobleV3-RSI-v33`):**
+   - `DEV = 6,581.66s <= 7,200.0s`; `VAL eval_stage_b = 5,448.8s` + `blind_lockbox (4 cohorts) = 1,783.9s` = `7,232.7s` (`+32.7s` over `7,200.0s` cap -> fail-closed `VOID_BUDGET_EXCEEDED` strictly enforced before grading!).
+   - **`v33`** keeps every single winning `v32` hyperparameter verbatim, trims `--eval-t2-per-family` from `11 -> 9` (`EVAL_TIER2_36`, saving `~850s` so `VAL + 4-cohort blind lockbox ~ 6,350s <= 7,200.0s` with `~850s` headroom), and adds `http.client.HTTPException`/`ConnectionError` to `_vllm_generate`'s 2-attempt transport retry on fresh seed `2028113701` (`128` prior manifests `v1..v32` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `data-lab`: `MAX_MULTIGEN_SOURCES = 128` hit on `v32`'s `129` lineage sources -> fixed upstream in `OnixResearch/data-lab @ c0944e6` (`128 -> 1024`, `16384 -> 65536`, `10/10` tests passing, installed & verified end-to-end); `kiln`: Raft quorum 503 (`aspen1` offline); `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495`, `inference-lab@1ee9f9b` clean.

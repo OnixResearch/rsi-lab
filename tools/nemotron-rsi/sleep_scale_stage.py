@@ -18,6 +18,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -668,12 +669,12 @@ def _vllm_generate(
     )
     last_exc: Exception | None = None
     data = None
-    for _attempt in range(2):
+    for _attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=300.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             break
-        except (TimeoutError, urllib.error.URLError) as exc:
+        except (TimeoutError, urllib.error.URLError, http.client.HTTPException, ConnectionError) as exc:
             last_exc = exc
             time.sleep(2.0)
     if data is None:

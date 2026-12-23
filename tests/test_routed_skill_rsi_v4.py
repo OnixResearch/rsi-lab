@@ -556,6 +556,33 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
         self.assertTrue(v4.stage_b_frozen_cluster_admitted(net_vs_g0=1))
         self.assertTrue(v4.stage_b_frozen_cluster_admitted(net_vs_g0=3))
 
+    def test_vllm_generate_retries_remote_disconnected(self) -> None:
+        import http.client
+        from unittest import mock
+        import sleep_scale_stage as sss
+
+        calls = {"n": 0}
+        body = json.dumps({"choices": [{"message": {"content": "ok"}, "token_ids": [1], "finish_reason": "stop"}]}).encode("utf-8")
+
+        class _FakeResp:
+            def __enter__(self) -> "_FakeResp":
+                return self
+            def __exit__(self, *a: object) -> bool:
+                return False
+            def read(self) -> bytes:
+                return body
+
+        def _fake_urlopen(req: object, timeout: float = 0.0) -> _FakeResp:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise http.client.RemoteDisconnected("transient reset")
+            return _FakeResp()
+
+        with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen), mock.patch("time.sleep"):
+            r = sss._vllm_generate("http://127.0.0.1:9999/v1", "m", "hi", temperature=0.0, seed=42)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(r.text, "ok")
+
 
 if __name__ == "__main__":
     unittest.main()
