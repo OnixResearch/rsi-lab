@@ -1,0 +1,29 @@
+= Nemotron-NobleV3-RSI-v29: Stage-A `--lr 1.4e-4` Zero-Loss Fix (`ct_fold 0/6 -> 6/6`, `DEV_GUARD_48 +6W:0L`), 4th Consecutive Zero-Forgetting `EVAL_TIER1_16` Pass, `4,103s` Fast `VAL`, and Discovery of `frozen_G0` `net >= 0` Admission Asymmetry
+:wave: Nemotron-NobleV3-RSI-v29
+:sprint: 76
+:date: 2026-12-23
+:verdict: HOLD
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 6993.65
+:val_worker_secs: 4102.69
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v29` (`c20ec475`) completed ALL `21/21` Lattice nodes cleanly (`10` `--resume latest` cache hits after a transient SSH tunnel drop, `0` failures, `DEV = 6,993.65s <= 7,200.0s`, **`VAL = 4,102.69s <= 7,200.0s`**, `0` blind lockbox calls spent) and verified three key engineering gains plus one exact structural asymmetry:
+
+1. **Stage-A `--lr 1.4e-4` Cured `ct_fold` Overfitting Completely:**
+   - `c3` (`ct_fold`) jumped **`0/6 -> 6/6 (100%, +6W:0L)`**, `c2` (`tlv_frame`) held `6/6`, and `DEV_GUARD_48` swept **`+6W : 0L (p1 = 0.015625)`** with `0` coding/chat losses (down from `3L` in `v27`/`v28` at `1.8e-4`).
+2. **4th Consecutive Zero-Forgetting `EVAL_TIER1_16` Pass & `4,103s` Ultra-Fast `VAL`:**
+   - `EVAL_TIER1_16`: **`8/16 -> 10/16 -> 10/16`** (`+2W:0L vs G0`, `0W:0L vs G1`, **PASS**); `EVAL_OOD_16`: `7/16 -> 7/16` (`0` net); `0` chat/coding losses; `0.0%` trunc across all 6 arms; `0` think hits; `instrument_ok = true`.
+   - `EVAL_TIER2_32`: `G2 = 11/32 (34.4%)` beat `G0_raw` (`4/32`, `+8W:1L, p=0.0195 PASS`), `G1` (`4/32`, `+8W:1L, p=0.0195 PASS`), `placebo_wrong_route` (`0/32`, `+11W:0L, p=0.000488 PASS`), and led `placebo_shuffled` (`6/32`, `+6W:1L, p=0.0625`), while `frozen_G0 = 16/32 (50.0%)` led `G2` (`+1W:6L`).
+3. **Exact Root Cause Found on DEV Gate (`cluster_gate_frozen` vs `cluster_gate_g2`):**
+   - On `c2` (the sole cluster warm-started from an admitted `G1` parent `g1_c2`), `g2_c2` achieved `loss = 0.0634` (`5.6×` lower than cold `frozen_c2 = 0.3529`) and beat `frozen_c2` `2:1` on DEV `cg2`.
+   - However, **`cluster_gate_frozen` admitted ALL 4 clusters `[0, 1, 2, 3]` under a looser `net >= 0` rule** — including `frozen_c1` (`1W:1L, net=0`, trained on `g1_pos_c[1]` + 1 Tier-2 fix) and `frozen_c3` (`0W:0L, net=0`, trained on `g1_pos_c[3]` with `0/6` Tier-2 solves!) — whereas `G2` required strict `net >= 1` (`g2_c1` rejected at `0W:0L` despite `3/6` Tier-2 solves!) and `g2_c0` had `init_from = G0_raw` (no `G1` warm-start because `g1_c0` regressed `-2` in Stage A).
+   - **Next (`v30`):** (1) Align `cluster_gate_frozen` to the exact same `net_vs_g0 >= 1` admission bar as `G2` (eliminating `0W:0L` / `1W:1L` free adapters on `frozen_G0`), AND (2) investigate why `g1_c0` (`q4_dot`) regresses `-2` in Stage A so `g2_c0` ALSO inherits a warm-started `g1_c0` parent!
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft write quorum `503 fleet_cluster_quorum_unavailable` (`aspen1` offline); `lattice@9a7219a7` (`--resume latest` 10 cache hits cleanly), `noble-lang@7cb81a55`, `environment-lab@275e495`, `data-lab@47599e42`, `inference-lab@1ee9f9b` clean.
