@@ -1,0 +1,23 @@
+= Nemotron-NobleV3-RSI-v35: Fast `HOLD_STAY_DEV` (`2,475.33s` DEV, `0.0s` VAL) — Zero-Loss `DEV_GUARD_48` (`+3W:0L`, `+6.25 pp`, `p1 = 0.125`, 1 Win From `CONTINUE`)
+:wave: Nemotron-NobleV3-RSI-v35
+:sprint: 76
+:date: 2026-12-23
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2475.33
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v35` (`d513353c`, fresh seed `2028113901`, `136` prior manifests `v1..v34` excluded via `OnixResearch/data-lab @ c0944e6` with `0` violations) exited cleanly 1 win shy of `CONTINUE` on Stage-A DEV guard (`HOLD_STAY_DEV`, `2,475.33s` DEV, `0.0s` VAL, `0` lockbox calls):
+
+- **Zero Losses Across All 48 Guard Tasks + Coding + Chat:** `ct_fold` (`c3`) climbed `7/12 -> 10/12 (+3W:0L)`, `tlv_frame` (`c2`) held `11/12 (0L)`, `DEV_GUARD_48` hit **`+3W : 0L (+6.25 pp, p1 = 0.125)`** (passing the `>= 6.0 pp` gain bar and missing `p1 <= 0.10` by exactly 1 win), with `0` coding/chat losses, `0.0%` trunc, and `0.965` distinct.
+- **`search-g1 --repair-turns 4` Rescued `slab_op` Sample Floor:** `slab_op` (`c1`) trained on `3` verified solves (`vs < 2` skipped in `v34`), though `4` steps at `lr = 1.4e-4` under-converged `g1_c1` (`frob = 0.398`, `loss = 0.0892`, `0W:0L` on `cg1`), and `4` steps × `grad_accum=2` covered only `0.8` epochs on `10`-row clusters.
+- **Next (`Nemotron-NobleV3-RSI-v36`):** Zero code changes — bump Stage-A `--max-steps 4 -> 5` (`1.0` full epoch on `10`-row clusters and fuller `g1_c1` convergence) paired with gentler `--lr 1.35e-4 --kl-beta 0.09`, keeping exact `v32` Stage-B recipe + `EVAL_TIER2_36` on fresh seed `2028114001` (`140` prior manifests `v1..v35` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft quorum 503 (`aspen1` offline); `data-lab@c0944e6` (`141` sources audited cleanly), `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495` clean.
