@@ -1,0 +1,23 @@
+= Nemotron-NobleV3-RSI-v34: Fast `HOLD_STAY_DEV` (`2,336.06s` DEV, `0.0s` VAL) — `ct_fold` `6/6` & `tlv_frame +1W:0L`, `slab_op` Under-Sampled (`< 2` Fixes) Motivates `search-g1 --repair-turns 4`
+:wave: Nemotron-NobleV3-RSI-v34
+:sprint: 76
+:date: 2026-12-23
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2336.06
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v34` (`68469cbc`, fresh seed `2028113801`, `132` prior manifests `v1..v33` excluded via `OnixResearch/data-lab @ c0944e6` with `0` violations) exited cleanly on Stage-A DEV guard (`HOLD_STAY_DEV`, `2,336.06s` DEV, `0.0s` VAL, `0` lockbox calls):
+
+- **Clean Stage-A Gains on Admitted Clusters:** `c3` (`ct_fold`) hit `6/6 (+5W:0L)` on `cg1`; `c2` (`tlv_frame`) held `6/6` on `cg1` and gained `9/12 -> 10/12 (+1W:0L)` on `DEV_GUARD_48`; `RET_CODING_48` `0L`; `OOF_CHAT_64` `0L`; `0.0%` trunc; `0.952` distinct.
+- **Exact DEV Bottleneck (`slab_op` Sample Floor):** `slab_op` (`c1`, `G0 = 0/12` headroom) solved `< 2/10` search tasks in `3` repair turns (skipping `g1_c1` training), leaving `DEV_GUARD_48` at `+3W:2L (+2.08pp)` when `ct_fold` had an `8/12` `G0` baseline. Across `v26/v27/v28/v32`, every wave that admitted `slab_op` swept `DEV_GUARD_48` (`+14W:0L` in `v32`, `+16W:0L` in `v26`).
+- **Next (`Nemotron-NobleV3-RSI-v35`):** Zero code changes — keep exact `v32`/`v33` `EVAL_TIER2_36` `PROMOTE` recipe and raise `search-g1` `--repair-turns` from `3 -> 4` (`~+80s` DEV on unsolved misses only) on fresh seed `2028113901` (`136` prior manifests `v1..v34` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft quorum 503 (`aspen1` offline); `data-lab@c0944e6` (`137` sources audited cleanly), `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495` clean.
