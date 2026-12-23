@@ -1,0 +1,21 @@
+= Sprint 77 Colab Next-Level RSI v5: `inspect.signature` Unlocks First End-to-End Zero-Human-Task Self-Play Training (`g1_selfplay`, NVIDIA L4)
+:wave: colab-nextlevel-rsi-v5
+:sprint: 77
+:date: 2026-12-23
+:verdict: DEV_EXPLORATORY_PASS
+:regime: sleep_consolidation_dev_only
+:teacher_calls: 0
+:human_training_tasks: 0
+:existing_campaign_alpha_spent: 0.0
+
+== Bottom Line
+
+`colab-nextlevel-rsi-v5` (`c7bbedba`) ran Pillar 2 (`colab_selfplay_curriculum.py`, `seed=2029070204`) on Google Colab Pro (`colab-account-2`, `NVIDIA L4 24GB`, `484s`, strictly DEV-only `DataClassification::AnonymizedExternalOk`, `0` human training tasks, `0` teacher calls, `0%` VAL/lockbox overlap):
+
+- **`inspect.signature` Single-Arg Normalization Worked:** `ref_exec_err:TypeError` dropped from `7/10` (`v4`) to `1/20` (`v5`), unblocking the **first verified end-to-end autonomous self-play consolidation (`g1_selfplay`)** with `0` human training tasks (`2/20` proposals passed full AST + execution + anti-triviality + 4-stub kill-controls, `2/2` solved by `G0`, consolidated into `g1_selfplay` at `steps=2`, `final_loss=0.2049`, `mean_kl=0.000625`).
+- **Zero-Regression Transfer Guard:** On the independent 20-task `DEV_TRANSFER_GUARD`, `G0 = 15/20` -> `G1_selfplay = 15/20` (`+1W:1L, net=0`).
+- **Bottleneck Isolated:** `auto` model selection chose `Qwen/Qwen2.5-Coder-3B-Instruct` even on a `24GB` L4, yielding `13/20` `section_parse_fail` and only `2` verified self-play training tasks. Next (`colab-nextlevel-rsi-v6`): pin **`Qwen/Qwen2.5-Coder-7B-Instruct`** (`--tiers l4_24g,a100_40g`, `--eval-batch-size 2`) across `colab-primary` (Pillar 1 `G0 -> G1 -> G2 -> G3`) and `colab-account-2` (Pillar 2 Self-Play) in parallel with Spark `Nemotron-NobleV3-RSI-v30`.
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft quorum 503 (`aspen1` offline); `gpu-pool-daemon` (`3/3` Colab Pro profiles) and `lattice@9a7219a7` clean.
