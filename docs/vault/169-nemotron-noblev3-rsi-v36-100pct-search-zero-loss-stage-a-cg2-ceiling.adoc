@@ -1,0 +1,23 @@
+= Nemotron-NobleV3-RSI-v36: `40/40 (100%)` Stage-A Search & Zero-Loss Stage-A Pass (`DEV_GUARD_48 +4W:0L`), Stopped Cleanly on Rare `4/4` `G0` Ceiling at `cg2` (`0.0s` VAL)
+:wave: Nemotron-NobleV3-RSI-v36
+:sprint: 76
+:date: 2026-12-23
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 4884.77
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v36` (`95f86df5`, fresh seed `2028114001`, `140` prior manifests `v1..v35` excluded via `OnixResearch/data-lab @ c0944e6` with `0` violations) verified our Stage-A full-epoch `--max-steps 5 --lr 1.35e-4 --kl-beta 0.09` + `--repair-turns 4` upgrade cleanly and stopped early at Stage-B Lazy-G2 preflight (`HOLD_STAY_DEV`, `4,884.77s` DEV, `0.0s` VAL, `0` lockbox calls):
+
+- **Record `100%` Stage-A Search & Zero-Loss Stage-A Pass:** `search-g1` solved **`40/40 (100.0%)`** (`15` Turn-0 + `25` fixes, `0.0%` trunc, `0.962` distinct, `550s`), `ct_fold` jumped `1/6 -> 6/6 (+5W:0L)`, `tlv_frame` held `5/6 (0L)`, and `DEV_GUARD_48` passed **`+4W : 0L (+8.33 pp, p1 = 0.0625)`** with `0` coding/chat losses (`CONTINUE`).
+- **Stage-B Warm-Start Advantage & Rare `4/4` `G0` Ceiling:** Warm-started `g2_c2` (`init_from = g1_c2`, `loss = 0.1261`, `10x` lower than cold `g2_c0 = 1.2735`) upgraded `+2W:0L` on `DEV_CLUSTER_GATE_G2`, while `c0` (`q16_gemv_relu`) hit a `4/4 (100%)` `G0` ceiling on `cg2` (making `wins_vs_g0 > 0` impossible), so Lazy-G2 Preflight halted cleanly before spending controls/VAL budget.
+- **Next (`Nemotron-NobleV3-RSI-v37`):** First wave using our upgraded blind external lockbox (`OnixResearch/environment-lab @ 80b3600`, `--lockbox-prefix noble-nssa-t2-ood --cohorts 6 --strict-lockbox-gate`: `30` blind kernels = `24` in-family + `6` unseen 5th OOD `noble_ring_crc_fold`, `600` hidden vectors/arm, gating ALL 5 Berger IUT contrasts including `G2 > frozen_G0` + zero blind OOD regression) paired with `EVAL_TIER2_28` (`~6,450–6,770s <= 7,200.0s`) on fresh seed `2028114101` (`144` prior manifests `v1..v36` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `environment-lab`: added unseen 5th OOD Noble v3 kernel family (`noble_ring_crc_fold`) + split in-family/OOD aggregate paired comparisons upstream in `OnixResearch/environment-lab @ 80b3600` (`49/49` tests, `clippy -D warnings` clean, live positive control & replay refusal verified) and integrated `--strict-lockbox-gate` in `rsi-lab @ b8055272`; `kiln`: Raft quorum 503 (`aspen1` offline); `data-lab@c0944e6`, `lattice@9a7219a7`, `noble-lang@7cb81a55` clean.
