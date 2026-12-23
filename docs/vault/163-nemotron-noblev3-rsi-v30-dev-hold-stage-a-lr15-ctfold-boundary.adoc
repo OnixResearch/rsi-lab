@@ -1,0 +1,23 @@
+= Nemotron-NobleV3-RSI-v30: Fast `HOLD_STAY_DEV` (`2,519.2s` DEV, `0.0s` VAL) — Stage-A `--lr 1.5e-4` Regresses `ct_fold` (`+1W:5L`), Confirming `--lr 1.4e-4` Boundary
+:wave: Nemotron-NobleV3-RSI-v30
+:sprint: 76
+:date: 2026-12-23
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2519.2
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v30` (`71ee9334`, fresh seed `2028113401`, `116` prior manifests `v1..v29` excluded via `data-lab` over `5,920` records with `0` violations) exited cleanly on Stage-A DEV guard (`HOLD_STAY_DEV`, `2,519.2s` DEV, `0.0s` VAL, `0` lockbox calls):
+
+- **Search & Instruments Clean:** `search-g1` solved `28/32 (87.5%)` (`14` Turn-0 + `14` fixes, `0.0%` trunc, `0` think hits, `distinct = 0.952`); `r2_exp` achieved `alignment_mean_cos = 0.9948`, `100%` agreement; `0` coding/chat losses (`RET_CODING_48` `0L`, `OOF_CHAT_64` `0L`).
+- **Stage-A LR Boundary Confirmed:** Raising Stage-A `--lr` from `1.4e-4` (`v29`: `+6W:0L` on `DEV_GUARD_48`, `0` losses) to `1.5e-4` (`v30`) caused `g1_c3` (`ct_fold`, `final_loss = 0.0817`) to regress `8/12 -> 4/12 (+1W:5L)` on `DEV_GUARD_48` while `tlv_frame` held `11/12 -> 11/12 (0W:0L)`.
+- **Next (`Nemotron-NobleV3-RSI-v31`):** Restore proven Stage-A `--lr 1.4e-4` with slightly tighter `--kl-beta 0.09`, keeping the new symmetric `cluster_gate_frozen` (`net_vs_g0 > 0`) and higher-power `EVAL_TIER2_44` (`--eval-t2-per-family 11`) on fresh seed `2028113501` (`120` prior manifests `v1..v30` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft quorum 503 (`aspen1` offline); `lattice@9a7219a7` (`--resume latest` 2 cache hits), `noble-lang@7cb81a55`, `data-lab@47599e42`, `environment-lab@275e495` clean.
