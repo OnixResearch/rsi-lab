@@ -259,9 +259,8 @@ in
       L.prologue
       ++ "DEC=$(cat); "
       ++ "W=\"{{ node:0:port:1|trim }}\"; "
-      ++ "python3 \"$RSI/routed_skill_v4_stage.py\" lockbox-held --ws-dir \"$W\" --reason \"$DEC\" "
-      ++ "> \"$W/logs/16-lockbox-held.out\" 2> \"$W/logs/16-lockbox-held.err\"; "
-      ++ "printf 'lockbox-held-done'"
+      ++ "if [ \"$DEC\" = \"STOP_DEV\" ]; then python3 \"$RSI/routed_skill_v4_stage.py\" dev-hold-seal --ws-dir \"$W\" > \"$W/logs/16-lockbox-held.out\" 2> \"$W/logs/16-lockbox-held.err\"; fi; "
+      ++ "printf 'lockbox-held'"
     ),
     L.merge 17 "first" ["promote_branch", "held_branch"],
     L.merge 18 "first" ["controls_eval_branch", "g2_hold_branch"],
