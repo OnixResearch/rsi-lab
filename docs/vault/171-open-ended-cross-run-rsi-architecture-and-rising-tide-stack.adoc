@@ -1,0 +1,34 @@
+= Vault Note 171: Open-Ended Cross-Run RSI Architecture & Rising-Tide Stack (`G_0 -> G_1 -> G_2 -> G_3 -> ... -> G_t`)
+:toc:
+:sectnums:
+
+== Summary
+
+To transition from single-wave `G0 -> G1 -> G2` causal weight-RSI proofs (which reset to `G0` each wave) to **true Open-Ended Cross-Run RSI** where every promoted epoch compounds persistently on top of the previous champion's weights, skills, anchors, and meta-policy, we shipped the complete 4-pillar cross-run stack across three owned repositories (`environment-lab`, `data-lab`, and `rsi-lab`) with full unit and live-binary integration coverage (`19/19` tests passing) while `Nemotron-NobleV3-RSI-v38` runs on the DGX GB10 Spark fleet.
+
+== Rising-Tide Upstream Upgrades Shipped & Installed
+
+1. **`OnixResearch/environment-lab @ 2789c23` (`noble-nssa-t3-epoch`):**
+   - Added `src/noble_nssa_t3_epoch_lockbox.rs` and CLI subcommands `seal-noble-nssa-t3-epoch-lockbox --epoch N`, `export-noble-nssa-t3-epoch-tasks`, and `grade-noble-nssa-t3-epoch-submission`.
+   - Provides cryptographically disjoint, single-use external Tier-3+ blind Noble v3 lockboxes across epochs `0..=65535` (`seed_domain = "envlab_noble_nssa_t3_epoch_lockbox_v1:epoch={N}"`) spanning **5 brand-new Tier-3+ systems kernel families**: `noble_t3_ct_hmac_pad` (`@ct`, `0` branches), `noble_t3_rle_frame_decode`, `noble_t3_q16_iir_filter`, `noble_t3_wal_ring_commit`, and unseen OOD 5th family `noble_t3_ood_merkle_leaf_fold` (`20` sealed hidden Noble SSA vectors/task, `expected == {}`, `hidden_tests == []`, split in-family/OOD paired statistics, `E_LOCKBOX_REPLAY_REFUSED`).
+   - Verified `cargo test noble_nssa`, `cargo clippy --all-targets -- -D warnings` (`0` warnings), release binary installed.
+2. **`OnixResearch/data-lab @ cfdc9b1` (`audit-frontier-novelty`):**
+   - Added `src/frontier_novelty.rs` and CLI subcommand `audit-frontier-novelty` (`#![forbid(unsafe_code)]`, zero external deps) enforcing unbounded cross-epoch self-play deduplication and anti-leakage (`E_FRONTIER_HELDOUT_EXACT`, `E_FRONTIER_HELDOUT_SIMILAR`, `E_FRONTIER_PRIOR_EXACT`, `E_FRONTIER_PRIOR_SIMILAR`, `E_FRONTIER_WITHIN_DUP`) via normalized spec SHA-256 and unigram+bigram TF-IDF cosine thresholds.
+   - Verified `cargo test frontier_novelty`, `cargo clippy --all-targets -- -D warnings` (`0` warnings), release binary installed.
+
+== `rsi-lab` Open-Ended Cross-Run Engine
+
+1. **Persistent Content-Addressed Champion Lineage (`tools/nemotron-rsi/open_ended_lineage.py`):**
+   - Tamper-evident `ChampionState` (`schema = "rsi-lab.open-ended-champion-state.v1"`, SHA-256 verified on every reload) carrying generation `t`, growable `SkillBank` router (`K_t -> K_t + K_new`), adapter registry, cumulative exposed manifests, monotonically incremented `lockbox_epoch_next`, rolling prior-epoch `anchor_suites`, append-only `history`, and bounded evolvable `PolicyGenome`.
+   - `evaluate_cross_run_promotion_gate` implements the Hard Ratchet: `G_{t+1}` replaces `G_t` only if it sweeps all 5 frontier paired contrasts (`p1 < 0.05` vs `G_t`, `G0_raw`, `frozen_G0`, `placebo_shuffled`, `placebo_wrong_route`), achieves zero regression on every rolling prior-epoch anchor + retention guards, and passes blind external `noble-nssa-t3-epoch` with `replay_refused == true` and `ood_net_vs_g0 >= 0`.
+   - `bootstrap_champion_state_from_v4_run` promotes a confirmed `G0 -> G1 -> G2` (`v38`) run directly into `ChampionState(generation=2)` for Epoch 3 (`G_2 -> G_3`) with zero human weight edits.
+2. **4-Gate Noble v3 Autonomous Frontier Proposer (`tools/nemotron-rsi/open_ended_frontier.py`):**
+   - Parses `SPEC` + Noble Rust-subset reference + test inputs proposed by `G_t` (`teacher_calls = 0`), live-compiles & executes via `noble-rust-to-nssa eval-json` to extract ground-truth vectors, enforces constant-stub anti-triviality kill controls (`0`, `1`, `-1`), and applies `filter_goldilocks_frontier`.
+3. **Lattice-First Cross-Run Epoch DAG (`workflows/open_ended_rsi_epoch.ncl` + `tools/nemotron-rsi/open_ended_rsi_stage.py`):**
+   - 11-node typed Lattice Nickel workflow (`plan-epoch -> propose-frontier -> audit-frontier-novelty (data-lab) -> expand-router-and-split -> search-frontier -> lint-noble-sft (data-lab) -> train-epoch -> eval-epoch -> seal-t3-epoch-lockbox (environment-lab) -> eval-t3-lockbox -> finalize-epoch`).
+   - Verified end-to-end in `tests/test_open_ended_cross_run_rsi.py` (including live `noble-rust-to-nssa`, live `data-lab`, live `environment-lab` across epochs `0` & `1`, and live `lattice import`).
+
+== Governance & Upstream Friction Audit
+
+* Regime: `sleep_consolidation`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle untouched.
+* Upstream Friction: `environment-lab @ 2789c23` (multi-epoch Tier-3+ blind Noble v3 lockbox merged & installed); `data-lab @ cfdc9b1` (cross-epoch frontier novelty audit merged & installed); `kiln: Raft quorum unavailable (503 fleet_cluster_not_leader, aspen1 offline) — unresolved infra blocker.`

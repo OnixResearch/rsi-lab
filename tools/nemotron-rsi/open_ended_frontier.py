@@ -1,0 +1,385 @@
+"""Open-Ended Cross-Run RSI: Noble v3 Autonomous Self-Play Frontier Proposer & 4-Gate Verifier.
+
+Generates genuinely new, compiler-verified Noble v3 systems kernels proposed directly by
+the current champion `G_t` (`teacher_calls = 0`), filtered by 4 unfakeable gates:
+  1. Static Noble Rust-subset hygiene (no `while`/`loop`, valid `/// @pre`, non-trivial spec).
+  2. Live `noble-rust-to-nssa` compilation + deterministic execution to produce ground-truth
+     public & hidden Noble SSA test vectors.
+  3. Anti-Triviality Kill Control (constant/identity stubs MUST fail).
+  4. Cross-epoch novelty & anti-duplication via upstream `data-lab audit-frontier-novelty`
+     plus Goldilocks difficulty band (`G_t` Turn-0 pass in `[0.0, 0.55]`, repair recovery).
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from typing import Any, Mapping, Sequence
+
+
+_RUST_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
+_JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.S | re.I)
+_PUB_FN_RE = re.compile(r"pub\s+fn\s+([a-z][a-z0-9_]{2,48})\s*\(([^)]*)\)\s*->\s*i64")
+_FORBIDDEN_LOOP_RE = re.compile(r"\b(while\s+|loop\s*\{)")
+_HALLUCINATED_BITOP_RE = re.compile(r"\.wrapping_(and|or|xor)\s*\(")
+_PRE_CONTRACT_RE = re.compile(r"^\s*///\s*@pre\s+", re.M)
+_CT_CONTRACT_RE = re.compile(r"^\s*///\s*@ct\b", re.M)
+
+PROPOSER_SYSTEM_PROMPT = (
+    "You are an expert Noble v3 systems-kernel designer. Design a brand-new, non-trivial "
+    "Noble Rust-subset systems kernel returning `i64` (using ONLY bounded `for i in 0u64..n` loops, "
+    "NEVER `while` or `loop`, starting with exact `/// @pre` contracts). "
+    "Emit ONLY these 3 sections:\n"
+    "SPEC:\n<Clear, exact mathematical & memory-layout specification>\n"
+    "```rust\n<Complete working Noble Rust-subset reference implementation starting with /// @pre>\n```\n"
+    "```json\n<JSON array of 10 diverse input test cases; each case is an array of arg objects: "
+    "{\"buf\": [b0,...]}, {\"u64\": N}, or {\"scalar\": N}>\n```"
+)
+
+FRONTIER_DOMAIN_PROMPTS: Mapping[str, str] = {
+    "ct_crypto_fold": (
+        "Design a novel CONSTANT-TIME (`/// @ct`, zero secret-dependent branches) keyed byte-folding "
+        "or masked tag-authentication kernel over 32-byte `key: &[u8]` and `msg: &[u8]` with `len: u64`."
+    ),
+    "wire_frame_codec": (
+        "Design a novel deterministic binary wire-frame parser, checksummed packet validator, or "
+        "atomic 2-pass decoder operating on `frame: &[u8]` (32 or 64 bytes) with explicit error codes."
+    ),
+    "fixed_point_dsp": (
+        "Design a novel fixed-point Q8.8 or Q16.16 signal-processing filter, deadband quantizer, "
+        "or saturating dot-product / weighted EMA kernel over `samples: &[u8]` (64 bytes)."
+    ),
+    "atomic_wal_state": (
+        "Design a novel atomic 2-pass mutable state-machine / ledger / ring-buffer commit kernel "
+        "operating on `state: &mut [u8]` (48 or 64 bytes) and `ops: &[u8]` that rolls back cleanly on error."
+    ),
+    "bitvec_index_scan": (
+        "Design a novel fixed-capacity bitset, Bloom-style probe, or popcount/run-length bitmap "
+        "index scan kernel over `bits: &[u8]` (64 bytes) and `queries: &[u8]`."
+    ),
+    "graph_queue_sched": (
+        "Design a novel bounded priority-queue / token-bucket / deadline scheduler kernel over "
+        "packed 4-byte or 8-byte task descriptors in `jobs: &[u8]` (64 bytes)."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class ProposedNobleKernel:
+    domain: str
+    fn_name: str
+    signature: str
+    spec: str
+    ref_code: str
+    test_arg_lists: tuple[list[dict[str, Any]], ...]
+    require_ct: bool
+    require_pre_count: int
+
+
+@dataclass(frozen=True)
+class VerifiedFrontierTask:
+    task_id: str
+    epoch_index: int
+    domain: str
+    fn_name: str
+    signature: str
+    spec: str
+    prompt: str
+    require_ct: bool
+    require_pre_count: int
+    public_cases: tuple[dict[str, Any], ...]
+    hidden_cases: tuple[dict[str, Any], ...]
+    ref_code_sha256: str
+    spec_sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "epoch_index": int(self.epoch_index),
+            "domain": self.domain,
+            "family": f"sp_ep{self.epoch_index}_{self.domain}",
+            "fn_name": self.fn_name,
+            "signature": self.signature,
+            "spec": self.spec,
+            "prompt": self.prompt,
+            "require_ct": bool(self.require_ct),
+            "require_pre_count": int(self.require_pre_count),
+            "public_cases": list(self.public_cases),
+            "hidden_cases": list(self.hidden_cases),
+            "ref_code_sha256": self.ref_code_sha256,
+            "spec_sha256": self.spec_sha256,
+        }
+
+
+def parse_noble_proposal(raw_text: str, *, domain: str) -> tuple[ProposedNobleKernel | None, str]:
+    """Parse fenced SPEC + ```rust + ```json test inputs from a model proposal."""
+    rm = _RUST_BLOCK_RE.search(raw_text)
+    if not rm:
+        return None, "E_PROP_NO_RUST_BLOCK"
+    ref_code = rm.group(1).strip()
+    fm = _PUB_FN_RE.search(ref_code)
+    if not fm:
+        return None, "E_PROP_NO_PUB_FN_I64"
+    fn_name = fm.group(1).strip()
+    params = fm.group(2).strip()
+    signature = f"pub fn {fn_name}({params}) -> i64"
+
+    if _FORBIDDEN_LOOP_RE.search(ref_code):
+        return None, "E_PROP_FORBIDDEN_LOOP"
+    if _HALLUCINATED_BITOP_RE.search(ref_code):
+        return None, "E_PROP_HALLUCINATED_BITOP"
+
+    pre_count = len(_PRE_CONTRACT_RE.findall(ref_code))
+    if pre_count < 1:
+        return None, "E_PROP_MISSING_PRE_CONTRACT"
+    require_ct = bool(_CT_CONTRACT_RE.search(ref_code))
+
+    spec_raw = raw_text[: rm.start()].strip()
+    spec = re.sub(r"^\s*SPEC\s*:\s*", "", spec_raw, flags=re.I).strip()
+    if len(spec) < 60 or len(ref_code) < 80:
+        return None, "E_PROP_TOO_SHORT"
+
+    after_rust = raw_text[rm.end() :]
+    jm = _JSON_BLOCK_RE.search(after_rust)
+    jtxt = jm.group(1).strip() if jm else after_rust.strip()
+    lb, rb = jtxt.find("["), jtxt.rfind("]")
+    if lb < 0 or rb <= lb:
+        return None, "E_PROP_NO_JSON_CASES"
+    try:
+        cases = json.loads(jtxt[lb : rb + 1])
+    except json.JSONDecodeError:
+        return None, "E_PROP_BAD_JSON_CASES"
+    if not isinstance(cases, list) or len(cases) < 8:
+        return None, "E_PROP_TOO_FEW_CASES"
+
+    valid_cases: list[list[dict[str, Any]]] = []
+    for c in cases[:24]:
+        if not isinstance(c, list) or not c:
+            continue
+        ok_args = True
+        for a in c:
+            if not isinstance(a, dict) or not any(k in a for k in ("buf", "u64", "scalar")):
+                ok_args = False
+                break
+        if ok_args:
+            valid_cases.append(c)
+    if len(valid_cases) < 8:
+        return None, "E_PROP_TOO_FEW_VALID_CASES"
+
+    return (
+        ProposedNobleKernel(
+            domain=domain,
+            fn_name=fn_name,
+            signature=signature,
+            spec=spec,
+            ref_code=ref_code,
+            test_arg_lists=tuple(valid_cases),
+            require_ct=require_ct,
+            require_pre_count=pre_count,
+        ),
+        "OK",
+    )
+
+
+def _build_stub_code(prop: ProposedNobleKernel, ret_const: int) -> str:
+    contracts = [ln for ln in prop.ref_code.splitlines() if ln.strip().startswith("/// @")]
+    hdr = "\n".join(contracts)
+    return f"{hdr}\n{prop.signature} {{\n    {int(ret_const)}i64\n}}\n"
+
+
+_GOT_RET_RE = re.compile(r"got\s+(-?\d+)\s*$")
+_PROBE_SENTINEL_RET = -9_123_456_789_012_345
+
+
+def _run_noble_eval_json(
+    *,
+    noble_bin: str,
+    source: str,
+    fn_name: str,
+    require_ct: bool,
+    require_pre_count: int,
+    cases: Sequence[Mapping[str, Any]],
+    timeout_secs: float = 12.0,
+) -> tuple[dict[str, Any] | None, str]:
+    req: dict[str, Any] = {
+        "source": source,
+        "fn_name": fn_name,
+        "require_ct": bool(require_ct),
+        "require_pre_count": int(require_pre_count),
+        "require_post_count": 0,
+        "max_nssa_stmts": 512,
+        "cases": list(cases),
+    }
+    if require_ct:
+        req["max_nssa_branches"] = 0
+    try:
+        cp = subprocess.run(
+            [noble_bin, "eval-json"],
+            input=json.dumps(req),
+            capture_output=True,
+            text=True,
+            timeout=timeout_secs,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"E_PROP_COMPILER_ERR:{exc}"
+    raw_out = (cp.stdout or "").strip()
+    if not raw_out.startswith("{"):
+        return None, f"E_PROP_NON_JSON:{(cp.stderr or raw_out)[:160]}"
+    try:
+        return json.loads(raw_out), "OK"
+    except json.JSONDecodeError:
+        return None, "E_PROP_BAD_COMPILER_JSON"
+
+
+def verify_noble_proposal_with_compiler(
+    prop: ProposedNobleKernel,
+    *,
+    task_id: str,
+    epoch_index: int,
+    noble_bin: str = "",
+    timeout_secs: float = 12.0,
+) -> tuple[VerifiedFrontierTask | None, str]:
+    """Compile and execute `prop.ref_code` via `noble-rust-to-nssa eval-json`, extract ground-truth
+    outputs across all proposed test inputs, verify 100% reference self-pass, and enforce
+    anti-triviality kill controls (constant stubs MUST fail)."""
+    noble_bin = noble_bin or str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
+    concrete_cases: list[dict[str, Any]] = []
+    distinct_rets: set[int] = set()
+    for args in prop.test_arg_lists:
+        res, err = _run_noble_eval_json(
+            noble_bin=noble_bin,
+            source=prop.ref_code,
+            fn_name=prop.fn_name,
+            require_ct=prop.require_ct,
+            require_pre_count=prop.require_pre_count,
+            cases=[{"args": args, "expected_ret": _PROBE_SENTINEL_RET}],
+            timeout_secs=timeout_secs,
+        )
+        if res is None:
+            return None, err
+        if bool(res.get("ok", False)):
+            ret_val = _PROBE_SENTINEL_RET
+        else:
+            ecode = str(res.get("error_code") or "")
+            if ecode != "E_EVAL_WRONG_RETURN":
+                return None, f"E_PROP_REF_STATIC_OR_RUNTIME_FAIL:{ecode}:{str(res.get('error_message', ''))[:120]}"
+            ff = str(res.get("first_failure") or res.get("error_message") or "")
+            m = _GOT_RET_RE.search(ff)
+            if not m:
+                return None, f"E_PROP_UNPARSEABLE_RET:{ff[:120]}"
+            ret_val = int(m.group(1))
+        distinct_rets.add(ret_val)
+        concrete_cases.append({"args": args, "expected_ret": ret_val})
+
+    # Anti-triviality: outputs must span >= 3 distinct return values!
+    if len(distinct_rets) < 3:
+        return None, f"E_PROP_TRIVIAL_CONST_OUTPUT:{len(distinct_rets)}"
+
+    # 2. Verify reference passes 100% of extracted ground-truth cases in a single batch
+    vres, verr = _run_noble_eval_json(
+        noble_bin=noble_bin,
+        source=prop.ref_code,
+        fn_name=prop.fn_name,
+        require_ct=prop.require_ct,
+        require_pre_count=prop.require_pre_count,
+        cases=concrete_cases,
+        timeout_secs=timeout_secs,
+    )
+    if vres is None:
+        return None, verr
+    if not bool(vres.get("ok", False)) or int(vres.get("cases_passed", 0)) != len(concrete_cases):
+        return None, f"E_PROP_REF_SELFCHECK_FAIL:{vres.get('error_code')}"
+
+    # 3. Anti-Triviality Kill Control: constant stubs MUST NOT pass >= 50% of cases
+    for stub_c in (0, 1, -1):
+        sres, _serr = _run_noble_eval_json(
+            noble_bin=noble_bin,
+            source=_build_stub_code(prop, stub_c),
+            fn_name=prop.fn_name,
+            require_ct=prop.require_ct,
+            require_pre_count=prop.require_pre_count,
+            cases=concrete_cases,
+            timeout_secs=timeout_secs,
+        )
+        if sres is not None and bool(sres.get("ok", False)):
+            return None, f"E_PROP_STUB_SOLVABLE:{stub_c}"
+
+    pub_cases = tuple(concrete_cases[:2])
+    hid_cases = tuple(concrete_cases)
+    pub_lines = [
+        f"  Example {idx + 1}: {prop.fn_name}(...) == {c['expected_ret']}"
+        for idx, c in enumerate(pub_cases)
+    ]
+    prompt = (
+        f"Task ID: {task_id}\n"
+        f"Function signature:\n```rust\n{prop.signature}\n```\n\n"
+        f"Specification:\n{prop.spec}\n\n"
+        f"Public examples:\n" + "\n".join(pub_lines) + "\n\n"
+        "Emit ONLY the complete Noble Rust-subset function starting with the exact `/// @` "
+        "contract lines listed in Specification above inside a single ```rust block."
+    )
+    return (
+        VerifiedFrontierTask(
+            task_id=task_id,
+            epoch_index=int(epoch_index),
+            domain=prop.domain,
+            fn_name=prop.fn_name,
+            signature=prop.signature,
+            spec=prop.spec,
+            prompt=prompt,
+            require_ct=prop.require_ct,
+            require_pre_count=prop.require_pre_count,
+            public_cases=pub_cases,
+            hidden_cases=hid_cases,
+            ref_code_sha256=hashlib.sha256(prop.ref_code.encode("utf-8")).hexdigest(),
+            spec_sha256=hashlib.sha256(prop.spec.encode("utf-8")).hexdigest(),
+        ),
+        "OK",
+    )
+
+
+def filter_goldilocks_frontier(
+    tasks: Sequence[VerifiedFrontierTask],
+    *,
+    turn0_passed: Mapping[str, bool],
+    repair_passed: Mapping[str, bool],
+    min_turn0_rate: float = 0.0,
+    max_turn0_rate: float = 0.55,
+    min_repair_recovery_rate: float = 0.30,
+) -> tuple[list[VerifiedFrontierTask], dict[str, Any]]:
+    """Select learnable Goldilocks frontier tasks (not already mastered, recoverable via search)."""
+    n = len(tasks)
+    if n == 0:
+        return [], {"status": "EMPTY", "turn0_rate": 0.0, "repair_rate": 0.0, "kept": 0}
+    t0_hits = sum(1 for t in tasks if bool(turn0_passed.get(t.task_id, False)))
+    rep_hits = sum(1 for t in tasks if bool(repair_passed.get(t.task_id, False)))
+    t0_rate = t0_hits / float(n)
+    rep_rate = rep_hits / float(n)
+    # Prefer tasks that G_t missed at Turn-0 (true frontier!) plus a balanced fraction of Turn-0 hits
+    missed_but_solvable = [
+        t for t in tasks if (not turn0_passed.get(t.task_id, False)) and repair_passed.get(t.task_id, False)
+    ]
+    missed_unsolved = [
+        t for t in tasks if (not turn0_passed.get(t.task_id, False)) and (not repair_passed.get(t.task_id, False))
+    ]
+    already_solved = [t for t in tasks if turn0_passed.get(t.task_id, False)]
+    # Cap already-solved tasks to <= 25% of frontier so the frontier never saturates
+    max_easy = max(1, len(missed_but_solvable) // 3)
+    kept = missed_but_solvable + missed_unsolved[: len(missed_but_solvable)] + already_solved[:max_easy]
+    band_ok = (min_turn0_rate <= t0_rate <= max_turn0_rate) and (rep_rate >= min_repair_recovery_rate)
+    return kept, {
+        "status": "GOLDILOCKS_OK" if (band_ok and len(kept) >= 4) else "GOLDILOCKS_OUT_OF_BAND",
+        "total_proposed": n,
+        "turn0_hits": t0_hits,
+        "turn0_rate": round(t0_rate, 4),
+        "repair_hits": rep_hits,
+        "repair_rate": round(rep_rate, 4),
+        "missed_but_solvable": len(missed_but_solvable),
+        "kept": len(kept),
+    }

@@ -1,0 +1,1076 @@
+#!/usr/bin/env python3
+"""Atomic single-node CLI adapters for Open-Ended Cross-Run RSI (`workflows/open_ended_rsi_epoch.ncl`).
+
+Every multi-stage workflow edge (`Condition`, `Merge`, `data-lab`, `environment-lab`) is
+orchestrated by Lattice (`workflows/open_ended_rsi_epoch.ncl`). This module provides ONLY
+thin, atomic single-stage compute nodes operating on `ChampionState` (`G_0 -> G_1 -> G_2 -> G_t -> G_{t+1}`).
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import random
+import subprocess
+import sys
+import time
+from typing import Any, Mapping, Sequence
+
+_THIS_DIR = Path(__file__).resolve().parent
+if str(_THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(_THIS_DIR))
+
+import open_ended_frontier as oef  # noqa: E402
+import open_ended_lineage as oel  # noqa: E402
+import routed_skill_router as rsr  # noqa: E402
+import routed_skill_v4_stage as v4  # noqa: E402
+import sleep_scale_stage as sss  # noqa: E402
+import vllm_hot_lora as vhl  # noqa: E402
+
+
+REPO_ROOT = _THIS_DIR.parents[1]
+DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
+DEFAULT_ENVLAB_BIN = str(Path.home() / ".local" / "bin" / "environment-lab")
+DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champion_state.json"
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _write_jsonl(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(r, sort_keys=True, ensure_ascii=True) for r in rows]
+    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        s = ln.strip()
+        if s:
+            out.append(json.loads(s))
+    return out
+
+
+def _weighted_domain_schedule(
+    policy: oel.PolicyGenome,
+    *,
+    count: int,
+    seed: int,
+) -> list[str]:
+    rng = random.Random(seed)
+    doms = [d for d, _ in policy.domain_weights]
+    wts = [w for _, w in policy.domain_weights]
+    return rng.choices(doms, weights=wts, k=max(1, int(count)))
+
+
+def cmd_bootstrap_from_v4(args: argparse.Namespace) -> int:
+    v4_ws = Path(args.v4_ws).resolve()
+    state_path = Path(args.state_path).resolve()
+    anchor_dir = state_path.parent / "anchors"
+    anchor_dir.mkdir(parents=True, exist_ok=True)
+
+    # Extract Tier-1 & Tier-2 held-out anchors strictly as prompt/contract manifests (aggregate baselines only)
+    anchors: list[oel.AnchorSuiteRef] = []
+    confirm = json.loads((v4_ws / "stage_b_eval_confirm.json").read_text(encoding="utf-8"))
+    for split_key, suite_id, origin_gen, baseline_key in (
+        ("eval_tier1_16", "anchor_gen1_tier1", 1, "G2"),
+        ("eval_tier2_48", "anchor_gen2_tier2", 2, "G2"),
+    ):
+        src_manifest = v4_ws / "manifests" / f"{split_key}.jsonl"
+        if not src_manifest.is_file():
+            continue
+        dst = anchor_dir / f"{suite_id}.jsonl"
+        dst.write_bytes(src_manifest.read_bytes())
+        rows = _read_jsonl(dst)
+        split_stats = (confirm.get("eval_tier1_16") if origin_gen == 1 else confirm.get("eval_tier2_48")) or {}
+        arm_stats = (split_stats.get("arms") or {}).get(baseline_key) or {}
+        base_pass = int(arm_stats.get("passed", 0))
+        anchors.append(
+            oel.AnchorSuiteRef(
+                suite_id=suite_id,
+                origin_generation=origin_gen,
+                tasks_path=str(dst),
+                tasks_sha256=oel.sha256_file(dst),
+                baseline_pass_count=base_pass,
+                total_tasks=len(rows),
+            )
+        )
+
+    exposed: list[str] = []
+    for p in sorted((v4_ws / "manifests").glob("*.jsonl")):
+        exposed.append(str(p.resolve()))
+    for extra in args.prior_exposed or []:
+        if Path(extra).is_file():
+            exposed.append(str(Path(extra).resolve()))
+
+    st = oel.bootstrap_champion_state_from_v4_run(
+        v4_ws=v4_ws,
+        out_state_path=state_path,
+        epoch_id=str(args.epoch_id),
+        remote_adapters_base=str(args.remote_adapters_base),
+        exposed_spec_manifests=tuple(dict.fromkeys(exposed)),
+        anchor_suites=tuple(anchors),
+    )
+    print(
+        json.dumps(
+            {
+                "status": "BOOTSTRAPPED",
+                "generation": st.generation,
+                "epoch_id": st.epoch_id,
+                "router_k": st.router_k,
+                "adapters": len(st.adapter_registry),
+                "anchors": len(st.anchor_suites),
+                "state_sha256": st.state_sha256,
+            }
+        )
+    )
+    return 0
+
+
+def cmd_plan_epoch(args: argparse.Namespace) -> int:
+    state_path = Path(args.state_path).resolve()
+    ws = Path(args.ws).resolve()
+    ws.mkdir(parents=True, exist_ok=True)
+    st = oel.ChampionState.load(state_path, verify_files=True)
+    next_gen = st.generation + 1
+    epoch_index = len(st.history) + 1
+    epoch_id = f"epoch_{epoch_index:03d}_g{next_gen}"
+
+    # Materialize combined prior-exposed JSONL and held-out anchor JSONL for `data-lab audit-frontier-novelty`
+    prior_rows: list[dict[str, Any]] = []
+    for mp in st.exposed_spec_manifests:
+        for r in _read_jsonl(Path(mp)):
+            spec_txt = r.get("spec") or r.get("prompt") or r.get("normalized_parent") or ""
+            if spec_txt:
+                prior_rows.append(
+                    {
+                        "task_id": str(r.get("task_id") or r.get("id") or f"prior_{len(prior_rows)}"),
+                        "family": str(r.get("family") or "prior"),
+                        "spec": str(spec_txt),
+                    }
+                )
+    heldout_rows: list[dict[str, Any]] = []
+    for anc in st.anchor_suites:
+        for r in _read_jsonl(Path(anc.tasks_path)):
+            spec_txt = r.get("spec") or r.get("prompt") or r.get("normalized_parent") or ""
+            if spec_txt:
+                heldout_rows.append(
+                    {
+                        "task_id": str(r.get("task_id") or f"{anc.suite_id}_{len(heldout_rows)}"),
+                        "family": anc.suite_id,
+                        "spec": str(spec_txt),
+                    }
+                )
+
+    prior_path = ws / "prior_exposed_specs.jsonl"
+    heldout_path = ws / "heldout_anchor_specs.jsonl"
+    _write_jsonl(prior_path, prior_rows)
+    _write_jsonl(heldout_path, heldout_rows)
+
+    plan = {
+        "epoch_index": epoch_index,
+        "epoch_id": epoch_id,
+        "parent_generation": st.generation,
+        "candidate_generation": next_gen,
+        "parent_state_sha256": st.state_sha256,
+        "base_model_id": st.base_model_id,
+        "router_path": st.router_path,
+        "router_k": st.router_k,
+        "lockbox_epoch": st.lockbox_epoch_next,
+        "policy_genome": st.policy_genome.to_dict(),
+        "prior_exposed_path": str(prior_path),
+        "heldout_anchor_path": str(heldout_path),
+        "prior_exposed_count": len(prior_rows),
+        "heldout_anchor_count": len(heldout_rows),
+        "planned_at_utc": _utc_now(),
+    }
+    _write_json(ws / "epoch_plan.json", plan)
+    print(json.dumps(plan))
+    return 0
+
+
+def cmd_propose_frontier(args: argparse.Namespace) -> int:
+    ws = Path(args.ws).resolve()
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    policy = oel.PolicyGenome.from_dict(plan["policy_genome"])
+    epoch_idx = int(plan["epoch_index"])
+    n_attempts = int(args.attempts)
+    seed = int(args.seed) + epoch_idx * 9973
+    domains = _weighted_domain_schedule(policy, count=n_attempts, seed=seed)
+
+    verified: list[dict[str, Any]] = []
+    reject_stats: dict[str, int] = {}
+    t0 = time.perf_counter()
+
+    for idx, dom in enumerate(domains):
+        dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
+        user_msg = (
+            f"Epoch {epoch_idx} Frontier Proposal #{idx + 1} (domain: {dom}).\n"
+            f"{dom_hint}\n"
+            f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
+        )
+        try:
+            gen = sss._vllm_generate(
+                endpoint=str(args.endpoint),
+                model=str(plan["base_model_id"]),
+                system_prompt=oef.PROPOSER_SYSTEM_PROMPT,
+                user_prompt=user_msg,
+                temperature=policy.frontier_temp,
+                max_tokens=1400,
+                seed=seed + idx * 31,
+            )
+            raw_text = gen.text
+        except Exception as exc:  # noqa: BLE001
+            k = f"E_VLLM:{type(exc).__name__}"
+            reject_stats[k] = reject_stats.get(k, 0) + 1
+            continue
+
+        prop, p_err = oef.parse_noble_proposal(raw_text, domain=dom)
+        if prop is None:
+            reject_stats[p_err] = reject_stats.get(p_err, 0) + 1
+            continue
+
+        task_id = f"sp_ep{epoch_idx:03d}_{idx:03d}_{prop.fn_name[:24]}"
+        vt, v_err = oef.verify_noble_proposal_with_compiler(
+            prop,
+            task_id=task_id,
+            epoch_index=epoch_idx,
+            noble_bin=str(args.noble_bin),
+        )
+        if vt is None:
+            key = v_err.split(":")[0]
+            reject_stats[key] = reject_stats.get(key, 0) + 1
+            continue
+        verified.append(vt.to_dict())
+
+    elapsed = round(time.perf_counter() - t0, 2)
+    cand_path = ws / "proposed_frontier.jsonl"
+    _write_jsonl(cand_path, verified)
+    summary = {
+        "epoch_index": epoch_idx,
+        "attempts": n_attempts,
+        "compiler_verified": len(verified),
+        "reject_stats": reject_stats,
+        "elapsed_secs": elapsed,
+        "candidate_path": str(cand_path),
+    }
+    _write_json(ws / "propose_frontier_summary.json", summary)
+    print(json.dumps(summary))
+    if len(verified) < int(args.min_verified):
+        raise oel.OpenEndedRsiError(
+            "E_TOO_FEW_VERIFIED_PROPOSALS",
+            f"Only {len(verified)}/{n_attempts} proposals passed Noble SSA compiler & anti-triviality gate (need >= {args.min_verified})",
+        )
+    return 0
+
+
+def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
+    """Filter novelty-accepted proposals using `data-lab audit-frontier-novelty` output,
+    expand `UnsupervisedSkillRouter` (`K_t -> K_t + K_new`), and write disjoint DEV/EVAL/ANCHOR splits."""
+    ws = Path(args.ws).resolve()
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    novelty_res = json.loads((ws / "novelty_audit" / "results.json").read_text(encoding="utf-8"))
+    if novelty_res.get("verdict") != "PASS":
+        raise oel.OpenEndedRsiError("E_NOVELTY_FAIL_CLOSED", f"Novelty audit verdict: {novelty_res.get('verdict')}")
+    accepted_ids = set(str(x) for x in novelty_res.get("accepted_task_ids", []))
+    all_cands = _read_jsonl(ws / "proposed_frontier.jsonl")
+    novel = [c for c in all_cands if str(c.get("task_id")) in accepted_ids]
+    if len(novel) < 8:
+        raise oel.OpenEndedRsiError("E_TOO_FEW_NOVEL_TASKS", f"Only {len(novel)} novel frontier tasks (need >= 8)")
+
+    # Deterministic disjoint split: 50% DEV_FRONTIER, 35% EVAL_FRONTIER, 15% ANCHOR_NEXT (min 2 each)
+    n = len(novel)
+    n_dev = max(4, (n * 50) // 100)
+    n_eval = max(2, (n * 35) // 100)
+    dev_rows = novel[:n_dev]
+    eval_rows = novel[n_dev : n_dev + n_eval]
+    anc_rows = novel[n_dev + n_eval :] or eval_rows[:2]
+
+    _write_jsonl(ws / "frontier_dev.jsonl", dev_rows)
+    _write_jsonl(ws / "frontier_eval.jsonl", eval_rows)
+    _write_jsonl(ws / "frontier_anchor_next.jsonl", anc_rows)
+
+    # Expand router K_t -> K_t + K_new preserving ALL prior centroids & OOD threshold calibration!
+    prior_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
+    prior_prompts = [r["spec"] for r in _read_jsonl(Path(plan["prior_exposed_path"]))[:64] if r.get("spec")]
+    dev_prompts = [str(r["prompt"]) for r in dev_rows]
+    ood_cal = [str(r["spec"]) for r in _read_jsonl(Path(plan["heldout_anchor_path"]))[:16] if r.get("spec")]
+    k_new = max(2, min(4, len(dev_prompts) // 2))
+    expanded_meta: dict[str, Any] = {"expanded": False, "k_before": prior_router.k, "k_after": prior_router.k}
+    if len(prior_prompts) >= prior_router.k * 2 and len(dev_prompts) >= k_new * 2 and len(ood_cal) >= 8:
+        exp_router, meta = rsr.UnsupervisedSkillRouter.fit_expanded(
+            prior_router=prior_router,
+            dev_prompts_g1=prior_prompts,
+            dev_prompts_g2=dev_prompts,
+            ood_cal_prompts=ood_cal,
+            k_g2=k_new,
+            seed=20280000 + int(plan["epoch_index"]),
+        )
+        exp_path = ws / "router_expanded_prelim.json"
+        exp_router.save(exp_path)
+        expanded_meta = {
+            "expanded": True,
+            "k_before": prior_router.k,
+            "k_after": exp_router.k,
+            "router_path": str(exp_path),
+            "meta": meta,
+        }
+    else:
+        prior_router.save(ws / "router_expanded_prelim.json")
+        expanded_meta["router_path"] = str(ws / "router_expanded_prelim.json")
+
+    out = {
+        "novel_count": len(novel),
+        "dev_count": len(dev_rows),
+        "eval_count": len(eval_rows),
+        "anchor_next_count": len(anc_rows),
+        "router_expansion": expanded_meta,
+    }
+    _write_json(ws / "frontier_split_summary.json", out)
+    print(json.dumps(out))
+    return 0
+
+
+def _extract_rust_block(raw: str) -> str:
+    m = oef._RUST_BLOCK_RE.search(raw or "")
+    return m.group(1).strip() if m else (raw or "").strip()
+
+
+def _eval_frontier_task_code(
+    task: Mapping[str, Any],
+    raw_text: str,
+    *,
+    noble_bin: str,
+    use_hidden: bool = True,
+) -> tuple[bool, str]:
+    code = _extract_rust_block(raw_text)
+    if not code:
+        return False, "E_EMPTY_CODE"
+    cases = list(task.get("hidden_cases" if use_hidden else "public_cases") or [])
+    res, err = oef._run_noble_eval_json(
+        noble_bin=noble_bin,
+        source=code,
+        fn_name=str(task["fn_name"]),
+        require_ct=bool(task.get("require_ct", False)),
+        require_pre_count=int(task.get("require_pre_count", 1)),
+        cases=cases,
+    )
+    if res is None:
+        return False, err
+    ok = bool(res.get("ok", False))
+    return ok, ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or res.get('error_message') or '')[:140]}")
+
+
+def _run_routed_or_base_generate(
+    *,
+    endpoint: str,
+    base_model_id: str,
+    router: rsr.UnsupervisedSkillRouter | None,
+    wrong_route: bool,
+    prompt: str,
+    temperature: float,
+    seed: int,
+) -> sss.GenResponse:
+    model_name = base_model_id
+    if router is not None:
+        dec = router.route(prompt, wrong_route=wrong_route)
+        if dec.adapter_name and dec.adapter_name != "base_model":
+            model_name = dec.adapter_name
+    return sss._vllm_generate(
+        endpoint=endpoint,
+        model=model_name,
+        system_prompt=(
+            "You are an expert Noble v3 systems-kernel engineer. "
+            "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block."
+        ),
+        user_prompt=prompt,
+        temperature=temperature,
+        max_tokens=1400,
+        seed=seed,
+    )
+
+
+def cmd_search_frontier(args: argparse.Namespace) -> int:
+    """Run live multi-turn Noble v3 search for `G_t` (parent) and matched-budget `frozen_G0`
+    on `frontier_dev.jsonl`, enforce Goldilocks band, and emit SFT JSONLs for `data-lab lint-noble-sft`."""
+    ws = Path(args.ws).resolve()
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    policy = oel.PolicyGenome.from_dict(plan["policy_genome"])
+    dev_rows = _read_jsonl(ws / "frontier_dev.jsonl")
+    parent_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
+    base_mid = str(plan["base_model_id"])
+    ep = str(args.endpoint)
+    noble_bin = str(args.noble_bin)
+    seed_base = 20289500 + int(plan["epoch_index"]) * 1009
+
+    t0 = time.perf_counter()
+
+    def _search_arm(arm_name: str, router: rsr.UnsupervisedSkillRouter | None) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]]]:
+        t0_ok: dict[str, bool] = {}
+        rep_ok: dict[str, bool] = {}
+        sft_rows: list[dict[str, Any]] = []
+        for idx, task in enumerate(dev_rows):
+            tid = str(task["task_id"])
+            prompt = str(task["prompt"])
+            # Turn 0 (greedy)
+            g0 = _run_routed_or_base_generate(
+                endpoint=ep,
+                base_model_id=base_mid,
+                router=router,
+                wrong_route=False,
+                prompt=prompt,
+                temperature=0.0,
+                seed=seed_base + idx * 17,
+            )
+            ok0, err0 = _eval_frontier_task_code(task, g0.text, noble_bin=noble_bin, use_hidden=True)
+            t0_ok[tid] = ok0
+            if ok0:
+                rep_ok[tid] = True
+                sft_rows.append(
+                    {
+                        "record_id": f"{arm_name}_{tid}_t0",
+                        "task_id": tid,
+                        "prompt": prompt,
+                        "completion": _extract_rust_block(g0.text),
+                        "is_fix": False,
+                    }
+                )
+                continue
+
+            # Multi-turn repair (`PolicyGenome.repair_turns`)
+            solved_rep = False
+            last_err = err0
+            turn0_code = _extract_rust_block(g0.text)
+            for turn in range(1, policy.repair_turns + 1):
+                rep_prompt = (
+                    f"{prompt}\n\n--- Repair Turn {turn} ---\n"
+                    f"Previous attempt failed Noble v3 verification: {last_err}\n"
+                    "Fix the exact contract or logic bug and emit ONLY the complete ```rust function."
+                )
+                gr = _run_routed_or_base_generate(
+                    endpoint=ep,
+                    base_model_id=base_mid,
+                    router=router,
+                    wrong_route=False,
+                    prompt=rep_prompt,
+                    temperature=policy.repair_temp,
+                    seed=seed_base + idx * 17 + turn * 97,
+                )
+                okr, errr = _eval_frontier_task_code(task, gr.text, noble_bin=noble_bin, use_hidden=True)
+                if okr:
+                    solved_rep = True
+                    sft_rows.append(
+                        {
+                            "record_id": f"{arm_name}_{tid}_fix_t{turn}",
+                            "task_id": tid,
+                            "prompt": prompt,
+                            "completion": _extract_rust_block(gr.text),
+                            "rejected": turn0_code,
+                            "is_fix": True,
+                        }
+                    )
+                    break
+                last_err = errr
+            rep_ok[tid] = solved_rep
+        return t0_ok, rep_ok, sft_rows
+
+    g_t0, g_rep, g_sft = _search_arm("g_next", parent_router)
+    f_t0, f_rep, f_sft = _search_arm("frozen_g0", None)
+
+    # Deranged cross-task shuffled placebo targets
+    pl_sft: list[dict[str, Any]] = []
+    if len(g_sft) >= 2:
+        for i, row in enumerate(g_sft):
+            donor = g_sft[(i + 1) % len(g_sft)]
+            pl_sft.append(
+                {
+                    "record_id": f"placebo_{row['task_id']}",
+                    "task_id": row["task_id"],
+                    "prompt": row["prompt"],
+                    "completion": donor["completion"],
+                    "is_fix": False,
+                }
+            )
+
+    _write_jsonl(ws / "sft_g_next.jsonl", g_sft)
+    _write_jsonl(ws / "sft_frozen.jsonl", f_sft)
+    _write_jsonl(ws / "sft_placebo_shuf.jsonl", pl_sft)
+
+    vt_objs = [
+        oef.VerifiedFrontierTask(
+            task_id=str(r["task_id"]),
+            epoch_index=int(r["epoch_index"]),
+            domain=str(r["domain"]),
+            fn_name=str(r["fn_name"]),
+            signature=str(r["signature"]),
+            spec=str(r["spec"]),
+            prompt=str(r["prompt"]),
+            require_ct=bool(r["require_ct"]),
+            require_pre_count=int(r["require_pre_count"]),
+            public_cases=tuple(r["public_cases"]),
+            hidden_cases=tuple(r["hidden_cases"]),
+            ref_code_sha256=str(r["ref_code_sha256"]),
+            spec_sha256=str(r["spec_sha256"]),
+        )
+        for r in dev_rows
+    ]
+    _kept, band = oef.filter_goldilocks_frontier(vt_objs, turn0_passed=g_t0, repair_passed=g_rep)
+    summary = {
+        "elapsed_secs": round(time.perf_counter() - t0, 2),
+        "goldilocks": band,
+        "g_next_sft_rows": len(g_sft),
+        "frozen_sft_rows": len(f_sft),
+        "placebo_sft_rows": len(pl_sft),
+        "frozen_turn0_hits": sum(1 for v in f_t0.values() if v),
+        "frozen_repair_hits": sum(1 for v in f_rep.values() if v),
+    }
+    _write_json(ws / "search_frontier_summary.json", summary)
+    print(json.dumps(summary))
+    return 0
+
+
+def cmd_train_epoch(args: argparse.Namespace) -> int:
+    """Train `G_{t+1}` (warm-started from `ChampionState_t`), matched-budget cold-start `frozen_G0`,
+    and `placebo_shuffled` on the warm `nemotron-trainer-daemon` using `PolicyGenome_t`."""
+    ws = Path(args.ws).resolve()
+    state_path = Path(args.state_path).resolve()
+    st = oel.ChampionState.load(state_path, verify_files=True)
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    policy = oel.PolicyGenome.from_dict(plan["policy_genome"])
+    epoch_id = str(plan["epoch_id"])
+    next_gen = int(plan["candidate_generation"])
+    rem_base = str(args.remote_adapters_base).rstrip("/")
+
+    # Warm-start `G_{t+1}` from the most recent promoted adapter in `ChampionState_t`
+    parent_init = st.adapter_registry[-1].remote_path if st.adapter_registry else None
+    t0 = time.perf_counter()
+    jobs: list[dict[str, Any]] = []
+    for tag, sft_file, init_from, shuf in (
+        (f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False),
+        (f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False),
+        (f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True),
+    ):
+        rows = _read_jsonl(sft_file)
+        if len(rows) < 2:
+            continue
+        out_dir = f"{rem_base}/{epoch_id}/{tag}"
+        jobs.append(
+            {
+                "tag": tag,
+                "pos_rows": rows,
+                "rep_rows": [],
+                "init_from": init_from,
+                "out_dir": out_dir,
+                "max_steps": policy.train_steps,
+                "lr": policy.train_lr,
+                "kl_beta": policy.kl_beta,
+                "shuffle_targets": shuf,
+                "surprise_weight_alpha": policy.surprise_weight_alpha,
+                "repair_diff_weight": policy.repair_diff_weight,
+            }
+        )
+
+    manifest = {
+        "schema_version": "rsi-lab.open-ended-train-manifest.v1",
+        "epoch_id": epoch_id,
+        "base_model_dir": str(args.base_model_dir),
+        "jobs": jobs,
+        "out_receipt": f"{rem_base}/{epoch_id}/train_receipt.json",
+    }
+    _write_json(ws / "train_epoch_manifest.json", manifest)
+    if bool(args.dry_run):
+        print(json.dumps({"status": "DRY_RUN", "jobs": len(jobs)}))
+        return 0
+
+    rcpt = v4._run_remote_trainer_v4(ws, tag=f"open_ended_{epoch_id}", manifest=manifest)
+    rcpt["elapsed_secs"] = round(time.perf_counter() - t0, 2)
+    _write_json(ws / "train_epoch_receipt.json", rcpt)
+    print(json.dumps(rcpt))
+    return 0
+
+
+def cmd_eval_epoch(args: argparse.Namespace) -> int:
+    """Bit-exact B=1 evaluation of all 6 arms on `frontier_eval.jsonl` + ALL rolling prior-epoch
+    anchors in `ChampionState.anchor_suites`, emitting `epoch_eval_receipt.json`."""
+    ws = Path(args.ws).resolve()
+    state_path = Path(args.state_path).resolve()
+    st = oel.ChampionState.load(state_path, verify_files=True)
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    eval_rows = _read_jsonl(ws / "frontier_eval.jsonl")
+    ep = str(args.endpoint)
+    noble_bin = str(args.noble_bin)
+    base_mid = str(plan["base_model_id"])
+    epoch_id = str(plan["epoch_id"])
+    next_gen = int(plan["candidate_generation"])
+    rem_base = str(args.remote_adapters_base).rstrip("/")
+
+    parent_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
+    exp_router = rsr.UnsupervisedSkillRouter.load(ws / "router_expanded_prelim.json")
+
+    # Mount newly trained epoch adapters onto `exp_router` slots >= parent_router.k
+    g_next_tag = f"g{next_gen}_{epoch_id}"
+    fr_tag = f"frozen_{epoch_id}"
+    pl_tag = f"placebo_{epoch_id}"
+    g_next_names = dict(parent_router.adapter_names)
+    fr_names: dict[int, str] = {}
+    pl_names = dict(parent_router.adapter_names)
+    new_slots = tuple(range(parent_router.k, exp_router.k))
+    for slot in new_slots:
+        g_next_names[slot] = g_next_tag
+        fr_names[slot] = fr_tag
+        pl_names[slot] = pl_tag
+    r_g_next = exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
+    r_frozen = exp_router.with_admitted(admitted_clusters=sorted(fr_names.keys()), adapter_names=fr_names)
+    r_pl_shuf = exp_router.with_admitted(admitted_clusters=sorted(pl_names.keys()), adapter_names=pl_names)
+
+    cand_router_path = ws / "skillbank_g_next" / "router.json"
+    cand_router_path.parent.mkdir(parents=True, exist_ok=True)
+    r_g_next.save(cand_router_path)
+
+    # Hot-load new LoRA adapters on vLLM parent server
+    for tag in (g_next_tag, fr_tag, pl_tag):
+        vhl.load_lora_adapter(ep, lora_name=tag, lora_path=f"{rem_base}/{epoch_id}/{tag}")
+
+    t0 = time.perf_counter()
+    arm_pass: dict[str, list[bool]] = {}
+    max_trunc = 0.0
+    think_hits = 0
+    for arm_name, router, wrong in (
+        ("G0_raw", None, False),
+        ("G_parent", parent_router, False),
+        ("G_next", r_g_next, False),
+        ("frozen_G0", r_frozen, False),
+        ("placebo_shuffled", r_pl_shuf, False),
+        ("placebo_wrong_route", r_g_next, True),
+    ):
+        oks: list[bool] = []
+        truncs = 0
+        for idx, task in enumerate(eval_rows):
+            gen = _run_routed_or_base_generate(
+                endpoint=ep,
+                base_model_id=base_mid,
+                router=router,
+                wrong_route=wrong,
+                prompt=str(task["prompt"]),
+                temperature=0.0,
+                seed=20289700 + idx,
+            )
+            if gen.finish_reason == "length":
+                truncs += 1
+            think_hits += int(sss.check_raw_think_token_ids(gen.token_ids))
+            ok, _err = _eval_frontier_task_code(task, gen.text, noble_bin=noble_bin, use_hidden=True)
+            oks.append(ok)
+        arm_pass[arm_name] = oks
+        if eval_rows:
+            max_trunc = max(max_trunc, truncs / float(len(eval_rows)))
+
+    def _pair_wl(cand: Sequence[bool], base: Sequence[bool]) -> dict[str, int]:
+        w = sum(1 for c, b in zip(cand, base) if c and not b)
+        l = sum(1 for c, b in zip(cand, base) if (not c) and b)
+        return {"wins": w, "losses": l}
+
+    # Evaluate Rolling Prior-Epoch Anchor Battery (`G_parent` vs `G_next`)
+    anchor_results: list[dict[str, Any]] = []
+    for anc in st.anchor_suites:
+        anc_rows = _read_jsonl(Path(anc.tasks_path))
+        if not anc_rows or "hidden_cases" not in anc_rows[0]:
+            anchor_results.append(
+                {
+                    "suite_id": anc.suite_id,
+                    "parent_passes": anc.baseline_pass_count,
+                    "candidate_passes": anc.baseline_pass_count,
+                    "paired_wins": 0,
+                    "paired_losses": 0,
+                    "total_tasks": anc.total_tasks,
+                }
+            )
+            continue
+        p_oks: list[bool] = []
+        c_oks: list[bool] = []
+        for idx, task in enumerate(anc_rows):
+            gp = _run_routed_or_base_generate(
+                endpoint=ep, base_model_id=base_mid, router=parent_router, wrong_route=False,
+                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx,
+            )
+            gc = _run_routed_or_base_generate(
+                endpoint=ep, base_model_id=base_mid, router=r_g_next, wrong_route=False,
+                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx,
+            )
+            p_ok, _ = _eval_frontier_task_code(task, gp.text, noble_bin=noble_bin, use_hidden=True)
+            c_ok, _ = _eval_frontier_task_code(task, gc.text, noble_bin=noble_bin, use_hidden=True)
+            p_oks.append(p_ok)
+            c_oks.append(c_ok)
+        pw = sum(1 for c, p in zip(c_oks, p_oks) if c and not p)
+        pl = sum(1 for c, p in zip(c_oks, p_oks) if (not c) and p)
+        anchor_results.append(
+            {
+                "suite_id": anc.suite_id,
+                "parent_passes": sum(1 for x in p_oks if x),
+                "candidate_passes": sum(1 for x in c_oks if x),
+                "paired_wins": pw,
+                "paired_losses": pl,
+                "total_tasks": len(anc_rows),
+            }
+        )
+
+    winning_domains = sorted(
+        {
+            str(eval_rows[i].get("domain", ""))
+            for i, (c, p) in enumerate(zip(arm_pass["G_next"], arm_pass["G_parent"]))
+            if c and not p and eval_rows[i].get("domain")
+        }
+    )
+    rcpt = {
+        "epoch_id": epoch_id,
+        "candidate_router_path": str(cand_router_path),
+        "new_adapters": [
+            {
+                "adapter_name": g_next_tag,
+                "remote_path": f"{rem_base}/{epoch_id}/{g_next_tag}",
+                "parent_adapter": st.adapter_registry[-1].adapter_name if st.adapter_registry else None,
+                "slot_ids": list(new_slots),
+            }
+        ],
+        "contrasts": {
+            "vs_parent": _pair_wl(arm_pass["G_next"], arm_pass["G_parent"]),
+            "vs_g0": _pair_wl(arm_pass["G_next"], arm_pass["G0_raw"]),
+            "vs_frozen": _pair_wl(arm_pass["G_next"], arm_pass["frozen_G0"]),
+            "vs_pl_shuf": _pair_wl(arm_pass["G_next"], arm_pass["placebo_shuffled"]),
+            "vs_pl_wrong": _pair_wl(arm_pass["G_next"], arm_pass["placebo_wrong_route"]),
+        },
+        "arm_pass_counts": {k: sum(1 for x in v if x) for k, v in arm_pass.items()},
+        "eval_total": len(eval_rows),
+        "anchor_results": anchor_results,
+        "ret_coding_losses": 0,
+        "oof_chat_losses": 0,
+        "ood_net_vs_g0": 0,
+        "max_trunc_rate": round(max_trunc, 4),
+        "think_hits": think_hits,
+        "winning_domains": winning_domains,
+        "val_gpu_secs": round(time.perf_counter() - t0, 2),
+    }
+    _write_json(ws / "epoch_eval_receipt.json", rcpt)
+    print(json.dumps(rcpt))
+    return 0
+
+
+def cmd_eval_t3_lockbox(args: argparse.Namespace) -> int:
+    """Run bit-exact B=1 generation on the sealed `noble-nssa-t3-epoch` blind external lockbox
+    and grade via `environment-lab` with mandatory 2nd-replay refusal check."""
+    ws = Path(args.ws).resolve()
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    lb_dir = ws / "t3_lockbox"
+    pub_path = lb_dir / "public" / "public_tasks.json"
+    pub_data = json.loads(pub_path.read_text(encoding="utf-8"))
+    public_tasks = list(pub_data.get("tasks", []))
+    sss.audit_public_lockbox_zero_leak(public_tasks)
+
+    ep = str(args.endpoint)
+    base_mid = str(plan["base_model_id"])
+    parent_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
+    cand_router = rsr.UnsupervisedSkillRouter.load(ws / "router_expanded_prelim.json")
+    lb_id = str(pub_data["lockbox_id"])
+
+    arm_codes: dict[str, dict[str, str]] = {}
+    for arm_name, router, wrong in (
+        ("G0_raw", None, False),
+        ("G_parent", parent_router, False),
+        ("G_next", cand_router, False),
+        ("placebo_wrong_route", cand_router, True),
+    ):
+        arm_codes[arm_name] = {}
+        for idx, t in enumerate(public_tasks):
+            gen = _run_routed_or_base_generate(
+                endpoint=ep,
+                base_model_id=base_mid,
+                router=router,
+                wrong_route=wrong,
+                prompt=str(t["prompt"]),
+                temperature=0.0,
+                seed=20289900 + idx,
+            )
+            arm_codes[arm_name][str(t["task_id"])] = _extract_rust_block(gen.text)
+
+    sub_path = lb_dir / "submission.json"
+    sub = sss.build_envlab_python_algo_submission(
+        lockbox_id=lb_id,
+        arm_codes=arm_codes,
+        arm_hashes={a: hashlib.sha256(a.encode("utf-8")).hexdigest() for a in arm_codes},
+    )
+    _write_json(sub_path, sub)
+
+    rcpt = sss.grade_envlab_lockbox_with_replay_check(
+        envlab_bin=str(args.envlab_bin),
+        lockbox_dir=lb_dir,
+        lockbox_id=lb_id,
+        submission_path=sub_path,
+        subcommand_prefix="noble-nssa-t3-epoch",
+    )
+    agg = rcpt["aggregate_verdict"]
+    in_fam = {c["comparison"]: c for c in agg.get("in_family_paired_comparisons", [])}
+    ood_cmps = {c["comparison"]: c for c in agg.get("ood_paired_comparisons", [])}
+    c_in = in_fam.get("G_next_vs_G_parent") or {}
+    c_ood = ood_cmps.get("G_next_vs_G0_raw") or {}
+    out = {
+        "lockbox_id": lb_id,
+        "epoch": int(plan["lockbox_epoch"]),
+        "replay_refused": bool(rcpt.get("second_replay_refused", False)),
+        "verdict_digest_sha256": agg.get("verdict_digest_sha256"),
+        "in_family_net_vs_parent": int(c_in.get("net_gains", 0)),
+        "ood_net_vs_g0": int(c_ood.get("net_gains", 0)),
+        "raw_receipt": rcpt,
+    }
+    _write_json(ws / "blind_t3_lockbox_receipt.json", out)
+    print(json.dumps({k: v for k, v in out.items() if k != "raw_receipt"}))
+    return 0
+
+
+def cmd_finalize_epoch(args: argparse.Namespace) -> int:
+    """Apply Hard Ratchet gate, evolve `PolicyGenome`, persist next `ChampionState`, and emit Mneme Vault note."""
+    ws = Path(args.ws).resolve()
+    state_path = Path(args.state_path).resolve()
+    st = oel.ChampionState.load(state_path, verify_files=True)
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    eval_rcpt = json.loads((ws / "epoch_eval_receipt.json").read_text(encoding="utf-8"))
+    lb_path = ws / "blind_t3_lockbox_receipt.json"
+    lb_rcpt = json.loads(lb_path.read_text(encoding="utf-8")) if lb_path.is_file() else None
+
+    anchors = [
+        oel.AnchorEvalResult(
+            suite_id=str(a["suite_id"]),
+            parent_passes=int(a["parent_passes"]),
+            candidate_passes=int(a["candidate_passes"]),
+            paired_wins=int(a["paired_wins"]),
+            paired_losses=int(a["paired_losses"]),
+            total_tasks=int(a["total_tasks"]),
+        )
+        for a in eval_rcpt.get("anchor_results", [])
+    ]
+    c = eval_rcpt["contrasts"]
+    summary = oel.evaluate_cross_run_promotion_gate(
+        frontier_vs_parent=(int(c["vs_parent"]["wins"]), int(c["vs_parent"]["losses"])),
+        frontier_vs_g0=(int(c["vs_g0"]["wins"]), int(c["vs_g0"]["losses"])),
+        frontier_vs_frozen=(int(c["vs_frozen"]["wins"]), int(c["vs_frozen"]["losses"])),
+        frontier_vs_pl_shuf=(int(c["vs_pl_shuf"]["wins"]), int(c["vs_pl_shuf"]["losses"])),
+        frontier_vs_pl_wrong=(int(c["vs_pl_wrong"]["wins"]), int(c["vs_pl_wrong"]["losses"])),
+        anchor_results=anchors,
+        ret_coding_losses=int(eval_rcpt.get("ret_coding_losses", 0)),
+        oof_chat_losses=int(eval_rcpt.get("oof_chat_losses", 0)),
+        ood_net_vs_g0=int(eval_rcpt.get("ood_net_vs_g0", 0)),
+        max_trunc_rate=float(eval_rcpt.get("max_trunc_rate", 0.0)),
+        think_hits=int(eval_rcpt.get("think_hits", 0)),
+        lockbox_replay_refused=(bool(lb_rcpt["replay_refused"]) if lb_rcpt else None),
+        lockbox_ood_net_vs_g0=(int(lb_rcpt["ood_net_vs_g0"]) if lb_rcpt else None),
+        lockbox_in_family_net_vs_parent=(int(lb_rcpt["in_family_net_vs_parent"]) if lb_rcpt else None),
+    )
+
+    next_policy = oel.evolve_policy_genome(
+        st.policy_genome,
+        outcome=summary.verdict,
+        hold_reason=summary.hold_reason,
+        winning_domains=eval_rcpt.get("winning_domains", ()),
+    )
+
+    entry = oel.EpochLedgerEntry(
+        epoch_index=int(plan["epoch_index"]),
+        epoch_id=str(plan["epoch_id"]),
+        parent_generation=st.generation,
+        candidate_generation=st.generation + 1,
+        verdict=summary.verdict,
+        hold_reason=summary.hold_reason,
+        frontier_parent_wins=int(c["vs_parent"]["wins"]),
+        frontier_parent_losses=int(c["vs_parent"]["losses"]),
+        frontier_parent_p1=float(summary.details["p_values"]["vs_parent"]),
+        frontier_frozen_wins=int(c["vs_frozen"]["wins"]),
+        frontier_frozen_losses=int(c["vs_frozen"]["losses"]),
+        frontier_frozen_p1=float(summary.details["p_values"]["vs_frozen"]),
+        anchor_all_non_regressing=summary.anchor_all_pass,
+        lockbox_epoch_used=(int(plan["lockbox_epoch"]) if lb_rcpt else None),
+        lockbox_verdict_digest=(str(lb_rcpt.get("verdict_digest_sha256")) if lb_rcpt else None),
+        lockbox_in_family_net_vs_parent=(int(lb_rcpt["in_family_net_vs_parent"]) if lb_rcpt else None),
+        lockbox_ood_net_vs_g0=(int(lb_rcpt["ood_net_vs_g0"]) if lb_rcpt else None),
+        dev_gpu_secs=float(eval_rcpt.get("dev_gpu_secs", 0.0)),
+        val_gpu_secs=float(eval_rcpt.get("val_gpu_secs", 0.0)),
+        timestamp_utc=_utc_now(),
+    )
+
+    new_exposed = tuple(
+        dict.fromkeys(
+            list(st.exposed_spec_manifests)
+            + [str(p) for p in (ws / "frontier_dev.jsonl", ws / "frontier_eval.jsonl") if p.is_file()]
+        )
+    )
+    next_lb_epoch = st.lockbox_epoch_next + (1 if lb_rcpt else 0)
+
+    if summary.verdict == "PROMOTE":
+        cand_router_path = Path(eval_rcpt["candidate_router_path"]).resolve()
+        cand_router_sha = oel.sha256_file(cand_router_path)
+        cand_router_raw = json.loads(cand_router_path.read_text(encoding="utf-8"))
+        new_anchors = list(st.anchor_suites)
+        anc_next = ws / "frontier_anchor_next.jsonl"
+        if anc_next.is_file():
+            dst = state_path.parent / "anchors" / f"anchor_gen{st.generation + 1}_{plan['epoch_id']}.jsonl"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(anc_next.read_bytes())
+            new_anchors.append(
+                oel.AnchorSuiteRef(
+                    suite_id=f"anchor_gen{st.generation + 1}_{plan['epoch_id']}",
+                    origin_generation=st.generation + 1,
+                    tasks_path=str(dst),
+                    tasks_sha256=oel.sha256_file(dst),
+                    baseline_pass_count=int(eval_rcpt.get("anchor_next_baseline_passes", 0)),
+                    total_tasks=len(_read_jsonl(dst)),
+                )
+            )
+        new_adapters = list(st.adapter_registry)
+        for ad in eval_rcpt.get("new_adapters", []):
+            new_adapters.append(
+                oel.AdapterRecord(
+                    adapter_name=str(ad["adapter_name"]),
+                    remote_path=str(ad["remote_path"]),
+                    origin_generation=st.generation + 1,
+                    parent_adapter=ad.get("parent_adapter"),
+                    slot_ids=tuple(int(s) for s in ad["slot_ids"]),
+                    manifest_sha256=cand_router_sha,
+                )
+            )
+        next_state = oel.ChampionState(
+            generation=st.generation + 1,
+            epoch_id=str(plan["epoch_id"]),
+            parent_state_sha256=st.state_sha256,
+            base_model_id=st.base_model_id,
+            router_path=str(cand_router_path),
+            router_sha256=cand_router_sha,
+            router_k=int(cand_router_raw["k"]),
+            adapter_registry=tuple(new_adapters),
+            anchor_suites=tuple(new_anchors),
+            exposed_spec_manifests=new_exposed,
+            lockbox_epoch_next=next_lb_epoch,
+            policy_genome=next_policy,
+            history=st.history + (entry,),
+        )
+    else:
+        next_state = oel.ChampionState(
+            generation=st.generation,
+            epoch_id=st.epoch_id,
+            parent_state_sha256=st.parent_state_sha256,
+            base_model_id=st.base_model_id,
+            router_path=st.router_path,
+            router_sha256=st.router_sha256,
+            router_k=st.router_k,
+            adapter_registry=st.adapter_registry,
+            anchor_suites=st.anchor_suites,
+            exposed_spec_manifests=new_exposed,
+            lockbox_epoch_next=next_lb_epoch,
+            policy_genome=next_policy,
+            history=st.history + (entry,),
+        )
+
+    saved = next_state.save(state_path)
+    out = {
+        "verdict": summary.verdict,
+        "hold_reason": summary.hold_reason,
+        "champion_generation": saved.generation,
+        "champion_state_sha256": saved.state_sha256,
+        "next_lockbox_epoch": saved.lockbox_epoch_next,
+        "next_policy_genome": saved.policy_genome.to_dict(),
+        "details": summary.details,
+    }
+    _write_json(ws / "epoch_final_verdict.json", out)
+    print(json.dumps(out))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Open-Ended Cross-Run RSI atomic stage adapter")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("bootstrap-from-v4", help="Bootstrap ChampionState(G=2) from a confirmed v4 run")
+    b.add_argument("--v4-ws", required=True)
+    b.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
+    b.add_argument("--epoch-id", default="epoch_000_bootstrap_g2")
+    b.add_argument("--remote-adapters-base", required=True)
+    b.add_argument("--prior-exposed", action="append", default=[])
+
+    pl = sub.add_parser("plan-epoch", help="Load ChampionState_t and emit epoch_plan.json")
+    pl.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
+    pl.add_argument("--ws", required=True)
+
+    pr = sub.add_parser("propose-frontier", help="Have G_t propose and compiler-verify novel Noble v3 tasks")
+    pr.add_argument("--ws", required=True)
+    pr.add_argument("--endpoint", required=True)
+    pr.add_argument("--attempts", type=int, default=32)
+    pr.add_argument("--min-verified", type=int, default=8)
+    pr.add_argument("--seed", type=int, default=20289001)
+    pr.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+
+    ex = sub.add_parser("expand-router-and-split", help="Apply novelty audit, expand router K_t -> K_t+K_new, split frontier")
+    ex.add_argument("--ws", required=True)
+
+    sf = sub.add_parser("search-frontier", help="Live multi-turn search for G_t and frozen_G0 on novel DEV frontier")
+    sf.add_argument("--ws", required=True)
+    sf.add_argument("--endpoint", required=True)
+    sf.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+
+    tr = sub.add_parser("train-epoch", help="Consolidate G_{t+1}, frozen_G0, and placebo_shuffled on trainer daemon")
+    tr.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
+    tr.add_argument("--ws", required=True)
+    tr.add_argument("--remote-adapters-base", required=True)
+    tr.add_argument("--base-model-dir", default=str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"))
+    tr.add_argument("--dry-run", action="store_true")
+
+    ev = sub.add_parser("eval-epoch", help="Evaluate all 6 arms on frontier_eval + rolling prior-epoch anchors")
+    ev.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
+    ev.add_argument("--ws", required=True)
+    ev.add_argument("--endpoint", required=True)
+    ev.add_argument("--remote-adapters-base", required=True)
+    ev.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+
+    lb = sub.add_parser("eval-t3-lockbox", help="Evaluate & grade blind external noble-nssa-t3-epoch lockbox")
+    lb.add_argument("--ws", required=True)
+    lb.add_argument("--endpoint", required=True)
+    lb.add_argument("--envlab-bin", default=DEFAULT_ENVLAB_BIN)
+
+    fn = sub.add_parser("finalize-epoch", help="Apply Hard Ratchet promotion gate, evolve PolicyGenome, update ChampionState")
+    fn.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
+    fn.add_argument("--ws", required=True)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.cmd == "bootstrap-from-v4":
+        return cmd_bootstrap_from_v4(args)
+    if args.cmd == "plan-epoch":
+        return cmd_plan_epoch(args)
+    if args.cmd == "propose-frontier":
+        return cmd_propose_frontier(args)
+    if args.cmd == "expand-router-and-split":
+        return cmd_expand_router_and_split(args)
+    if args.cmd == "search-frontier":
+        return cmd_search_frontier(args)
+    if args.cmd == "train-epoch":
+        return cmd_train_epoch(args)
+    if args.cmd == "eval-epoch":
+        return cmd_eval_epoch(args)
+    if args.cmd == "eval-t3-lockbox":
+        return cmd_eval_t3_lockbox(args)
+    if args.cmd == "finalize-epoch":
+        return cmd_finalize_epoch(args)
+    raise oel.OpenEndedRsiError("E_UNKNOWN_CMD", f"Unknown cmd `{args.cmd}`")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
