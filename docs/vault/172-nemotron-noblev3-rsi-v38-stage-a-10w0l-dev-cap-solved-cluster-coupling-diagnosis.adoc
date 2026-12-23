@@ -1,0 +1,42 @@
+= Vault Note 172: `Nemotron-NobleV3-RSI-v38` — 3rd Consecutive Zero-Loss Stage-A (`+10W:0L`), DEV Cap Solved (`6,157s`), 4/5 Berger Contrasts, Causal Diagnosis of `G1 -> G2` Cluster Coupling
+:toc:
+:sectnums:
+
+== Summary
+
+Sprint 76 `Nemotron-NobleV3-RSI-v38` (`0d9c3cfe`, fresh seed `2028114201`, `148` prior manifests `v1..v37` excluded) completed cleanly (`exit 0`, `2h 50m 10s`) with **zero budget violations** (`DEV = 6,157.43s <= 7,200.0s`, `1,042.57s` headroom; `VAL = 4,032.57s <= 7,200.0s`), confirming that `stage_b_control_eligibility` solved `v37`'s DEV cap overrun.
+
+Stage A delivered our **3rd consecutive zero-loss `G1` pass** (`v36`, `v37`, `v38` = `3/3`): `search-g1 38/40 (95.0%, 0.0% trunc)` -> `DEV_GUARD_48 +10W:0L (+20.83 pp, p1 = 0.000977)`, `admitted = [1, 2, 3]`, zero coding/chat losses. On `EVAL_TIER2_28` (`B = 1`), `G2` reached **`11/28 (39.3%)`** and swept **4/5 Berger IUT contrasts** (`G0_raw 1/28`, `G1 1/28`, `placebo_shuffled 2/28`, `placebo_wrong_route 4/28`, all `p1 <= 0.0461`) alongside our **6th consecutive zero-forgetting `EVAL_TIER1_16` pass** (`8/16 -> 10/16 -> 10/16`, `0L vs G1`), `EVAL_OOD_16 9/16 -> 9/16 (0L)`, `RET_CODING_48 47/48 (0L)`, `OOF_CHAT_64 42/64 (0L)`, and `0.0%` trunc across all 6 arms. Final verdict was **`HOLD`** (`0` blind lockbox calls spent) solely because `frozen_G0` scored `12/28` (`G2 vs frozen_G0 = +1W:2L, p1 = 0.875`).
+
+== Aggregate Results (`v38`, Commit `0d9c3cfe`)
+
+[cols="2,1,2,1",options="header"]
+|===
+| Stage / Arm | Result | Contrast / Metric | Status
+| `search-g1` (DEV) | `38/40 (95.0%)` | `19` Turn-0 + `19` fixes, `0.0%` trunc, `580.4s` | PASS
+| `DEV_GUARD_48` (`G1 vs G0`) | `+10W:0L` | `+20.83 pp`, `p1 = 0.000977`, `admitted=[1,2,3]` | CONTINUE
+| `EVAL_TIER2_28` `G2` | `11/28 (39.3%)` | `0.0%` trunc, `0` think hits | 4/5 contrasts
+| `G2 vs G0_raw` (`1/28`) | `+10W:0L` | `p1 = 0.000977` | PASS
+| `G2 vs G1` (`1/28`) | `+10W:0L` | `p1 = 0.000977` | PASS
+| `G2 vs placebo_shuffled` (`2/28`) | `+9W:0L` | `p1 = 0.001953` | PASS
+| `G2 vs placebo_wrong_route` (`4/28`) | `+10W:3L` | `p1 = 0.046143` | PASS
+| `G2 vs frozen_G0` (`12/28`) | `+1W:2L` | `p1 = 0.875` | HOLD
+| `EVAL_TIER1_16` Continual | `8 -> 10 -> 10/16` | `+3W:1L vs G0`, `0W:0L vs G1` | PASS (6th streak)
+| `EVAL_OOD_16` / `RET_CODING` / `OOF_CHAT` | `9/16` / `47/48` / `42/64` | `0L` / `0L` / `0L` | PASS
+| Budget Ledger | `DEV 6,157.43s` | `VAL 4,032.57s` (`0s` lockbox) | UNDER CAP
+|===
+
+== Mechanistic Root-Cause Diagnosis (Strictly DEV Receipts)
+
+Cross-checking `gen1_dev_gate.json`, `corpus_summary.json`, `stage_search_stage_b.json`, and `train_StageB_g2_only_manifest.json` revealed why `G2` tied `frozen_G0` on `v38`:
+
+1. **Zero actually-improved `G1` clusters entered `G2` training:**
+   - Cluster `0` (`q4_dot -> q16_gemv_relu`): `g1_c0` failed `cg1` (`0W:1L`, not admitted), so `g2_c0` trained with `init_adapter_dir = null` (cold-start from `G0`, identical to `frozen_c0`).
+   - Cluster `2` (`tlv_frame -> tlv_stream`): `G0` was already at `100%` (`6/6 -> 6/6`) on `cg1`, so `g1_c2` carried `0` net improvement over `G0` (`g2_c2` and `frozen_c2` both scored `4/4` on `cg2`).
+   - Cluster `1` (`slab_op -> slab_batch`, `G1 +2W:1L`) solved only `1/6` in Stage-B search (`--repair-turns 3`), and Cluster `3` (`ct_fold -> ct_tag_select`, our strongest `G1` learner at `+3W:0L`, `50% -> 100%`) solved `0/6` across all three waves `v32`, `v37`, and `v38` (`0/18`) — so neither `g2_c1` nor `g2_c3` was trained.
+2. **Actionable takeaway:** Causal `G1 -> G2` compounding over `frozen_G0` requires `G1`-improved clusters (`c1` `slab_batch` and `c3` `ct_tag_select`) to solve `>= 3/6` in Stage-B DEV search (using our newly freed `1,042s` DEV headroom) so `G2` inherits genuine `G1` weight gains rather than cold-starting alongside `frozen_G0`.
+
+== Governance & Upstream Friction Audit
+
+* Regime: `sleep_consolidation`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle untouched, `0` VAL/EVAL trajectory rows inspected.
+* Upstream Friction: `kiln: Raft quorum unavailable (503 fleet_cluster_not_leader, aspen1 offline) — unresolved infra blocker.`

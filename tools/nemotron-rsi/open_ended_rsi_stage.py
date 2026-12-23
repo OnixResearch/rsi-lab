@@ -222,11 +222,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
         )
         try:
+            full_prompt = f"{oef.PROPOSER_SYSTEM_PROMPT}\n\n{user_msg}"
             gen = sss._vllm_generate(
-                endpoint=str(args.endpoint),
-                model=str(plan["base_model_id"]),
-                system_prompt=oef.PROPOSER_SYSTEM_PROMPT,
-                user_prompt=user_msg,
+                str(args.endpoint),
+                str(plan["base_model_id"]),
+                full_prompt,
                 temperature=policy.frontier_temp,
                 max_tokens=1400,
                 seed=seed + idx * 31,
@@ -388,14 +388,14 @@ def _run_routed_or_base_generate(
         dec = router.route(prompt, wrong_route=wrong_route)
         if dec.adapter_name and dec.adapter_name != "base_model":
             model_name = dec.adapter_name
+    sys_prefix = (
+        "You are an expert Noble v3 systems-kernel engineer. "
+        "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block.\n\n"
+    )
     return sss._vllm_generate(
-        endpoint=endpoint,
-        model=model_name,
-        system_prompt=(
-            "You are an expert Noble v3 systems-kernel engineer. "
-            "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block."
-        ),
-        user_prompt=prompt,
+        endpoint,
+        model_name,
+        sys_prefix + prompt,
         temperature=temperature,
         max_tokens=1400,
         seed=seed,
