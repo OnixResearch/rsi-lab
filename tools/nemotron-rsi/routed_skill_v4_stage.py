@@ -797,6 +797,7 @@ def evaluate_lockbox_from_envlab_receipt(
     arm_trunc_rates: Mapping[str, float],
     arm_think_hits: Mapping[str, int],
     strict_all_contrasts: bool = False,
+    require_ood: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Compute preregistered `WEIGHT_RSI_CONFIRMED` vs `HOLD_LOCKBOX` from `environment-lab` paired comparisons.
 
@@ -840,6 +841,8 @@ def evaluate_lockbox_from_envlab_receipt(
             "stratified_exact_p_one_sided": round(float(orow["stratified_exact_p_one_sided"]), 6),
         }
         ood_ok = bool(ood_g2_vs_g0["net"] >= 0)
+    elif require_ood:
+        raise rsr.RoutedSkillError("E_LOCKBOX_MISSING_CONTRAST", "Missing required 'ood_paired_comparisons' in environment-lab receipt")
 
     def _strict_pass(c: Mapping[str, Any]) -> bool:
         return bool(int(c["net"]) > 0 and float(c["p_one_sided"]) < v2.MAX_CONFIRM_P1)
@@ -2896,6 +2899,7 @@ def cmd_blind_lockbox(args: argparse.Namespace) -> int:
             arm_trunc_rates=arm_trunc,
             arm_think_hits=arm_think,
             strict_all_contrasts=bool(getattr(args, "strict_lockbox_gate", False)),
+            require_ood=lockbox_prefix.endswith("-ood"),
         )
         v2._write_json(
             ws / "blind_lockbox_receipt.json",

@@ -620,17 +620,44 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
         self.assertFalse(d_fr["frozen_ok"])
 
         # 3. Failing ONLY blind external OOD retention (net = -1) must HOLD
-        v_ood, d_ood = v4.evaluate_lockbox_from_envlab_receipt(_mk_rcpt(ood_net=-1), arm_trunc_rates=z_trunc, arm_think_hits=z_think, strict_all_contrasts=True)
+        v_ood, d_ood = v4.evaluate_lockbox_from_envlab_receipt(_mk_rcpt(ood_net=-1), arm_trunc_rates=z_trunc, arm_think_hits=z_think, strict_all_contrasts=True, require_ood=True)
         self.assertEqual(v_ood, "HOLD_LOCKBOX")
         self.assertFalse(d_ood["ood_ok"])
 
+        # 4. require_ood=True must fail closed with E_LOCKBOX_MISSING_CONTRAST if ood_paired_comparisons is empty
+        empty_ood_rcpt = _mk_rcpt()
+        empty_ood_rcpt["aggregate_verdict"]["ood_paired_comparisons"] = []
+        with self.assertRaises(rsr.RoutedSkillError) as ctx_ood:
+            v4.evaluate_lockbox_from_envlab_receipt(empty_ood_rcpt, arm_trunc_rates=z_trunc, arm_think_hits=z_think, strict_all_contrasts=True, require_ood=True)
+        self.assertEqual(ctx_ood.exception.code, "E_LOCKBOX_MISSING_CONTRAST")
+
     def test_envlab_noble_nssa_t2_ood_lockbox_live(self) -> None:
         import tempfile
+        import noble_v3_tasks as nvt
         import sleep_scale_stage as sss
 
         envlab = Path.home() / ".local" / "bin" / "environment-lab"
         if not envlab.is_file():
             self.skipTest("environment-lab release binary not built")
+        # Fit unsupervised r1 & r2_exp strictly on Noble DEV prompts and verify 24/24 in-family routed & 0/6 OOD misrouted!
+        ncorp = t4.build_routed_skill_v4_corpus(
+            base_seed=2028114101,
+            tier1_families=nvt.NOBLE_T1_FAMILIES,
+            tier2_families=nvt.NOBLE_T2_FAMILIES,
+            g1_per_family=10,
+            g2_per_family=6,
+            eval_t2_per_family=7,
+        )
+        g1_p = [t.format_prompt() for t in ncorp.dev_search_g1_64]
+        g2_p = [t.format_prompt() for t in ncorp.dev_search_g2_40]
+        r1 = rsr.UnsupervisedSkillRouter.fit(dev_prompts=g1_p, ood_cal_prompts=ncorp.dev_ood_cal_prompts, k=4)
+        r2_exp, _ = rsr.UnsupervisedSkillRouter.fit_expanded(
+            prior_router=r1,
+            dev_prompts_g1=g1_p,
+            dev_prompts_g2=g2_p,
+            ood_cal_prompts=ncorp.dev_ood_cal_prompts,
+            k_g2=4,
+        )
         with tempfile.TemporaryDirectory(prefix="rs4-envlab-noble-ood-") as td:
             lb_dir = Path(td)
             lb_id = "test-noble-ood-6arm"
@@ -643,9 +670,28 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
             )
             self.assertEqual(len(pub_tasks), 30)
             self.assertEqual(sum(1 for t in pub_tasks if t["fn_name"] == "noble_ring_crc_fold"), 6)
+            in_fam_routed_r1, in_fam_routed_r2, ood_misrouted_r1, ood_misrouted_r2 = 0, 0, 0, 0
             for t in pub_tasks:
                 self.assertEqual(t.get("expected"), {})
                 self.assertEqual(t.get("hidden_tests"), [])
+                pr = v4.format_envlab_lockbox_prompt(t)
+                d1 = r1.route(pr)
+                d2 = r2_exp.route(pr)
+                if t["fn_name"] == "noble_ring_crc_fold":
+                    if d1.cluster_id is not None:
+                        ood_misrouted_r1 += 1
+                    if d2.cluster_id is not None:
+                        ood_misrouted_r2 += 1
+                else:
+                    if d1.cluster_id is not None:
+                        in_fam_routed_r1 += 1
+                    if d2.cluster_id is not None:
+                        in_fam_routed_r2 += 1
+            self.assertEqual(in_fam_routed_r1, 24)
+            self.assertEqual(in_fam_routed_r2, 24)
+            self.assertEqual(ood_misrouted_r1, 0)
+            self.assertEqual(ood_misrouted_r2, 0)
+
             stub_codes = {str(t["task_id"]): f"```rust\npub fn {t['fn_name']}(a: &[u8], b: u64) -> i64 {{ return 0i64; }}\n```" for t in pub_tasks}
             arms = {a: stub_codes for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")}
             sub_path = lb_dir / "submission.json"
@@ -670,6 +716,7 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
                 arm_trunc_rates={a: 0.0 for a in arms},
                 arm_think_hits={a: 0 for a in arms},
                 strict_all_contrasts=True,
+                require_ood=True,
             )
             self.assertEqual(verdict, "HOLD_LOCKBOX")
             self.assertTrue(summary["replay_refused"])

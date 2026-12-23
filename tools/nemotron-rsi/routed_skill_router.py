@@ -337,11 +337,13 @@ class UnsupervisedSkillRouter:
             centroids = [centroids[best_perm[old_id]] for old_id in range(k)]
             alignment_perm = best_perm
 
-        # Leak-free OOD threshold calibration strictly on DEV_OOD_CAL (`p95 + 0.08`, clamped [0.16, 0.35])
+        # Leak-free OOD threshold calibration strictly on DEV prompts + DEV_OOD_CAL margin midpoint
         tmp = cls(k=k, idf=idf, centroids=centroids, threshold_tau=0.0)
         ood_max_cos = [max(tmp.raw_scores(p)) for p in ood_cal_prompts]
+        in_max_cos = [max(tmp.raw_scores(p)) for p in dev_prompts]
         p95_ood = _quantile(ood_max_cos, 0.95)
-        tau = max(0.16, min(0.35, p95_ood + 0.08))
+        p05_in = _quantile(in_max_cos, 0.05)
+        tau = max(0.16, min(0.45, max(p95_ood + 0.08, 0.5 * (p95_ood + p05_in))))
         return cls(
             k=k,
             idf=idf,
@@ -482,11 +484,13 @@ class UnsupervisedSkillRouter:
         all_centroids = cents_g1_aligned + cents_g2
         k_total = k_g1 + k_g2
 
-        # Leak-free OOD threshold calibration strictly on DEV_OOD_CAL
+        # Leak-free OOD threshold calibration strictly on DEV prompts + DEV_OOD_CAL margin midpoint
         tmp = cls(k=k_total, idf=idf, centroids=all_centroids, threshold_tau=0.0)
         ood_max_cos = [max(tmp.raw_scores(p)) for p in ood_cal_prompts]
+        in_max_cos = [max(tmp.raw_scores(p)) for p in all_prompts]
         p95_ood = _quantile(ood_max_cos, 0.95)
-        tau = max(0.16, min(0.35, p95_ood + 0.08))
+        p05_in = _quantile(in_max_cos, 0.05)
+        tau = max(0.16, min(0.45, max(p95_ood + 0.08, 0.5 * (p95_ood + p05_in))))
         router = cls(
             k=k_total,
             idf=idf,
