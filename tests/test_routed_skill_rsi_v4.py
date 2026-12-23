@@ -583,6 +583,99 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
         self.assertEqual(calls["n"], 2)
         self.assertEqual(r.text, "ok")
 
+    def test_strict_lockbox_gate_enforces_all_5_contrasts_and_ood_zero_regression(self) -> None:
+        arms = ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")
+        z_trunc = {a: 0.0 for a in arms}
+        z_think = {a: 0 for a in arms}
+
+        def _mk_rcpt(frozen_net: int = 6, frozen_p: float = 0.015625, ood_net: int = 0) -> dict[str, Any]:
+            in_fam = [
+                {"comparison": "G2_vs_G0_raw", "candidate_only_win": 10, "baseline_only_win": 0, "net_gains": 10, "p_one_sided": 0.000977, "stratified_exact_p_one_sided": 0.000977},
+                {"comparison": "G2_vs_G1", "candidate_only_win": 10, "baseline_only_win": 0, "net_gains": 10, "p_one_sided": 0.000977, "stratified_exact_p_one_sided": 0.000977},
+                {"comparison": "G2_vs_frozen_G0", "candidate_only_win": max(0, frozen_net), "baseline_only_win": max(0, -frozen_net), "net_gains": frozen_net, "p_one_sided": frozen_p, "stratified_exact_p_one_sided": frozen_p},
+                {"comparison": "G2_vs_placebo_wrong_route", "candidate_only_win": 10, "baseline_only_win": 0, "net_gains": 10, "p_one_sided": 0.000977, "stratified_exact_p_one_sided": 0.000977},
+                {"comparison": "G2_vs_placebo_shuffled", "candidate_only_win": 8, "baseline_only_win": 0, "net_gains": 8, "p_one_sided": 0.003906, "stratified_exact_p_one_sided": 0.003906},
+            ]
+            ood = [
+                {"comparison": "G2_vs_G0_raw", "candidate_only_win": max(0, ood_net), "baseline_only_win": max(0, -ood_net), "net_gains": ood_net, "p_one_sided": 0.5, "stratified_exact_p_one_sided": 0.5},
+            ]
+            return {
+                "second_replay_refused": True,
+                "aggregate_verdict": {
+                    "all_paired_comparisons": in_fam,
+                    "in_family_paired_comparisons": in_fam,
+                    "ood_paired_comparisons": ood,
+                },
+            }
+
+        # 1. All 5 contrasts < 0.05 + OOD net == 0 -> WEIGHT_RSI_CONFIRMED
+        v_ok, d_ok = v4.evaluate_lockbox_from_envlab_receipt(_mk_rcpt(), arm_trunc_rates=z_trunc, arm_think_hits=z_think, strict_all_contrasts=True)
+        self.assertEqual(v_ok, "WEIGHT_RSI_CONFIRMED")
+        self.assertTrue(d_ok["frozen_ok"])
+        self.assertTrue(d_ok["ood_ok"])
+
+        # 2. Failing ONLY G2_vs_frozen_G0 must HOLD under strict_all_contrasts=True
+        v_fr, d_fr = v4.evaluate_lockbox_from_envlab_receipt(_mk_rcpt(frozen_net=2, frozen_p=0.25), arm_trunc_rates=z_trunc, arm_think_hits=z_think, strict_all_contrasts=True)
+        self.assertEqual(v_fr, "HOLD_LOCKBOX")
+        self.assertFalse(d_fr["frozen_ok"])
+
+        # 3. Failing ONLY blind external OOD retention (net = -1) must HOLD
+        v_ood, d_ood = v4.evaluate_lockbox_from_envlab_receipt(_mk_rcpt(ood_net=-1), arm_trunc_rates=z_trunc, arm_think_hits=z_think, strict_all_contrasts=True)
+        self.assertEqual(v_ood, "HOLD_LOCKBOX")
+        self.assertFalse(d_ood["ood_ok"])
+
+    def test_envlab_noble_nssa_t2_ood_lockbox_live(self) -> None:
+        import tempfile
+        import sleep_scale_stage as sss
+
+        envlab = Path.home() / ".local" / "bin" / "environment-lab"
+        if not envlab.is_file():
+            self.skipTest("environment-lab release binary not built")
+        with tempfile.TemporaryDirectory(prefix="rs4-envlab-noble-ood-") as td:
+            lb_dir = Path(td)
+            lb_id = "test-noble-ood-6arm"
+            _, pub_tasks = sss.seal_and_export_envlab_lockbox(
+                envlab_bin=envlab,
+                lockbox_dir=lb_dir,
+                lockbox_id=lb_id,
+                subcommand_prefix="noble-nssa-t2-ood",
+                cohorts=6,
+            )
+            self.assertEqual(len(pub_tasks), 30)
+            self.assertEqual(sum(1 for t in pub_tasks if t["fn_name"] == "noble_ring_crc_fold"), 6)
+            for t in pub_tasks:
+                self.assertEqual(t.get("expected"), {})
+                self.assertEqual(t.get("hidden_tests"), [])
+            stub_codes = {str(t["task_id"]): f"```rust\npub fn {t['fn_name']}(a: &[u8], b: u64) -> i64 {{ return 0i64; }}\n```" for t in pub_tasks}
+            arms = {a: stub_codes for a in ("G0_raw", "G1", "G2", "frozen_G0", "placebo_wrong_route", "placebo_shuffled")}
+            sub_path = lb_dir / "submission.json"
+            sub_path.write_text(
+                json.dumps(sss.build_envlab_python_algo_submission(lockbox_id=lb_id, public_tasks=pub_tasks, arm_codes=arms)),
+                encoding="utf-8",
+            )
+            rcpt = sss.grade_envlab_lockbox_with_replay_check(
+                envlab_bin=envlab,
+                lockbox_dir=lb_dir,
+                lockbox_id=lb_id,
+                submission_path=sub_path,
+                subcommand_prefix="noble-nssa-t2-ood",
+            )
+            agg = rcpt["aggregate_verdict"]
+            self.assertEqual(agg["in_family_episode_count"], 24)
+            self.assertEqual(agg["ood_episode_count"], 6)
+            self.assertEqual(len(agg["in_family_paired_comparisons"]), 30)
+            self.assertEqual(len(agg["ood_paired_comparisons"]), 30)
+            verdict, summary = v4.evaluate_lockbox_from_envlab_receipt(
+                rcpt,
+                arm_trunc_rates={a: 0.0 for a in arms},
+                arm_think_hits={a: 0 for a in arms},
+                strict_all_contrasts=True,
+            )
+            self.assertEqual(verdict, "HOLD_LOCKBOX")
+            self.assertTrue(summary["replay_refused"])
+            self.assertTrue(summary["ood_ok"])
+            self.assertFalse(summary["frozen_ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

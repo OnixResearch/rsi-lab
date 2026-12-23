@@ -796,10 +796,18 @@ def evaluate_lockbox_from_envlab_receipt(
     *,
     arm_trunc_rates: Mapping[str, float],
     arm_think_hits: Mapping[str, int],
+    strict_all_contrasts: bool = False,
 ) -> tuple[str, dict[str, Any]]:
-    """Compute preregistered `WEIGHT_RSI_CONFIRMED` vs `HOLD_LOCKBOX` directly from `environment-lab @ 63e9b8c` `all_paired_comparisons`."""
+    """Compute preregistered `WEIGHT_RSI_CONFIRMED` vs `HOLD_LOCKBOX` from `environment-lab` paired comparisons.
+
+    When `in_family_paired_comparisons` is present and non-empty (e.g. `noble-nssa-t2-ood`), the 5 causal
+    Tier-2 contrasts are evaluated on the in-family split while `ood_paired_comparisons` separately gates
+    zero blind external OOD regression (`G2_vs_G0_raw.net >= 0`). When `strict_all_contrasts=True`, ALL 5
+    contrasts (including `G2_vs_frozen_G0`) must individually pass `net > 0 and p_one_sided < MAX_CONFIRM_P1`.
+    """
     agg = lb_rcpt.get("aggregate_verdict") or {}
-    pairs_list = agg.get("all_paired_comparisons") or agg.get("paired_comparisons") or []
+    in_fam_list = agg.get("in_family_paired_comparisons") or []
+    pairs_list = in_fam_list if in_fam_list else (agg.get("all_paired_comparisons") or agg.get("paired_comparisons") or [])
     by_cmp = {str(p.get("comparison", "")): p for p in pairs_list if isinstance(p, Mapping)}
 
     required = ("G2_vs_G0_raw", "G2_vs_G1", "G2_vs_frozen_G0", "G2_vs_placebo_wrong_route", "G2_vs_placebo_shuffled")
@@ -816,25 +824,57 @@ def evaluate_lockbox_from_envlab_receipt(
             "stratified_exact_p_one_sided": round(float(row["stratified_exact_p_one_sided"]), 6),
         }
 
+    ood_list = agg.get("ood_paired_comparisons") or []
+    ood_by_cmp = {str(p.get("comparison", "")): p for p in ood_list if isinstance(p, Mapping)}
+    ood_g2_vs_g0: dict[str, Any] | None = None
+    ood_ok = True
+    if ood_by_cmp:
+        if "G2_vs_G0_raw" not in ood_by_cmp:
+            raise rsr.RoutedSkillError("E_LOCKBOX_MISSING_CONTRAST", "Missing required OOD contrast 'G2_vs_G0_raw' in environment-lab receipt")
+        orow = ood_by_cmp["G2_vs_G0_raw"]
+        ood_g2_vs_g0 = {
+            "wins": int(orow["candidate_only_win"]),
+            "losses": int(orow["baseline_only_win"]),
+            "net": int(orow["net_gains"]),
+            "p_one_sided": round(float(orow["p_one_sided"]), 6),
+            "stratified_exact_p_one_sided": round(float(orow["stratified_exact_p_one_sided"]), 6),
+        }
+        ood_ok = bool(ood_g2_vs_g0["net"] >= 0)
+
+    def _strict_pass(c: Mapping[str, Any]) -> bool:
+        return bool(int(c["net"]) > 0 and float(c["p_one_sided"]) < v2.MAX_CONFIRM_P1)
+
     c_g0 = contrasts["G2_vs_G0_raw"]
-    g0_pass = bool(c_g0["net"] > 0 and c_g0["p_one_sided"] < v2.MAX_CONFIRM_P1)
-    g1_ok = contrasts["G2_vs_G1"]["net"] >= 0
-    wr_ok = contrasts["G2_vs_placebo_wrong_route"]["net"] >= 0
-    sh_ok = contrasts["G2_vs_placebo_shuffled"]["net"] >= 0
+    g0_pass = _strict_pass(c_g0)
+    if strict_all_contrasts:
+        g1_ok = _strict_pass(contrasts["G2_vs_G1"])
+        frozen_ok = _strict_pass(contrasts["G2_vs_frozen_G0"])
+        wr_ok = _strict_pass(contrasts["G2_vs_placebo_wrong_route"])
+        sh_ok = _strict_pass(contrasts["G2_vs_placebo_shuffled"])
+    else:
+        g1_ok = contrasts["G2_vs_G1"]["net"] >= 0
+        frozen_ok = True
+        wr_ok = contrasts["G2_vs_placebo_wrong_route"]["net"] >= 0
+        sh_ok = contrasts["G2_vs_placebo_shuffled"]["net"] >= 0
     replay_refused = bool(lb_rcpt.get("second_replay_refused", False))
     hygiene_ok = (
         all(float(r) <= MAX_TRUNC_RATE for r in arm_trunc_rates.values())
         and all(int(h) == 0 for h in arm_think_hits.values())
         and replay_refused
     )
-    verdict = "WEIGHT_RSI_CONFIRMED" if (g0_pass and g1_ok and wr_ok and sh_ok and hygiene_ok) else "HOLD_LOCKBOX"
+    all_ok = g0_pass and g1_ok and frozen_ok and wr_ok and sh_ok and ood_ok and hygiene_ok
+    verdict = "WEIGHT_RSI_CONFIRMED" if all_ok else "HOLD_LOCKBOX"
     return verdict, {
         "verdict": verdict,
+        "strict_all_contrasts": bool(strict_all_contrasts),
         "contrasts": contrasts,
+        "ood_G2_vs_G0_raw": ood_g2_vs_g0,
         "g0_pass": g0_pass,
         "g1_ok": g1_ok,
+        "frozen_ok": frozen_ok,
         "wrong_route_ok": wr_ok,
         "shuffled_ok": sh_ok,
+        "ood_ok": ood_ok,
         "hygiene_ok": hygiene_ok,
         "replay_refused": replay_refused,
     }
@@ -2855,6 +2895,7 @@ def cmd_blind_lockbox(args: argparse.Namespace) -> int:
             lb_rcpt,
             arm_trunc_rates=arm_trunc,
             arm_think_hits=arm_think,
+            strict_all_contrasts=bool(getattr(args, "strict_lockbox_gate", False)),
         )
         v2._write_json(
             ws / "blind_lockbox_receipt.json",
@@ -3015,8 +3056,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_lb = sub.add_parser("blind-lockbox")
     p_lb.add_argument("--ws-dir", required=True)
     p_lb.add_argument("--envlab-bin", default=str(Path.home() / ".local/bin/environment-lab"))
-    p_lb.add_argument("--lockbox-prefix", choices=("python-algo", "python-algo-t2", "python-algo-t3", "python-algo-t4", "python-repo-t2", "noble-nssa-t2"), default="python-algo")
+    p_lb.add_argument(
+        "--lockbox-prefix",
+        choices=("python-algo", "python-algo-t2", "python-algo-t3", "python-algo-t4", "python-repo-t2", "noble-nssa-t2", "noble-nssa-t2-ood"),
+        default="python-algo",
+    )
     p_lb.add_argument("--cohorts", type=int, default=None)
+    p_lb.add_argument("--strict-lockbox-gate", action="store_true")
     p_lb.set_defaults(func=cmd_blind_lockbox)
 
     p_hold = sub.add_parser("dev-hold-seal")
