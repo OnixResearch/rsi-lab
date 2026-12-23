@@ -1,0 +1,23 @@
+= Nemotron-NobleV3-RSI-v33: Fast `HOLD_STAY_DEV` (`2,658.72s` DEV, `0.0s` VAL) — Clean Stage-A Search (`36/40`) with High `G0` `ct_fold` Guard Baseline (`8/12`)
+:wave: Nemotron-NobleV3-RSI-v33
+:sprint: 76
+:date: 2026-12-23
+:verdict: HOLD_STAY_DEV
+:regime: sleep_consolidation
+:teacher_calls: 0
+:existing_campaign_alpha_spent: 0.0
+:dev_worker_secs: 2658.72
+:val_worker_secs: 0.0
+:lockbox_calls: 0
+
+== Bottom Line
+
+`Nemotron-NobleV3-RSI-v33` (`674153fa`, fresh seed `2028113701`, `128` prior manifests `v1..v32` excluded via `OnixResearch/data-lab @ c0944e6` with `0` violations) exited cleanly on Stage-A DEV guard (`HOLD_STAY_DEV`, `2,658.72s` DEV, `0.0s` VAL, `0` lockbox calls):
+
+- **Search & Hygiene Clean:** `search-g1` (`--g1-per-family 10`) solved `36/40 (90.0%)` (`17` Turn-0 + `19` fixes, `0.0%` trunc, `0` think hits, `distinct = 0.987`); `q4_dot` (`c0`) had `0` losses (`0W:0L`); `tlv_frame` (`c2`) held `11/12 (0L)`; `RET_CODING_48` `0L`; `OOF_CHAT_64` `0L`.
+- **Stage-A Seed Variance:** `c1` (`slab_op`) drew `0W:0L` on `cg1` (`admitted = [2, 3]`), while `ct_fold` drew a high `G0 = 8/12` baseline on `DEV_GUARD_48` (`+1W:2L`), tripping `STOP_DEV` cleanly with `0.0s` VAL spent.
+- **Next (`Nemotron-NobleV3-RSI-v34`):** Zero code changes — roll identical `v33` `EVAL_TIER2_36` recipe (`--g1-per-family 10`, Stage-A `--lr 1.4e-4 --kl-beta 0.08`, symmetric `cluster_gate_frozen` `net > 0`, `4`-cohort blind lockbox) to fresh seed `2028113801` (`132` prior manifests `v1..v33` excluded).
+
+== Upstream Friction
+
+Upstream Friction: `kiln`: Raft quorum 503 (`aspen1` offline); `data-lab@c0944e6` (`133` sources audited cleanly), `lattice@9a7219a7`, `noble-lang@7cb81a55`, `environment-lab@275e495` clean.
