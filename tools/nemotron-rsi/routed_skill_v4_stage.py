@@ -302,6 +302,12 @@ def stage_b_cluster_has_sufficient_fixes(
     return False
 
 
+def stage_b_frozen_cluster_admitted(*, net_vs_g0: int) -> bool:
+    """Symmetric Stage-B cluster-gate admission for `frozen_G0`: require strict `net_vs_g0 > 0`
+    (matching `G2`'s strict `upgraded = (net0 >= 0) and (net1 >= 0) and (net0 > 0 or net1 > 0)` bar)."""
+    return int(net_vs_g0) > 0
+
+
 def validate_pooled_baseline_instruments(
     splits: Sequence[Mapping[str, Any]],
     *,
@@ -2205,7 +2211,7 @@ def _eval_stage_b_body(
         }
     r_g2 = r2_pre.with_admitted(admitted_clusters=g2_final_adm, adapter_names=g2_final_names)
 
-    # Gate frozen_c0..3 independently on DEV_CLUSTER_GATE_G2 (net_vs_g0 >= 0; rejected -> base_model)
+    # Gate frozen_c0..3 independently on DEV_CLUSTER_GATE_G2 (strict net_vs_g0 > 0, symmetric with G2; rejected -> base_model)
     fr_cand_names = {c: f"frozen_c{c}" for c in ALL_CIDS if f"frozen_c{c}" in trained_dirs}
     r_fr_cand = r2_pre.with_admitted(admitted_clusters=list(fr_cand_names.keys()), adapter_names=fr_cand_names)
     fr_cg2_ev = _eval_cg2_routed_only(eval_ep, base_mid, corpus.dev_cluster_gate_g2_16, router=r_fr_cand, g0_ok=g0_ok, arch=arch)
@@ -2220,7 +2226,7 @@ def _eval_stage_b_body(
             det_fr[str(c)] = {"routed_n": len(idxs), "admitted": False, "selected": "base_model"}
             continue
         w0, l0, net0 = sss.paired_discordant_counts([g0_ok[i] for i in idxs], [fr_cg2_ev["ok"][i] for i in idxs])
-        ok = net0 >= 0
+        ok = stage_b_frozen_cluster_admitted(net_vs_g0=net0)
         if ok:
             fr_final_adm.append(c)
             fr_final_names[c] = kn

@@ -549,6 +549,13 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
         self.assertEqual(diag["deranged_frac"], 1.0)
         self.assertEqual(diag["exec_pass_rate"], 0.0)
 
+    def test_stage_b_frozen_cluster_admitted_symmetric_with_g2(self) -> None:
+        # Strict net_vs_g0 > 0 matches G2's strict upgrade bar (rejects 0W:0L, 1W:1L, and regressions).
+        self.assertFalse(v4.stage_b_frozen_cluster_admitted(net_vs_g0=-2))
+        self.assertFalse(v4.stage_b_frozen_cluster_admitted(net_vs_g0=0))
+        self.assertTrue(v4.stage_b_frozen_cluster_admitted(net_vs_g0=1))
+        self.assertTrue(v4.stage_b_frozen_cluster_admitted(net_vs_g0=3))
+
 
 if __name__ == "__main__":
     unittest.main()

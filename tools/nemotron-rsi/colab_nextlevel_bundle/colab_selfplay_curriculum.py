@@ -16,6 +16,7 @@ import argparse
 import ast
 import copy
 import hashlib
+import inspect
 import json
 import random
 import re
@@ -127,23 +128,51 @@ def validate_proposed_task(obj: dict[str, Any], task_id: str, domain: str) -> tu
     if not callable(fn):
         return None, "ref_not_callable"
 
-    cases: list[tuple[tuple[Any, ...], Any]] = []
-    outputs_seen: set[str] = set()
-    for raw_in in test_inputs[:8]:
-        args = tuple(raw_in) if isinstance(raw_in, list) else (raw_in,)
-        call_args = copy.deepcopy(args)
-        try:
-            with core.time_limit(2):
-                res = fn(*call_args)
-        except Exception as exc:  # noqa: BLE001
-            return None, f"ref_exec_err:{type(exc).__name__}"
-        # Require JSON-serializable deterministic scalar/list output
-        try:
-            out_key = json.dumps(res, sort_keys=True)
-        except TypeError:
-            return None, "non_serializable_output"
-        outputs_seen.add(out_key)
-        cases.append((args, res))
+    def _try_eval_inputs(single_arg_mode: bool) -> tuple[list[tuple[tuple[Any, ...], Any]], set[str], str]:
+        c_list: list[tuple[tuple[Any, ...], Any]] = []
+        seen_out: set[str] = set()
+        for raw_in in test_inputs[:8]:
+            if single_arg_mode:
+                args = (raw_in,)
+            else:
+                args = tuple(raw_in) if isinstance(raw_in, list) else (raw_in,)
+            call_args = copy.deepcopy(args)
+            try:
+                with core.time_limit(2):
+                    res = fn(*call_args)
+            except Exception as exc:  # noqa: BLE001
+                return [], set(), f"ref_exec_err:{type(exc).__name__}"
+            try:
+                out_key = json.dumps(res, sort_keys=True)
+            except TypeError:
+                return [], set(), "non_serializable_output"
+            seen_out.add(out_key)
+            c_list.append((args, res))
+        return c_list, seen_out, "ok"
+
+    # Determine consistent argument binding mode using inspect.signature(fn):
+    # Models frequently emit flat `[[1, 2, 3], [4, 5, 6], ...]` for 1-arg `list[int]` functions
+    # instead of triple-nested `[[[1, 2, 3]], ...]`. Try unpacked first unless fn takes exactly
+    # 1 positional parameter and unpacked raises TypeError/ValueError, keeping one consistent mode.
+    try:
+        sig = inspect.signature(fn)
+        pos_params = [
+            p
+            for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+    except (TypeError, ValueError):
+        pos_params = []
+        has_varargs = False
+
+    cases, outputs_seen, eval_err = _try_eval_inputs(single_arg_mode=False)
+    if eval_err != "ok" and (len(pos_params) == 1 or has_varargs):
+        cases_s, outputs_s, eval_err_s = _try_eval_inputs(single_arg_mode=True)
+        if eval_err_s == "ok":
+            cases, outputs_seen, eval_err = cases_s, outputs_s, eval_err_s
+    if eval_err != "ok":
+        return None, eval_err
 
     # Anti-triviality: require >= 3 distinct outputs across test cases
     if len(outputs_seen) < 3:

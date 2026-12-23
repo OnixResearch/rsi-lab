@@ -105,6 +105,19 @@ class TestColabNextLevelRsi(unittest.TestCase):
         assert task_m is not None
         self.assertEqual(task_m.cases[0][0][0], [3, 1, 2])
 
+        # 5. Single-arg flat list test_inputs (`[[1, 2, 3], [4, 5], ...]`) must normalize consistently via inspect.signature
+        flat_1arg = {
+            "fn_name": "flat_xor_sum",
+            "spec": "Compute the XOR-weighted sum of bytes in xs modulo 65536 across all indices.",
+            "ref_code": "def flat_xor_sum(xs):\n    return sum(((x ^ (i * 3 + 11)) & 0xFF) for i, x in enumerate(xs)) & 0xFFFF\n",
+            "test_inputs": [[1, 2, 3], [10, 20, 30, 40], [255, 0, 128], [7, 7, 7], [42], [100, 200]],
+        }
+        task_f, st_f = p2.validate_proposed_task(flat_1arg, "sp_flat", "wire_tlv_parse")
+        self.assertIsNotNone(task_f, st_f)
+        assert task_f is not None
+        self.assertEqual(task_f.cases[0][0], ([1, 2, 3],))
+        self.assertEqual(task_f.cases[4][0], ([42],))
+
     def test_dev_only_external_guard_blocks_lockbox(self) -> None:
         with self.assertRaises(cps.ColabPoolStageError):
             cps.validate_dev_only_external_job(
