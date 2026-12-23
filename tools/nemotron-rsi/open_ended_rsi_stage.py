@@ -228,7 +228,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 str(plan["base_model_id"]),
                 full_prompt,
                 temperature=policy.frontier_temp,
-                max_tokens=1400,
+                max_tokens=1100,
                 seed=seed + idx * 31,
             )
             raw_text = gen.text
@@ -237,7 +237,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             reject_stats[k] = reject_stats.get(k, 0) + 1
             continue
 
-        prop, p_err = oef.parse_noble_proposal(raw_text, domain=dom)
+        prop, p_err = oef.parse_noble_proposal(raw_text, domain=dom, seed=seed + idx * 31)
         if prop is None:
             reject_stats[p_err] = reject_stats.get(p_err, 0) + 1
             continue
@@ -249,6 +249,32 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             epoch_index=epoch_idx,
             noble_bin=str(args.noble_bin),
         )
+        if vt is None:
+            # 1-turn compiler-feedback self-repair so minor Noble SSA syntax/const-output issues self-heal!
+            fix_prompt = (
+                f"{full_prompt}\n\nPrevious proposal failed Noble v3 verifier: {v_err}\n"
+                "Fix the exact compiler or trivial-output issue (ensure outputs vary across inputs!) "
+                "and emit ONLY concise `SPEC:` + one complete ```rust block."
+            )
+            try:
+                gen2 = sss._vllm_generate(
+                    str(args.endpoint),
+                    str(plan["base_model_id"]),
+                    fix_prompt,
+                    temperature=min(1.15, policy.frontier_temp + 0.05),
+                    max_tokens=1100,
+                    seed=seed + idx * 31 + 7,
+                )
+                prop2, _p2 = oef.parse_noble_proposal(gen2.text, domain=dom, seed=seed + idx * 31 + 7)
+                if prop2 is not None:
+                    vt, v_err = oef.verify_noble_proposal_with_compiler(
+                        prop2,
+                        task_id=task_id,
+                        epoch_index=epoch_idx,
+                        noble_bin=str(args.noble_bin),
+                    )
+            except Exception:  # noqa: BLE001
+                pass
         if vt is None:
             key = v_err.split(":")[0]
             reject_stats[key] = reject_stats.get(key, 0) + 1

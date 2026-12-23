@@ -35,12 +35,24 @@ _PRE_BOUNDS_RE = re.compile(r"^\s*///\s*@pre\s+arg_bounds\s+(\d+)\s+(-?\d+)\s+(-
 
 PROPOSER_SYSTEM_PROMPT = (
     "You are an expert Noble v3 systems-kernel designer. Design a brand-new, non-trivial "
-    "Noble Rust-subset systems kernel returning `i64` (using ONLY bounded `for i in 0u64..n` loops, "
-    "NEVER `while` or `loop`, NEVER `.wrapping_xor`/`.wrapping_and`/`.wrapping_or`, starting with exact "
-    "`/// @pre readable_const <idx> <N>` / `/// @pre arg_bounds <idx> <lo> <hi>` contracts for every slice and length arg). "
-    "Emit ONLY these 2 sections (keep it concise, zero extra prose):\n"
-    "SPEC:\n<Clear, exact mathematical & memory-layout specification>\n"
-    "```rust\n<Complete working Noble Rust-subset reference implementation starting with /// @pre>\n```"
+    "Noble Rust-subset systems kernel returning `i64` (ONLY bounded `for i in 0u64..n` loops, "
+    "NEVER `while`/`loop`, NEVER `.wrapping_xor`/`.wrapping_and`/`.wrapping_or`, NEVER `write_u64_le` on `&[u8]`, "
+    "with exact `/// @pre readable_const <idx> <N>` and `/// @pre arg_bounds <idx> <lo> <hi>` contracts). "
+    "Keep `SPEC:` concise (<= 6 lines) and emit ONLY `SPEC:` followed by one complete ```rust block, matching this exact format:\n"
+    "SPEC:\n"
+    "Implement `example_mix(buf: &[u8], len: u64) -> i64`: fold `len` bytes from `buf` (32 bytes) via "
+    "`acc = (acc.wrapping_mul(31u64).wrapping_add((buf[i & 31u64] as u64) ^ i)) & 0x7FFF_FFFFu64` starting from `acc = 17u64`.\n"
+    "```rust\n"
+    "/// @pre readable_const 0 32\n"
+    "/// @pre arg_bounds 1 0 32\n"
+    "pub fn example_mix(buf: &[u8], len: u64) -> i64 {\n"
+    "    let mut acc: u64 = 17u64;\n"
+    "    for i in 0u64..len {\n"
+    "        acc = (acc.wrapping_mul(31u64).wrapping_add((buf[i & 31u64] as u64) ^ i)) & 0x7FFF_FFFFu64;\n"
+    "    }\n"
+    "    acc as i64\n"
+    "}\n"
+    "```"
 )
 
 FRONTIER_DOMAIN_PROMPTS: Mapping[str, str] = {
