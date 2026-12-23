@@ -45,9 +45,10 @@ pub use proof::{
     NobleProofTools, EXPECTED_TRIPLE_KERNEL_TRUST_MODEL,
 };
 pub use rlvr_m2_ultra::{
-    compute_rlvr_reward, select_promoted_schedule, verify_rlvr_receipt, verify_tool_exec_receipt,
-    NobleRlvrAutotuneReceipt, NobleRlvrCandidate, NobleRlvrError, NobleVerifyExecReceipt,
-    NOBLE_RLVR_AUTOTUNE_SCHEMA_V1,
+    compute_rlvr_reward, select_promoted_schedule, verify_batch_parity_receipt,
+    verify_rlvr_receipt, verify_tool_exec_receipt, NobleBatchBenchReceipt, NobleBatchBenchRow,
+    NobleBatchParitySummary, NobleRlvrAutotuneReceipt, NobleRlvrCandidate, NobleRlvrError,
+    NobleVerifyExecReceipt, NOBLE_CONT_BATCH_BENCH_SCHEMA_V1, NOBLE_RLVR_AUTOTUNE_SCHEMA_V1,
 };
 
 #[cfg(test)]

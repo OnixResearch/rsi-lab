@@ -11,6 +11,38 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const NOBLE_RLVR_AUTOTUNE_SCHEMA_V1: &str = "noble-rlvr-autotune-receipt/v1";
+pub const NOBLE_CONT_BATCH_BENCH_SCHEMA_V1: &str = "noble-continuous-batch-bench/v1";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NobleBatchBenchRow {
+    pub batch_size: u64,
+    pub slot_ctx_limit: u64,
+    pub decode_steps: u64,
+    pub prefill_ms: f64,
+    pub aggregate_tok_s: f64,
+    pub per_request_tok_s: f64,
+    pub all_slots_identical: bool,
+    pub exact_b1_parity: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NobleBatchBenchReceipt {
+    pub schema: String,
+    pub model_type: String,
+    pub is_moe: bool,
+    pub moe_expert_bits: u32,
+    pub kv_quant: String,
+    pub prompt_tokens: usize,
+    pub results: Vec<NobleBatchBenchRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NobleBatchParitySummary {
+    pub batches_verified: usize,
+    pub all_exact_b1_parity: bool,
+    pub peak_batch_size: u64,
+    pub peak_aggregate_tok_s: f64,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NobleRlvrCandidate {
@@ -68,6 +100,8 @@ pub enum NobleRlvrError {
     },
     #[error("verified tool execution rejected: {0}")]
     VerifyExecRejected(String),
+    #[error("continuous batch parity rejected: {0}")]
+    BatchParityRejected(String),
 }
 
 /// Pure RLVR reward function: zero reward unless both formal `.npkg` v3 admission
@@ -172,6 +206,49 @@ pub fn verify_tool_exec_receipt(
         )));
     }
     Ok(())
+}
+
+/// Fail-closed verification of a live `POST /v1/noble/bench-batch` continuous-batching receipt.
+pub fn verify_batch_parity_receipt(
+    receipt: &NobleBatchBenchReceipt,
+) -> Result<NobleBatchParitySummary, NobleRlvrError> {
+    if receipt.schema != NOBLE_CONT_BATCH_BENCH_SCHEMA_V1 {
+        return Err(NobleRlvrError::BatchParityRejected(format!(
+            "unsupported schema `{}` (expected `{NOBLE_CONT_BATCH_BENCH_SCHEMA_V1}`)",
+            receipt.schema
+        )));
+    }
+    if receipt.results.is_empty() {
+        return Err(NobleRlvrError::BatchParityRejected(
+            "empty batch results".to_string(),
+        ));
+    }
+    let mut peak_agg = 0.0_f64;
+    let mut peak_batch = 1_u64;
+    for row in &receipt.results {
+        if !row.aggregate_tok_s.is_finite() || row.aggregate_tok_s <= 0.0 {
+            return Err(NobleRlvrError::BatchParityRejected(format!(
+                "invalid aggregate_tok_s {} at B={}",
+                row.aggregate_tok_s, row.batch_size
+            )));
+        }
+        if !row.all_slots_identical || !row.exact_b1_parity {
+            return Err(NobleRlvrError::BatchParityRejected(format!(
+                "B={} failed parity (identical={}, exact_b1_parity={})",
+                row.batch_size, row.all_slots_identical, row.exact_b1_parity
+            )));
+        }
+        if row.aggregate_tok_s > peak_agg {
+            peak_agg = row.aggregate_tok_s;
+            peak_batch = row.batch_size;
+        }
+    }
+    Ok(NobleBatchParitySummary {
+        batches_verified: receipt.results.len(),
+        all_exact_b1_parity: true,
+        peak_batch_size: peak_batch,
+        peak_aggregate_tok_s: (peak_agg * 100.0).round() / 100.0,
+    })
 }
 
 #[cfg(test)]
@@ -279,5 +356,47 @@ mod tests {
         let mut not_admitted = valid;
         not_admitted.admitted = false;
         assert!(verify_tool_exec_receipt(&not_admitted).is_err());
+    }
+
+    #[test]
+    fn verifies_live_continuous_batch_parity_receipt_and_rejects_drift() {
+        let valid = NobleBatchBenchReceipt {
+            schema: NOBLE_CONT_BATCH_BENCH_SCHEMA_V1.to_string(),
+            model_type: "qwen3".to_string(),
+            is_moe: false,
+            moe_expert_bits: 4,
+            kv_quant: "q4".to_string(),
+            prompt_tokens: 29,
+            results: vec![
+                NobleBatchBenchRow {
+                    batch_size: 1,
+                    slot_ctx_limit: 2048,
+                    decode_steps: 24,
+                    prefill_ms: 372.9,
+                    aggregate_tok_s: 71.89,
+                    per_request_tok_s: 71.89,
+                    all_slots_identical: true,
+                    exact_b1_parity: true,
+                },
+                NobleBatchBenchRow {
+                    batch_size: 4,
+                    slot_ctx_limit: 512,
+                    decode_steps: 24,
+                    prefill_ms: 425.0,
+                    aggregate_tok_s: 248.42,
+                    per_request_tok_s: 62.11,
+                    all_slots_identical: true,
+                    exact_b1_parity: true,
+                },
+            ],
+        };
+        let sum = verify_batch_parity_receipt(&valid).expect("valid batch parity");
+        assert_eq!(sum.batches_verified, 2);
+        assert_eq!(sum.peak_batch_size, 4);
+        assert!((sum.peak_aggregate_tok_s - 248.42).abs() < 1e-6);
+
+        let mut bad = valid;
+        bad.results[1].exact_b1_parity = false;
+        assert!(verify_batch_parity_receipt(&bad).is_err());
     }
 }

@@ -7,12 +7,17 @@ license.workspace = true
 publish.workspace = true
 description = "Pure-Rust custody digests, causal ablation & root-to-tip stats, Plan IR, safetensors/Projection.head, and zero-teacher float64 FISTA dual QP compiler core"
 
+[[bin]]
+name = "rsi-noble-m2-rlvr"
+path = "src/bin/rsi-noble-m2-rlvr.rs"
+
 [dependencies]
 anyhow.workspace = true
 blake3.workspace = true
 clap.workspace = true
 rayon.workspace = true
 rsi-governance.workspace = true
+rsi-noble-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
