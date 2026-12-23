@@ -30,15 +30,17 @@ _HALLUCINATED_BITOP_RE = re.compile(r"\.wrapping_(and|or|xor)\s*\(")
 _PRE_CONTRACT_RE = re.compile(r"^\s*///\s*@pre\s+", re.M)
 _CT_CONTRACT_RE = re.compile(r"^\s*///\s*@ct\b", re.M)
 
+_PRE_READABLE_RE = re.compile(r"^\s*///\s*@pre\s+(?:readable_const|writable_const)\s+(\d+)\s+(\d+)", re.M)
+_PRE_BOUNDS_RE = re.compile(r"^\s*///\s*@pre\s+arg_bounds\s+(\d+)\s+(-?\d+)\s+(-?\d+)", re.M)
+
 PROPOSER_SYSTEM_PROMPT = (
     "You are an expert Noble v3 systems-kernel designer. Design a brand-new, non-trivial "
     "Noble Rust-subset systems kernel returning `i64` (using ONLY bounded `for i in 0u64..n` loops, "
-    "NEVER `while` or `loop`, starting with exact `/// @pre` contracts). "
-    "Emit ONLY these 3 sections:\n"
+    "NEVER `while` or `loop`, NEVER `.wrapping_xor`/`.wrapping_and`/`.wrapping_or`, starting with exact "
+    "`/// @pre readable_const <idx> <N>` / `/// @pre arg_bounds <idx> <lo> <hi>` contracts for every slice and length arg). "
+    "Emit ONLY these 2 sections (keep it concise, zero extra prose):\n"
     "SPEC:\n<Clear, exact mathematical & memory-layout specification>\n"
-    "```rust\n<Complete working Noble Rust-subset reference implementation starting with /// @pre>\n```\n"
-    "```json\n<JSON array of 10 diverse input test cases; each case is an array of arg objects: "
-    "{\"buf\": [b0,...]}, {\"u64\": N}, or {\"scalar\": N}>\n```"
+    "```rust\n<Complete working Noble Rust-subset reference implementation starting with /// @pre>\n```"
 )
 
 FRONTIER_DOMAIN_PROMPTS: Mapping[str, str] = {
@@ -116,8 +118,91 @@ class VerifiedFrontierTask:
         }
 
 
-def parse_noble_proposal(raw_text: str, *, domain: str) -> tuple[ProposedNobleKernel | None, str]:
-    """Parse fenced SPEC + ```rust + ```json test inputs from a model proposal."""
+def synthesize_cases_from_contracts(
+    params_str: str,
+    ref_code: str,
+    *,
+    n_cases: int = 12,
+    seed: int = 20280001,
+) -> list[list[dict[str, Any]]] | None:
+    """Deterministically synthesize contract-valid Noble SSA test inputs from `/// @pre` annotations."""
+    import random as _random
+
+    raw_params = [p.strip() for p in params_str.split(",") if p.strip()]
+    if not raw_params:
+        return None
+    param_types: list[str] = []
+    for rp in raw_params:
+        if ":" not in rp:
+            return None
+        ty = rp.split(":", 1)[1].strip().replace(" ", "")
+        if ty in ("&[u8]", "&mut[u8]"):
+            param_types.append("buf")
+        elif ty == "u64":
+            param_types.append("u64")
+        elif ty == "i64":
+            param_types.append("i64")
+        else:
+            return None
+
+    buf_sizes: dict[int, int] = {}
+    for m in _PRE_READABLE_RE.finditer(ref_code):
+        idx, sz = int(m.group(1)), int(m.group(2))
+        buf_sizes[idx] = max(1, min(256, sz))
+    bounds: dict[int, tuple[int, int]] = {}
+    for m in _PRE_BOUNDS_RE.finditer(ref_code):
+        idx, lo, hi = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if hi >= lo:
+            bounds[idx] = (lo, hi)
+
+    rng = _random.Random(seed)
+    cases: list[list[dict[str, Any]]] = []
+    for cidx in range(max(8, int(n_cases))):
+        row: list[dict[str, Any]] = []
+        for pidx, pt in enumerate(param_types):
+            if pt == "buf":
+                sz = buf_sizes.get(pidx, 32)
+                if cidx == 0:
+                    b = [0] * sz
+                elif cidx == 1:
+                    b = [255] * sz
+                elif cidx == 2:
+                    b = [(i * 7 + 3) & 0xFF for i in range(sz)]
+                elif cidx == 3:
+                    b = [0xAA if (i & 1) == 0 else 0x55 for i in range(sz)]
+                else:
+                    b = [rng.randint(0, 255) for _ in range(sz)]
+                row.append({"buf": b})
+            elif pt == "u64":
+                lo, hi = bounds.get(pidx, (0, 64))
+                lo = max(0, lo)
+                hi = max(lo, min(hi, 0xFFFF_FFFF))
+                if cidx == 0:
+                    v = lo
+                elif cidx == 1:
+                    v = hi
+                elif cidx == 2:
+                    v = (lo + hi) // 2
+                else:
+                    v = rng.randint(lo, hi)
+                row.append({"u64": int(v)})
+            else:
+                lo, hi = bounds.get(pidx, (-256, 256))
+                if cidx == 0:
+                    v = lo
+                elif cidx == 1:
+                    v = hi
+                elif cidx == 2:
+                    v = 0 if lo <= 0 <= hi else (lo + hi) // 2
+                else:
+                    v = rng.randint(lo, hi)
+                row.append({"scalar": int(v)})
+        cases.append(row)
+    return cases
+
+
+def parse_noble_proposal(raw_text: str, *, domain: str, seed: int = 20280001) -> tuple[ProposedNobleKernel | None, str]:
+    """Parse fenced SPEC + ```rust (plus optional ```json cases, auto-synthesized from `@pre` if omitted)."""
     rm = _RUST_BLOCK_RE.search(raw_text)
     if not rm:
         return None, "E_PROP_NO_RUST_BLOCK"
@@ -144,32 +229,30 @@ def parse_noble_proposal(raw_text: str, *, domain: str) -> tuple[ProposedNobleKe
     if len(spec) < 60 or len(ref_code) < 80:
         return None, "E_PROP_TOO_SHORT"
 
+    valid_cases: list[list[dict[str, Any]]] = []
     after_rust = raw_text[rm.end() :]
     jm = _JSON_BLOCK_RE.search(after_rust)
-    jtxt = jm.group(1).strip() if jm else after_rust.strip()
-    lb, rb = jtxt.find("["), jtxt.rfind("]")
-    if lb < 0 or rb <= lb:
-        return None, "E_PROP_NO_JSON_CASES"
-    try:
-        cases = json.loads(jtxt[lb : rb + 1])
-    except json.JSONDecodeError:
-        return None, "E_PROP_BAD_JSON_CASES"
-    if not isinstance(cases, list) or len(cases) < 8:
-        return None, "E_PROP_TOO_FEW_CASES"
+    if jm:
+        jtxt = jm.group(1).strip()
+        lb, rb = jtxt.find("["), jtxt.rfind("]")
+        if lb >= 0 and rb > lb:
+            try:
+                cases = json.loads(jtxt[lb : rb + 1])
+                if isinstance(cases, list):
+                    for c in cases[:24]:
+                        if isinstance(c, list) and c and all(
+                            isinstance(a, dict) and any(k in a for k in ("buf", "u64", "scalar"))
+                            for a in c
+                        ):
+                            valid_cases.append(c)
+            except json.JSONDecodeError:
+                valid_cases = []
 
-    valid_cases: list[list[dict[str, Any]]] = []
-    for c in cases[:24]:
-        if not isinstance(c, list) or not c:
-            continue
-        ok_args = True
-        for a in c:
-            if not isinstance(a, dict) or not any(k in a for k in ("buf", "u64", "scalar")):
-                ok_args = False
-                break
-        if ok_args:
-            valid_cases.append(c)
     if len(valid_cases) < 8:
-        return None, "E_PROP_TOO_FEW_VALID_CASES"
+        synth = synthesize_cases_from_contracts(params, ref_code, n_cases=12, seed=seed)
+        if not synth or len(synth) < 8:
+            return None, "E_PROP_CANNOT_SYNTHESIZE_CASES"
+        valid_cases = synth
 
     return (
         ProposedNobleKernel(
