@@ -1786,6 +1786,33 @@ def _lint_noble_sft_jsonl(ws: Path, jsonl_path: Path, tag: str) -> None:
         )
 
 
+def select_stage_b_g1_init(
+    *,
+    cid: int,
+    admitted_clusters: Sequence[int],
+    cluster_gate_g1: Mapping[str, Mapping[str, Any]],
+    rem_adapters: str,
+    cross_skill_fallback: bool,
+) -> tuple[str | None, str]:
+    """Select the Stage-B `G1 -> G2` warm-start adapter strictly from Stage-A DEV admissions.
+
+    Returns `(init_adapter_dir, warmstart_kind)` where `warmstart_kind` is one of:
+    `"same_cluster"`, `"cross_skill_best_g1"`, or `"cold_none"`.
+    """
+    adm = [int(c) for c in admitted_clusters]
+    if int(cid) in adm:
+        return f"{rem_adapters}/g1/g1_c{int(cid)}", "same_cluster"
+    if not cross_skill_fallback or not adm:
+        return None, "cold_none"
+
+    def _rank(c: int) -> tuple[int, float, int]:
+        info = cluster_gate_g1.get(str(c), {})
+        return (int(info.get("net", 0)), float(info.get("g1_pass_rate", 0.0)), -int(c))
+
+    best_cid = max(adm, key=_rank)
+    return f"{rem_adapters}/g1/g1_c{best_cid}", "cross_skill_best_g1"
+
+
 def cmd_train_stage_b(args: argparse.Namespace) -> int:
     """Single-load train `g2_c0..3` (warm-started from `g1_c{c}`), `14`-step cold `frozen_c0..3`, & cross-cluster deranged `placebo_c0..3`."""
     ws = Path(args.ws_dir).resolve()
@@ -1852,9 +1879,24 @@ def cmd_train_stage_b(args: argparse.Namespace) -> int:
         pf_raw = pf_data.get("g2_strictly_upgraded")
         if isinstance(pf_raw, list) and pf_raw:
             pf_upgraded_set = {int(c) for c in pf_raw}
+    cross_skill_warmstart = bool(getattr(args, "cross_skill_g1_warmstart", False))
+    g1_gate_path = ws / "gen1_dev_gate.json"
+    cluster_gate_g1: Mapping[str, Mapping[str, Any]] = {}
+    if g1_gate_path.is_file():
+        cluster_gate_g1 = json.loads(g1_gate_path.read_text(encoding="utf-8")).get("cluster_gate_g1", {})
     for cid in ALL_CIDS:
-        g1_init = f"{rem_adapters}/g1/g1_c{cid}" if cid in r1.admitted_clusters else None
-        warmstart_map[str(cid)] = {"init_from": g1_init, "g1_admitted": cid in r1.admitted_clusters}
+        g1_init, warmstart_kind = select_stage_b_g1_init(
+            cid=cid,
+            admitted_clusters=r1.admitted_clusters,
+            cluster_gate_g1=cluster_gate_g1,
+            rem_adapters=rem_adapters,
+            cross_skill_fallback=cross_skill_warmstart,
+        )
+        warmstart_map[str(cid)] = {
+            "init_from": g1_init,
+            "warmstart_kind": warmstart_kind,
+            "g1_admitted": cid in r1.admitted_clusters,
+        }
 
         # G2 replay interleaves Tier-1 mastery FIRST with Tier-2 Turn-0 solves (or disables Tier-1 replay when t1_ratio == 0 under 8-slot non-destructive routing).
         t1_ratio = max(0, int(getattr(args, "replay_t1_ratio", 1)))
@@ -3094,6 +3136,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_tsb.add_argument("--grad-accum", type=int, default=1)
     p_tsb.add_argument("--replay-t1-ratio", type=int, default=1)
     p_tsb.add_argument("--stage-b-pos-all-solved", action="store_true")
+    p_tsb.add_argument("--cross-skill-g1-warmstart", action="store_true")
     p_tsb.add_argument("--lora-rank", type=int, default=16)
     p_tsb.add_argument("--lora-alpha", type=float, default=32.0)
     p_tsb.set_defaults(func=cmd_train_stage_b)

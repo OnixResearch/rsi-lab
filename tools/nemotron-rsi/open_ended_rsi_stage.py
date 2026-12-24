@@ -1019,8 +1019,9 @@ def cmd_eval_t3_lockbox(args: argparse.Namespace) -> int:
     sub_path = lb_dir / "submission.json"
     sub = sss.build_envlab_python_algo_submission(
         lockbox_id=lb_id,
+        public_tasks=public_tasks,
         arm_codes=arm_codes,
-        arm_hashes={a: hashlib.sha256(a.encode("utf-8")).hexdigest() for a in arm_codes},
+        arm_model_sha={a: hashlib.sha256(a.encode("utf-8")).hexdigest() for a in arm_codes},
     )
     _write_json(sub_path, sub)
 

@@ -746,6 +746,28 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
         self.assertTrue(fr2)
         self.assertTrue(pl2)
 
+    def test_select_stage_b_g1_init_cross_skill_fallback(self) -> None:
+        gate = {
+            "0": {"admitted": False, "net": -1, "g1_pass_rate": 0.33},
+            "2": {"admitted": True, "net": 0, "g1_pass_rate": 1.0},
+            "3": {"admitted": True, "net": 3, "g1_pass_rate": 1.0},
+        }
+        # Same-cluster admitted uses own G1 adapter
+        p2, k2 = v4.select_stage_b_g1_init(
+            cid=2, admitted_clusters=[2, 3], cluster_gate_g1=gate, rem_adapters="/rem", cross_skill_fallback=True
+        )
+        self.assertEqual((p2, k2), ("/rem/g1/g1_c2", "same_cluster"))
+        # Non-admitted cluster falls back to highest-DEV-gain admitted G1 adapter (c3) when enabled
+        p0, k0 = v4.select_stage_b_g1_init(
+            cid=0, admitted_clusters=[2, 3], cluster_gate_g1=gate, rem_adapters="/rem", cross_skill_fallback=True
+        )
+        self.assertEqual((p0, k0), ("/rem/g1/g1_c3", "cross_skill_best_g1"))
+        # Disabled fallback preserves cold None
+        p0_cold, k0_cold = v4.select_stage_b_g1_init(
+            cid=0, admitted_clusters=[2, 3], cluster_gate_g1=gate, rem_adapters="/rem", cross_skill_fallback=False
+        )
+        self.assertEqual((p0_cold, k0_cold), (None, "cold_none"))
+
 
 if __name__ == "__main__":
     unittest.main()
