@@ -53,6 +53,56 @@ pub struct MantlePutReceipt {
     pub chunks_written: u64,
 }
 
+/// Receipt emitted by `noble-iroh-store mantle-export-bridge` / `mantle-verify-bridge`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MantleBridgeReceipt {
+    pub status: String,
+    pub backend: String,
+    pub exported_slots: usize,
+    pub castore_roots: usize,
+    pub output_roots: usize,
+    pub retention_interests: usize,
+    pub export_blake3: String,
+    #[serde(default)]
+    pub out_path: Option<String>,
+}
+
+/// Receipt emitted by `noble-iroh-store bao-encode`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaoEncodeReceipt {
+    pub status: String,
+    pub bao_root: String,
+    pub total_len: u64,
+    pub chunk_count: u64,
+    pub out: String,
+}
+
+/// Receipt emitted by `noble-iroh-store bao-verify`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaoVerifyReceipt {
+    pub status: String,
+    pub bao_root: String,
+    pub verified_bytes: usize,
+    pub chunk_count: u64,
+}
+
+/// Content-addressed record for ANY arbitrary verified `.nssa` kernel (e.g. autonomous RSI frontier)
+/// lowered via `noble-lower` and persisted (`.nssa` + ELF64 `.so`) into the Noble Mantle CA Store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaPublishedNssaRecord {
+    pub fn_name: String,
+    pub nssa_blob_blake3: String,
+    pub nssa_manifest_root: String,
+    pub nssa_chunks_reused: u64,
+    pub ssa_blake3: String,
+    pub elf_blob_blake3: String,
+    pub elf_manifest_root: String,
+    pub elf_chunks_reused: u64,
+    pub regalloc_text_blake3: String,
+    pub regalloc_text_len: usize,
+    pub static_stack_bound_bytes: usize,
+}
+
 /// Content-addressed record binding a kernel ID to its Noble CA store `.nssa` and compiled `.so` digests.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaStoredKernelRecord {
@@ -144,6 +194,146 @@ impl NobleIrohCaStore {
             });
         }
         Ok(out.stdout)
+    }
+
+    /// Return the full JSON capability profile from `noble-iroh-store mantle-info --backend snix`.
+    pub fn store_info(&self) -> Result<serde_json::Value, NobleCaStoreError> {
+        fs::create_dir_all(&self.state_dir)?;
+        let sd = self.state_dir.to_string_lossy().to_string();
+        let stdout = self.run_subcmd("mantle-info", &["--state-dir", &sd, "--backend", "snix"])?;
+        let val: serde_json::Value = serde_json::from_slice(&stdout)?;
+        if val["status"].as_str() != Some("mantle_store_ready") {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "mantle-info".to_owned(),
+                status: 1,
+                detail: format!("unexpected status payload: {val}"),
+            });
+        }
+        Ok(val)
+    }
+
+    /// Export a canonically hashed Mantle crunch-store bridge manifest, re-verifying every envelope on disk.
+    pub fn export_bridge(&self, out_path: &Path) -> Result<MantleBridgeReceipt, NobleCaStoreError> {
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let sd = self.state_dir.to_string_lossy().to_string();
+        let out_s = out_path.to_string_lossy().to_string();
+        let stdout = self.run_subcmd(
+            "mantle-export-bridge",
+            &["--state-dir", &sd, "--backend", "snix", "--out", &out_s],
+        )?;
+        let receipt: MantleBridgeReceipt = serde_json::from_slice(&stdout)?;
+        if receipt.status != "mantle_bridge_exported" {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "mantle-export-bridge".to_owned(),
+                status: 1,
+                detail: format!("unexpected status `{}`", receipt.status),
+            });
+        }
+        Ok(receipt)
+    }
+
+    /// Verify a Mantle crunch-store bridge manifest fail-closed against the live Mantle store.
+    pub fn verify_bridge(
+        &self,
+        manifest_path: &Path,
+    ) -> Result<MantleBridgeReceipt, NobleCaStoreError> {
+        let sd = self.state_dir.to_string_lossy().to_string();
+        let in_s = manifest_path.to_string_lossy().to_string();
+        let stdout = self.run_subcmd(
+            "mantle-verify-bridge",
+            &["--state-dir", &sd, "--backend", "snix", "--in", &in_s],
+        )?;
+        let receipt: MantleBridgeReceipt = serde_json::from_slice(&stdout)?;
+        if receipt.status != "mantle_bridge_verified" {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "mantle-verify-bridge".to_owned(),
+                status: 1,
+                detail: format!("unexpected status `{}`", receipt.status),
+            });
+        }
+        Ok(receipt)
+    }
+
+    /// Encode an artifact into a 4 KiB chunk-group BLAKE3 Bao stream JSON file.
+    pub fn bao_encode(
+        &self,
+        in_path: &Path,
+        out_path: &Path,
+    ) -> Result<BaoEncodeReceipt, NobleCaStoreError> {
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let in_s = in_path.to_string_lossy().to_string();
+        let out_s = out_path.to_string_lossy().to_string();
+        let stdout = self.run_subcmd("bao-encode", &["--in", &in_s, "--out", &out_s])?;
+        let receipt: BaoEncodeReceipt = serde_json::from_slice(&stdout)?;
+        if receipt.status != "bao_stream_encoded" {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "bao-encode".to_owned(),
+                status: 1,
+                detail: format!("unexpected status `{}`", receipt.status),
+            });
+        }
+        Ok(receipt)
+    }
+
+    /// Fail-closed incremental 4 KiB Bao stream verification against `expected_root`.
+    pub fn bao_verify(
+        &self,
+        in_path: &Path,
+        expected_root: &str,
+        out_path: Option<&Path>,
+    ) -> Result<BaoVerifyReceipt, NobleCaStoreError> {
+        let in_s = in_path.to_string_lossy().to_string();
+        let out_s = out_path.map(|p| p.to_string_lossy().to_string());
+        let mut args = vec!["--in", in_s.as_str(), "--expected-root", expected_root];
+        if let Some(ref o) = out_s {
+            args.push("--out");
+            args.push(o.as_str());
+        }
+        let stdout = self.run_subcmd("bao-verify", &args)?;
+        let receipt: BaoVerifyReceipt = serde_json::from_slice(&stdout)?;
+        if receipt.status != "bao_stream_verified" || receipt.bao_root != expected_root {
+            return Err(NobleCaStoreError::DigestMismatch {
+                expected: expected_root.to_owned(),
+                actual: receipt.bao_root,
+            });
+        }
+        Ok(receipt)
+    }
+
+    /// Populate and verify Noble's 14-node Self-Hosted Ouroboros Store DAG at `store_dir`.
+    pub fn ouroboros_bootstrap(
+        &self,
+        store_dir: &Path,
+        repo_root: Option<&Path>,
+    ) -> Result<serde_json::Value, NobleCaStoreError> {
+        fs::create_dir_all(store_dir)?;
+        let sd = store_dir.to_string_lossy().to_string();
+        let rr = repo_root.map(|p| p.to_string_lossy().to_string());
+        let mut args = vec!["--store-dir", sd.as_str()];
+        if let Some(ref r) = rr {
+            args.push("--repo-root");
+            args.push(r.as_str());
+        }
+        let stdout = self.run_subcmd("ouroboros-bootstrap", &args)?;
+        Ok(serde_json::from_slice(&stdout)?)
+    }
+
+    /// Fail-closed audit of a deployed 14-node Self-Hosted Ouroboros Store DAG.
+    pub fn ouroboros_verify(
+        &self,
+        store_dir: &Path,
+    ) -> Result<serde_json::Value, NobleCaStoreError> {
+        let sd = store_dir.to_string_lossy().to_string();
+        let stdout = self.run_subcmd("ouroboros-verify", &["--store-dir", &sd])?;
+        Ok(serde_json::from_slice(&stdout)?)
     }
 }
 
@@ -268,4 +458,31 @@ pub fn compile_and_publish_nssa_to_ca_store(
         static_stack_bound_bytes: compiled.receipt.static_stack_bound_bytes,
     };
     Ok((record, compiled))
+}
+
+/// Compile ANY verified `.nssa` source (e.g. an autonomously proposed Open-Ended Cross-Run RSI
+/// frontier kernel) with `noble-lower` and publish BOTH `.nssa` and native ELF64 `.so` into the
+/// Noble Mantle CA Store with fail-closed BLAKE3 verification.
+pub fn compile_and_publish_arbitrary_nssa_to_ca_store(
+    lower: &dyn NobleLowerPort,
+    ca_store: &dyn NobleCaStorePort,
+    nssa_source: &str,
+    fn_name_override: Option<&str>,
+) -> Result<CaPublishedNssaRecord, NobleCaStoreError> {
+    let compiled = lower.compile_nssa_to_elf(nssa_source, fn_name_override)?;
+    let nssa_put = ca_store.put_blob_verified(nssa_source.as_bytes())?;
+    let elf_put = ca_store.put_blob_verified(&compiled.elf_bytes)?;
+    Ok(CaPublishedNssaRecord {
+        fn_name: compiled.receipt.fn_name,
+        nssa_blob_blake3: nssa_put.full_blob_blake3,
+        nssa_manifest_root: nssa_put.manifest_root,
+        nssa_chunks_reused: nssa_put.chunks_reused,
+        ssa_blake3: compiled.receipt.ssa_blake3,
+        elf_blob_blake3: elf_put.full_blob_blake3,
+        elf_manifest_root: elf_put.manifest_root,
+        elf_chunks_reused: elf_put.chunks_reused,
+        regalloc_text_blake3: compiled.receipt.regalloc_text_blake3,
+        regalloc_text_len: compiled.receipt.regalloc_text_len,
+        static_stack_bound_bytes: compiled.receipt.static_stack_bound_bytes,
+    })
 }

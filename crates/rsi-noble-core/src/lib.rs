@@ -21,8 +21,9 @@ pub mod proof;
 pub mod rlvr_m2_ultra;
 
 pub use ca_store::{
-    compile_and_publish_nssa_to_ca_store, CaStoredKernelRecord, MantlePutReceipt,
-    NobleCaStoreError, NobleCaStorePort, NobleIrohCaStore,
+    compile_and_publish_arbitrary_nssa_to_ca_store, compile_and_publish_nssa_to_ca_store,
+    BaoEncodeReceipt, BaoVerifyReceipt, CaPublishedNssaRecord, CaStoredKernelRecord,
+    MantleBridgeReceipt, MantlePutReceipt, NobleCaStoreError, NobleCaStorePort, NobleIrohCaStore,
 };
 pub use kernel::{
     build_eval_request, differential_test_battery, evaluate_candidate_admission,
@@ -408,6 +409,80 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
         assert!(
             matches!(err, NativeExecError::ProofVerification(_)),
             "expected ProofVerification denial, got {err:?}"
+        );
+
+        let _ = fs::remove_dir_all(&state_dir);
+    }
+
+    #[test]
+    fn noble_mantle_ca_store_arbitrary_nssa_bridge_and_bao_roundtrip_plus_tamper() {
+        let state_dir = fresh_ca_store_dir("mantle_bridge_bao");
+        let lower = CliNobleLower::discover();
+        let ca_store = NobleIrohCaStore::discover(&state_dir);
+
+        let info = ca_store.store_info().expect("mantle-info ready");
+        assert_eq!(info["status"].as_str(), Some("mantle_store_ready"));
+        assert_eq!(info["backend"].as_str(), Some("snix"));
+
+        // Publish arbitrary .nssa -> native ELF64 .so into Noble Mantle CA Store
+        let spec = NobleCoreKernelId::SkillRouterDot.spec();
+        let pub1 = compile_and_publish_arbitrary_nssa_to_ca_store(
+            &lower,
+            &ca_store,
+            spec.nssa_source,
+            Some(spec.fn_name),
+        )
+        .expect("compile & publish arbitrary .nssa to Mantle CA Store");
+        assert_eq!(pub1.nssa_blob_blake3.len(), 64);
+        assert_eq!(pub1.elf_blob_blake3.len(), 64);
+
+        // Second publish of identical .nssa must hit chunk deduplication
+        let pub2 = compile_and_publish_arbitrary_nssa_to_ca_store(
+            &lower,
+            &ca_store,
+            spec.nssa_source,
+            Some(spec.fn_name),
+        )
+        .expect("re-publish identical .nssa");
+        assert_eq!(pub1.nssa_blob_blake3, pub2.nssa_blob_blake3);
+        assert!(pub2.nssa_chunks_reused >= 1);
+
+        // Export & verify Mantle crunch-store bridge manifest fail-closed
+        let bridge_path = state_dir.join("bridge_manifest.json");
+        let exp = ca_store
+            .export_bridge(&bridge_path)
+            .expect("mantle-export-bridge");
+        assert_eq!(exp.status, "mantle_bridge_exported");
+        assert!(exp.castore_roots >= 2);
+        let ver = ca_store
+            .verify_bridge(&bridge_path)
+            .expect("mantle-verify-bridge");
+        assert_eq!(ver.status, "mantle_bridge_verified");
+        assert_eq!(ver.export_blake3, exp.export_blake3);
+
+        // Bao 4 KiB stream encode + verify + red-team tamper refusal
+        let payload_path = state_dir.join("sample_payload.json");
+        let bao_path = state_dir.join("sample_payload.bao.json");
+        let out_path = state_dir.join("sample_payload.verified.json");
+        let sample = b"{\"schema\":\"rsi-lab.bao-test.v1\",\"gen\":3}\n";
+        fs::write(&payload_path, sample).expect("write sample");
+        let enc = ca_store
+            .bao_encode(&payload_path, &bao_path)
+            .expect("bao-encode");
+        assert_eq!(enc.status, "bao_stream_encoded");
+        assert_eq!(enc.bao_root.len(), 64);
+
+        let ok = ca_store
+            .bao_verify(&bao_path, &enc.bao_root, Some(&out_path))
+            .expect("bao-verify");
+        assert_eq!(ok.verified_bytes, sample.len());
+        assert_eq!(fs::read(&out_path).expect("read verified"), sample);
+
+        // Wrong Bao root MUST fail closed
+        let bad_root = "ff".repeat(32);
+        assert!(
+            ca_store.bao_verify(&bao_path, &bad_root, None).is_err(),
+            "wrong Bao expected root MUST fail closed"
         );
 
         let _ = fs::remove_dir_all(&state_dir);

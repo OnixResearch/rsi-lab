@@ -1,0 +1,299 @@
+"""Thin atomic Python adapter for Noble Mantle CA Store (`rsi-noble-ca` / `noble-iroh-store --backend snix`).
+
+Provides fail-closed BLAKE3 content-addressed persistence, arbitrary `.nssa` -> ELF64 `.so`
+compilation & CA publication, Bao 4 KiB stream verification, Mantle bridge manifest
+export/verification, and triple-kernel certified `rsi_paired_gate` native execution.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from typing import Any, Sequence
+
+
+class NobleCaBridgeError(RuntimeError):
+    """Fail-closed error raised by the Noble Mantle CA Store bridge."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"[{code}] {message}")
+        self.code = code
+        self.message = message
+
+
+def discover_rsi_noble_ca_bin() -> str | None:
+    env_bin = os.environ.get("RSI_NOBLE_CA_BIN", "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    local_bin = Path.home() / ".local" / "bin" / "rsi-noble-ca"
+    if local_bin.is_file():
+        return str(local_bin)
+    found = shutil.which("rsi-noble-ca")
+    return found
+
+
+def default_ca_state_dir() -> Path:
+    env_dir = os.environ.get("RSI_NOBLE_CA_STATE_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    return Path.home() / ".local" / "share" / "rsi-lab" / "noble-ca-store"
+
+
+def _run_ca_json(
+    args: Sequence[str],
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+    timeout_secs: float = 120.0,
+) -> dict[str, Any]:
+    binary = ca_bin or discover_rsi_noble_ca_bin()
+    if not binary:
+        raise NobleCaBridgeError(
+            "E_CA_BIN_MISSING",
+            "rsi-noble-ca binary not found in RSI_NOBLE_CA_BIN, ~/.local/bin, or PATH",
+        )
+    cmd = [binary, *args]
+    if state_dir is not None:
+        cmd.extend(["--state-dir", str(state_dir)])
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout_secs,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise NobleCaBridgeError(
+            "E_CA_CLI_FAILED",
+            f"rsi-noble-ca {args[0] if args else ''} exited {proc.returncode}: {detail[:400]}",
+        )
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise NobleCaBridgeError(
+            "E_CA_BAD_JSON",
+            f"failed to parse JSON from rsi-noble-ca {args[0] if args else ''}: {exc}",
+        ) from exc
+
+
+def store_info(*, state_dir: Path | str | None = None, ca_bin: str | None = None) -> dict[str, Any]:
+    return _run_ca_json(["store-info"], state_dir=state_dir, ca_bin=ca_bin)
+
+
+def put_file(
+    path: Path | str,
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    p = Path(path).resolve()
+    if not p.is_file():
+        raise NobleCaBridgeError("E_CA_INPUT_MISSING", f"input file missing: {p}")
+    return _run_ca_json(["put-blob", "--input", str(p)], state_dir=state_dir, ca_bin=ca_bin)
+
+
+def put_bytes(
+    data: bytes,
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    with tempfile.NamedTemporaryFile(prefix="rsi_ca_put_", suffix=".bin", delete=False) as fh:
+        fh.write(data)
+        tmp = Path(fh.name)
+    try:
+        return put_file(tmp, state_dir=state_dir, ca_bin=ca_bin)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def get_file(
+    blake3_hex: str,
+    out_path: Path | str,
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    return _run_ca_json(
+        ["get-blob", "--blake3", str(blake3_hex), "--out", str(out_path)],
+        state_dir=state_dir,
+        ca_bin=ca_bin,
+    )
+
+
+def verify_blob(
+    blake3_hex: str,
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    return _run_ca_json(
+        ["verify-blob", "--blake3", str(blake3_hex)],
+        state_dir=state_dir,
+        ca_bin=ca_bin,
+    )
+
+
+def publish_nssa_source(
+    nssa_source: str,
+    *,
+    fn_name: str | None = None,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    with tempfile.NamedTemporaryFile(
+        prefix="rsi_ca_nssa_", suffix=".nssa", mode="w", encoding="utf-8", delete=False
+    ) as fh:
+        fh.write(nssa_source)
+        tmp = Path(fh.name)
+    try:
+        args = ["publish-nssa", "--nssa", str(tmp)]
+        if fn_name:
+            args.extend(["--fn-name", str(fn_name)])
+        return _run_ca_json(args, state_dir=state_dir, ca_bin=ca_bin)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def transpile_and_publish_rust_kernel(
+    rust_source: str,
+    *,
+    fn_name: str,
+    noble_bin: str,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Transpile verified Noble Rust-subset source -> `.nssa` and compile/publish `.rs`, `.nssa`,
+    and native x86-64 ELF64 `.so` directly into the Noble Mantle CA Store.
+    """
+    rs_put = put_bytes(rust_source.encode("utf-8"), state_dir=state_dir, ca_bin=ca_bin)
+    result: dict[str, Any] = {
+        "fn_name": fn_name,
+        "rs_blob_blake3": rs_put["full_blob_blake3"],
+        "rs_manifest_root": rs_put["manifest_root"],
+        "rs_chunks_reused": int(rs_put.get("chunks_reused", 0)),
+        "nssa_published": False,
+        "elf_published": False,
+    }
+    with tempfile.TemporaryDirectory(prefix="rsi_ca_transpile_") as td:
+        td_path = Path(td)
+        rs_path = td_path / f"{fn_name}.rs"
+        nssa_path = td_path / f"{fn_name}.nssa"
+        rs_path.write_text(rust_source, encoding="utf-8")
+        proc = subprocess.run(
+            [noble_bin, "transpile", str(rs_path), str(nssa_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if proc.returncode != 0 or not nssa_path.is_file():
+            result["transpile_error"] = (proc.stderr or proc.stdout or "").strip()[:240]
+            return result
+        nssa_text = nssa_path.read_text(encoding="utf-8")
+        nssa_put = put_bytes(nssa_text.encode("utf-8"), state_dir=state_dir, ca_bin=ca_bin)
+        result["nssa_published"] = True
+        result["nssa_blob_blake3"] = nssa_put["full_blob_blake3"]
+        result["nssa_manifest_root"] = nssa_put["manifest_root"]
+        try:
+            elf_rec = _run_ca_json(
+                ["publish-nssa", "--nssa", str(nssa_path), "--fn-name", fn_name],
+                state_dir=state_dir,
+                ca_bin=ca_bin,
+            )
+            result["elf_published"] = True
+            result["ssa_blake3"] = elf_rec["ssa_blake3"]
+            result["elf_blob_blake3"] = elf_rec["elf_blob_blake3"]
+            result["elf_manifest_root"] = elf_rec["elf_manifest_root"]
+            result["regalloc_text_len"] = int(elf_rec["regalloc_text_len"])
+            result["static_stack_bound_bytes"] = int(elf_rec["static_stack_bound_bytes"])
+        except NobleCaBridgeError as exc:
+            # Some transpiled frontier kernels use patterns outside StoreWorld regalloc lowering;
+            # .rs and .nssa remain verified & persisted in the Noble Mantle CA Store.
+            result["lower_note"] = exc.message[:240]
+    return result
+
+
+def paired_gate_ca(
+    pairs: Sequence[int],
+    *,
+    ceiling_pct: int = 100,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    if not pairs or len(pairs) > 64:
+        raise NobleCaBridgeError(
+            "E_CA_PAIR_RANGE",
+            f"rsi_paired_gate requires 1..=64 pairs, got {len(pairs)}",
+        )
+    csv = ",".join(str(int(v)) for v in pairs)
+    return _run_ca_json(
+        ["paired-gate", "--pairs", csv, "--ceiling-pct", str(int(ceiling_pct))],
+        state_dir=state_dir,
+        ca_bin=ca_bin,
+    )
+
+
+def export_and_verify_bridge(
+    out_path: Path | str,
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    p = Path(out_path).resolve()
+    exp = _run_ca_json(["export-bridge", "--out", str(p)], state_dir=state_dir, ca_bin=ca_bin)
+    ver = _run_ca_json(["verify-bridge", "--in", str(p)], state_dir=state_dir, ca_bin=ca_bin)
+    if exp.get("export_blake3") != ver.get("export_blake3"):
+        raise NobleCaBridgeError(
+            "E_CA_BRIDGE_MISMATCH",
+            f"export_blake3 mismatch: {exp.get('export_blake3')} vs {ver.get('export_blake3')}",
+        )
+    return {
+        "status": "mantle_bridge_exported_and_verified",
+        "backend": ver.get("backend"),
+        "castore_roots": int(ver.get("castore_roots", 0)),
+        "exported_slots": int(ver.get("exported_slots", 0)),
+        "export_blake3": ver.get("export_blake3"),
+        "manifest_path": str(p),
+    }
+
+
+def bao_encode_and_verify(
+    in_path: Path | str,
+    out_bao_path: Path | str,
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    inp = Path(in_path).resolve()
+    outp = Path(out_bao_path).resolve()
+    enc = _run_ca_json(
+        ["bao-encode", "--in", str(inp), "--out", str(outp)],
+        state_dir=state_dir,
+        ca_bin=ca_bin,
+    )
+    ver = _run_ca_json(
+        ["bao-verify", "--in", str(outp), "--expected-root", str(enc["bao_root"])],
+        state_dir=state_dir,
+        ca_bin=ca_bin,
+    )
+    return {
+        "status": "bao_encoded_and_verified",
+        "bao_root": str(enc["bao_root"]),
+        "verified_bytes": int(ver["verified_bytes"]),
+        "chunk_count": int(ver["chunk_count"]),
+        "bao_path": str(outp),
+    }
+
+
+def verify_certified_kernels(
+    *,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    return _run_ca_json(["verify-certified"], state_dir=state_dir, ca_bin=ca_bin)

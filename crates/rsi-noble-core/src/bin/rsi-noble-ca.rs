@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rsi_noble_core::{
-    certify_and_publish_kernel_to_ca_store, compile_and_publish_nssa_to_ca_store,
-    differential_test_battery, CaStoredKernelRecord, CertifiedCaKernelRecord, CliNobleLower,
-    EvalJsonArg, LoadedNativeKernel, NobleCaStorePort, NobleCoreKernelId, NobleIrohCaStore,
-    NobleProofTools,
+    certify_and_publish_kernel_to_ca_store, compile_and_publish_arbitrary_nssa_to_ca_store,
+    compile_and_publish_nssa_to_ca_store, differential_test_battery, CaStoredKernelRecord,
+    CertifiedCaKernelRecord, CliNobleLower, EvalJsonArg, LoadedNativeKernel, NobleCaStorePort,
+    NobleCoreKernelId, NobleIrohCaStore, NobleProofTools,
 };
 use serde::{Deserialize, Serialize};
 
@@ -281,11 +281,236 @@ fn cmd_paired_gate(state_dir: &Path, pairs_csv: &str, ceiling_pct: u64) -> Resul
     Ok(())
 }
 
+fn cmd_store_info(state_dir: &Path) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let mut info = ca_store.store_info().map_err(|e| e.to_string())?;
+    let has_slots = manifest_path(state_dir).is_file();
+    let has_certified = certified_manifest_path(state_dir).is_file();
+    if let Some(obj) = info.as_object_mut() {
+        obj.insert("has_slot_manifest".to_owned(), serde_json::json!(has_slots));
+        obj.insert(
+            "has_certified_slot_manifest".to_owned(),
+            serde_json::json!(has_certified),
+        );
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&info).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_put_blob(state_dir: &Path, input_path: &Path) -> Result<(), String> {
+    let bytes = fs::read(input_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", input_path.display()))?;
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    ca_store.init_store().map_err(|e| e.to_string())?;
+    let receipt = ca_store
+        .put_blob_verified(&bytes)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_get_blob(state_dir: &Path, blake3_hex: &str, out_path: &Path) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let bytes = ca_store
+        .get_blob_verified(blake3_hex)
+        .map_err(|e| e.to_string())?;
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(out_path, &bytes).map_err(|e| e.to_string())?;
+    let resp = serde_json::json!({
+        "status": "blob_verified",
+        "blake3": blake3_hex,
+        "byte_len": bytes.len(),
+        "out": out_path.display().to_string(),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_verify_blob(state_dir: &Path, blake3_hex: &str) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let bytes = ca_store
+        .get_blob_verified(blake3_hex)
+        .map_err(|e| e.to_string())?;
+    let resp = serde_json::json!({
+        "status": "blob_verified",
+        "blake3": blake3_hex,
+        "byte_len": bytes.len(),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_publish_nssa(
+    state_dir: &Path,
+    nssa_path: &Path,
+    fn_name: Option<&str>,
+) -> Result<(), String> {
+    let nssa_source = fs::read_to_string(nssa_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", nssa_path.display()))?;
+    let lower = CliNobleLower::discover();
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    ca_store.init_store().map_err(|e| e.to_string())?;
+    let rec = compile_and_publish_arbitrary_nssa_to_ca_store(
+        &lower,
+        &ca_store,
+        &nssa_source,
+        fn_name,
+    )
+    .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rec).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_export_bridge(state_dir: &Path, out_path: &Path) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .export_bridge(out_path)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_verify_bridge(state_dir: &Path, in_path: &Path) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .verify_bridge(in_path)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_bao_encode(state_dir: &Path, in_path: &Path, out_path: &Path) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .bao_encode(in_path, out_path)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_bao_verify(
+    state_dir: &Path,
+    in_path: &Path,
+    expected_root: &str,
+    out_path: Option<&Path>,
+) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .bao_verify(in_path, expected_root, out_path)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_verify_certified(state_dir: &Path) -> Result<(), String> {
+    let cert_path = certified_manifest_path(state_dir);
+    let raw = fs::read_to_string(&cert_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", cert_path.display()))?;
+    let manifest: RsiNobleCertifiedSlotManifest =
+        serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let tools = NobleProofTools::discover();
+
+    let mut verified_kernels = Vec::with_capacity(manifest.kernels.len());
+    for rec in &manifest.kernels {
+        let loaded = LoadedNativeKernel::load_certified_from_ca_store(&ca_store, &tools, rec)
+            .map_err(|e| e.to_string())?;
+        verify_loaded_differential_battery(rec.kernel_id, &loaded)?;
+        verified_kernels.push(serde_json::json!({
+            "kernel_id": rec.kernel_id,
+            "fn_name": rec.fn_name,
+            "claim_id": rec.claim_id,
+            "receipt_blake3": rec.receipt_blake3,
+            "store_world_elf_blake3": rec.store_world_elf_blake3,
+            "trust_model": rec.trust_model,
+            "differential_cases": differential_test_battery(rec.kernel_id).len(),
+        }));
+    }
+    let resp = serde_json::json!({
+        "status": "all_certified_kernels_verified",
+        "store_backend": manifest.store_backend,
+        "trust_model": manifest.trust_model,
+        "verified_count": verified_kernels.len(),
+        "kernels": verified_kernels,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_ouroboros_bootstrap(
+    state_dir: &Path,
+    store_dir: &Path,
+    repo_root: Option<&Path>,
+) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .ouroboros_bootstrap(store_dir, repo_root)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_ouroboros_verify(state_dir: &Path, store_dir: &Path) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .ouroboros_verify(store_dir)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let sub = args.get(1).map(String::as_str).unwrap_or("");
     let state_dir = arg_val(&args, "--state-dir")
         .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("RSI_NOBLE_CA_STATE_DIR")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        })
         .unwrap_or_else(|| {
             let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_owned());
             PathBuf::from(home).join(".local/share/rsi-lab/noble-ca-store")
@@ -294,6 +519,60 @@ fn main() -> ExitCode {
     let res = match sub {
         "materialize" => cmd_materialize(&state_dir),
         "certify-all" => cmd_certify_all(&state_dir),
+        "verify-certified" => cmd_verify_certified(&state_dir),
+        "store-info" => cmd_store_info(&state_dir),
+        "put-blob" => match arg_val(&args, "--input") {
+            Some(inp) => cmd_put_blob(&state_dir, Path::new(&inp)),
+            None => Err("put-blob requires --input <FILE>".to_owned()),
+        },
+        "get-blob" => match (arg_val(&args, "--blake3"), arg_val(&args, "--out")) {
+            (Some(b3), Some(out)) => cmd_get_blob(&state_dir, &b3, Path::new(&out)),
+            _ => Err("get-blob requires --blake3 <HEX> --out <FILE>".to_owned()),
+        },
+        "verify-blob" => match arg_val(&args, "--blake3") {
+            Some(b3) => cmd_verify_blob(&state_dir, &b3),
+            None => Err("verify-blob requires --blake3 <HEX>".to_owned()),
+        },
+        "publish-nssa" => match arg_val(&args, "--nssa") {
+            Some(nssa) => {
+                let fn_name = arg_val(&args, "--fn-name");
+                cmd_publish_nssa(&state_dir, Path::new(&nssa), fn_name.as_deref())
+            }
+            None => Err("publish-nssa requires --nssa <FILE> [--fn-name <NAME>]".to_owned()),
+        },
+        "export-bridge" => match arg_val(&args, "--out") {
+            Some(out) => cmd_export_bridge(&state_dir, Path::new(&out)),
+            None => Err("export-bridge requires --out <FILE>".to_owned()),
+        },
+        "verify-bridge" => match arg_val(&args, "--in").or_else(|| arg_val(&args, "--input")) {
+            Some(inp) => cmd_verify_bridge(&state_dir, Path::new(&inp)),
+            None => Err("verify-bridge requires --in <FILE>".to_owned()),
+        },
+        "bao-encode" => match (arg_val(&args, "--in").or_else(|| arg_val(&args, "--input")), arg_val(&args, "--out")) {
+            (Some(inp), Some(out)) => cmd_bao_encode(&state_dir, Path::new(&inp), Path::new(&out)),
+            _ => Err("bao-encode requires --in <FILE> --out <FILE>".to_owned()),
+        },
+        "bao-verify" => match (
+            arg_val(&args, "--in").or_else(|| arg_val(&args, "--input")),
+            arg_val(&args, "--expected-root"),
+        ) {
+            (Some(inp), Some(root)) => {
+                let out = arg_val(&args, "--out").map(PathBuf::from);
+                cmd_bao_verify(&state_dir, Path::new(&inp), &root, out.as_deref())
+            }
+            _ => Err("bao-verify requires --in <FILE> --expected-root <HEX> [--out <FILE>]".to_owned()),
+        },
+        "ouroboros-bootstrap" => match arg_val(&args, "--store-dir") {
+            Some(sd) => {
+                let rr = arg_val(&args, "--repo-root").map(PathBuf::from);
+                cmd_ouroboros_bootstrap(&state_dir, Path::new(&sd), rr.as_deref())
+            }
+            None => Err("ouroboros-bootstrap requires --store-dir <DIR> [--repo-root <DIR>]".to_owned()),
+        },
+        "ouroboros-verify" => match arg_val(&args, "--store-dir") {
+            Some(sd) => cmd_ouroboros_verify(&state_dir, Path::new(&sd)),
+            None => Err("ouroboros-verify requires --store-dir <DIR>".to_owned()),
+        },
         "paired-gate" => {
             let pairs = arg_val(&args, "--pairs").unwrap_or_default();
             let ceiling = arg_val(&args, "--ceiling-pct")
@@ -301,7 +580,10 @@ fn main() -> ExitCode {
                 .unwrap_or(75);
             cmd_paired_gate(&state_dir, &pairs, ceiling)
         }
-        _ => Err("usage: rsi-noble-ca <materialize | certify-all | paired-gate --pairs 3,3,2,0 --ceiling-pct 75> [--state-dir DIR]".to_owned()),
+        _ => Err(
+            "usage: rsi-noble-ca <materialize | certify-all | verify-certified | store-info | put-blob | get-blob | verify-blob | publish-nssa | export-bridge | verify-bridge | bao-encode | bao-verify | ouroboros-bootstrap | ouroboros-verify | paired-gate> [--state-dir DIR]"
+                .to_owned(),
+        ),
     };
 
     match res {

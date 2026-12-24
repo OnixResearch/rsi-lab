@@ -286,6 +286,68 @@ pub fn noble_ep3_lane_mix(buf: &[u8], len: u64) -> i64 {
             )
             self.assertEqual(c3.returncode, 0, msg=c3.stderr)
 
+    def test_noble_mantle_ca_store_full_roundtrip_and_certified_gate(self) -> None:
+        import noble_ca_bridge as nca
+
+        if not nca.discover_rsi_noble_ca_bin() or not Path(NOBLE_BIN).is_file():
+            self.skipTest("rsi-noble-ca or noble-rust-to-nssa missing")
+
+        # 1. Verify live production CA store triple-kernel certified slots (4/4 kernels + 64/64 CPU vectors)
+        cert = nca.verify_certified_kernels()
+        self.assertEqual(cert["status"], "all_certified_kernels_verified")
+        self.assertEqual(cert["verified_count"], 4)
+
+        pg = nca.paired_gate_ca([3, 3, 2, 0], ceiling_pct=75)
+        self.assertTrue(pg["admit"])
+        self.assertEqual(pg["wins"], 1)
+        self.assertEqual(pg["losses"], 0)
+        self.assertEqual(pg["execution_mode"], "certified_triple_kernel_noble_ca_store")
+
+        # 2. Isolated CA store round-trip: put-blob, dedup, get-blob, transpile+lower+publish, Bao, bridge
+        with tempfile.TemporaryDirectory(prefix="oe_ca_") as td:
+            tdir = Path(td)
+            sd = tdir / "ca_store"
+            info = nca.store_info(state_dir=sd)
+            self.assertEqual(info["status"], "mantle_store_ready")
+            self.assertEqual(info["backend"], "snix")
+
+            sample_path = tdir / "state.json"
+            sample_path.write_text('{"generation":3,"ca_store":true}\n', encoding="utf-8")
+            p1 = nca.put_file(sample_path, state_dir=sd)
+            p2 = nca.put_file(sample_path, state_dir=sd)
+            self.assertEqual(p1["full_blob_blake3"], p2["full_blob_blake3"])
+            self.assertGreaterEqual(p2["chunks_reused"], 1)
+            self.assertEqual(p2["chunks_written"], 0)
+
+            got_path = tdir / "state_out.json"
+            nca.get_file(p1["full_blob_blake3"], got_path, state_dir=sd)
+            self.assertEqual(got_path.read_bytes(), sample_path.read_bytes())
+
+            kernel_rs = (
+                "/// @pre readable_const 0 16\n"
+                "/// @pre arg_bounds 1 0 16\n"
+                "pub fn ca_test_mix(buf: &[u8], len: u64) -> i64 {\n"
+                "    let mut acc: u64 = 17u64;\n"
+                "    for i in 0u64..len {\n"
+                "        acc = (acc.wrapping_mul(31u64).wrapping_add((buf[i & 15u64] as u64) ^ i)) & 0x7FFF_FFFFu64;\n"
+                "    }\n"
+                "    acc as i64\n"
+                "}\n"
+            )
+            pub = nca.transpile_and_publish_rust_kernel(
+                kernel_rs, fn_name="ca_test_mix", noble_bin=NOBLE_BIN, state_dir=sd
+            )
+            self.assertTrue(pub["nssa_published"])
+            self.assertTrue(pub["elf_published"])
+            self.assertEqual(len(pub["elf_blob_blake3"]), 64)
+
+            bao = nca.bao_encode_and_verify(sample_path, tdir / "state.bao.json", state_dir=sd)
+            self.assertEqual(bao["status"], "bao_encoded_and_verified")
+
+            bridge = nca.export_and_verify_bridge(tdir / "bridge.json", state_dir=sd)
+            self.assertEqual(bridge["status"], "mantle_bridge_exported_and_verified")
+            self.assertGreaterEqual(bridge["castore_roots"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

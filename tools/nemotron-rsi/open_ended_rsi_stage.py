@@ -24,6 +24,7 @@ if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
 import live_fork_rsi_runner as lfr  # noqa: E402
+import noble_ca_bridge as nca  # noqa: E402
 import noble_v3_tasks as nv3  # noqa: E402
 import open_ended_frontier as oef  # noqa: E402
 import open_ended_lineage as oel  # noqa: E402
@@ -64,6 +65,18 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
         if s:
             out.append(json.loads(s))
     return out
+
+
+def _publish_file_to_ca_if_available(path: Path) -> dict[str, Any] | None:
+    """Persist an immutable artifact in the Noble Mantle CA Store (`snix`) when `rsi-noble-ca` is installed."""
+    if not path.is_file() or not nca.discover_rsi_noble_ca_bin():
+        return None
+    return nca.put_file(path)
+
+
+def _pair_codes_from_bools(cand: Sequence[bool], base: Sequence[bool]) -> list[int]:
+    """Encode paired outcomes for `rsi_paired_gate` (bit0=base_pass, bit1=cand_pass)."""
+    return [((1 if b else 0) | ((1 if c else 0) << 1)) for c, b in zip(cand, base)]
 
 
 def _weighted_domain_schedule(
@@ -285,6 +298,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             epoch_index=epoch_idx,
             noble_bin=str(args.noble_bin),
         )
+        prop2 = None
         if vt is None:
             # 1-turn compiler-feedback self-repair so minor Noble SSA syntax/const-output issues self-heal!
             fix_prompt = (
@@ -315,15 +329,37 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             key = v_err.split(":")[0]
             reject_stats[key] = reject_stats.get(key, 0) + 1
             continue
-        verified.append(vt.to_dict())
+        row = vt.to_dict()
+        # Publish verified frontier kernel (.rs + transpiled .nssa + native ELF64 .so) into Noble Mantle CA Store
+        if nca.discover_rsi_noble_ca_bin():
+            winning_prop = prop2 if (prop2 is not None and vt.fn_name == prop2.fn_name) else prop
+            try:
+                row["noble_ca_store"] = nca.transpile_and_publish_rust_kernel(
+                    winning_prop.ref_code,
+                    fn_name=vt.fn_name,
+                    noble_bin=str(args.noble_bin),
+                )
+            except nca.NobleCaBridgeError as exc:
+                row["noble_ca_store"] = {"error": exc.message[:200]}
+        verified.append(row)
 
     elapsed = round(time.perf_counter() - t0, 2)
     cand_path = ws / "proposed_frontier.jsonl"
     _write_jsonl(cand_path, verified)
+    ca_cand_put = _publish_file_to_ca_if_available(cand_path)
     summary = {
         "epoch_index": epoch_idx,
         "attempts": n_attempts,
         "compiler_verified": len(verified),
+        "ca_nssa_published": sum(
+            1 for v in verified if (v.get("noble_ca_store") or {}).get("nssa_published")
+        ),
+        "ca_elf_published": sum(
+            1 for v in verified if (v.get("noble_ca_store") or {}).get("elf_published")
+        ),
+        "ca_proposed_frontier_blake3": (
+            ca_cand_put["full_blob_blake3"] if ca_cand_put else None
+        ),
         "reject_stats": reject_stats,
         "elapsed_secs": elapsed,
         "candidate_path": str(cand_path),
@@ -382,16 +418,21 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         )
         exp_path = ws / "router_expanded_prelim.json"
         exp_router.save(exp_path)
+        ca_router_put = _publish_file_to_ca_if_available(exp_path)
         expanded_meta = {
             "expanded": True,
             "k_before": prior_router.k,
             "k_after": exp_router.k,
             "router_path": str(exp_path),
+            "ca_router_blake3": (ca_router_put["full_blob_blake3"] if ca_router_put else None),
             "meta": meta,
         }
     else:
-        prior_router.save(ws / "router_expanded_prelim.json")
-        expanded_meta["router_path"] = str(ws / "router_expanded_prelim.json")
+        exp_path = ws / "router_expanded_prelim.json"
+        prior_router.save(exp_path)
+        ca_router_put = _publish_file_to_ca_if_available(exp_path)
+        expanded_meta["router_path"] = str(exp_path)
+        expanded_meta["ca_router_blake3"] = ca_router_put["full_blob_blake3"] if ca_router_put else None
 
     out = {
         "novel_count": len(novel),
@@ -735,27 +776,10 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     parent_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
     exp_router = rsr.UnsupervisedSkillRouter.load(ws / "router_expanded_prelim.json")
 
-    # Mount newly trained epoch adapters onto `exp_router` slots >= parent_router.k
+    # Determine which adapters were actually trained in `train-epoch` before routing to them
     g_next_tag = f"g{next_gen}_{epoch_id}"
     fr_tag = f"frozen_{epoch_id}"
     pl_tag = f"placebo_{epoch_id}"
-    g_next_names = dict(parent_router.adapter_names)
-    fr_names: dict[int, str] = {}
-    pl_names = dict(parent_router.adapter_names)
-    new_slots = tuple(range(parent_router.k, exp_router.k))
-    for slot in new_slots:
-        g_next_names[slot] = g_next_tag
-        fr_names[slot] = fr_tag
-        pl_names[slot] = pl_tag
-    r_g_next = exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
-    r_frozen = exp_router.with_admitted(admitted_clusters=sorted(fr_names.keys()), adapter_names=fr_names)
-    r_pl_shuf = exp_router.with_admitted(admitted_clusters=sorted(pl_names.keys()), adapter_names=pl_names)
-
-    cand_router_path = ws / "skillbank_g_next" / "router.json"
-    cand_router_path.parent.mkdir(parents=True, exist_ok=True)
-    r_g_next.save(cand_router_path)
-
-    # Sync & hot-load parent + newly trained LoRA adapters via `v4._serve_adapters` (SHA-256 verified!)
     adapter_map: dict[str, str] = {}
     for rec in st.adapter_registry:
         adapter_map[rec.adapter_name] = rec.remote_path
@@ -770,6 +794,29 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     for tag in (g_next_tag, fr_tag, pl_tag):
         if tag in trained_tags:
             adapter_map[tag] = f"{rem_base}/{epoch_id}/{tag}"
+
+    # Mount ONLY trained epoch adapters onto `exp_router` slots >= parent_router.k
+    g_next_names = dict(parent_router.adapter_names)
+    fr_names: dict[int, str] = {}
+    pl_names = dict(parent_router.adapter_names)
+    new_slots = tuple(range(parent_router.k, exp_router.k))
+    for slot in new_slots:
+        if g_next_tag in trained_tags:
+            g_next_names[slot] = g_next_tag
+        if fr_tag in trained_tags:
+            fr_names[slot] = fr_tag
+        if pl_tag in trained_tags:
+            pl_names[slot] = pl_tag
+    r_g_next = exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
+    r_frozen = exp_router.with_admitted(admitted_clusters=sorted(fr_names.keys()), adapter_names=fr_names)
+    r_pl_shuf = exp_router.with_admitted(admitted_clusters=sorted(pl_names.keys()), adapter_names=pl_names)
+
+    cand_router_path = ws / "skillbank_g_next" / "router.json"
+    cand_router_path.parent.mkdir(parents=True, exist_ok=True)
+    r_g_next.save(cand_router_path)
+    ca_cand_router_put = _publish_file_to_ca_if_available(cand_router_path)
+
+    # Sync & hot-load parent + newly trained LoRA adapters via `v4._serve_adapters` (SHA-256 verified!)
     v4._serve_adapters(
         ws,
         adapter_map,
@@ -866,17 +913,40 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             if c and not p and eval_rows[i].get("domain")
         }
     )
+    ca_paired_gate_receipts: dict[str, Any] = {}
+    if eval_rows and len(eval_rows) <= 64 and nca.discover_rsi_noble_ca_bin():
+        for cname, base_arm in (
+            ("vs_parent", "G_parent"),
+            ("vs_g0", "G0_raw"),
+            ("vs_frozen", "frozen_G0"),
+            ("vs_pl_shuf", "placebo_shuffled"),
+            ("vs_pl_wrong", "placebo_wrong_route"),
+        ):
+            pcodes = _pair_codes_from_bools(arm_pass["G_next"], arm_pass[base_arm])
+            try:
+                ca_paired_gate_receipts[cname] = nca.paired_gate_ca(pcodes, ceiling_pct=100)
+            except nca.NobleCaBridgeError as exc:
+                ca_paired_gate_receipts[cname] = {"error": exc.message[:200]}
+
     rcpt = {
         "epoch_id": epoch_id,
         "candidate_router_path": str(cand_router_path),
-        "new_adapters": [
-            {
-                "adapter_name": g_next_tag,
-                "remote_path": f"{rem_base}/{epoch_id}/{g_next_tag}",
-                "parent_adapter": st.adapter_registry[-1].adapter_name if st.adapter_registry else None,
-                "slot_ids": list(new_slots),
-            }
-        ],
+        "ca_candidate_router_blake3": (
+            ca_cand_router_put["full_blob_blake3"] if ca_cand_router_put else None
+        ),
+        "trained_tags": sorted(trained_tags),
+        "new_adapters": (
+            [
+                {
+                    "adapter_name": g_next_tag,
+                    "remote_path": f"{rem_base}/{epoch_id}/{g_next_tag}",
+                    "parent_adapter": st.adapter_registry[-1].adapter_name if st.adapter_registry else None,
+                    "slot_ids": list(new_slots),
+                }
+            ]
+            if g_next_tag in trained_tags
+            else []
+        ),
         "contrasts": {
             "vs_parent": _pair_wl(arm_pass["G_next"], arm_pass["G_parent"]),
             "vs_g0": _pair_wl(arm_pass["G_next"], arm_pass["G0_raw"]),
@@ -884,6 +954,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             "vs_pl_shuf": _pair_wl(arm_pass["G_next"], arm_pass["placebo_shuffled"]),
             "vs_pl_wrong": _pair_wl(arm_pass["G_next"], arm_pass["placebo_wrong_route"]),
         },
+        "ca_paired_gate_receipts": ca_paired_gate_receipts,
         "arm_pass_counts": {k: sum(1 for x in v if x) for k, v in arm_pass.items()},
         "eval_total": len(eval_rows),
         "anchor_results": anchor_results,
@@ -895,7 +966,12 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         "winning_domains": winning_domains,
         "val_gpu_secs": round(time.perf_counter() - t0, 2),
     }
-    _write_json(ws / "epoch_eval_receipt.json", rcpt)
+    eval_rcpt_path = ws / "epoch_eval_receipt.json"
+    _write_json(eval_rcpt_path, rcpt)
+    ca_eval_put = _publish_file_to_ca_if_available(eval_rcpt_path)
+    if ca_eval_put:
+        rcpt["ca_eval_receipt_blake3"] = ca_eval_put["full_blob_blake3"]
+        _write_json(eval_rcpt_path, rcpt)
     print(json.dumps(rcpt))
     return 0
 
@@ -1115,7 +1191,54 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
             history=st.history + (entry,),
         )
 
+    # Collect immutable Noble Mantle CA Store BLAKE3 pins for router, anchors, and lockbox receipt
+    ca_blobs: dict[str, str] = dict(st.ca_store_blobs)
+    if nca.discover_rsi_noble_ca_bin():
+        r_put = _publish_file_to_ca_if_available(Path(next_state.router_path))
+        if r_put:
+            ca_blobs["router_json"] = str(r_put["full_blob_blake3"])
+        for anc in next_state.anchor_suites:
+            a_put = _publish_file_to_ca_if_available(Path(anc.tasks_path))
+            if a_put:
+                ca_blobs[f"anchor:{anc.suite_id}"] = str(a_put["full_blob_blake3"])
+        if lb_path.is_file():
+            lb_put = _publish_file_to_ca_if_available(lb_path)
+            if lb_put:
+                ca_blobs[f"lockbox:{plan['epoch_id']}"] = str(lb_put["full_blob_blake3"])
+        next_state = oel.ChampionState(
+            generation=next_state.generation,
+            epoch_id=next_state.epoch_id,
+            parent_state_sha256=next_state.parent_state_sha256,
+            base_model_id=next_state.base_model_id,
+            router_path=next_state.router_path,
+            router_sha256=next_state.router_sha256,
+            router_k=next_state.router_k,
+            adapter_registry=next_state.adapter_registry,
+            anchor_suites=next_state.anchor_suites,
+            exposed_spec_manifests=next_state.exposed_spec_manifests,
+            lockbox_epoch_next=next_state.lockbox_epoch_next,
+            policy_genome=next_state.policy_genome,
+            history=next_state.history,
+            ca_store_blobs=tuple(sorted(ca_blobs.items())),
+        )
+
     saved = next_state.save(state_path)
+    ca_summary: dict[str, Any] = {}
+    if nca.discover_rsi_noble_ca_bin():
+        st_put = nca.put_file(state_path)
+        bao_rcpt = nca.bao_encode_and_verify(
+            state_path, ws / "champion_state.bao.json"
+        )
+        bridge_rcpt = nca.export_and_verify_bridge(ws / "mantle_bridge_manifest.json")
+        ca_summary = {
+            "champion_state_blake3": st_put["full_blob_blake3"],
+            "champion_state_manifest_root": st_put["manifest_root"],
+            "champion_state_chunks_reused": int(st_put.get("chunks_reused", 0)),
+            "champion_state_bao_root": bao_rcpt["bao_root"],
+            "mantle_bridge_export_blake3": bridge_rcpt["export_blake3"],
+            "mantle_castore_roots": bridge_rcpt["castore_roots"],
+        }
+
     out = {
         "verdict": summary.verdict,
         "hold_reason": summary.hold_reason,
@@ -1123,9 +1246,15 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
         "champion_state_sha256": saved.state_sha256,
         "next_lockbox_epoch": saved.lockbox_epoch_next,
         "next_policy_genome": saved.policy_genome.to_dict(),
+        "noble_ca_store": ca_summary,
         "details": summary.details,
     }
-    _write_json(ws / "epoch_final_verdict.json", out)
+    verdict_path = ws / "epoch_final_verdict.json"
+    _write_json(verdict_path, out)
+    if nca.discover_rsi_noble_ca_bin():
+        v_put = nca.put_file(verdict_path)
+        out["noble_ca_store"]["verdict_blob_blake3"] = v_put["full_blob_blake3"]
+        _write_json(verdict_path, out)
     print(json.dumps(out))
     return 0
 

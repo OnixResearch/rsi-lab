@@ -2657,23 +2657,40 @@ def _eval_stage_b_body(
         g2_strictly_upgraded_clusters=g2_strictly_upgraded,
         placebo_shuffled_exec_pass_rate=float(pl_audit["exec_pass_rate"]),
     )
-    v2._write_json(
-        ws / "stage_b_eval_confirm.json",
-        details
-        | {
-            "b_eval_used": 1,
-            "cluster_gate_g2": det_g2,
-            "cluster_gate_frozen": det_fr,
-            "frozen_admitted": fr_final_adm,
-            "eval_tier2_48": {a: {k: v for k, v in r.items() if k != "ok"} for a, r in eval_t2.items()},
-            "eval_tier1_16": {a: {k: v for k, v in r.items() if k != "ok"} for a, r in eval_t1.items()},
-            "eval_ood_16": {a: {k: v for k, v in r.items() if k != "ok"} for a, r in eval_ood.items()},
-            "g2_chat_64_b1": {k: v for k, v in g2_chat_b1.items() if k != "ok"},
-            "g2_ret_48_b1": {k: v for k, v in g2_ret_b1.items() if k != "ok"},
-            "serve_receipt": serve_rcpt,
-            "val_worker_secs": val_secs,
-        },
-    )
+    confirm_payload = details | {
+        "b_eval_used": 1,
+        "cluster_gate_g2": det_g2,
+        "cluster_gate_frozen": det_fr,
+        "frozen_admitted": fr_final_adm,
+        "eval_tier2_48": {a: {k: v for k, v in r.items() if k != "ok"} for a, r in eval_t2.items()},
+        "eval_tier1_16": {a: {k: v for k, v in r.items() if k != "ok"} for a, r in eval_t1.items()},
+        "eval_ood_16": {a: {k: v for k, v in r.items() if k != "ok"} for a, r in eval_ood.items()},
+        "g2_chat_64_b1": {k: v for k, v in g2_chat_b1.items() if k != "ok"},
+        "g2_ret_48_b1": {k: v for k, v in g2_ret_b1.items() if k != "ok"},
+        "serve_receipt": serve_rcpt,
+        "val_worker_secs": val_secs,
+    }
+    confirm_path = ws / "stage_b_eval_confirm.json"
+    v2._write_json(confirm_path, confirm_payload)
+    try:
+        import noble_ca_bridge as nca
+
+        if nca.discover_rsi_noble_ca_bin():
+            ca_pins: dict[str, Any] = {}
+            for label, p in (
+                ("router_g1", ws / "skillbank_g1" / "router.json"),
+                ("router_g2", ws / "skillbank_g2" / "router.json"),
+                ("stage_b_eval_confirm", confirm_path),
+            ):
+                if p.is_file():
+                    ca_pins[label] = nca.put_file(p)["full_blob_blake3"]
+            ca_pins["mantle_bridge"] = nca.export_and_verify_bridge(
+                ws / "mantle_bridge_manifest.json"
+            )
+            confirm_payload["noble_ca_store"] = ca_pins
+            v2._write_json(confirm_path, confirm_payload)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[stage-b-confirm] warning: noble_ca_bridge publish skipped: {exc}", flush=True)
     print(json.dumps(details, indent=2), flush=True)
     if decision != "PROMOTE" and _use_hot_lora_parent(ws):
         _unload_fleet(ws)

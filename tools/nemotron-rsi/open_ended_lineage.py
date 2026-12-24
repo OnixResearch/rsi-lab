@@ -282,9 +282,10 @@ class ChampionState:
     policy_genome: PolicyGenome
     history: tuple[EpochLedgerEntry, ...]
     state_sha256: str = ""
+    ca_store_blobs: tuple[tuple[str, str], ...] = ()
 
     def payload_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": CHAMPION_STATE_SCHEMA,
             "generation": int(self.generation),
             "epoch_id": str(self.epoch_id),
@@ -300,6 +301,9 @@ class ChampionState:
             "policy_genome": self.policy_genome.to_dict(),
             "history": [asdict(h) for h in self.history],
         }
+        if self.ca_store_blobs:
+            payload["ca_store_blobs"] = {str(k): str(v) for k, v in sorted(self.ca_store_blobs)}
+        return payload
 
     def sealed(self) -> "ChampionState":
         if len(self.adapter_registry) > MAX_ADAPTERS:
@@ -325,6 +329,7 @@ class ChampionState:
             policy_genome=self.policy_genome,
             history=self.history,
             state_sha256=digest,
+            ca_store_blobs=tuple(sorted((str(k), str(v)) for k, v in self.ca_store_blobs)),
         )
 
     def save(self, path: Path) -> "ChampionState":
@@ -408,6 +413,9 @@ class ChampionState:
             policy_genome=PolicyGenome.from_dict(raw.get("policy_genome", {})),
             history=history,
             state_sha256=recorded_sha,
+            ca_store_blobs=tuple(
+                sorted((str(k), str(v)) for k, v in (raw.get("ca_store_blobs") or {}).items())
+            ),
         )
         expected_sha = state.sealed().state_sha256
         if recorded_sha != expected_sha:

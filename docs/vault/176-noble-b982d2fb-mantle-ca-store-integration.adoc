@@ -1,0 +1,71 @@
+= Vault 176: Latest Noble (`b982d2fb`) Upgrade & Full Mantle CA Store Integration Across `rsi-lab`
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-24
+* **Repository:** `OnixResearch/rsi-lab` (`rwkv-clm`)
+* **Upstream Noble Baseline:** `OnixResearch/noble-lang @ b982d2fb` (+ local Rising-Tide manifest fix `627fc295`, unpushed pending explicit user authorization)
+* **Verdict:** **PASS — ALL LATEST NOBLE BINARIES INSTALLED, ALL 4 TRIPLE-KERNEL CERTIFIED KERNELS VERIFIED (64/64 CPU VECTORS), WAVE-3 14-NODE OUROBOROS DAG VERIFIED, AND FULL MANTLE CA STORE WIRED ACROSS `rsi-noble-ca` + OPEN-ENDED & `v4` RSI**
+
+== 1. What Was Done
+
+1. **Upgraded Installed Noble Toolchain (`Dec 19` -> `b982d2fb` / `Dec 24`):**
+   * Rebuilt and atomically installed `noble-lower`, `noble-tools`, `noble-witness-check` (shrunk 13.5k-LOC TCB, `-78.8%`), `noble-iroh-store`, `noble-pack`, `noble-exec`, and `noble-execd` from latest `noble-lang @ b982d2fb` (`Wave-3 Ouroboros 14-node multi-ISA store DAG` + Verus Genesis witness).
+   * Preserved `~/.local/bin/noble-rust-to-nssa` (pruned from `noble` in `09a813ea` as Noble moved to pure native `.nssa`, still required by `rsi-lab` and `environment-lab` for Rust-subset frontier transpilation and `eval-json` testing).
+   * **Cross-Repo Rising-Tide Catch (`OnixResearch/noble-lang`):** Building `tools/noble-iroh-store` surfaced a broken workspace manifest left behind by `9159696c` (`Slice A1b` deleted `tools/noble-sqlite` and `tools/noble-sqlite-kernels`, leaving dangling path deps in `tools/noble-ca-fabric/Cargo.toml`). Fixed cleanly in `tools/noble-ca-fabric/Cargo.toml` + `tools/Cargo.lock` (local commit `627fc295` in `noble`, unpushed per user-authorization rule).
+
+2. **Expanded `crates/rsi-noble-core` & `rsi-noble-ca` to Expose Full Noble Mantle CA Store (`--backend snix`):**
+   * Added typed receipts and fail-closed wrappers in `crates/rsi-noble-core/src/ca_store.rs` and `crates/rsi-noble-core/src/bin/rsi-noble-ca.rs` (`#![forbid(unsafe_code)]`):
+     ** `store-info` (`mantle-info --backend snix`)
+     ** `put-blob` / `get-blob` / `verify-blob` (chunked BLAKE3 Mantle castore with fail-closed re-hashing and chunk dedup metrics)
+     ** `publish-nssa` (compiles any arbitrary verified `.nssa` kernel via `noble-lower compile-store-world-regalloc` -> ELF64 `.so` and persists both `.nssa` and `.so` in the Mantle CA Store)
+     ** `export-bridge` / `verify-bridge` (canonically hashed Mantle crunch-store bridge manifest re-verifying every castore root on disk)
+     ** `bao-encode` / `bao-verify` (4 KiB chunk-group BLAKE3 Bao stream encoding & fail-closed verification)
+     ** `verify-certified` (fail-closed re-verification of all 4 triple-kernel certified kernels against `b982d2fb` `noble-witness-check verify-receipt`, Mantle CA Store `.bin`/`.so` digests, and live 64/64 native x86-64 CPU differential execution)
+     ** `ouroboros-bootstrap` / `ouroboros-verify` (Wave-3 14-node Self-Hosted Ouroboros Store DAG)
+
+3. **Wired Full Mantle CA Store Persistence Across `rsi-lab` (`noble_ca_bridge.py`, Open-Ended Cross-Run RSI, and `v4`):**
+   * Added thin atomic adapter `tools/nemotron-rsi/noble_ca_bridge.py`.
+   * Extended `ChampionState` (`tools/nemotron-rsi/open_ended_lineage.py`) with backward-compatible `ca_store_blobs` BLAKE3 pins.
+   * Wired `tools/nemotron-rsi/open_ended_rsi_stage.py`:
+     ** `propose-frontier`: transpiles every compiler-verified autonomous frontier kernel `.rs -> .nssa`, compiles `.nssa -> ELF64 .so` via `noble-lower`, and publishes `.rs`, `.nssa`, and `.so` directly into Noble Mantle CA Store.
+     ** `expand-router-and-split`: publishes expanded `SkillBank` router JSON into Mantle CA Store.
+     ** `eval-epoch`: gates all 5 paired contrasts via triple-kernel certified `rsi_paired_gate` native ELF64 `.so` loaded directly from Mantle CA Store (`paired-gate`), publishes candidate router & `epoch_eval_receipt.json`, and guards untrained adapter slots (fixing the Epoch 3 HTTP 404 when `search-frontier` yields `0` SFT rows).
+     ** `finalize-epoch`: publishes router, rolling anchor suites, lockbox receipt, `champion_state.json`, and `epoch_final_verdict.json` to Mantle CA Store, Bao-encodes & verifies `champion_state.json`, and runs `export-bridge` + `verify-bridge`.
+   * Wired `tools/nemotron-rsi/routed_skill_v4_stage.py` to publish `skillbank_g1/router.json`, `skillbank_g2/router.json`, `stage_b_eval_confirm.json`, and a verified Mantle bridge snapshot alongside existing `rsi-noble-ca paired-gate`.
+
+== 2. Verification Receipts
+
+[cols="2,1,3"]
+|===
+| Check | Result | Measured Evidence
+
+| `cargo test -p rsi-noble-core`
+| **14/14 PASS** (`0.03s`)
+| Includes `noble_mantle_ca_store_arbitrary_nssa_bridge_and_bao_roundtrip_plus_tamper` + red-team tamper refusals
+
+| `cargo clippy -p rsi-noble-core --all-targets -- -D warnings`
+| **0 warnings**
+| `#![forbid(unsafe_code)]` across `ca_store`, `kernel`, `lower`, `port`, `proof`, `rsi-noble-ca`
+
+| `rsi-noble-ca verify-certified` (live Mantle CA Store)
+| **4/4 PASS** (64/64 CPU vectors)
+| All 4 triple-kernel certified kernels (`rsi_skill_router_dot`, `rsi_paired_gate`, `rsi_q16_gemv_relu`, `rsi_evidence_tlv_crc`) verified under `b982d2fb` `noble-witness-check` (`lean4.35+nanoda-8MB+con-ron-verified+leanchecker-paranoid`)
+
+| `rsi-noble-ca export-bridge` + `verify-bridge`
+| **PASS**
+| `1,731` `castore_roots` verified fail-closed (`export_blake3 = 35bbdb8d7c42ca6d...`)
+
+| `rsi-noble-ca ouroboros-bootstrap` + `ouroboros-verify`
+| **PASS**
+| `14` TCB nodes, `15` CAS blobs, `four_way_parity = true`, `genesis_anchored = true`, `v_blake3` Gen `1->2` zero-reproof hotswap (`468->370` steps, `parent_reproofs_required = 0`), `x86_64`/`aarch64`/`riscv64`, `root_merkle_blake3 = 704580ef1abdd31c...`
+
+| `unittest` (`test_open_ended_cross_run_rsi`, `test_routed_skill_rsi_v4`, `test_noble_v3_rsi`, `test_agents_md_size_cap`)
+| **20/20 PASS** (`2.52s`)
+| Live `put-blob` dedup (`chunks_written = 0`, `chunks_reused >= 1`), `.rs -> .nssa -> ELF64 .so` CA publish, Bao encode/verify, bridge verify, certified `paired-gate`
+|===
+
+== 3. Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** Latest campaign verdict `HOLD` (`v42`, Sprint 76); remaining `α` budget `0.0` spent (`sleep_consolidation` / `open_ended_rsi` disjoint); `no_advance_streak = 0` (production Harbor/Rust bundle untouched).
+* **Upstream Friction:** `noble-lang: tools/noble-ca-fabric/Cargo.toml retained deleted noble-sqlite/noble-sqlite-kernels path deps from 9159696c, blocking tools/noble-iroh-store builds -> fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`
