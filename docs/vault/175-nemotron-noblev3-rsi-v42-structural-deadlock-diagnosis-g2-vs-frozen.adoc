@@ -1,0 +1,27 @@
+= Vault Note 175: `Nemotron-NobleV3-RSI-v42` — 6th Consecutive Zero-Loss Stage-A (`+7W:0L`), 8th Zero-Forgetting Continual Pass, and Discovery of the `G2 vs frozen_G0` Structural Deadlock
+:toc:
+:sectnums:
+
+== Summary
+
+Sprint 76 `Nemotron-NobleV3-RSI-v42` (`e8c6ed54`, fresh seed `2028114601`, `164` prior manifests `v1..v41` excluded) completed cleanly (`exit 0`, resumed cleanly from Node 13 via `lattice run --resume latest` after a host reboot) under both budget caps (`DEV = 6,634.53s <= 7,200.0s`, `VAL = 4,001.87s <= 7,200.0s`).
+
+Stage A delivered our **6th consecutive (`6/6 = 100%`) zero-loss `G1` pass** (`DEV_GUARD_48 +7W:0L, p1 = 0.007812`, `admitted = [2, 3]`). On `EVAL_TIER2_36` (`B = 1`), `G2` (`11/36 = 30.6%`) again recorded **ZERO paired losses (`0L`) against ALL 5 controls**, sweeping `G0_raw` (`1/36`, `+10W:0L, p1 = 0.000977`), `G1` (`1/36`, `+10W:0L, p1 = 0.000977`), `placebo_shuffled` (`2/36`, `+9W:0L, p1 = 0.001953`), and `placebo_wrong_route` (`1/36`, `+10W:0L, p1 = 0.000977`), alongside our **8th consecutive zero-forgetting `EVAL_TIER1_16` pass** (`5 -> 7 -> 7/16`, `0L vs G1`), `EVAL_OOD_16 7/16 -> 7/16 (0L)`, `RET_CODING_48 48/48 (0L)`, `OOF_CHAT_64 48/64 (0L)`, and `0.0%` trunc across all 6 arms.
+
+Final verdict was **`HOLD`** (`0` lockbox calls) because `G2` and `frozen_G0` tied **`11/36 vs 11/36` (`+0W:0L`)** — revealing the exact structural deadlock behind `v38..v42`.
+
+== Structural Deadlock Diagnosis (Strictly DEV Receipts across `v38`, `v39`, `v40`, `v42`)
+
+Inspecting `gen1_dev_gate.json`, `stage_search_stage_b.json`, and `train_StageB_g2_only_manifest.json` exposed why `G2` and `frozen_G0` have been mathematically indistinguishable on `EVAL_TIER2`:
+
+1. **Cluster 0 (`q4_dot -> q16_gemv_relu`):** Rejected in `G1` (`0W:1L`) across all 4 waves -> `g2_c0` searched with `base_model` (`G0_raw`) and trained with `init_adapter_dir = None` — making `g2_c0` a literal cold-start clone of `frozen_c0`.
+2. **Cluster 1 (`slab_op -> slab_batch`):** Rejected in `G1` (`0/6 -> 0/6`) and `< 3/6` in Stage B -> not trained.
+3. **Cluster 2 (`tlv_frame -> tlv_stream`):** Already at `100%` (`6/6 -> 6/6`) in `G0_raw` -> `g1_c2` carried `0` net improvement over `G0_raw`, so `g2_c2` and `frozen_c2` trained on nearly identical `5/6` vs `6/6` traces and tied `0W:0L`.
+4. **Cluster 3 (`ct_fold -> ct_tag_select`):** Our **only consistent `G1` breakthrough (`50% -> 100%, +3W:0L` every wave)** solved **`0/6` across ALL 6 waves (`0/36` total)** in Stage B -> never trained in `G2`!
+
+Consequently, **zero clusters with genuine `G1` weight gains ever entered `G2` training** across `v38..v42`.
+
+== Governance & Upstream Friction Audit
+
+* Regime: `sleep_consolidation`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle untouched, `0` VAL/EVAL trajectory rows inspected.
+* Upstream Friction: `environment-lab @ 2789c23` & `data-lab @ cfdc9b1` installed; `kiln: Raft quorum unavailable (503 fleet_cluster_not_leader, aspen1 offline) — unresolved infra blocker.`
