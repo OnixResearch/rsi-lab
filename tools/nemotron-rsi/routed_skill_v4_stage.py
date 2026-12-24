@@ -2511,17 +2511,30 @@ def _eval_stage_b_body(
             if payload["t1"] is not None:
                 eval_t1[a_name] = payload["t1"]
     else:
+        # Run EVAL_TIER1_16 (`G0_raw`, `G1`, `G2`) back-to-back BEFORE `EVAL_TIER2_48` so `G1` and `G2`
+        # verify Tier-1 parity with zero intervening Stage-B LoRA slot evictions on vLLM.
+        for arm_name, rtr, cyc in arm_specs_6:
+            if arm_name not in ("G0_raw", "G1", "G2"):
+                continue
+            if arm_name == "G0_raw" or not same_srv or rtr is None:
+                eval_t1[arm_name] = v2._eval_split_routed_v2(
+                    eval_ep, base_mid, corpus.eval_tier1_16,
+                    router=rtr, cyclic_shift_admitted=cyc, tier_local_groups=tier_groups if cyc else None, max_workers=1, seed=20261215, model_arch=arch,
+                )
+            else:
+                eval_t1[arm_name] = _eval_split_routed_dedup_b1(
+                    eval_ep, base_mid, corpus.eval_tier1_16,
+                    router=rtr, cyclic_shift_admitted=cyc, seed=20261215,
+                    g0_base_eval=eval_t1["G0_raw"], probe_max=2, label=f"eval_t1:{arm_name}",
+                    eval_cache=t1_b1_cache, model_arch=arch,
+                    tier_local_groups=tier_groups if cyc else None,
+                )
         for arm_name, rtr, cyc in arm_specs_6:
             if arm_name == "G0_raw" or not same_srv or rtr is None:
                 eval_t2[arm_name] = v2._eval_split_routed_v2(
                     eval_ep, base_mid, corpus.eval_tier2_48,
                     router=rtr, cyclic_shift_admitted=cyc, tier_local_groups=tier_groups if cyc else None, max_workers=1, seed=20261214, model_arch=arch,
                 )
-                if arm_name in ("G0_raw", "G1", "G2"):
-                    eval_t1[arm_name] = v2._eval_split_routed_v2(
-                        eval_ep, base_mid, corpus.eval_tier1_16,
-                        router=rtr, cyclic_shift_admitted=cyc, tier_local_groups=tier_groups if cyc else None, max_workers=1, seed=20261215, model_arch=arch,
-                    )
             else:
                 eval_t2[arm_name] = _eval_split_routed_dedup_b1(
                     eval_ep, base_mid, corpus.eval_tier2_48,
@@ -2530,14 +2543,6 @@ def _eval_stage_b_body(
                     eval_cache=t2_b1_cache, model_arch=arch,
                     tier_local_groups=tier_groups if cyc else None,
                 )
-                if arm_name in ("G1", "G2"):
-                    eval_t1[arm_name] = _eval_split_routed_dedup_b1(
-                        eval_ep, base_mid, corpus.eval_tier1_16,
-                        router=rtr, cyclic_shift_admitted=cyc, seed=20261215,
-                        g0_base_eval=eval_t1["G0_raw"], probe_max=2, label=f"eval_t1:{arm_name}",
-                        eval_cache=t1_b1_cache, model_arch=arch,
-                        tier_local_groups=tier_groups if cyc else None,
-                    )
 
     if same_srv:
         ood_routed_g2 = sum(1 for t in corpus.eval_ood_16 if r_g2.route(t.format_prompt()).cluster_id is not None)
