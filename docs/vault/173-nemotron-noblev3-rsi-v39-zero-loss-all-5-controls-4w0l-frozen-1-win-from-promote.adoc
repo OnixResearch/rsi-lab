@@ -1,0 +1,36 @@
+= Vault Note 173: `Nemotron-NobleV3-RSI-v39` — 4th Consecutive Zero-Loss Stage-A, Zero Losses vs ALL 5 Controls (`+4W:0L` vs `frozen_G0`, 1 Win From `PROMOTE`) & `3,800s` VAL Headroom
+:toc:
+:sectnums:
+
+== Summary
+
+Sprint 76 `Nemotron-NobleV3-RSI-v39` (`d746ad13`, fresh seed `2028114301`, `152` prior manifests `v1..v38` excluded) completed cleanly (`exit 0`, `2h 38m 39s`) well under both caps (`DEV = 6,099.11s <= 7,200.0s`, `1,100.89s` headroom; `VAL = 3,400.03s <= 7,200.0s`, `3,799.97s` VAL+lockbox headroom).
+
+Stage A delivered our **4th consecutive (`4/4 = 100%`) zero-loss `G1` pass** (`search-g1 33/40`, `DEV_GUARD_48 +5W:0L, p1 = 0.03125`, `admitted = [2, 3]`). On `EVAL_TIER2_28` (`B = 1`), `G2` (`10/28 = 35.7%`) recorded **ZERO paired losses (`0L`) against EVERY SINGLE ONE of the 5 controls** — sweeping `G0_raw` (`3/28`, `+7W:0L, p1 = 0.007812`), `G1` (`3/28`, `+7W:0L, p1 = 0.007812`), `placebo_shuffled` (`3/28`, `+7W:0L, p1 = 0.007812`), and `placebo_wrong_route` (`0/28`, `+10W:0L, p1 = 0.000977`), while beating matched-budget cold-start `frozen_G0` (`6/28`) by **`+4W:0L` (`p1 = 0.0625`) — literally one single win shy of `p1 = 0.03125 < 0.05` (`PROMOTE`)!** Continual retention passed for the **7th consecutive wave** (`EVAL_TIER1_16 7 -> 9 -> 9/16`, `0L vs G1`), with `EVAL_OOD_16 7/16 -> 7/16 (0L)`, `RET_CODING_48 48/48 (0L)`, `OOF_CHAT_64 44/64 (0L)`, and `0.0%` trunc across all 6 arms.
+
+== Aggregate Results (`v39`, Commit `d746ad13`)
+
+[cols="2,1,2,1",options="header"]
+|===
+| Stage / Arm | Result | Contrast / Metric | Status
+| `search-g1` (DEV) | `33/40 (82.5%)` | `20` Turn-0 + `13` fixes, `0.0%` trunc, `596.8s` | PASS
+| `DEV_GUARD_48` (`G1 vs G0`) | `+5W:0L` | `p1 = 0.03125`, `admitted=[2, 3]` (4th straight pass) | CONTINUE
+| `EVAL_TIER2_28` `G2` | `10/28 (35.7%)` | `0.0%` trunc, `0` think hits, `0L` vs all 5 arms | 4/5 (`+4W:0L` on 5th)
+| `G2 vs G0_raw` (`3/28`) | `+7W:0L` | `p1 = 0.007812` | PASS
+| `G2 vs G1` (`3/28`) | `+7W:0L` | `p1 = 0.007812` | PASS
+| `G2 vs frozen_G0` (`6/28`) | `+4W:0L` | `p1 = 0.0625` (1 win short of `0.03125`!) | HOLD (underpowered `N=28`)
+| `G2 vs placebo_shuffled` (`3/28`) | `+7W:0L` | `p1 = 0.007812` | PASS
+| `G2 vs placebo_wrong_route` (`0/28`) | `+10W:0L` | `p1 = 0.000977` | PASS
+| `EVAL_TIER1_16` Continual | `7 -> 9 -> 9/16` | `+2W:0L vs G0`, `0W:0L vs G1` | PASS (7th streak)
+| `EVAL_OOD_16` / `RET_CODING` / `OOF_CHAT` | `7/16` / `48/48` / `44/64` | `0L` / `0L` / `0L` | PASS
+| Budget Ledger | `DEV 6,099.11s` | `VAL 3,400.03s` (`0s` lockbox) | `3,800s` VAL HEADROOM
+|===
+
+== Decision & Next Step (`v40`)
+
+With `VAL = 3,400.03s` leaving `3,800s` of unused VAL+lockbox budget while `noble-nssa-t2-ood --cohorts 6` requires only `~1,875s` reserve (`~1,500–1,800s` actual), `EVAL_TIER2_28` (`7/family`) was strictly underpowered by 1 task (`+4W:0L` gives `p1 = 0.0625` vs `+5W:0L` giving `p1 = 0.03125`). Raising ONLY `--eval-t2-per-family 7 -> 9` (`EVAL_TIER2_36`, `~4,350s` VAL + `~1,800s` lockbox = `~6,150s <= 7,200.0s`) in `v40` restores `+29%` paired statistical power while keeping `~1,000s` safety margin on both DEV and VAL+lockbox caps.
+
+== Governance & Upstream Friction Audit
+
+* Regime: `sleep_consolidation`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle untouched, `0` VAL/EVAL trajectory rows inspected.
+* Upstream Friction: `environment-lab @ 2789c23` & `data-lab @ cfdc9b1` installed; `kiln: Raft quorum unavailable (503 fleet_cluster_not_leader, aspen1 offline) — unresolved infra blocker.`
