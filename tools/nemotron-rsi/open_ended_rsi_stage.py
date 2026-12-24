@@ -447,7 +447,7 @@ def _run_routed_or_base_generate(
 ) -> sss.GenResponse:
     model_name = base_model_id
     if router is not None:
-        dec = router.route(prompt, wrong_route=wrong_route)
+        dec = router.route(prompt, cyclic_shift_admitted=wrong_route)
         if dec.adapter_name and dec.adapter_name != "base_model":
             model_name = dec.adapter_name
     sys_prefix = (
