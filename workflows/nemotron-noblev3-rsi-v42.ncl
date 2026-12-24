@@ -125,7 +125,7 @@ in
       L.prologue
       ++ "W=$(cat); "
       ++ "rm -rf \"$W/datalab_g1\"; "
-      ++ "python3 \"$RSI/routed_skill_v4_stage.py\" search-g1 --ws-dir \"$W\" --repair-turns 4 --repair-temp 1.05 "
+      ++ "python3 \"$RSI/routed_skill_v4_stage.py\" search-g1 --ws-dir \"$W\" --repair-turns 4 --repair-temp 1.08 "
       ++ "> \"$W/logs/01-search-g1.out\" 2> \"$W/logs/01-search-g1.err\"; "
       ++ "\"${DATA_LAB_BIN:-$HOME/.local/bin/data-lab}\" audit-multigen-lineage "
       ++ "--gen \"G1=$W/g1_positive_lineage.jsonl\" "
