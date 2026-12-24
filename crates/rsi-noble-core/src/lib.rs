@@ -46,9 +46,12 @@ pub use proof::{
 };
 pub use rlvr_m2_ultra::{
     compute_rlvr_reward, select_promoted_schedule, verify_batch_parity_receipt,
-    verify_rlvr_receipt, verify_tool_exec_receipt, NobleBatchBenchReceipt, NobleBatchBenchRow,
-    NobleBatchParitySummary, NobleRlvrAutotuneReceipt, NobleRlvrCandidate, NobleRlvrError,
-    NobleVerifyExecReceipt, NOBLE_CONT_BATCH_BENCH_SCHEMA_V1, NOBLE_RLVR_AUTOTUNE_SCHEMA_V1,
+    verify_gen68_health_receipt, verify_hotswap_receipt, verify_rlvr_receipt,
+    verify_rollout_burst, verify_tool_exec_receipt, NobleBatchBenchReceipt, NobleBatchBenchRow,
+    NobleBatchParitySummary, NobleHotswapReceipt, NobleRlvrAutotuneReceipt, NobleRlvrCandidate,
+    NobleRlvrError, NobleRolloutBurstSummary, NobleStoreHealthReceipt, NobleVerifyExecReceipt,
+    NOBLE_CONT_BATCH_BENCH_SCHEMA_V1, NOBLE_GEN68_MIN_CASTORE_ENVELOPES, NOBLE_GEN68_MIN_FN_CHAINS,
+    NOBLE_GEN68_MIN_FN_FUSIONS, NOBLE_GEN68_MIN_FN_NODES, NOBLE_RLVR_AUTOTUNE_SCHEMA_V1,
 };
 
 #[cfg(test)]

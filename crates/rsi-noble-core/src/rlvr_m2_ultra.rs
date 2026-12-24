@@ -12,6 +12,52 @@ use thiserror::Error;
 
 pub const NOBLE_RLVR_AUTOTUNE_SCHEMA_V1: &str = "noble-rlvr-autotune-receipt/v1";
 pub const NOBLE_CONT_BATCH_BENCH_SCHEMA_V1: &str = "noble-continuous-batch-bench/v1";
+pub const NOBLE_GEN68_MIN_CASTORE_ENVELOPES: u64 = 253;
+pub const NOBLE_GEN68_MIN_FN_NODES: u64 = 195;
+pub const NOBLE_GEN68_MIN_FN_CHAINS: u64 = 12;
+pub const NOBLE_GEN68_MIN_FN_FUSIONS: u64 = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NobleStoreHealthReceipt {
+    pub status: String,
+    pub model_id: String,
+    pub manifest_blake3: String,
+    pub castore_envelopes_verified: u64,
+    pub fn_nodes_bound_to_nfat: u64,
+    pub composed_fn_chains_admitted: u64,
+    pub fn_fusions_admitted: u64,
+    pub lean4_axioms_standard_only: bool,
+    pub lms_pinned_nfat_match: bool,
+    pub lms_pinned_metal_nfat_match: bool,
+    pub lms_pinned_ptx_nfat_match: bool,
+    pub lms_pinned_gpu_vc_cert_match: bool,
+    pub tamper_self_test_rejected: bool,
+    pub fn_chain_tamper_self_test_rejected: bool,
+    pub amx_wx_rx_executed: bool,
+    pub amx_wx_int4_lut_max_abs_err: i32,
+    pub amx_wx_xnor_1bit_max_abs_err: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NobleHotswapReceipt {
+    pub old_fn_blake3: String,
+    pub new_fn_blake3: String,
+    pub new_castore_root: String,
+    pub swap_compile_ms: f64,
+    pub unchanged_castore_nodes_reused: u64,
+    pub total_castore_nodes: u64,
+    pub updated_chains: Vec<String>,
+    pub unchanged_chains_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NobleRolloutBurstSummary {
+    pub batch_size: usize,
+    pub completed: usize,
+    pub total_completion_tokens: u64,
+    pub wall_seconds: f64,
+    pub wall_tok_s: f64,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NobleBatchBenchRow {
@@ -102,6 +148,12 @@ pub enum NobleRlvrError {
     VerifyExecRejected(String),
     #[error("continuous batch parity rejected: {0}")]
     BatchParityRejected(String),
+    #[error("Wave 20 Gen 68 Noble Store health rejected: {0}")]
+    HealthRejected(String),
+    #[error("hot-swap leaf receipt rejected: {0}")]
+    HotswapRejected(String),
+    #[error("RLVR continuous-batch rollout burst rejected: {0}")]
+    RolloutBurstRejected(String),
 }
 
 /// Pure RLVR reward function: zero reward unless both formal `.npkg` v3 admission
@@ -251,6 +303,139 @@ pub fn verify_batch_parity_receipt(
     })
 }
 
+fn parse_digest64<'a>(s: &'a str, label: &str) -> Result<&'a str, NobleRlvrError> {
+    if s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(s)
+    } else {
+        Err(NobleRlvrError::HealthRejected(format!(
+            "invalid 64-hex {label}"
+        )))
+    }
+}
+
+/// Fail-closed verification of a live Wave 20 / Gen 68 `/health` attestation.
+pub fn verify_gen68_health_receipt(
+    health: &NobleStoreHealthReceipt,
+) -> Result<(), NobleRlvrError> {
+    if health.status != "ok" {
+        return Err(NobleRlvrError::HealthRejected(format!(
+            "status `{}` != `ok`",
+            health.status
+        )));
+    }
+    if health.model_id.trim().is_empty() {
+        return Err(NobleRlvrError::HealthRejected(
+            "empty model_id".to_string(),
+        ));
+    }
+    let _ = parse_digest64(&health.manifest_blake3, "manifest_blake3")?;
+    if health.castore_envelopes_verified < NOBLE_GEN68_MIN_CASTORE_ENVELOPES {
+        return Err(NobleRlvrError::HealthRejected(format!(
+            "castore_envelopes_verified={} < {NOBLE_GEN68_MIN_CASTORE_ENVELOPES}",
+            health.castore_envelopes_verified
+        )));
+    }
+    if health.fn_nodes_bound_to_nfat < NOBLE_GEN68_MIN_FN_NODES {
+        return Err(NobleRlvrError::HealthRejected(format!(
+            "fn_nodes_bound_to_nfat={} < {NOBLE_GEN68_MIN_FN_NODES}",
+            health.fn_nodes_bound_to_nfat
+        )));
+    }
+    if health.composed_fn_chains_admitted < NOBLE_GEN68_MIN_FN_CHAINS {
+        return Err(NobleRlvrError::HealthRejected(format!(
+            "composed_fn_chains_admitted={} < {NOBLE_GEN68_MIN_FN_CHAINS}",
+            health.composed_fn_chains_admitted
+        )));
+    }
+    if health.fn_fusions_admitted < NOBLE_GEN68_MIN_FN_FUSIONS {
+        return Err(NobleRlvrError::HealthRejected(format!(
+            "fn_fusions_admitted={} < {NOBLE_GEN68_MIN_FN_FUSIONS}",
+            health.fn_fusions_admitted
+        )));
+    }
+    if !health.lean4_axioms_standard_only
+        || !health.lms_pinned_nfat_match
+        || !health.lms_pinned_metal_nfat_match
+        || !health.lms_pinned_ptx_nfat_match
+        || !health.lms_pinned_gpu_vc_cert_match
+        || !health.tamper_self_test_rejected
+        || !health.fn_chain_tamper_self_test_rejected
+        || !health.amx_wx_rx_executed
+        || health.amx_wx_int4_lut_max_abs_err != 0
+        || health.amx_wx_xnor_1bit_max_abs_err != 0
+    {
+        return Err(NobleRlvrError::HealthRejected(
+            "cryptographic attestation or AMX bit-exact self-test failed".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Fail-closed verification of a live `POST /v1/noble/fn-chains/hotswap` receipt.
+pub fn verify_hotswap_receipt(receipt: &NobleHotswapReceipt) -> Result<(), NobleRlvrError> {
+    for (val, label) in [
+        (receipt.old_fn_blake3.as_str(), "old_fn_blake3"),
+        (receipt.new_fn_blake3.as_str(), "new_fn_blake3"),
+        (receipt.new_castore_root.as_str(), "new_castore_root"),
+    ] {
+        parse_digest64(val, label).map_err(|_| {
+            NobleRlvrError::HotswapRejected(format!("invalid 64-hex {label} in hotswap receipt"))
+        })?;
+    }
+    if receipt.old_fn_blake3 == receipt.new_fn_blake3 {
+        return Err(NobleRlvrError::HotswapRejected(
+            "no-op hotswap: new_fn_blake3 equals old_fn_blake3".to_string(),
+        ));
+    }
+    if !receipt.swap_compile_ms.is_finite() || receipt.swap_compile_ms < 0.0 {
+        return Err(NobleRlvrError::HotswapRejected(
+            "invalid swap_compile_ms".to_string(),
+        ));
+    }
+    if receipt.total_castore_nodes < NOBLE_GEN68_MIN_FN_NODES
+        || receipt.unchanged_castore_nodes_reused + 1 != receipt.total_castore_nodes
+    {
+        return Err(NobleRlvrError::HotswapRejected(format!(
+            "dedup invariant violated: reused={} total={}",
+            receipt.unchanged_castore_nodes_reused, receipt.total_castore_nodes
+        )));
+    }
+    if receipt.updated_chains.is_empty() {
+        return Err(NobleRlvrError::HotswapRejected(
+            "hotswap updated zero composed fn chains".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Fail-closed verification of a concurrent continuous-batch RLVR rollout burst.
+pub fn verify_rollout_burst(
+    summary: &NobleRolloutBurstSummary,
+    min_wall_tok_s: f64,
+) -> Result<(), NobleRlvrError> {
+    if summary.batch_size == 0 || summary.completed != summary.batch_size {
+        return Err(NobleRlvrError::RolloutBurstRejected(format!(
+            "incomplete rollout burst: {}/{}",
+            summary.completed, summary.batch_size
+        )));
+    }
+    if summary.total_completion_tokens == 0
+        || !summary.wall_seconds.is_finite()
+        || summary.wall_seconds <= 0.0
+        || !summary.wall_tok_s.is_finite()
+        || summary.wall_tok_s < min_wall_tok_s
+    {
+        return Err(NobleRlvrError::RolloutBurstRejected(format!(
+            "rollout throughput {:.2} tok/s below floor {:.2} tok/s",
+            summary.wall_tok_s, min_wall_tok_s
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,5 +583,56 @@ mod tests {
         let mut bad = valid;
         bad.results[1].exact_b1_parity = false;
         assert!(verify_batch_parity_receipt(&bad).is_err());
+    }
+
+    #[test]
+    fn verifies_wave20_gen68_health_hotswap_and_rollout_burst_fail_closed() {
+        let mut health = NobleStoreHealthReceipt {
+            status: "ok".to_string(),
+            model_id: "noble/qwen3-4b-4bit".to_string(),
+            manifest_blake3: "b73234aeaaf67d894a5c477cd6e6a589c228338d50946f1f54b11bce27b7d257"
+                .to_string(),
+            castore_envelopes_verified: 253,
+            fn_nodes_bound_to_nfat: 195,
+            composed_fn_chains_admitted: 12,
+            fn_fusions_admitted: 6,
+            lean4_axioms_standard_only: true,
+            lms_pinned_nfat_match: true,
+            lms_pinned_metal_nfat_match: true,
+            lms_pinned_ptx_nfat_match: true,
+            lms_pinned_gpu_vc_cert_match: true,
+            tamper_self_test_rejected: true,
+            fn_chain_tamper_self_test_rejected: true,
+            amx_wx_rx_executed: true,
+            amx_wx_int4_lut_max_abs_err: 0,
+            amx_wx_xnor_1bit_max_abs_err: 0,
+        };
+        assert!(verify_gen68_health_receipt(&health).is_ok());
+        health.fn_nodes_bound_to_nfat = 192;
+        assert!(verify_gen68_health_receipt(&health).is_err());
+
+        let mut swap = NobleHotswapReceipt {
+            old_fn_blake3: "a".repeat(64),
+            new_fn_blake3: "b".repeat(64),
+            new_castore_root: "c".repeat(64),
+            swap_compile_ms: 4.2,
+            unchanged_castore_nodes_reused: 194,
+            total_castore_nodes: 195,
+            updated_chains: vec!["qwen3_decode_q4kv".to_string()],
+            unchanged_chains_count: 11,
+        };
+        assert!(verify_hotswap_receipt(&swap).is_ok());
+        swap.unchanged_castore_nodes_reused = 190;
+        assert!(verify_hotswap_receipt(&swap).is_err());
+
+        let burst = NobleRolloutBurstSummary {
+            batch_size: 16,
+            completed: 16,
+            total_completion_tokens: 1024,
+            wall_seconds: 3.34,
+            wall_tok_s: 306.44,
+        };
+        assert!(verify_rollout_burst(&burst, 200.0).is_ok());
+        assert!(verify_rollout_burst(&burst, 350.0).is_err());
     }
 }

@@ -10,12 +10,15 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rsi_governance::custody::hex_lower;
 use rsi_noble_core::{
-    verify_batch_parity_receipt, verify_rlvr_receipt, verify_tool_exec_receipt,
-    NobleBatchBenchReceipt, NobleRlvrAutotuneReceipt, NobleVerifyExecReceipt,
+    verify_batch_parity_receipt, verify_gen68_health_receipt, verify_rlvr_receipt,
+    verify_rollout_burst, verify_tool_exec_receipt, NobleBatchBenchReceipt,
+    NobleRlvrAutotuneReceipt, NobleRolloutBurstSummary, NobleStoreHealthReceipt,
+    NobleVerifyExecReceipt,
 };
 use serde_json::{json, Value};
 
@@ -93,12 +96,221 @@ fn http_request(
     })
 }
 
+fn find_u64_recursive(val: &Value, key: &str) -> Option<u64> {
+    if let Value::Object(map) = val {
+        if let Some(n) = map.get(key).and_then(Value::as_u64) {
+            return Some(n);
+        }
+        for child in map.values() {
+            if let Some(found) = find_u64_recursive(child, key) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn find_str_recursive<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
+    if let Value::Object(map) = val {
+        if let Some(s) = map.get(key).and_then(Value::as_str) {
+            return Some(s);
+        }
+        for child in map.values() {
+            if let Some(found) = find_str_recursive(child, key) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn fetch_and_verify_gen68_health(hp: &str) -> Result<NobleStoreHealthReceipt, String> {
+    let resp = http_request(hp, "GET", "/health", "application/json", b"")?;
+    if resp.status != 200 {
+        return Err(format!("{hp}/health HTTP {}", resp.status));
+    }
+    let root: Value =
+        serde_json::from_slice(&resp.body).map_err(|e| format!("parse /health from {hp}: {e}"))?;
+    let att = root
+        .get("attestation")
+        .ok_or_else(|| format!("{hp}/health missing `attestation`"))?;
+    let receipt = NobleStoreHealthReceipt {
+        status: root
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        model_id: root
+            .get("model_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        manifest_blake3: find_str_recursive(&root, "manifest_blake3")
+            .unwrap_or_default()
+            .to_string(),
+        castore_envelopes_verified: find_u64_recursive(&root, "castore_envelopes_verified")
+            .unwrap_or(0),
+        fn_nodes_bound_to_nfat: att
+            .get("fn_nodes_bound_to_nfat")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        composed_fn_chains_admitted: att
+            .get("composed_fn_chains_admitted")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        fn_fusions_admitted: att
+            .get("fn_fusions_admitted")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        lean4_axioms_standard_only: att
+            .get("lean4_axioms_standard_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        lms_pinned_nfat_match: att
+            .get("lms_pinned_nfat_match")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        lms_pinned_metal_nfat_match: att
+            .get("lms_pinned_metal_nfat_match")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        lms_pinned_ptx_nfat_match: att
+            .get("lms_pinned_ptx_nfat_match")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        lms_pinned_gpu_vc_cert_match: att
+            .get("lms_pinned_gpu_vc_cert_match")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        tamper_self_test_rejected: att
+            .get("tamper_self_test_rejected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        fn_chain_tamper_self_test_rejected: att
+            .get("fn_chain_tamper_self_test_rejected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        amx_wx_rx_executed: att
+            .get("amx_wx_rx_executed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        amx_wx_int4_lut_max_abs_err: att
+            .get("amx_wx_int4_lut_max_abs_err")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1) as i32,
+        amx_wx_xnor_1bit_max_abs_err: att
+            .get("amx_wx_xnor_1bit_max_abs_err")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1) as i32,
+    };
+    verify_gen68_health_receipt(&receipt)
+        .map_err(|e| format!("FAIL-CLOSED Gen 68 health check failed on {hp}: {e}"))?;
+    Ok(receipt)
+}
+
+const ROLLOUT_TOPICS: [&str; 16] = [
+    "quicksort in Python",
+    "mergesort in Rust",
+    "binary search in C",
+    "LRU cache in Python",
+    "BFS traversal in Go",
+    "DFS traversal in Python",
+    "min heap in Rust",
+    "trie insert in Python",
+    "ring buffer in C",
+    "hash map in Rust",
+    "matrix transpose in Python",
+    "Dijkstra in Python",
+    "topological sort in Go",
+    "union find in Rust",
+    "bloom filter in Python",
+    "KMP string match in C",
+];
+
+fn run_rollout_burst(hp: &str, batch_size: usize) -> Result<NobleRolloutBurstSummary, String> {
+    let t0 = Instant::now();
+    let mut handles = Vec::with_capacity(batch_size);
+    for idx in 0..batch_size {
+        let host = hp.to_string();
+        let topic = ROLLOUT_TOPICS[idx % ROLLOUT_TOPICS.len()];
+        handles.push(thread::spawn(move || -> Result<u64, String> {
+            let body = json!({
+                "model": "default",
+                "messages": [{"role": "user", "content": format!("Write a clean implementation of {topic}.") }],
+                "max_tokens": 48,
+                "temperature": 0.0,
+            })
+            .to_string();
+            let resp = http_request(
+                &host,
+                "POST",
+                "/v1/chat/completions",
+                "application/json",
+                body.as_bytes(),
+            )?;
+            if resp.status != 200 {
+                return Err(format!("slot {idx} HTTP {}", resp.status));
+            }
+            let val: Value = serde_json::from_slice(&resp.body)
+                .map_err(|e| format!("slot {idx} json: {e}"))?;
+            let toks = val
+                .get("usage")
+                .and_then(|u| u.get("completion_tokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            Ok(toks)
+        }));
+    }
+    let mut completed = 0usize;
+    let mut total_tokens = 0u64;
+    for h in handles {
+        let toks = h.join().map_err(|_| "rollout thread panicked".to_string())??;
+        if toks > 0 {
+            completed += 1;
+            total_tokens += toks;
+        }
+    }
+    let wall_seconds = t0.elapsed().as_secs_f64();
+    let wall_tok_s = if wall_seconds > 0.0 {
+        (total_tokens as f64) / wall_seconds
+    } else {
+        0.0
+    };
+    let summary = NobleRolloutBurstSummary {
+        batch_size,
+        completed,
+        total_completion_tokens: total_tokens,
+        wall_seconds: (wall_seconds * 1000.0).round() / 1000.0,
+        wall_tok_s: (wall_tok_s * 100.0).round() / 100.0,
+    };
+    verify_rollout_burst(&summary, 100.0)
+        .map_err(|e| format!("FAIL-CLOSED rollout burst failed on {hp}: {e}"))?;
+    Ok(summary)
+}
+
 fn run_endpoint_cycle(
     endpoint: &str,
     npkg_bytes: Option<&[u8]>,
     run_batch: bool,
+    health_only: bool,
+    rollout_burst: Option<usize>,
 ) -> Result<Value, String> {
     let hp = parse_host_port(endpoint)?;
+    let health = fetch_and_verify_gen68_health(&hp)?;
+
+    let burst_summary = if let Some(b) = rollout_burst {
+        Some(run_rollout_burst(&hp, b)?)
+    } else {
+        None
+    };
+
+    if health_only {
+        return Ok(json!({
+            "endpoint": endpoint,
+            "gen68_health": health,
+            "rollout_burst": burst_summary,
+        }));
+    }
 
     let att_resp = http_request(&hp, "GET", "/noble/attestation", "application/json", b"")?;
     if att_resp.status != 200 {
@@ -195,6 +407,7 @@ fn run_endpoint_cycle(
 
     Ok(json!({
         "endpoint": endpoint,
+        "gen68_health": health,
         "model_type": receipt.model_type,
         "hidden_size": receipt.hidden_size,
         "kv_quant_q4": receipt.kv_quant_q4,
@@ -203,6 +416,7 @@ fn run_endpoint_cycle(
         "promoted_schedule": promoted_name,
         "promoted_reward_tok_s": promoted_reward,
         "batch_parity": batch_summary,
+        "rollout_burst": burst_summary,
         "verify_and_exec": tool_exec_summary,
     }))
 }
@@ -212,6 +426,8 @@ fn main() -> Result<(), String> {
     let mut endpoints: Vec<String> = Vec::new();
     let mut npkg_path: Option<PathBuf> = None;
     let mut run_batch = true;
+    let mut health_only = false;
+    let mut rollout_burst: Option<usize> = None;
 
     let mut i = 1usize;
     while i < args.len() {
@@ -229,9 +445,23 @@ fn main() -> Result<(), String> {
             "--skip-batch" => {
                 run_batch = false;
             }
+            "--health-only" => {
+                health_only = true;
+            }
+            "--rollout-burst" => {
+                i += 1;
+                let raw = args.get(i).ok_or("--rollout-burst requires N")?;
+                let n: usize = raw
+                    .parse()
+                    .map_err(|e| format!("invalid --rollout-burst `{raw}`: {e}"))?;
+                if n == 0 || n > 64 {
+                    return Err("--rollout-burst must be within 1..=64".to_string());
+                }
+                rollout_burst = Some(n);
+            }
             other => {
                 return Err(format!(
-                    "unknown arg `{other}` (usage: rsi-noble-m2-rlvr --endpoint http://127.0.0.1:13306 [--npkg-path path.npkg] [--skip-batch])"
+                    "unknown arg `{other}` (usage: rsi-noble-m2-rlvr --endpoint http://127.0.0.1:13306 [--npkg-path path.npkg] [--skip-batch] [--health-only] [--rollout-burst N])"
                 ));
             }
         }
@@ -251,7 +481,13 @@ fn main() -> Result<(), String> {
 
     let mut nodes = Vec::with_capacity(endpoints.len());
     for ep in &endpoints {
-        nodes.push(run_endpoint_cycle(ep, npkg_bytes.as_deref(), run_batch)?);
+        nodes.push(run_endpoint_cycle(
+            ep,
+            npkg_bytes.as_deref(),
+            run_batch,
+            health_only,
+            rollout_burst,
+        )?);
     }
 
     let payload = json!({
