@@ -45,13 +45,14 @@ pub use proof::{
     NobleProofTools, EXPECTED_TRIPLE_KERNEL_TRUST_MODEL,
 };
 pub use rlvr_m2_ultra::{
-    compute_rlvr_reward, select_promoted_schedule, verify_batch_parity_receipt,
-    verify_gen68_health_receipt, verify_hotswap_receipt, verify_rlvr_receipt,
-    verify_rollout_burst, verify_tool_exec_receipt, NobleBatchBenchReceipt, NobleBatchBenchRow,
-    NobleBatchParitySummary, NobleHotswapReceipt, NobleRlvrAutotuneReceipt, NobleRlvrCandidate,
-    NobleRlvrError, NobleRolloutBurstSummary, NobleStoreHealthReceipt, NobleVerifyExecReceipt,
-    NOBLE_CONT_BATCH_BENCH_SCHEMA_V1, NOBLE_GEN68_MIN_CASTORE_ENVELOPES, NOBLE_GEN68_MIN_FN_CHAINS,
-    NOBLE_GEN68_MIN_FN_FUSIONS, NOBLE_GEN68_MIN_FN_NODES, NOBLE_RLVR_AUTOTUNE_SCHEMA_V1,
+    compute_rlvr_reward, rollout_burst_floor_tok_s, select_promoted_schedule,
+    verify_batch_parity_receipt, verify_gen68_health_receipt, verify_hotswap_receipt,
+    verify_rlvr_receipt, verify_rollout_burst, verify_tool_exec_receipt, NobleBatchBenchReceipt,
+    NobleBatchBenchRow, NobleBatchParitySummary, NobleHotswapReceipt, NobleRlvrAutotuneReceipt,
+    NobleRlvrCandidate, NobleRlvrError, NobleRolloutBurstSummary, NobleStoreHealthReceipt,
+    NobleVerifyExecReceipt, NOBLE_CONT_BATCH_BENCH_SCHEMA_V1,
+    NOBLE_GEN68_MIN_CASTORE_ENVELOPES, NOBLE_GEN68_MIN_FN_CHAINS, NOBLE_GEN68_MIN_FN_FUSIONS,
+    NOBLE_GEN68_MIN_FN_NODES, NOBLE_RLVR_AUTOTUNE_SCHEMA_V1,
 };
 
 #[cfg(test)]

@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use rsi_governance::custody::hex_lower;
 use rsi_noble_core::{
-    verify_batch_parity_receipt, verify_gen68_health_receipt, verify_rlvr_receipt,
-    verify_rollout_burst, verify_tool_exec_receipt, NobleBatchBenchReceipt,
+    rollout_burst_floor_tok_s, verify_batch_parity_receipt, verify_gen68_health_receipt,
+    verify_rlvr_receipt, verify_rollout_burst, verify_tool_exec_receipt, NobleBatchBenchReceipt,
     NobleRlvrAutotuneReceipt, NobleRolloutBurstSummary, NobleStoreHealthReceipt,
     NobleVerifyExecReceipt,
 };
@@ -227,7 +227,11 @@ const ROLLOUT_TOPICS: [&str; 16] = [
     "KMP string match in C",
 ];
 
-fn run_rollout_burst(hp: &str, batch_size: usize) -> Result<NobleRolloutBurstSummary, String> {
+fn run_rollout_burst(
+    hp: &str,
+    model_id: &str,
+    batch_size: usize,
+) -> Result<NobleRolloutBurstSummary, String> {
     let t0 = Instant::now();
     let mut handles = Vec::with_capacity(batch_size);
     for idx in 0..batch_size {
@@ -283,8 +287,9 @@ fn run_rollout_burst(hp: &str, batch_size: usize) -> Result<NobleRolloutBurstSum
         wall_seconds: (wall_seconds * 1000.0).round() / 1000.0,
         wall_tok_s: (wall_tok_s * 100.0).round() / 100.0,
     };
-    verify_rollout_burst(&summary, 100.0)
-        .map_err(|e| format!("FAIL-CLOSED rollout burst failed on {hp}: {e}"))?;
+    let min_tok_s = rollout_burst_floor_tok_s(model_id);
+    verify_rollout_burst(&summary, min_tok_s)
+        .map_err(|e| format!("FAIL-CLOSED rollout burst failed on {hp} ({model_id}): {e}"))?;
     Ok(summary)
 }
 
@@ -299,7 +304,7 @@ fn run_endpoint_cycle(
     let health = fetch_and_verify_gen68_health(&hp)?;
 
     let burst_summary = if let Some(b) = rollout_burst {
-        Some(run_rollout_burst(&hp, b)?)
+        Some(run_rollout_burst(&hp, &health.model_id, b)?)
     } else {
         None
     };

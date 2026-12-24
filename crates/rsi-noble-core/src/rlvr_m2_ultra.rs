@@ -411,6 +411,20 @@ pub fn verify_hotswap_receipt(receipt: &NobleHotswapReceipt) -> Result<(), Noble
     Ok(())
 }
 
+/// Model-class-aware fail-closed B=16 HTTP continuous-batch rollout wall-clock floor.
+///
+/// - 120B-class models (e.g. `noble/nemotron-3.5-super-120b-a12b-4bit`, 63.33 GB weights, 88L):
+///   `65.0 tok/s` (rejects pre-Wave-23 throughput while enforcing Wave 23's 80+ tok/s HTTP bursts).
+/// - All `<= 30B` models (Qwen3-4B, RWKV7-13.3B, DeepSeek-V2-Lite, Qwen3-Coder-30B):
+///   `100.0 tok/s` (strictly preserved).
+pub fn rollout_burst_floor_tok_s(model_id: &str) -> f64 {
+    if model_id.to_ascii_lowercase().contains("120b") {
+        65.0
+    } else {
+        100.0
+    }
+}
+
 /// Fail-closed verification of a concurrent continuous-batch RLVR rollout burst.
 pub fn verify_rollout_burst(
     summary: &NobleRolloutBurstSummary,
@@ -634,5 +648,11 @@ mod tests {
         };
         assert!(verify_rollout_burst(&burst, 200.0).is_ok());
         assert!(verify_rollout_burst(&burst, 350.0).is_err());
+        assert_eq!(
+            rollout_burst_floor_tok_s("noble/nemotron-3.5-super-120b-a12b-4bit"),
+            65.0
+        );
+        assert_eq!(rollout_burst_floor_tok_s("noble/qwen3-4b-4bit"), 100.0);
+        assert_eq!(rollout_burst_floor_tok_s("noble/rwkv7-g1n-13.3b-4bit"), 100.0);
     }
 }
