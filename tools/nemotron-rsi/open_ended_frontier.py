@@ -36,7 +36,8 @@ _PRE_BOUNDS_RE = re.compile(r"^\s*///\s*@pre\s+arg_bounds\s+(\d+)\s+(-?\d+)\s+(-
 PROPOSER_SYSTEM_PROMPT = (
     "You are an expert Noble v3 systems-kernel designer. Design a brand-new, non-trivial "
     "Noble Rust-subset systems kernel returning `i64` (ONLY bounded `for i in 0u64..n` loops, "
-    "NEVER `while`/`loop`, NEVER `.wrapping_xor`/`.wrapping_and`/`.wrapping_or`, NEVER `write_u64_le` on `&[u8]`, "
+    "NEVER `while`/`loop`, NEVER `.len()` — pass explicit `u64` length args, shift counts MUST be `u64`, "
+    "NEVER `.wrapping_xor`/`.wrapping_and`/`.wrapping_or`, NEVER `write_u64_le` on `&[u8]`, "
     "with exact `/// @pre readable_const <idx> <N>` and `/// @pre arg_bounds <idx> <lo> <hi>` contracts). "
     "Keep `SPEC:` concise (<= 6 lines) and emit ONLY `SPEC:` followed by one complete ```rust block, matching this exact format:\n"
     "SPEC:\n"

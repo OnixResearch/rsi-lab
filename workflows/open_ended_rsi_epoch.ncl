@@ -87,7 +87,8 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell 4 2400 (
       L.prologue
       ++ "W=$(cat); "
-      ++ "python3 \"$RSI/open_ended_rsi_stage.py\" search-frontier --ws \"$W\" "
+      ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
+      ++ "python3 \"$RSI/open_ended_rsi_stage.py\" search-frontier --state-path \"$ST\" --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "> \"$W/logs/04-search.out\" 2> \"$W/logs/04-search.err\"; "

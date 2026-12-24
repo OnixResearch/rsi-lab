@@ -23,10 +23,13 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+import live_fork_rsi_runner as lfr  # noqa: E402
+import noble_v3_tasks as nv3  # noqa: E402
 import open_ended_frontier as oef  # noqa: E402
 import open_ended_lineage as oel  # noqa: E402
 import routed_skill_router as rsr  # noqa: E402
 import routed_skill_v4_stage as v4  # noqa: E402
+import routed_skill_v4_tasks as t4  # noqa: E402
 import sleep_scale_stage as sss  # noqa: E402
 import vllm_hot_lora as vhl  # noqa: E402
 
@@ -81,35 +84,58 @@ def cmd_bootstrap_from_v4(args: argparse.Namespace) -> int:
     anchor_dir = state_path.parent / "anchors"
     anchor_dir.mkdir(parents=True, exist_ok=True)
 
-    # Extract Tier-1 & Tier-2 held-out anchors strictly as prompt/contract manifests (aggregate baselines only)
+    # Materialize deterministic disjoint Noble v3 Tier-1 & Tier-2 rolling anchor suites
+    # (100% disjoint seed 2028990001 — zero VAL/EVAL inspection of v4!)
     anchors: list[oel.AnchorSuiteRef] = []
     confirm = json.loads((v4_ws / "stage_b_eval_confirm.json").read_text(encoding="utf-8"))
-    for split_key, suite_id, origin_gen, baseline_key in (
-        ("eval_tier1_16", "anchor_gen1_tier1", 1, "G2"),
-        ("eval_tier2_48", "anchor_gen2_tier2", 2, "G2"),
+    anchor_corpus = t4.build_routed_skill_v4_corpus(
+        base_seed=2028990001,
+        prior_manifests=(),
+        tier1_families=nv3.NOBLE_T1_FAMILIES,
+        tier2_families=nv3.NOBLE_T2_FAMILIES,
+        g1_per_family=2,
+        g2_per_family=2,
+        cg1_per_family=2,
+        cg2_per_family=2,
+        guard_per_family=2,
+        eval_t2_per_family=2,
+    )
+    for tasks_seq, suite_id, origin_gen, base_split in (
+        (anchor_corpus.eval_tier1_16[:8], "anchor_gen1_tier1", 1, "eval_tier1_16"),
+        (anchor_corpus.eval_tier2_48[:8], "anchor_gen2_tier2", 2, "eval_tier2_48"),
     ):
-        src_manifest = v4_ws / "manifests" / f"{split_key}.jsonl"
-        if not src_manifest.is_file():
-            continue
         dst = anchor_dir / f"{suite_id}.jsonl"
-        dst.write_bytes(src_manifest.read_bytes())
-        rows = _read_jsonl(dst)
-        split_stats = (confirm.get("eval_tier1_16") if origin_gen == 1 else confirm.get("eval_tier2_48")) or {}
-        arm_stats = (split_stats.get("arms") or {}).get(baseline_key) or {}
-        base_pass = int(arm_stats.get("passed", 0))
+        rows = [
+            {
+                "task_id": t.task_id,
+                "family": t.family,
+                "fn_name": t.fn_name,
+                "spec": t.format_prompt(),
+                "prompt": t.format_prompt(),
+                "require_ct": bool(t.noble_spec.require_ct),
+                "require_pre_count": int(t.noble_spec.require_pre_count),
+                "public_cases": list(t.noble_spec.cases_json[:2]),
+                "hidden_cases": list(t.noble_spec.cases_json),
+            }
+            for t in tasks_seq
+        ]
+        _write_jsonl(dst, rows)
+        sp_stats = (confirm.get(base_split) or {}).get("G2") or {}
+        base_rate = float(sp_stats.get("pass_rate", 0.0))
         anchors.append(
             oel.AnchorSuiteRef(
                 suite_id=suite_id,
                 origin_generation=origin_gen,
                 tasks_path=str(dst),
                 tasks_sha256=oel.sha256_file(dst),
-                baseline_pass_count=base_pass,
+                baseline_pass_count=int(round(base_rate * len(rows))),
                 total_tasks=len(rows),
             )
         )
 
+    # Collect all prior DEV/manifest files from v4_ws (top-level *_manifest.jsonl)
     exposed: list[str] = []
-    for p in sorted((v4_ws / "manifests").glob("*.jsonl")):
+    for p in sorted(v4_ws.glob("*_manifest.jsonl")):
         exposed.append(str(p.resolve()))
     for extra in args.prior_exposed or []:
         if Path(extra).is_file():
@@ -197,6 +223,16 @@ def cmd_plan_epoch(args: argparse.Namespace) -> int:
         "planned_at_utc": _utc_now(),
     }
     _write_json(ws / "epoch_plan.json", plan)
+    _write_json(
+        ws / "run_config.json",
+        {
+            "remote_tag": f"open_ended_{epoch_id}",
+            "base_model_id": st.base_model_id,
+            "base_model_dir": str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
+            "model_arch": "nemotron_moe_surgical",
+            "hot_lora_parent": True,
+        },
+    )
     print(json.dumps(plan))
     return 0
 
@@ -441,6 +477,19 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     noble_bin = str(args.noble_bin)
     seed_base = 20289500 + int(plan["epoch_index"]) * 1009
 
+    # Serve parent `ChampionState_t` adapters so `G_t` searches with its actual inherited weights!
+    state_path_arg = getattr(args, "state_path", None)
+    if state_path_arg and Path(state_path_arg).is_file():
+        st = oel.ChampionState.load(Path(state_path_arg).resolve(), verify_files=True)
+        parent_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
+        if parent_map:
+            v4._serve_adapters(
+                ws,
+                parent_map,
+                base_model_dir=str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
+                max_loras=16,
+            )
+
     t0 = time.perf_counter()
 
     def _search_arm(arm_name: str, router: rsr.UnsupervisedSkillRouter | None) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]]]:
@@ -464,12 +513,14 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             t0_ok[tid] = ok0
             if ok0:
                 rep_ok[tid] = True
+                code0 = _extract_rust_block(g0.text)
                 sft_rows.append(
                     {
                         "record_id": f"{arm_name}_{tid}_t0",
                         "task_id": tid,
                         "prompt": prompt,
-                        "completion": _extract_rust_block(g0.text),
+                        "code": code0,
+                        "completion": code0,
                         "is_fix": False,
                     }
                 )
@@ -497,12 +548,14 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 okr, errr = _eval_frontier_task_code(task, gr.text, noble_bin=noble_bin, use_hidden=True)
                 if okr:
                     solved_rep = True
+                    coder = _extract_rust_block(gr.text)
                     sft_rows.append(
                         {
                             "record_id": f"{arm_name}_{tid}_fix_t{turn}",
                             "task_id": tid,
                             "prompt": prompt,
-                            "completion": _extract_rust_block(gr.text),
+                            "code": coder,
+                            "completion": coder,
                             "rejected": turn0_code,
                             "is_fix": True,
                         }
@@ -525,6 +578,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     "record_id": f"placebo_{row['task_id']}",
                     "task_id": row["task_id"],
                     "prompt": row["prompt"],
+                    "code": donor["completion"],
                     "completion": donor["completion"],
                     "is_fix": False,
                 }
@@ -578,47 +632,83 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     epoch_id = str(plan["epoch_id"])
     next_gen = int(plan["candidate_generation"])
     rem_base = str(args.remote_adapters_base).rstrip("/")
+    rem_data = f"{rem_base}/{epoch_id}/sft_data"
 
     # Warm-start `G_{t+1}` from the most recent promoted adapter in `ChampionState_t`
     parent_init = st.adapter_registry[-1].remote_path if st.adapter_registry else None
     t0 = time.perf_counter()
+    empty_rep = ws / "empty_replay.jsonl"
+    empty_rep.write_text("", encoding="utf-8")
+
     jobs: list[dict[str, Any]] = []
-    for tag, sft_file, init_from, shuf in (
-        (f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False),
-        (f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False),
-        (f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True),
+    local_sync_files: list[Path] = [empty_rep]
+    for j_idx, (tag, sft_file, init_from, shuf) in enumerate(
+        (
+            (f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False),
+            (f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False),
+            (f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True),
+        )
     ):
         rows = _read_jsonl(sft_file)
         if len(rows) < 2:
             continue
+        local_sync_files.append(sft_file)
         out_dir = f"{rem_base}/{epoch_id}/{tag}"
         jobs.append(
             {
-                "tag": tag,
-                "pos_rows": rows,
-                "rep_rows": [],
-                "init_from": init_from,
-                "out_dir": out_dir,
-                "max_steps": policy.train_steps,
-                "lr": policy.train_lr,
-                "kl_beta": policy.kl_beta,
-                "shuffle_targets": shuf,
-                "surprise_weight_alpha": policy.surprise_weight_alpha,
-                "repair_diff_weight": policy.repair_diff_weight,
+                "adapter_name": tag,
+                "init_adapter_dir": init_from,
+                "learning_rate": float(policy.train_lr),
+                "max_steps": int(policy.train_steps),
+                "out_adapter_dir": out_dir,
+                "placebo_shuffled": bool(shuf),
+                "preserve_replay_order": True,
+                "replay_jsonl": f"{rem_data}/{empty_rep.name}",
+                "seed": 20289000 + int(plan["epoch_index"]) * 100 + j_idx * 17,
+                "sft_jsonl": f"{rem_data}/{sft_file.name}",
             }
         )
 
     manifest = {
-        "schema_version": "rsi-lab.open-ended-train-manifest.v1",
-        "epoch_id": epoch_id,
         "base_model_dir": str(args.base_model_dir),
+        "fail_on_truncate": True,
+        "grad_accum": 2,
         "jobs": jobs,
+        "kl_anchor_init_adapter": True,
+        "kl_beta": float(policy.kl_beta),
+        "learning_rate": float(policy.train_lr),
+        "lora_alpha": 32.0,
+        "lora_rank": 16,
+        "max_epochs": 3.0,
+        "max_seq_len": 6144,
+        "model_arch": "nemotron_moe_surgical",
         "out_receipt": f"{rem_base}/{epoch_id}/train_receipt.json",
+        "repair_diff_weight": float(policy.repair_diff_weight),
+        "surprise_weight_alpha": float(policy.surprise_weight_alpha),
+        "surprise_weight_cap": 4.0,
+        "surprise_weight_floor": 0.25,
+        "system_prompt": nv3.NOBLE_V3_SYSTEM_PROMPT,
+        "use_chat_template": True,
     }
     _write_json(ws / "train_epoch_manifest.json", manifest)
     if bool(args.dry_run):
         print(json.dumps({"status": "DRY_RUN", "jobs": len(jobs)}))
         return 0
+
+    if not (ws / "run_config.json").is_file():
+        _write_json(
+            ws / "run_config.json",
+            {
+                "remote_tag": f"open_ended_{epoch_id}",
+                "base_model_id": st.base_model_id,
+                "base_model_dir": str(args.base_model_dir),
+                "model_arch": "nemotron_moe_surgical",
+                "hot_lora_parent": True,
+            },
+        )
+    lfr._ssh(lfr.FORK_HOST, f"mkdir -p {rem_data} {rem_base}/{epoch_id}")
+    for lf in local_sync_files:
+        lfr._rsync_to(lf, lfr.FORK_HOST, f"{rem_data}/{lf.name}")
 
     rcpt = v4._run_remote_trainer_v4(ws, tag=f"open_ended_{epoch_id}", manifest=manifest)
     rcpt["elapsed_secs"] = round(time.perf_counter() - t0, 2)
@@ -665,9 +755,27 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     cand_router_path.parent.mkdir(parents=True, exist_ok=True)
     r_g_next.save(cand_router_path)
 
-    # Hot-load new LoRA adapters on vLLM parent server
+    # Sync & hot-load parent + newly trained LoRA adapters via `v4._serve_adapters` (SHA-256 verified!)
+    adapter_map: dict[str, str] = {}
+    for rec in st.adapter_registry:
+        adapter_map[rec.adapter_name] = rec.remote_path
+    train_rcpt_path = ws / "train_epoch_receipt.json"
+    trained_tags: set[str] = set()
+    if train_rcpt_path.is_file():
+        tr = json.loads(train_rcpt_path.read_text(encoding="utf-8"))
+        for j in tr.get("jobs", []):
+            if j.get("adapter_name") and j.get("out_adapter_dir"):
+                trained_tags.add(str(j["adapter_name"]))
+                adapter_map[str(j["adapter_name"])] = str(j["out_adapter_dir"])
     for tag in (g_next_tag, fr_tag, pl_tag):
-        vhl.load_lora_adapter(ep, lora_name=tag, lora_path=f"{rem_base}/{epoch_id}/{tag}")
+        if tag in trained_tags:
+            adapter_map[tag] = f"{rem_base}/{epoch_id}/{tag}"
+    v4._serve_adapters(
+        ws,
+        adapter_map,
+        base_model_dir=str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
+        max_loras=16,
+    )
 
     t0 = time.perf_counter()
     arm_pass: dict[str, list[bool]] = {}
@@ -806,7 +914,10 @@ def cmd_eval_t3_lockbox(args: argparse.Namespace) -> int:
     ep = str(args.endpoint)
     base_mid = str(plan["base_model_id"])
     parent_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
-    cand_router = rsr.UnsupervisedSkillRouter.load(ws / "router_expanded_prelim.json")
+    cand_rpath = ws / "skillbank_g_next" / "router.json"
+    if not cand_rpath.is_file():
+        cand_rpath = ws / "router_expanded_prelim.json"
+    cand_router = rsr.UnsupervisedSkillRouter.load(cand_rpath)
     lb_id = str(pub_data["lockbox_id"])
 
     arm_codes: dict[str, dict[str, str]] = {}
@@ -1046,6 +1157,7 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument("--ws", required=True)
 
     sf = sub.add_parser("search-frontier", help="Live multi-turn search for G_t and frozen_G0 on novel DEV frontier")
+    sf.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
     sf.add_argument("--ws", required=True)
     sf.add_argument("--endpoint", required=True)
     sf.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)

@@ -561,10 +561,10 @@ def bootstrap_champion_state_from_v4_run(
     if not confirm_path.is_file():
         raise OpenEndedRsiError("E_V4_CONFIRM_MISSING", f"Missing {confirm_path}")
     confirm = json.loads(confirm_path.read_text(encoding="utf-8"))
-    if confirm.get("verdict") != "PROMOTE":
+    if confirm.get("decision") != "PROMOTE" and confirm.get("verdict") != "PROMOTE":
         raise OpenEndedRsiError(
             "E_V4_NOT_PROMOTED",
-            f"Cannot bootstrap ChampionState from non-PROMOTE run `{confirm.get('verdict')}`",
+            f"Cannot bootstrap ChampionState from non-PROMOTE run `{confirm.get('decision') or confirm.get('verdict')}`",
         )
     router_path = v4_ws / "skillbank_g2" / "router.json"
     router_sha = sha256_file(router_path)
@@ -573,7 +573,8 @@ def bootstrap_champion_state_from_v4_run(
     adapter_names: Mapping[str, str] = router_raw.get("adapter_names", {})
     by_name: dict[str, list[int]] = {}
     for cid_str, aname in adapter_names.items():
-        by_name.setdefault(str(aname), []).append(int(cid_str))
+        if str(aname) and str(aname) != "base_model":
+            by_name.setdefault(str(aname), []).append(int(cid_str))
 
     adapters: list[AdapterRecord] = []
     for aname, slots in sorted(by_name.items()):
@@ -591,7 +592,10 @@ def bootstrap_champion_state_from_v4_run(
             )
         )
 
-    run_cfg = json.loads((v4_ws / "run_cfg.json").read_text(encoding="utf-8"))
+    cfg_path = v4_ws / "run_config.json"
+    if not cfg_path.is_file():
+        cfg_path = v4_ws / "run_cfg.json"
+    run_cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
     base_model_id = str(run_cfg.get("base_model_id", "nemotron-3.5-lightning-30b-a3b-bf16"))
     state = ChampionState(
         generation=2,
