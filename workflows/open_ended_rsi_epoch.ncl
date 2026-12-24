@@ -27,9 +27,12 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell_node 5 "lint-noble-sft" 20 5 0,
     L.shell_node 6 "train-epoch" 24 6 0,
     L.shell_node 7 "eval-epoch" 28 7 0,
-    L.shell_node 8 "seal-t3-epoch-lockbox" 32 8 0,
-    L.shell_node 9 "eval-t3-lockbox" 36 9 0,
-    L.shell_node 10 "finalize-epoch" 40 10 0,
+    L.condition_node 8 "eval-lockbox-gate" 32 ["run_lockbox", "skip_lockbox"] 8 0,
+    L.shell_node 9 "seal-t3-epoch-lockbox" 35 9 0,
+    L.shell_node 10 "eval-t3-lockbox" 39 10 0,
+    L.shell_node 11 "skip-lockbox-noop" 43 9 1,
+    L.merge_node 12 "join-lockbox" 47 ["lockbox_branch", "skip_branch"] 11 0,
+    L.shell_node 13 "finalize-epoch" 50 12 0,
   ],
   edges = [
     { source = 1, target = 4 },
@@ -40,8 +43,12 @@ let L = import "./lib/rsi_lattice.ncl" in
     { source = 21, target = 24 },
     { source = 25, target = 28 },
     { source = 29, target = 32 },
-    { source = 33, target = 36 },
-    { source = 37, target = 40 },
+    { source = 33, target = 35 },
+    { source = 36, target = 39 },
+    { source = 34, target = 43 },
+    { source = 40, target = 47 },
+    { source = 44, target = 48 },
+    { source = 49, target = 50 },
   ],
   configs = [
     L.shell 0 120 (
@@ -123,11 +130,16 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "--remote-adapters-base \"${RSI_REMOTE_ADAPTERS_BASE:-$HOME/nemotron-rsi-work/open_ended_adapters}\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "> \"$W/logs/07-eval.out\" 2> \"$W/logs/07-eval.err\"; "
-      ++ "printf '%s' \"$W\""
+      ++ "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); c=d.get(\"contrasts\",{}); ok=bool(d.get(\"new_adapters\")) and c.get(\"vs_parent\",{}).get(\"wins\",0)>c.get(\"vs_parent\",{}).get(\"losses\",0) and c.get(\"vs_frozen\",{}).get(\"wins\",0)>c.get(\"vs_frozen\",{}).get(\"losses\",0); print(\"RUN_LOCKBOX\" if ok else \"SKIP_LOCKBOX\", end=\"\")' \"$W/epoch_eval_receipt.json\""
     ),
-    L.shell 8 120 (
+    L.condition 8 [
+      { label = "run_lockbox", predicate = "eq:RUN_LOCKBOX" },
+      { label = "skip_lockbox", predicate = "ne:RUN_LOCKBOX" },
+    ],
+    L.shell 9 120 (
       L.prologue
-      ++ "W=$(cat); "
+      ++ "DEC=$(cat); test \"$DEC\" = \"RUN_LOCKBOX\"; "
+      ++ "W=\"{{ node:0:port:1|trim }}\"; "
       ++ "EP=\"${RSI_LOCKBOX_EPOCH:-0}\"; "
       ++ "rm -rf \"$W/t3_lockbox\"; mkdir -p \"$W/t3_lockbox\"; "
       ++ "\"${ENVLAB_BIN:-$HOME/.local/bin/environment-lab}\" seal-noble-nssa-t3-epoch-lockbox "
@@ -139,7 +151,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ ">> \"$W/logs/08-seal-lb.out\" 2>> \"$W/logs/08-seal-lb.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 9 3600 (
+    L.shell 10 3600 (
       L.prologue
       ++ "W=$(cat); "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" eval-t3-lockbox --ws \"$W\" "
@@ -148,9 +160,15 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/09-eval-lb.out\" 2> \"$W/logs/09-eval-lb.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 10 120 (
+    L.shell 11 30 (
       L.prologue
-      ++ "W=$(cat); "
+      ++ "W=\"{{ node:0:port:1|trim }}\"; "
+      ++ "printf '%s' \"$W\""
+    ),
+    L.merge 12 "first" ["lockbox_branch", "skip_branch"],
+    L.shell 13 120 (
+      L.prologue
+      ++ "W=\"{{ node:0:port:1|trim }}\"; "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" finalize-epoch --state-path \"$ST\" --ws \"$W\" "
       ++ "> \"$W/logs/10-finalize.out\" 2> \"$W/logs/10-finalize.err\"; "

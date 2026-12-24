@@ -408,17 +408,20 @@ def verify_noble_proposal_with_compiler(
 
     pub_cases = tuple(concrete_cases[:2])
     hid_cases = tuple(concrete_cases)
+    contract_hdr = "\n".join(
+        ln.strip() for ln in prop.ref_code.splitlines() if ln.strip().startswith("/// @")
+    )
     pub_lines = [
-        f"  Example {idx + 1}: {prop.fn_name}(...) == {c['expected_ret']}"
+        f"  Example {idx + 1}: args={json.dumps(c['args'], separators=(',', ':'))} -> expected_ret={c['expected_ret']}"
         for idx, c in enumerate(pub_cases)
     ]
     prompt = (
         f"Task ID: {task_id}\n"
-        f"Function signature:\n```rust\n{prop.signature}\n```\n\n"
+        f"Required Noble contracts and signature:\n```rust\n{contract_hdr}\n{prop.signature}\n```\n\n"
         f"Specification:\n{prop.spec}\n\n"
         f"Public examples:\n" + "\n".join(pub_lines) + "\n\n"
         "Emit ONLY the complete Noble Rust-subset function starting with the exact `/// @` "
-        "contract lines listed in Specification above inside a single ```rust block."
+        "contract lines shown above inside a single ```rust block."
     )
     return (
         VerifiedFrontierTask(
