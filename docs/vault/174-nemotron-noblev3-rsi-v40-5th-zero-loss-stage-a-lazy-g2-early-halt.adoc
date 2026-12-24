@@ -1,0 +1,24 @@
+= Vault Note 174: `Nemotron-NobleV3-RSI-v40` — 5th Consecutive (`5/5`) Zero-Loss Stage-A Pass (`+5W:0L`), Lazy-G2 Early Halt (`0.0s` VAL Spent)
+:toc:
+:sectnums:
+
+== Summary
+
+Sprint 76 `Nemotron-NobleV3-RSI-v40` (`265f32fe`, fresh seed `2028114401`, `156` prior manifests `v1..v39` excluded) delivered our **5th consecutive (`5/5 = 100%`) zero-loss Stage-A pass** (`search-g1 34/40 = 85.0%`, `0.0%` trunc, `0.955` distinct; `DEV_GUARD_48 +5W:0L, p1 = 0.03125`, `admitted = [2, 3]`) and halted cleanly at Lazy-G2 preflight (`HOLD_STAY_DEV`, `DEV = 4,826.12s <= 7,200.0s`, **`VAL = 0.0s`**, `0` lockbox calls) when `g2_c2` upgraded `+2W:0L` while `g2_c0` drew `+1W:1L` (`net = 0`) on the 4-task `cg2` preflight gate.
+
+== Aggregate Receipts (`v40`, Commit `265f32fe`)
+
+* `search-g1`: `34/40` (`16` Turn-0 + `18` fixes, `0.0%` trunc, `0.955` distinct, `662.9s`)
+* `DEV_GUARD_48`: **`+5W:0L` (`p1 = 0.03125`, `admitted = [2, 3]`)** — 5/5 consecutive zero-loss Stage-A passes (`v36..v40`)
+* `search-stage-b`: `g2_rec = {0: 5, 1: 1, 2: 6, 3: 0}` (`+1` Turn-0 on `c0`), `fr_rec = {0: 5, 1: 5, 2: 6, 3: 0}`, `1,442.9s`
+* `gate-stage-b-g2-only`: `g2_c2 +2W:0L` (upgraded), `g2_c0 +1W:1L` (`net = 0`, not upgraded) -> `STOP_DEV` (`upgraded = [2] < 2`, saving `~1.5h` controls + VAL GPU!)
+* Budget: `DEV = 4,826.12s <= 7,200.0s`, `VAL = 0.0s`, `0` lockbox calls.
+
+== Decision & Next Step (`v41`)
+
+Rolling the identical `v40` `EVAL_TIER2_36` + upgraded `noble-nssa-t2-ood --cohorts 6 --strict-lockbox-gate` recipe directly to fresh seed `2028114501` (`v41`, `160` prior manifests `v1..v40` excluded).
+
+== Governance & Upstream Friction Audit
+
+* Regime: `sleep_consolidation`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, production Harbor/Rust bundle untouched.
+* Upstream Friction: `environment-lab @ 2789c23` & `data-lab @ cfdc9b1` installed; `kiln: Raft quorum unavailable (503 fleet_cluster_not_leader, aspen1 offline) — unresolved infra blocker.`
