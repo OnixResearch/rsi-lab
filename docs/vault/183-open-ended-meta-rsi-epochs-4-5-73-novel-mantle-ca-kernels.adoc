@@ -1,0 +1,55 @@
+= Vault 183: Real Code-Level Open-Ended Meta-RSI Epochs 4–5 (`meta_epoch_004..005`) — First Zero-Loss `M_cand` CA Gate Pass (`+1W:0L`), Formal `@post` Counterexample Catch, & `73` Autonomous Novel Mantle-CA Noble Kernels
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-25
+* **Commits:** `c215f8b9` (`meta_epoch_004`), `518be35f` (`meta_epoch_005`), `1711fa45` (`v59` Pre-VAL freeze)
+* **Verdicts:**
+  - **`meta_epoch_004` (`16/16` Lattice Nodes, `0` Failures, `1h 06m 34s`):** First zero-loss AI-authored `MetaImproverProgram` gain (`M_cand 8cf0f345...` vs `M_0`: **`+1W:0L`**, certified Lean-4 Noble Mantle CA Store `rsi_paired_gate: admit = true`, `1` win shy of `PROMOTE_META` `min_net_gain = 2`), **`19/19`** brand-new novelty-accepted Mantle-CA Noble kernels, `v58 G2` doubling `G0_raw` zero-shot on DEV (`2/10` vs `1/10`) and beating `G0_raw` on EVAL (`3/7` vs `2/7`, CA `rsi_paired_gate: admit = true`), `anchor_all_non_regressing = true`, Hard Ratchet `HOLD` (`0` Tier-3 lockbox wasted).
+  - **`meta_epoch_005` (`16/16` Lattice Nodes, `0` Failures, `1h 05m 03s`):** Record **`22/48 (45.8%)`** verified & novelty-accepted Noble kernels (early-stopped before `54`-attempt budget, `22/22` published as `.rs` + `.nssa` + ELF64 `.so` into Noble Mantle CA Store, `8ac8de8b...`), `G_next` lifting over `G_parent` (`5/8` vs `4/8`, `+1W:0L`) and `placebo_shuffled` (`5/8` vs `4/8`), `anchor_all_non_regressing = true`, formal Noble verifier catch on speculative branchless `skill_router_dot` (`E_R2N_CONTRACT_COUNTEREXAMPLE: @post ret >= -1 failed, observed ret = -3`), Hard Ratchet `HOLD` (`0` Tier-3 lockbox wasted).
+
+== 1. Four Consecutive Zero-Failure Full Code-Level Meta-RSI Epochs (`meta_epoch_002..005`)
+
+[cols="1,1,2,2,2,1"]
+|===
+| Epoch | Runtime | `MetaImproverProgram` (`M_cand` vs `M_0`) | `skill_router_dot` (`evolve-kernel`) | Autonomous Frontier (Verified & Novelty `PASS` -> Mantle CA) | Anchors / Verdict
+
+| `meta_epoch_002`
+| `50m 35s`
+| `729` AST nodes (`HOLD_META`, `0W:0L`)
+| —
+| **`14/36`** (`14/14` Mantle CA `.rs`/`.nssa`/ELF64)
+| `0L` / `HOLD`
+
+| `meta_epoch_003` (`v58` `G2`)
+| `1h 00m 09s`
+| Distinct `efe05504...` (`767` AST nodes, `+1W:2L`, `HOLD_META`)
+| `16/16` CPU parity PASS; `RejectComplexityRegression (39 -> 49)`
+| **`18/54`** (`18/18` Mantle CA; `v58 G2` `+22.3 pp` zero-shot!)
+| `8/8, 3/8` / `HOLD`
+
+| `meta_epoch_004` (`v58` `G2`)
+| `1h 06m 34s`
+| Distinct `8cf0f345...` (**`+1W:0L`**, certified CA **`admit = true`**)
+| Hoisted `base`; caught `E_R2N_UNBOUNDED_LOOP_FORBIDDEN`
+| **`19/54`** (`19/19` Mantle CA; `v58 G2` `2x` `G0` on DEV, CA `admit=true` on EVAL)
+| `8/8, 3/8` / `HOLD`
+
+| `meta_epoch_005` (`v58` `G2`)
+| `1h 05m 03s`
+| Distinct `afd69fcb...` (`0W:1L` on `n = 16`, `HOLD_META`)
+| Caught formal **`E_R2N_CONTRACT_COUNTEREXAMPLE`** (`@post ret >= -1`, `ret = -3`)
+| **`22/48 (45.8%)`** (`22/22` Mantle CA; `G_next 5/8` vs `G_parent 4/8`)
+| `8/8, 3/8` / `HOLD`
+|===
+
+* **Cumulative Autonomous Invention Total (`meta_epoch_002..005`):** **`73` brand-new, compiler-verified, `data-lab` novelty-accepted Noble v3 systems kernels** (`14 + 18 + 19 + 22`) compiled to `.nssa` + native x86-64 ELF64 `.so` and content-addressed in the Noble `b982d2fb` Mantle CA Store across `4` consecutive `16/16`-node Lattice epochs with **`0` pipeline failures** and **`0` rolling-anchor regressions**.
+* **Formal Verifier Safety Demonstrated Live:** Across 3 consecutive epochs of AI-authored self-hosted `skill_router_dot` mutations, `rsi-noble-ca evolve-kernel` demonstrated all three distinct fail-closed safety guards live on real LLM outputs: (1) NSSA complexity regression rejection (`39 -> 49`), (2) termination safety (`E_R2N_UNBOUNDED_LOOP_FORBIDDEN`), and (3) formal postcondition counterexample refutation (`E_R2N_CONTRACT_COUNTEREXAMPLE: @post ret >= -1 failed, observed ret = -3`).
+
+== 2. Next Wave Launched: `Nemotron-NobleV3-RSI-v59` (`1711fa45`)
+
+Launched independent zero-delta replication of `v58` (`WEIGHT_RSI_CONFIRMED`) on fresh disjoint seed `2028116301` (`232` prior manifests `v1..v58` excluded fail-closed by `data-lab`) to measure cross-seed replication rate and test `G2` against an admitted `frozen_G0` on the blind external `noble-nssa-t2-ood` lockbox.
+
+== 3. Upstream Friction Audit
+
+`Upstream Friction: noble-lang: tools/noble-ca-fabric/Cargo.toml dangling noble-sqlite path deps fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`
