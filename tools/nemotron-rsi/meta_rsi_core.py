@@ -227,7 +227,7 @@ def build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx):
         + err[:280]
         + "\\nTargeted fix: "
         + hint_block
-        + "\\nEmit ONLY the corrected complete Noble Rust-subset function inside one ```rust block."
+        + "\\nEmit ONLY the corrected complete Noble Rust-subset function inside one fenced rust code block."
     )
 
 
@@ -577,8 +577,20 @@ def evaluate_meta_promotion_gate(
     return MetaPromotionDecision(True, "PROMOTE_META", "CAUSAL_META_GAIN_CONFIRMED", meta_wins, meta_losses, p1, anchor_regressions)
 
 
-_PY_BLOCK_RE = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
-_RS_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
+_PY_BLOCK_RE = re.compile(r"^[ \t]*```(?:python|py)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*$", re.S | re.M | re.I)
+_RS_BLOCK_RE = re.compile(r"^[ \t]*```(?:rust|rs)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*$", re.S | re.M | re.I)
+_PY_BLOCK_FALLBACK_RE = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
+_RS_BLOCK_FALLBACK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
+
+
+def strip_thinking_trace(raw_text: str) -> str:
+    """Strip reasoning `<think>...</think>` prefix so code-block extractors read only the final answer."""
+    text = raw_text or ""
+    end_tag = "</think>"
+    idx = text.rfind(end_tag)
+    if idx >= 0:
+        return text[idx + len(end_tag) :].strip()
+    return text
 
 
 def build_meta_mutation_prompt(
@@ -622,9 +634,18 @@ def build_meta_mutation_prompt(
 
 
 def parse_meta_mutation_proposal(raw_text: str) -> tuple[str | None, str | None]:
-    """Extract candidate `(meta_python_source, optional_kernel_rust_source)` from `G_t`'s output."""
-    py_m = _PY_BLOCK_RE.search(raw_text or "")
-    rs_m = _RS_BLOCK_RE.search(raw_text or "")
-    py_src = py_m.group(1).strip() if py_m else None
-    rs_src = rs_m.group(1).strip() if rs_m else None
+    """Extract candidate `(meta_python_source, optional_kernel_rust_source)` from `G_t`'s output.
+
+    Strips any `<think>...</think>` trace first and uses line-anchored closing fences so inline
+    triple backticks inside Python string literals never truncate the extracted program.
+    """
+    cleaned = strip_thinking_trace(raw_text)
+    py_matches = list(_PY_BLOCK_RE.finditer(cleaned))
+    if not py_matches:
+        py_matches = list(_PY_BLOCK_FALLBACK_RE.finditer(cleaned))
+    rs_matches = list(_RS_BLOCK_RE.finditer(cleaned))
+    if not rs_matches:
+        rs_matches = list(_RS_BLOCK_FALLBACK_RE.finditer(cleaned))
+    py_src = py_matches[-1].group(1).strip() if py_matches else None
+    rs_src = rs_matches[-1].group(1).strip() if rs_matches else None
     return py_src, rs_src

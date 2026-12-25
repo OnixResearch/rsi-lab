@@ -214,11 +214,22 @@ def synthesize_cases_from_contracts(
     return cases
 
 
+def _strip_think(raw_text: str) -> str:
+    txt = raw_text or ""
+    end_tag = "</think>"
+    idx = txt.rfind(end_tag)
+    if idx >= 0:
+        return txt[idx + len(end_tag) :].strip()
+    return txt
+
+
 def parse_noble_proposal(raw_text: str, *, domain: str, seed: int = 20280001) -> tuple[ProposedNobleKernel | None, str]:
     """Parse fenced SPEC + ```rust (plus optional ```json cases, auto-synthesized from `@pre` if omitted)."""
-    rm = _RUST_BLOCK_RE.search(raw_text)
-    if not rm:
+    cleaned = _strip_think(raw_text)
+    matches = list(_RUST_BLOCK_RE.finditer(cleaned))
+    if not matches:
         return None, "E_PROP_NO_RUST_BLOCK"
+    rm = matches[-1]
     ref_code = rm.group(1).strip()
     fm = _PUB_FN_RE.search(ref_code)
     if not fm:
@@ -237,13 +248,13 @@ def parse_noble_proposal(raw_text: str, *, domain: str, seed: int = 20280001) ->
         return None, "E_PROP_MISSING_PRE_CONTRACT"
     require_ct = bool(_CT_CONTRACT_RE.search(ref_code))
 
-    spec_raw = raw_text[: rm.start()].strip()
+    spec_raw = cleaned[: rm.start()].strip()
     spec = re.sub(r"^\s*SPEC\s*:\s*", "", spec_raw, flags=re.I).strip()
     if len(spec) < 60 or len(ref_code) < 80:
         return None, "E_PROP_TOO_SHORT"
 
     valid_cases: list[list[dict[str, Any]]] = []
-    after_rust = raw_text[rm.end() :]
+    after_rust = cleaned[rm.end() :]
     jm = _JSON_BLOCK_RE.search(after_rust)
     if jm:
         jtxt = jm.group(1).strip()

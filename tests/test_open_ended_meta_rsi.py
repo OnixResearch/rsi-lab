@@ -216,6 +216,53 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
             )
             self.assertEqual(cp.returncode, 0, msg=cp.stderr)
 
+    def test_parser_handles_think_tags_and_inline_backticks(self) -> None:
+        # Regression for meta_epoch_002: inline ```rust inside a Python string literal
+        # and <think>...</think> blocks must NEVER truncate extracted MetaImproverProgram!
+        tricky_py = mrc.DEFAULT_META_PROGRAM_SOURCE.replace(
+            "inside one fenced rust code block.",
+            "inside one ```rust block.",
+        )
+        raw = (
+            "<think>\nLet's draft:\n```python\nbroken(syntax\n```\n</think>\n"
+            "Here is the improved MetaImproverProgram:\n"
+            "```python\n"
+            + tricky_py.strip()
+            + "\n```\n"
+        )
+        py_src, rs_src = mrc.parse_meta_mutation_proposal(raw)
+        self.assertIsNotNone(py_src)
+        self.assertIsNone(rs_src)
+        audit = mrc.validate_meta_program_ast(py_src or "")
+        self.assertTrue(audit.ok, msg=audit.detail)
+        sb = mrc.MetaProgramSandbox(py_src or "")
+        self.assertTrue(sb.run_self_test_battery()["ok"])
+
+    def test_frontier_parser_strips_think_block(self) -> None:
+        import open_ended_frontier as oef
+
+        raw = (
+            "<think>\nDraft with while loop:\n```rust\npub fn bad() -> i64 { while true {} 0 }\n```\n</think>\n"
+            "SPEC:\nImplement `noble_ep2_ct_01_fold(buf: &[u8], len: u64) -> i64`: fold `len` bytes "
+            "from `buf` (32 bytes) using wrapping_mul(31u64) and XOR with index.\n"
+            "```rust\n"
+            "/// @pre readable_const 0 32\n"
+            "/// @pre arg_bounds 1 0 32\n"
+            "pub fn noble_ep2_ct_01_fold(buf: &[u8], len: u64) -> i64 {\n"
+            "    let mut acc: u64 = 17u64;\n"
+            "    for i in 0u64..len {\n"
+            "        acc = acc.wrapping_mul(31u64).wrapping_add((buf[i & 31u64] as u64) ^ i);\n"
+            "    }\n"
+            "    acc as i64\n"
+            "}\n"
+            "```\n"
+        )
+        prop, err = oef.parse_noble_proposal(raw, domain="ct_crypto_fold", seed=42)
+        self.assertEqual(err, "OK")
+        self.assertIsNotNone(prop)
+        assert prop is not None
+        self.assertEqual(prop.fn_name, "noble_ep2_ct_01_fold")
+
 
 if __name__ == "__main__":
     unittest.main()

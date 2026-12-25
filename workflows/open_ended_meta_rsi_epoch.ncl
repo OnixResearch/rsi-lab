@@ -92,7 +92,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "W=$(cat); "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" propose-frontier --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" "
-      ++ "--attempts \"${RSI_FRONTIER_ATTEMPTS:-24}\" --min-verified 8 "
+      ++ "--attempts \"${RSI_FRONTIER_ATTEMPTS:-36}\" --min-verified 8 "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "> \"$W/logs/03-propose.out\" 2> \"$W/logs/03-propose.err\"; "
       ++ "printf '%s' \"$W\""

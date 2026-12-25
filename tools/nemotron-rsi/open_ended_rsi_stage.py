@@ -9,6 +9,7 @@ thin, atomic single-stage compute nodes operating on `ChampionState` (`G_0 -> G_
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -279,8 +280,12 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     verified: list[dict[str, Any]] = []
     reject_stats: dict[str, int] = {}
     t0 = time.perf_counter()
+    target_verified = max(int(args.min_verified) + 4, 12)
+    ca_avail = bool(nca.discover_rsi_noble_ca_bin())
+    batch_size = 6
 
-    for idx, step in enumerate(strategy_plan[:n_attempts]):
+    def _run_one_attempt(item: tuple[int, Mapping[str, Any]]) -> tuple[int, dict[str, Any] | None, str | None]:
+        idx, step = item
         dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
         addendum = str(step.get("addendum", "")).strip()
@@ -291,40 +296,39 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             + (f"{addendum}\n" if addendum else "")
             + f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
         )
+        full_prompt = f"{oef.PROPOSER_SYSTEM_PROMPT}\n\n{user_msg}"
         try:
-            full_prompt = f"{oef.PROPOSER_SYSTEM_PROMPT}\n\n{user_msg}"
             gen = sss._vllm_generate(
                 str(args.endpoint),
                 str(plan["base_model_id"]),
                 full_prompt,
                 temperature=step_temp,
-                max_tokens=1100,
+                max_tokens=2048,
                 seed=seed + idx * 31,
             )
             raw_text = gen.text
         except Exception as exc:  # noqa: BLE001
-            k = f"E_VLLM:{type(exc).__name__}"
-            reject_stats[k] = reject_stats.get(k, 0) + 1
-            continue
+            return idx, None, f"E_VLLM:{type(exc).__name__}"
 
         prop, p_err = oef.parse_noble_proposal(raw_text, domain=dom, seed=seed + idx * 31)
-        if prop is None:
-            reject_stats[p_err] = reject_stats.get(p_err, 0) + 1
-            continue
-
-        task_id = f"sp_ep{epoch_idx:03d}_{idx:03d}_{prop.fn_name[:24]}"
-        vt, v_err = oef.verify_noble_proposal_with_compiler(
-            prop,
-            task_id=task_id,
-            epoch_index=epoch_idx,
-            noble_bin=str(args.noble_bin),
-        )
-        prop2 = None
+        vt: Any = None
+        v_err = p_err
+        winning_prop = prop
+        task_id = ""
+        if prop is not None:
+            task_id = f"sp_ep{epoch_idx:03d}_{idx:03d}_{prop.fn_name[:24]}"
+            vt, v_err = oef.verify_noble_proposal_with_compiler(
+                prop,
+                task_id=task_id,
+                epoch_index=epoch_idx,
+                noble_bin=str(args.noble_bin),
+            )
         if vt is None:
-            # 1-turn compiler-feedback self-repair so minor Noble SSA syntax/const-output issues self-heal!
+            # 1-turn feedback self-repair for BOTH static parse lint (e.g. `while`/`loop`) AND compiler/trivial-output issues!
             fix_prompt = (
                 f"{full_prompt}\n\nPrevious proposal failed Noble v3 verifier: {v_err}\n"
-                "Fix the exact compiler or trivial-output issue (ensure outputs vary across inputs!) "
+                "Fix the exact static-lint, compiler, or trivial-output issue (use ONLY bounded `for i in 0u64..n` loops, "
+                "NEVER `while`/`loop`, NEVER `.len()`, ensure `/// @pre` contracts and outputs vary across >= 3 inputs) "
                 "and emit ONLY concise `SPEC:` + one complete ```rust block."
             )
             try:
@@ -332,28 +336,30 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                     str(args.endpoint),
                     str(plan["base_model_id"]),
                     fix_prompt,
-                    temperature=min(1.15, policy.frontier_temp + 0.05),
-                    max_tokens=1100,
+                    temperature=min(1.15, step_temp + 0.05),
+                    max_tokens=2048,
                     seed=seed + idx * 31 + 7,
                 )
-                prop2, _p2 = oef.parse_noble_proposal(gen2.text, domain=dom, seed=seed + idx * 31 + 7)
+                prop2, p2_err = oef.parse_noble_proposal(gen2.text, domain=dom, seed=seed + idx * 31 + 7)
                 if prop2 is not None:
+                    task_id2 = f"sp_ep{epoch_idx:03d}_{idx:03d}_{prop2.fn_name[:24]}"
                     vt, v_err = oef.verify_noble_proposal_with_compiler(
                         prop2,
-                        task_id=task_id,
+                        task_id=task_id2,
                         epoch_index=epoch_idx,
                         noble_bin=str(args.noble_bin),
                     )
+                    if vt is not None:
+                        winning_prop = prop2
+                else:
+                    v_err = p2_err
             except Exception:  # noqa: BLE001
                 pass
-        if vt is None:
-            key = v_err.split(":")[0]
-            reject_stats[key] = reject_stats.get(key, 0) + 1
-            continue
+        if vt is None or winning_prop is None:
+            return idx, None, v_err.split(":")[0]
         row = vt.to_dict()
         # Publish verified frontier kernel (.rs + transpiled .nssa + native ELF64 .so) into Noble Mantle CA Store
-        if nca.discover_rsi_noble_ca_bin():
-            winning_prop = prop2 if (prop2 is not None and vt.fn_name == prop2.fn_name) else prop
+        if ca_avail:
             try:
                 row["noble_ca_store"] = nca.transpile_and_publish_rust_kernel(
                     winning_prop.ref_code,
@@ -362,7 +368,22 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 )
             except nca.NobleCaBridgeError as exc:
                 row["noble_ca_store"] = {"error": exc.message[:200]}
-        verified.append(row)
+        return idx, row, None
+
+    scheduled = list(enumerate(strategy_plan[:n_attempts]))
+    attempts_executed = 0
+    for start in range(0, len(scheduled), batch_size):
+        if len(verified) >= target_verified:
+            break
+        batch = scheduled[start : start + batch_size]
+        attempts_executed += len(batch)
+        with ThreadPoolExecutor(max_workers=min(batch_size, len(batch))) as pool:
+            batch_out = sorted(pool.map(_run_one_attempt, batch), key=lambda x: x[0])
+        for _idx, row, rej in batch_out:
+            if row is not None:
+                verified.append(row)
+            elif rej is not None:
+                reject_stats[rej] = reject_stats.get(rej, 0) + 1
 
     elapsed = round(time.perf_counter() - t0, 2)
     cand_path = ws / "proposed_frontier.jsonl"
@@ -370,7 +391,8 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     ca_cand_put = _publish_file_to_ca_if_available(cand_path)
     summary = {
         "epoch_index": epoch_idx,
-        "attempts": n_attempts,
+        "attempts": attempts_executed,
+        "attempts_budget": n_attempts,
         "compiler_verified": len(verified),
         "ca_nssa_published": sum(
             1 for v in verified if (v.get("noble_ca_store") or {}).get("nssa_published")
@@ -468,8 +490,9 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
 
 
 def _extract_rust_block(raw: str) -> str:
-    m = oef._RUST_BLOCK_RE.search(raw or "")
-    return m.group(1).strip() if m else (raw or "").strip()
+    cleaned = oef._strip_think(raw or "")
+    matches = list(oef._RUST_BLOCK_RE.finditer(cleaned))
+    return matches[-1].group(1).strip() if matches else cleaned.strip()
 
 
 def _eval_frontier_task_code(
@@ -521,7 +544,7 @@ def _run_routed_or_base_generate(
         model_name,
         sys_prefix + prompt,
         temperature=temperature,
-        max_tokens=1400,
+        max_tokens=2048,
         seed=seed,
     )
 

@@ -15,6 +15,7 @@ atomic stage operating on `ChampionState`, `MetaImproverProgram`, and the Noble 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -77,8 +78,9 @@ def _write_json(path: Path, data: Any) -> None:
 
 
 def _extract_rust_code(text: str) -> str:
-    m = _RUST_BLOCK_RE.search(text or "")
-    return m.group(1).strip() if m else (text or "").strip()
+    cleaned = mrc.strip_thinking_trace(text or "")
+    matches = list(_RUST_BLOCK_RE.finditer(cleaned))
+    return matches[-1].group(1).strip() if matches else cleaned.strip()
 
 
 def _load_or_seed_parent_meta_source(
@@ -163,7 +165,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                     st.base_model_id,
                     prompt,
                     temperature=min(1.15, 0.75 + 0.12 * idx),
-                    max_tokens=2200,
+                    max_tokens=4096,
                     seed=20289900 + st.meta_generation * 100 + idx * 17,
                 )
                 py_src, rs_src = mrc.parse_meta_mutation_proposal(gen.text)
@@ -177,7 +179,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 continue
             audit = mrc.validate_meta_program_ast(py_src)
             if not audit.ok:
-                reject_reasons.append(audit.error_code)
+                reject_reasons.append(f"{audit.error_code}:{audit.detail[:120]}")
                 continue
             if audit.source_sha256 == hashlib.sha256(parent_src.encode("utf-8")).hexdigest():
                 reject_reasons.append("E_META_IDENTICAL_TO_PARENT")
@@ -317,7 +319,8 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         meta_tasks = meta_tasks[: max(2, int(args.meta_val_tasks))]
         pair_codes: list[int] = []
 
-        for idx, task in enumerate(meta_tasks):
+        def _eval_one_meta_task(idx_task: tuple[int, Any]) -> tuple[int, bool, bool, bool, int]:
+            idx, task = idx_task
             prompt = task.format_prompt()
             g0 = sss._vllm_generate(
                 str(args.endpoint),
@@ -328,9 +331,7 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
             )
             ok0, err0 = _eval_noble_task_code(task, g0.text, noble_bin=str(args.noble_bin))
             if ok0:
-                pair_codes.append(3)
-                continue
-            turn0_misses += 1
+                return idx, False, False, False, 3
 
             # Matched 2-turn repair race: M_parent vs M_cand from the EXACT same Turn-0 failure!
             arm_solved: dict[str, bool] = {}
@@ -358,6 +359,19 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
 
             p_ok = arm_solved["parent"]
             c_ok = arm_solved["cand"]
+            pcode = (1 if p_ok else 0) | ((1 if c_ok else 0) << 1)
+            return idx, True, p_ok, c_ok, pcode
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            task_results = sorted(
+                pool.map(_eval_one_meta_task, list(enumerate(meta_tasks))),
+                key=lambda r: r[0],
+            )
+        for _idx, missed0, p_ok, c_ok, pcode in task_results:
+            pair_codes.append(pcode)
+            if not missed0:
+                continue
+            turn0_misses += 1
             if p_ok:
                 parent_recovered += 1
             if c_ok:
@@ -366,7 +380,6 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
                 meta_wins += 1
             elif p_ok and not c_ok:
                 meta_losses += 1
-            pair_codes.append((1 if p_ok else 0) | ((1 if c_ok else 0) << 1))
 
         if pair_codes and nca.discover_rsi_noble_ca_bin():
             try:
