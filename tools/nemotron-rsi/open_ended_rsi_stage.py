@@ -881,9 +881,10 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     if train_rcpt_path.is_file():
         tr = json.loads(train_rcpt_path.read_text(encoding="utf-8"))
         for j in tr.get("jobs", []):
-            if j.get("adapter_name") and j.get("out_adapter_dir"):
+            adir = j.get("out_adapter_dir") or j.get("adapter_dir")
+            if j.get("adapter_name") and adir:
                 trained_tags.add(str(j["adapter_name"]))
-                adapter_map[str(j["adapter_name"])] = str(j["out_adapter_dir"])
+                adapter_map[str(j["adapter_name"])] = str(adir)
     for tag in (g_next_tag, fr_tag, pl_tag):
         if tag in trained_tags:
             adapter_map[tag] = f"{rem_base}/{epoch_id}/{tag}"

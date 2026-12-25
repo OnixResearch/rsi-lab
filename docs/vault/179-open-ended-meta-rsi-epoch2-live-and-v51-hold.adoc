@@ -1,0 +1,100 @@
+= Vault 179: First Full End-to-End Code-Level Open-Ended Meta-RSI Epoch (`meta_epoch_002`, `16/16` Lattice Nodes) & `Nemotron-NobleV3-RSI-v51` Clean DEV Hold
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-25
+* **Commits:** `8aac00fb` (`v51` Pre-VAL freeze), `d90d6624` (line-anchored `<think>`/backtick Meta-RSI parser + 6-way concurrent frontier proposer), `e9fbee18` (frontier SFT shadowed-for-init canonicalization + meta identical-to-parent hash normalization), `bf02d61e` (idempotent trainer-daemon reattach + SSH reconnect across transient LAN drops), `8652d85b` (`v52` Pre-VAL freeze)
+* **Verdicts:**
+  - **`meta_epoch_002` (`workflows/open_ended_meta_rsi_epoch.ncl`):** **`16/16` Lattice Nodes `0` Failures** (`HOLD_META` + Hard Ratchet `HOLD`, `anchor_all_non_regressing = true`, `0` Tier-3 lockbox calls wasted, `14/14` novel Noble v3 kernels published to Noble Mantle CA Store, `PolicyGenome` autonomously evolved).
+  - **`Nemotron-NobleV3-RSI-v51` (`workflows/nemotron-noblev3-rsi-v51.ncl`):** **`HOLD_STAY_DEV`** (`DEV = 2,544.4s <= 7,200s`, `VAL = 0.0s`, `0` lockbox calls, `eval_confirm_peeked = false`).
+
+== 1. First Live End-to-End Execution of Real Code-Level Open-Ended Meta-RSI (`meta_epoch_002`)
+
+Executed the full `16`-node typed Lattice Nickel DAG (`workflows/open_ended_meta_rsi_epoch.ncl`) chaining Meta-Evolution (`propose-meta-mutation -> eval-and-gate-meta`) directly into object-level Open-Ended Weight RSI (`propose-frontier -> data-lab audit-frontier-novelty -> expand-router-and-split -> search-frontier -> data-lab lint-noble-sft -> train-epoch -> eval-epoch -> Condition(eval-lockbox-gate) -> finalize-epoch`).
+
+=== Live Execution Ledger (`16/16` Nodes Succeeded)
+
+[cols="1,2,1,3"]
+|===
+| Node(s) | Stage | Runtime | Verified Aggregate Result
+
+| `0`
+| `plan-epoch`
+| `0.13s`
+| Loaded `ChampionState` (`generation = 2`, `router_k = 8`, `283` prior exposed specs, `16` heldout anchors).
+
+| `1`
+| `propose-meta-mutation`
+| `43.8s`
+| `candidate_valid = true` on Attempt `0` (`0` rejections, `729` AST nodes passing fail-closed sandbox & self-test battery).
+
+| `2`
+| `eval-and-gate-meta`
+| `289.2s`
+| Disjoint 8-task DEV-Meta paired repair race gated by certified triple-kernel Noble Mantle CA Store `rsi_paired_gate` (`claim_id = 41e08e47...`, `receipt_blake3 = d6e3928b...`, `lean4.35+nanoda-8MB+con-ron-verified+leanchecker-paranoid`), verdict `HOLD_META` (`meta_wins = 0, meta_losses = 0`). Active `MetaImproverProgram` pinned in Noble Mantle CA Store (`07df77d1...`) + 4 KiB Bao root (`23956888...`).
+
+| `3`
+| `propose-frontier`
+| `642.0s`
+| **`14/36` brand-new compiler-verified Noble v3 kernels**, ALL **`14/14`** published as `.rs` + `.nssa` + native ELF64 `.so` into Noble Mantle CA Store (`ca_proposed_frontier_blake3 = a2654541...`).
+
+| `4`
+| `audit-frontier-novelty`
+| `0.05s`
+| Upstream `data-lab audit-frontier-novelty` **`PASS`**: **`14/14` ACCEPTED** against `283` prior specs and `16` heldout anchor specs (`0` rejections).
+
+| `5`
+| `expand-router-and-split`
+| `1.9s`
+| Growable SkillBank expanded (`K = 8 -> 10`); deterministic disjoint `DEV_FRONTIER` (`7`), `EVAL_FRONTIER` (`4`), and `ANCHOR_NEXT` (`3`) splits.
+
+| `6`
+| `search-frontier`
+| `825.5s`
+| `G_t` solved `3/7 (42.86%)` (up from `0/4` in `epoch_001`); `frozen_G0` solved `4/7 (57.1%)`. Curated via `MetaImproverProgram.select_and_weight_sft` + `build_repair_feedback`.
+
+| `7`
+| `lint-noble-sft`
+| `0.01s`
+| Upstream `data-lab lint-noble-sft` **`PASS`** after wiring `nv3.strip_dead_shadowed_for_inits`.
+
+| `8`
+| `train-epoch`
+| `359.4s`
+| Warm persistent trainer daemon trained `g3_epoch_002_g3` (`steps = 4/4, loss = 0.3573, kl = 0.0362, frob = 0.8749`) + `frozen_epoch_002_g3` + `placebo_epoch_002_g3`; idempotently reattached across a transient 2-minute LAN blip (`bf02d61e`).
+
+| `9`
+| `eval-epoch`
+| `872.4s`
+| Full `B = 1`, `temp = 0.0`, `0.0%` truncation, `0` think hits across `EVAL_FRONTIER (n = 4)`, rolling anchors (`anchor_all_non_regressing = true`), `RET_CODING (0L)`, and `OOF_CHAT (0L)` gated by `5/5` certified Noble Mantle CA Store `rsi_paired_gate` executions.
+
+| `10, 13, 14`
+| `eval-lockbox-gate -> skip`
+| `0.01s`
+| Conditional Lattice gate cleanly skipped Tier-3 blind lockbox (`0` single-use lockbox calls spent).
+
+| `15`
+| `finalize-epoch`
+| `0.78s`
+| Hard Ratchet `HOLD` (`LOW_FRONTIER_SOLVE`); `PolicyGenome` autonomously evolved (`repair_turns 5 -> 6`, `repair_temp 1.10 -> 1.15`, `frontier_temp 0.85 -> 0.80`); `meta_program_blake3` (`07df77d1...`) persisted into `ChampionState`.
+|===
+
+== 2. Root Causes Caught & Permanently Fixed During `meta_epoch_002`
+
+1. **Inline Backtick Fence Truncation (`E_META_SYNTAX`, `d90d6624`):** `DEFAULT_META_PROGRAM_SOURCE` line 230 contained inline triple backticks inside a Python string literal, causing the non-greedy markdown regex to slice every AI-authored `MetaImproverProgram` in half (`3/3` `E_META_SYNTAX` on the initial attempt). Fixed via `<think>...</think>` stripping, line-anchored closing fences (`^```$`), `max_tokens = 4096`, and removing inline backticks — immediately lifting Node 1 to `1/1` (`0` rejections, `43.8s`).
+2. **Frontier Proposer Throughput & Static-Lint Self-Repair (`d90d6624`):** Upgraded sequential `1100`-token proposal (`2/24` verified in `720s`) to `6`-way concurrent `2048`-token proposal with `<think>` stripping and 1-turn feedback self-repair on static lint rejections (`E_PROP_FORBIDDEN_LOOP`, `E_PROP_HALLUCINATED_BITOP`), lifting verified proposals **7×** (`2 -> 14`, all `14/14` novelty-accepted and Mantle CA-published).
+3. **Frontier SFT Shadowed-For-Init Canonicalization (`e9fbee18`):** Upstream `data-lab lint-noble-sft` caught `E_SFT_DEAD_SHADOWED_FOR_INIT` on `2/3` frontier SFT rows; wired `nv3.strip_dead_shadowed_for_inits(...)` directly into `open_ended_rsi_stage.py` (`cmd_search_frontier`).
+4. **Identical-to-Parent Normalization & Adapter-Dir Key Lookup (`e9fbee18` + follow-up):** Normalized trailing newlines before `E_META_IDENTICAL_TO_PARENT` hashing in `open_ended_meta_stage.py` (preventing trailing-newline echoes from consuming a DEV-Meta race), and accepted both `out_adapter_dir` and `adapter_dir` from `train_epoch_receipt.json` in `cmd_eval_epoch` so trained open-ended epoch adapters are always mounted onto the expanded SkillBank slots.
+5. **Trainer Daemon Reattach Resilience (`bf02d61e`):** Hardened `_run_remote_trainer_v4` to reattach idempotently to in-flight/completed daemon jobs and auto-reconnect SSH on transient `rc=255` LAN drops — protecting both open-ended epochs and `v52+` weight-RSI runs.
+
+== 3. `Nemotron-NobleV3-RSI-v51` Clean DEV Hold (`8aac00fb`)
+
+* **Configuration:** Zero hyperparameter delta vs `v50` (`5/5` Berger IUT winner), rolled to fresh disjoint seed `2028115501` (`200` prior manifests `v1..v50` excluded fail-closed by `data-lab`).
+* **Result:** **`HOLD_STAY_DEV`** (`21/21` Lattice nodes, `0` failures, `DEV = 2,544.4s <= 7,200s`, `VAL = 0.0s`, `0` lockbox calls, `eval_confirm_peeked = false`).
+  - `search-g1`: `17` Turn-0 + `16` recovered = `33/40 (82.5%)`, `distinct = 0.9651`, `0.0%` trunc, `0` think hits.
+  - `train-and-gate-g1`: `admitted_clusters = [2, 3]`, `DEV_GUARD_48 = +3W:3L (net 0, p1 = 0.65625)`, `RET_CODING 0L`, `OOF_CHAT 0L`, `reload_max_diff = 0.0`.
+* **Next Wave:** Rolled cleanly with zero hyperparameter delta to `Nemotron-NobleV3-RSI-v52` (`8652d85b`, fresh disjoint seed `2028115601`, `204` prior manifests `v1..v51` excluded) to clear `PROMOTE` + blind external `environment-lab` `noble-nssa-t2-ood` lockbox (`WEIGHT_RSI_CONFIRMED`).
+
+== 4. Upstream Friction Audit
+
+`Upstream Friction: noble-lang: tools/noble-ca-fabric/Cargo.toml dangling noble-sqlite path deps fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`
