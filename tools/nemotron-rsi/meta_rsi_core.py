@@ -606,14 +606,26 @@ def build_meta_mutation_prompt(
     kernel_part = ""
     if target_kernel_name and target_kernel_source:
         kernel_part = (
-            f"\n\nOPTIONAL PART 2 — Self-Hosted Noble Loop Kernel Optimization (`{target_kernel_name}`):\n"
-            "You may ALSO emit one ```rust block with a strictly shorter/fewer-NSSA-statement equivalent "
-            "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity:\n"
+            f"\n\nPART 2 — Self-Hosted Noble Loop Kernel Optimization (`{target_kernel_name}`):\n"
+            "ALSO emit one ```rust block with a strictly shorter/fewer-NSSA-statement equivalent "
+            "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity "
+            "(for example, collapse redundant `if best_cluster < 0i64` / `else if dot > best_score` branches into a single `if dot >= threshold && (best_cluster < 0i64 || dot > best_score)` or simpler integer indexing):\n"
             f"```rust\n{target_kernel_source.strip()}\n```\n"
         )
     return (
         "You are performing REAL CODE-LEVEL META-RSI: improving the executable Python code of your own "
         "learning loop (`MetaImproverProgram`) based strictly on DEV-only failure diagnostics.\n\n"
+        "CRITICAL REQUIREMENT: Do NOT return `M_t` unchanged — identical programs are rejected fail-closed "
+        "(`E_META_IDENTICAL_TO_PARENT`). You MUST make substantive, concrete algorithmic improvements to "
+        "`build_repair_feedback` (and optionally `propose_frontier_strategy`, `select_and_weight_sft`, "
+        "`select_warmstart_parent`) targeting real Noble v3 compiler/verifier traps:\n"
+        "  - `E_TYPE_MISMATCH` / `i64` vs `u64` mixing -> explicit `as u64` / `as i64`, suffixed literals (`0u64`, `1i64`)\n"
+        "  - Signed shift `i64 >> k` forbidden -> cast to `u64` first + sign-extend mask (`0xFFFF_0000_0000_0000u64`)\n"
+        "  - Hallucinated `.wrapping_xor`/`.wrapping_and`/`.wrapping_or` -> use `^`, `&`, `|`\n"
+        "  - Uninitialized `let x: u64;` or `match` or `/` or `%` -> always initialize `let`, use `if`/`else` & masks\n"
+        "  - Buffer helper errors -> `read_u16_be(buf, off)`, `read_u64_le(buf, off)`, `write_u64_le(buf, off, val)` with masked u64 offset\n"
+        "  - `E_EVAL_WRONG_RETURN` -> inspect bit-order (LE vs BE), accumulator init, final `return rc;`, and public examples\n"
+        "  - Turn-aware escalation (`turn_idx >= 2`): explicitly instruct the model to rewrite from scratch following the exact `@pre`/`@ct` signature.\n\n"
         "Strict Sandbox Constraints (fail-closed AST validator):\n"
         "- Pure Python ONLY: ZERO `import` statements, ZERO `while` loops (bounded `for` loops only), "
         "ZERO `try`/`except`, ZERO `class`, ZERO dunder attributes (`__*`), ZERO I/O/eval/exec.\n"
@@ -629,7 +641,8 @@ def build_meta_mutation_prompt(
         + parent_source.strip()
         + "\n```"
         + kernel_part
-        + "\n\nEmit your improved `M_{t+1}` inside ONE ```python block (complete file with all 4 functions)."
+        + "\n\nEmit your SUBSTANTIVELY IMPROVED `M_{t+1}` inside ONE ```python block (complete file with all 4 functions), "
+        "followed by your optimized Noble loop kernel inside ONE ```rust block."
     )
 
 

@@ -280,7 +280,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     verified: list[dict[str, Any]] = []
     reject_stats: dict[str, int] = {}
     t0 = time.perf_counter()
-    target_verified = max(int(args.min_verified) + 4, 12)
+    target_verified = max(int(args.min_verified) + 12, 20) if n_attempts >= 40 else max(int(args.min_verified) + 4, 12)
     ca_avail = bool(nca.discover_rsi_noble_ca_bin())
     batch_size = 6
 
@@ -431,10 +431,15 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     if len(novel) < 8:
         raise oel.OpenEndedRsiError("E_TOO_FEW_NOVEL_TASKS", f"Only {len(novel)} novel frontier tasks (need >= 8)")
 
-    # Deterministic disjoint split: 50% DEV_FRONTIER, 35% EVAL_FRONTIER, 15% ANCHOR_NEXT (min 2 each)
+    # Deterministic disjoint split: ~50% DEV_FRONTIER, ~40% EVAL_FRONTIER (min 6 when n>=14 for p<=0.05 power), rest ANCHOR_NEXT (min 2)
     n = len(novel)
-    n_dev = max(4, (n * 50) // 100)
-    n_eval = max(2, (n * 35) // 100)
+    if n >= 16:
+        n_anc = max(2, n - (n * 90) // 100)
+        n_eval = max(7, ((n - n_anc) * 45) // 100)
+        n_dev = n - n_eval - n_anc
+    else:
+        n_dev = max(4, (n * 50) // 100)
+        n_eval = max(2, (n * 35) // 100)
     dev_rows = novel[:n_dev]
     eval_rows = novel[n_dev : n_dev + n_eval]
     anc_rows = novel[n_dev + n_eval :] or eval_rows[:2]
@@ -584,10 +589,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
         *,
         use_meta: bool,
     ) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]]]:
-        t0_ok: dict[str, bool] = {}
-        rep_ok: dict[str, bool] = {}
-        sft_rows: list[dict[str, Any]] = []
-        for idx, task in enumerate(dev_rows):
+        def _solve_one(idx_task: tuple[int, Mapping[str, Any]]) -> tuple[int, str, bool, bool, dict[str, Any] | None]:
+            idx, task = idx_task
             tid = str(task["task_id"])
             prompt = str(task["prompt"])
             # Turn 0 (greedy)
@@ -601,11 +604,13 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 seed=seed_base + idx * 17,
             )
             ok0, err0 = _eval_frontier_task_code(task, g0.text, noble_bin=noble_bin, use_hidden=True)
-            t0_ok[tid] = ok0
             if ok0:
-                rep_ok[tid] = True
                 code0 = nv3.strip_dead_shadowed_for_inits(_extract_rust_block(g0.text))
-                sft_rows.append(
+                return (
+                    idx,
+                    tid,
+                    True,
+                    True,
                     {
                         "record_id": f"{arm_name}_{tid}_t0",
                         "task_id": tid,
@@ -614,12 +619,10 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         "completion": code0,
                         "is_fix": False,
                         "repair_turns_used": 0,
-                    }
+                    },
                 )
-                continue
 
             # Multi-turn repair (`PolicyGenome.repair_turns` + active `MetaImproverProgram` feedback!)
-            solved_rep = False
             last_err = err0
             turn0_code = _extract_rust_block(g0.text)
             last_code = turn0_code
@@ -644,9 +647,12 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 )
                 okr, errr = _eval_frontier_task_code(task, gr.text, noble_bin=noble_bin, use_hidden=True)
                 if okr:
-                    solved_rep = True
                     coder = nv3.strip_dead_shadowed_for_inits(_extract_rust_block(gr.text))
-                    sft_rows.append(
+                    return (
+                        idx,
+                        tid,
+                        False,
+                        True,
                         {
                             "record_id": f"{arm_name}_{tid}_fix_t{turn}",
                             "task_id": tid,
@@ -656,12 +662,22 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "rejected": turn0_code,
                             "is_fix": True,
                             "repair_turns_used": turn,
-                        }
+                        },
                     )
-                    break
                 last_code = _extract_rust_block(gr.text)
                 last_err = errr
-            rep_ok[tid] = solved_rep
+            return idx, tid, False, False, None
+
+        t0_ok: dict[str, bool] = {}
+        rep_ok: dict[str, bool] = {}
+        sft_rows: list[dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = sorted(pool.map(_solve_one, list(enumerate(dev_rows))), key=lambda r: r[0])
+        for _idx, tid, ok0, okr, row in results:
+            t0_ok[tid] = ok0
+            rep_ok[tid] = okr
+            if row is not None:
+                sft_rows.append(row)
         return t0_ok, rep_ok, sft_rows
 
     g_t0, g_rep, g_sft_raw = _search_arm("g_next", parent_router, use_meta=True)
