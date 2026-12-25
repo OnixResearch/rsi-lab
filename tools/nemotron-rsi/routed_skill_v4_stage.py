@@ -574,23 +574,50 @@ def _run_remote_trainer_v4(
 
     daemon_dir = os.environ.get("RSI_TRAINER_DAEMON_DIR", "").strip()
     if daemon_dir:
-        req_id = f"{ws.name}_{tag}_{int(time.time())}"
-        wait_cmd = (
+        req_prefix = f"{ws.name}_{tag}_"
+        # Reattach to any already-running or already-completed daemon job for this (ws, tag)
+        # before enqueuing a new one, so transient SSH/LAN blips never duplicate GPU training.
+        submit_cmd = (
             f"set -euo pipefail; "
             f"test -f {daemon_dir}/ready.json; "
             f"mkdir -p {daemon_dir}/pending {daemon_dir}/done {daemon_dir}/failed; "
-            f"cp {rem_work}/train_{tag}_manifest.json {daemon_dir}/pending/{req_id}.manifest.json.tmp; "
-            f"mv {daemon_dir}/pending/{req_id}.manifest.json.tmp {daemon_dir}/pending/{req_id}.manifest.json; "
+            f"existing=$(ls -1t {daemon_dir}/done/{req_prefix}*.receipt.json "
+            f"  {daemon_dir}/pending/{req_prefix}*.processing "
+            f"  {daemon_dir}/pending/{req_prefix}*.manifest.json 2>/dev/null | head -n 1 || true); "
+            f"if [ -n \"$existing\" ]; then "
+            f"  base=$(basename \"$existing\"); "
+            f"  base=${{base%.receipt.json}}; base=${{base%.processing}}; base=${{base%.manifest.json}}; "
+            f"  printf '%s' \"$base\"; "
+            f"else "
+            f"  rid=\"{req_prefix}$(date +%s)\"; "
+            f"  cp {rem_work}/train_{tag}_manifest.json {daemon_dir}/pending/${{rid}}.manifest.json.tmp; "
+            f"  mv {daemon_dir}/pending/${{rid}}.manifest.json.tmp {daemon_dir}/pending/${{rid}}.manifest.json; "
+            f"  printf '%s' \"$rid\"; "
+            f"fi"
+        )
+        req_id = lfr._ssh(lfr.FORK_HOST, submit_cmd, timeout=60).strip()
+        wait_cmd = (
+            f"set -euo pipefail; "
             f"while [ ! -f {daemon_dir}/done/{req_id}.receipt.json ] && [ ! -f {daemon_dir}/failed/{req_id}.error.json ]; do "
-            f"  sleep 0.5; "
+            f"  sleep 1; "
             f"done; "
             f"if [ -f {daemon_dir}/failed/{req_id}.error.json ]; then "
-            f"  cat {daemon_dir}/failed/{req_id}.error.json >&2; exit 1; "
+            f"  cat {daemon_dir}/failed/{req_id}.error.json >&2; exit 2; "
             f"fi; "
             f"chmod -R a+rX {rem_adapters} 2>/dev/null || true"
         )
-        lfr._ssh(lfr.FORK_HOST, wait_cmd, timeout=ssh_timeout_s)
-        raw = lfr._ssh(lfr.FORK_HOST, f"cat {manifest['out_receipt']}")
+        deadline = time.monotonic() + float(ssh_timeout_s)
+        while True:
+            rem_t = max(30, int(deadline - time.monotonic()))
+            try:
+                lfr._ssh(lfr.FORK_HOST, wait_cmd, timeout=rem_t)
+                break
+            except RuntimeError as exc:
+                # rc=2 means explicit trainer failure; rc=255 is transient SSH/LAN drop -> reconnect!
+                if "(rc=255)" not in str(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(5.0)
+        raw = lfr._ssh(lfr.FORK_HOST, f"cat {manifest['out_receipt']}", timeout=60)
         rcpt = json.loads(raw)
         v2._write_json(ws / f"train_{tag}_receipt.json", rcpt)
         return rcpt
