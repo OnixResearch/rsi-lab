@@ -173,7 +173,10 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 reject_reasons.append(f"E_VLLM:{type(exc).__name__}")
                 continue
             if rs_src and not cand_kernel_rs:
-                cand_kernel_rs = rs_src
+                if not re.search(r"\b(while\s+|loop\s*\{)", rs_src):
+                    cand_kernel_rs = rs_src
+                else:
+                    reject_reasons.append("E_META_KERNEL_FORBIDDEN_LOOP")
             if not py_src:
                 reject_reasons.append("E_META_NO_PY_BLOCK")
                 continue
@@ -310,8 +313,8 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
             prior_manifests=(),
             tier1_families=nv3.NOBLE_T1_FAMILIES,
             tier2_families=nv3.NOBLE_T2_FAMILIES,
-            g1_per_family=3,
-            g2_per_family=3,
+            g1_per_family=4,
+            g2_per_family=4,
             cg1_per_family=1,
             cg2_per_family=1,
             guard_per_family=1,

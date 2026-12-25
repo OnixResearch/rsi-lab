@@ -609,10 +609,11 @@ def build_meta_mutation_prompt(
             f"\n\nPART 2 — Self-Hosted Noble Loop Kernel Optimization (`{target_kernel_name}`):\n"
             "ALSO emit one ```rust block with a strictly fewer-NSSA-statement equivalent "
             "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity.\n"
-            "Measured Noble NSSA lowering rule (from prior DEV kernel evolution receipt): "
-            "Do NOT use `&&`/`||` (short-circuit operators expand to MORE NSSA statements: 39 -> 49). "
-            "Instead, hoist loop-invariant expressions like `let base: u64 = (c & 3u64) << 4u64;` outside the inner `for d` loop, "
-            "eliminate redundant single-use locals (`qv`, `cv`), and minimize temporary `let` bindings so NSSA statement count drops strictly below `39`:\n"
+            "Measured Noble NSSA lowering rule (from prior DEV kernel evolution receipts): "
+            "1. NEVER use `while` or `loop` (rejected fail-closed with `E_R2N_UNBOUNDED_LOOP_FORBIDDEN`) — keep bounded `for c in 0..n_clusters` and `for d in 0..16u64` loops ONLY! "
+            "2. Do NOT use `&&`/`||` (short-circuit operators expand to MORE NSSA statements: 39 -> 49). "
+            "3. Instead, hoist loop-invariant `let base: u64 = (c & 3u64) << 4u64;` outside the inner `for d` loop, "
+            "eliminate single-use locals (`qv`, `cv`), and minimize temporary `let` bindings so NSSA statement count drops strictly below `39`:\n"
             f"```rust\n{target_kernel_source.strip()}\n```\n"
         )
     return (
