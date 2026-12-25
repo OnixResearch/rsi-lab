@@ -1,0 +1,630 @@
+"""Real Code-Level Open-Ended Meta-RSI Core (`M_0 -> M_1 -> M_2 -> ... -> M_t`).
+
+Pure functional core (zero GPU/network/file-I/O dependencies) implementing:
+  - AI-authored, AST-sandboxed executable `MetaImproverProgram` defining 4 real hooks
+    that directly govern how the RSI loop discovers, repairs, curates, and transfers skills:
+      1. `propose_frontier_strategy(epoch_ctx)`
+      2. `build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)`
+      3. `select_and_weight_sft(solved_rows, turn0_rows, policy_ctx)`
+      4. `select_warmstart_parent(cluster_id, lineage_ctx)`
+  - Fail-closed AST security validator (zero imports, zero `while` loops, zero dunder access,
+    zero I/O or reflection builtins, bounded AST size, anti-fabrication output invariants).
+  - Causal Meta-Promotion Gate (`M_candidate` vs `M_parent` on matched-compute disjoint DEV-Meta
+    tasks with exact paired sign testing and zero anchor regression).
+  - Autonomous prompt builder & parser letting `G_t` mutate its own `MetaImproverProgram`
+    AND optimize its own native Noble loop kernels (`rsi-noble-ca evolve-kernel`).
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+from dataclasses import dataclass
+import hashlib
+import math
+import re
+from typing import Any, Mapping, Sequence
+
+
+META_PROGRAM_SCHEMA = "rsi-lab.meta-improver-program.v1"
+MAX_META_SOURCE_BYTES = 16_384
+MAX_META_AST_NODES = 1_200
+MAX_FEEDBACK_CHARS = 4_000
+REQUIRED_META_HOOKS: Mapping[str, int] = {
+    "propose_frontier_strategy": 1,
+    "build_repair_feedback": 4,
+    "select_and_weight_sft": 3,
+    "select_warmstart_parent": 2,
+}
+
+FORBIDDEN_CALL_NAMES: frozenset[str] = frozenset(
+    {
+        "__import__",
+        "breakpoint",
+        "compile",
+        "delattr",
+        "dir",
+        "eval",
+        "exec",
+        "getattr",
+        "globals",
+        "hasattr",
+        "help",
+        "input",
+        "locals",
+        "memoryview",
+        "object",
+        "open",
+        "setattr",
+        "super",
+        "type",
+        "vars",
+    }
+)
+
+FORBIDDEN_AST_TYPES: tuple[type[ast.AST], ...] = (
+    ast.Import,
+    ast.ImportFrom,
+    ast.While,
+    ast.ClassDef,
+    ast.AsyncFunctionDef,
+    ast.AsyncFor,
+    ast.AsyncWith,
+    ast.With,
+    ast.Try,
+    ast.Raise,
+    ast.Delete,
+    ast.Global,
+    ast.Nonlocal,
+    ast.Await,
+    ast.Yield,
+    ast.YieldFrom,
+)
+
+ALLOWED_DOMAINS: frozenset[str] = frozenset(
+    {
+        "ct_crypto_fold",
+        "wire_frame_codec",
+        "fixed_point_dsp",
+        "atomic_wal_state",
+        "bitvec_index_scan",
+        "graph_queue_sched",
+    }
+)
+
+_SAFE_BUILTINS: Mapping[str, Any] = {
+    "abs": abs,
+    "all": all,
+    "any": any,
+    "bool": bool,
+    "dict": dict,
+    "enumerate": enumerate,
+    "float": float,
+    "int": int,
+    "isinstance": isinstance,
+    "len": len,
+    "list": list,
+    "max": max,
+    "min": min,
+    "range": range,
+    "round": round,
+    "set": set,
+    "sorted": sorted,
+    "str": str,
+    "sum": sum,
+    "tuple": tuple,
+    "zip": zip,
+    "True": True,
+    "False": False,
+    "None": None,
+}
+
+_SAFE_MATH: Mapping[str, Any] = {
+    "floor": math.floor,
+    "ceil": math.ceil,
+    "sqrt": math.sqrt,
+    "log": math.log,
+    "exp": math.exp,
+    "clamp": lambda x, lo, hi: max(lo, min(hi, float(x))),
+}
+
+
+class MetaRsiError(RuntimeError):
+    """Typed fail-closed error carrying an explicit `E_META_*` code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"[{code}] {message}")
+        self.code = code
+        self.message = message
+
+
+def exact_one_sided_sign_p(wins: int, losses: int) -> float:
+    n = int(wins) + int(losses)
+    if n <= 0 or wins <= 0:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(int(wins), n + 1))
+    return min(1.0, float(tail) / float(1 << n))
+
+
+@dataclass(frozen=True)
+class MetaAstAudit:
+    ok: bool
+    error_code: str
+    detail: str
+    node_count: int
+    source_sha256: str
+    hooks_found: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MetaImproverProgram:
+    meta_generation: int
+    parent_meta_blake3: str | None
+    source_code: str
+    source_sha256: str
+    ca_blob_blake3: str | None = None
+    ca_bao_root: str | None = None
+    notes: str = ""
+
+    def to_metadata_dict(self) -> dict[str, Any]:
+        return {
+            "schema": META_PROGRAM_SCHEMA,
+            "meta_generation": int(self.meta_generation),
+            "parent_meta_blake3": self.parent_meta_blake3,
+            "source_sha256": self.source_sha256,
+            "ca_blob_blake3": self.ca_blob_blake3,
+            "ca_bao_root": self.ca_bao_root,
+            "notes": self.notes,
+        }
+
+
+DEFAULT_META_PROGRAM_SOURCE = '''
+def propose_frontier_strategy(epoch_ctx):
+    """Build per-attempt frontier domain + guidance schedule from DEV epoch diagnostics."""
+    domains = list(epoch_ctx.get("domains", [
+        "ct_crypto_fold",
+        "wire_frame_codec",
+        "fixed_point_dsp",
+        "atomic_wal_state",
+        "bitvec_index_scan",
+        "graph_queue_sched",
+    ]))
+    weights = dict(epoch_ctx.get("domain_weights", {}))
+    attempts = int(epoch_ctx.get("attempts", 16))
+    base_temp = float(epoch_ctx.get("frontier_temp", 0.90))
+    ranked = sorted(domains, key=lambda d: (-float(weights.get(d, 1.0)), str(d)))
+    plan = []
+    for idx in range(max(1, attempts)):
+        dom = ranked[idx % len(ranked)]
+        temp = clamp(base_temp + (0.04 if (idx % 3 == 2) else 0.0), 0.72, 1.22)
+        addendum = (
+            "State exact bitmasks, loop bounds, initial accumulator constants, and exact "
+            "arithmetic formula in SPEC so a solver can reproduce every output bit-for-bit."
+        )
+        plan.append({"domain": dom, "addendum": addendum, "temperature": round(temp, 4)})
+    return plan
+
+
+def build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx):
+    """Convert raw Noble v3 verifier/compiler diagnostics into targeted repair guidance."""
+    err = str(compiler_error or "")
+    hints = []
+    if ".len()" in str(prev_code or "") or "len" in err.lower():
+        hints.append("Remove all `.len()` calls; use explicit `u64` length arguments and bitmasks (`& 31u64`, `& 63u64`).")
+    if "while" in str(prev_code or "") or "loop" in err.lower():
+        hints.append("Replace `while`/`loop` with bounded `for i in 0u64..n` loops only.")
+    if "shift" in err.lower() or ">>" in err or "<<" in err:
+        hints.append("Ensure every shift count is typed `u64` (e.g., `>> 8u64`, `<< 4u64`).")
+    if "ct" in err.lower() or "branch" in err.lower():
+        hints.append("For `@ct` kernels, eliminate ALL secret-dependent `if` branches using branchless arithmetic/bitmasks (`0u64.wrapping_sub(cond)`).")
+    if "mismatch" in err.lower() or "expected" in err.lower():
+        hints.append("Re-check accumulator init, loop range (`0u64..len`), byte masking order, and final cast (`as i64`) against every public example.")
+    if not hints:
+        hints.append("Check exact `/// @pre` contract lines, `u64` literal suffixes, and exact wrapping arithmetic.")
+    hint_block = " ".join(hints)
+    return (
+        "Previous attempt (turn " + str(int(turn_idx)) + ") failed Noble v3 verification: "
+        + err[:280]
+        + "\\nTargeted fix: "
+        + hint_block
+        + "\\nEmit ONLY the corrected complete Noble Rust-subset function inside one ```rust block."
+    )
+
+
+def select_and_weight_sft(solved_rows, turn0_rows, policy_ctx):
+    """Curate and weight verified SFT rows (strictly preserving input task_ids & verified code)."""
+    out = []
+    seen = set()
+    repair_w = clamp(float(policy_ctx.get("repair_diff_weight", 2.0)), 0.5, 4.0)
+    turn0_w = clamp(float(policy_ctx.get("turn0_weight", 1.0)), 0.25, 2.5)
+    # Prioritize recovered misses (highest information gain) first, then Turn-0 anchors
+    for row in solved_rows:
+        tid = str(row.get("task_id", ""))
+        if not tid or tid in seen:
+            continue
+        seen.add(tid)
+        turns = int(row.get("repair_turns_used", 1))
+        w = clamp(repair_w * (1.0 + 0.15 * min(3, max(0, turns - 1))), 0.25, 4.0)
+        out.append({"task_id": tid, "sample_weight": round(w, 4), "priority": 2})
+    for row in turn0_rows:
+        tid = str(row.get("task_id", ""))
+        if not tid or tid in seen:
+            continue
+        seen.add(tid)
+        out.append({"task_id": tid, "sample_weight": round(turn0_w, 4), "priority": 1})
+    return out
+
+
+def select_warmstart_parent(cluster_id, lineage_ctx):
+    """Choose best prior-generation adapter to warm-start `cluster_id` (cross-skill transfer enabled)."""
+    avail = list(lineage_ctx.get("available_adapters", []))
+    if not avail:
+        return None
+    by_slot = dict(lineage_ctx.get("slot_to_adapter", {}))
+    exact = by_slot.get(str(cluster_id))
+    if exact in avail:
+        return exact
+    gains = dict(lineage_ctx.get("adapter_dev_gains", {}))
+    best = sorted(avail, key=lambda a: (-float(gains.get(a, 0.0)), str(a)))[0]
+    return best
+'''
+
+
+def validate_meta_program_ast(source: str) -> MetaAstAudit:
+    """Fail-closed static AST security & contract validator for AI-authored `MetaImproverProgram`."""
+    raw = source.encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    if not source.strip():
+        return MetaAstAudit(False, "E_META_EMPTY", "Meta program source is empty", 0, digest, ())
+    if len(raw) > MAX_META_SOURCE_BYTES:
+        return MetaAstAudit(
+            False,
+            "E_META_TOO_LARGE",
+            f"Meta program exceeds {MAX_META_SOURCE_BYTES} bytes ({len(raw)})",
+            0,
+            digest,
+            (),
+        )
+    try:
+        tree = ast.parse(source, mode="exec")
+    except SyntaxError as exc:
+        return MetaAstAudit(False, "E_META_SYNTAX", f"SyntaxError: {exc}", 0, digest, ())
+
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_META_AST_NODES:
+        return MetaAstAudit(
+            False,
+            "E_META_AST_LIMIT",
+            f"AST node count {len(nodes)} exceeds cap {MAX_META_AST_NODES}",
+            len(nodes),
+            digest,
+            (),
+        )
+
+    for node in nodes:
+        if isinstance(node, FORBIDDEN_AST_TYPES):
+            return MetaAstAudit(
+                False,
+                "E_META_FORBIDDEN_NODE",
+                f"Forbidden AST construct `{type(node).__name__}`",
+                len(nodes),
+                digest,
+                (),
+            )
+        if isinstance(node, ast.Attribute) and str(node.attr).startswith("__"):
+            return MetaAstAudit(
+                False,
+                "E_META_DUNDER_ATTR",
+                f"Forbidden dunder attribute access `.{node.attr}`",
+                len(nodes),
+                digest,
+                (),
+            )
+        if isinstance(node, ast.Name) and str(node.id) in FORBIDDEN_CALL_NAMES:
+            return MetaAstAudit(
+                False,
+                "E_META_FORBIDDEN_BUILTIN",
+                f"Forbidden builtin identifier `{node.id}`",
+                len(nodes),
+                digest,
+                (),
+            )
+        if isinstance(node, ast.Name) and str(node.id).startswith("__"):
+            return MetaAstAudit(
+                False,
+                "E_META_DUNDER_NAME",
+                f"Forbidden dunder name `{node.id}`",
+                len(nodes),
+                digest,
+                (),
+            )
+
+    hooks_found: dict[str, int] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.FunctionDef):
+            if stmt.args.vararg is not None or stmt.args.kwarg is not None:
+                return MetaAstAudit(
+                    False,
+                    "E_META_VARARGS",
+                    f"Hook `{stmt.name}` must use fixed positional args (no *args/**kwargs)",
+                    len(nodes),
+                    digest,
+                    tuple(sorted(hooks_found.keys())),
+                )
+            hooks_found[stmt.name] = len(stmt.args.args)
+        elif isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.Expr)):
+            # Allow module constants / docstrings only
+            if isinstance(stmt, ast.Expr) and not isinstance(stmt.value, ast.Constant):
+                return MetaAstAudit(
+                    False,
+                    "E_META_TOPLEVEL_SIDE_EFFECT",
+                    "Top-level expressions other than docstrings are forbidden",
+                    len(nodes),
+                    digest,
+                    tuple(sorted(hooks_found.keys())),
+                )
+        else:
+            return MetaAstAudit(
+                False,
+                "E_META_TOPLEVEL_STMT",
+                f"Forbidden top-level statement `{type(stmt).__name__}`",
+                len(nodes),
+                digest,
+                tuple(sorted(hooks_found.keys())),
+            )
+
+    for hname, expected_arity in REQUIRED_META_HOOKS.items():
+        if hname not in hooks_found:
+            return MetaAstAudit(
+                False,
+                "E_META_MISSING_HOOK",
+                f"Missing required meta hook `{hname}`",
+                len(nodes),
+                digest,
+                tuple(sorted(hooks_found.keys())),
+            )
+        if hooks_found[hname] != expected_arity:
+            return MetaAstAudit(
+                False,
+                "E_META_HOOK_ARITY",
+                f"Hook `{hname}` expected {expected_arity} args, got {hooks_found[hname]}",
+                len(nodes),
+                digest,
+                tuple(sorted(hooks_found.keys())),
+            )
+
+    return MetaAstAudit(True, "OK", "AST validated", len(nodes), digest, tuple(sorted(hooks_found.keys())))
+
+
+class MetaProgramSandbox:
+    """Deterministic locked-down executor for an AST-validated `MetaImproverProgram`."""
+
+    def __init__(self, source: str) -> None:
+        audit = validate_meta_program_ast(source)
+        if not audit.ok:
+            raise MetaRsiError(audit.error_code, audit.detail)
+        self.audit = audit
+        self.source = source
+        ns: dict[str, Any] = {"__builtins__": dict(_SAFE_BUILTINS)}
+        ns.update(_SAFE_MATH)
+        code = compile(ast.parse(source, mode="exec"), "<meta_improver_program>", "exec")
+        exec(code, ns, ns)  # noqa: S102 — strictly AST-validated zero-import zero-dunder pure sandbox
+        self._ns = ns
+
+    def propose_frontier_strategy(self, epoch_ctx: Mapping[str, Any]) -> list[dict[str, Any]]:
+        res = self._ns["propose_frontier_strategy"](copy.deepcopy(dict(epoch_ctx)))
+        if not isinstance(res, list) or not res:
+            raise MetaRsiError("E_META_CONTRACT", "propose_frontier_strategy must return a non-empty list")
+        cleaned: list[dict[str, Any]] = []
+        for item in res[:128]:
+            if not isinstance(item, Mapping):
+                raise MetaRsiError("E_META_CONTRACT", "frontier strategy item must be a dict")
+            dom = str(item.get("domain", ""))
+            if dom not in ALLOWED_DOMAINS:
+                raise MetaRsiError("E_META_CONTRACT", f"unknown domain `{dom}`")
+            temp = float(item.get("temperature", 0.90))
+            if not (0.70 <= temp <= 1.25):
+                raise MetaRsiError("E_META_CONTRACT", f"temperature {temp} out of [0.70, 1.25]")
+            addendum = str(item.get("addendum", ""))[:800]
+            cleaned.append({"domain": dom, "addendum": addendum, "temperature": round(temp, 4)})
+        return cleaned
+
+    def build_repair_feedback(
+        self, task_prompt: str, prev_code: str, compiler_error: str, turn_idx: int
+    ) -> str:
+        res = self._ns["build_repair_feedback"](
+            str(task_prompt), str(prev_code), str(compiler_error), int(turn_idx)
+        )
+        if not isinstance(res, str) or not res.strip():
+            raise MetaRsiError("E_META_CONTRACT", "build_repair_feedback must return a non-empty string")
+        return res[:MAX_FEEDBACK_CHARS]
+
+    def select_and_weight_sft(
+        self,
+        solved_rows: Sequence[Mapping[str, Any]],
+        turn0_rows: Sequence[Mapping[str, Any]],
+        policy_ctx: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        allowed_ids = {
+            str(r.get("task_id", ""))
+            for r in list(solved_rows) + list(turn0_rows)
+            if r.get("task_id")
+        }
+        res = self._ns["select_and_weight_sft"](
+            copy.deepcopy([dict(r) for r in solved_rows]),
+            copy.deepcopy([dict(r) for r in turn0_rows]),
+            copy.deepcopy(dict(policy_ctx)),
+        )
+        if not isinstance(res, list):
+            raise MetaRsiError("E_META_CONTRACT", "select_and_weight_sft must return a list")
+        cleaned: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in res:
+            if not isinstance(item, Mapping):
+                raise MetaRsiError("E_META_CONTRACT", "sft selection item must be a dict")
+            tid = str(item.get("task_id", ""))
+            if tid not in allowed_ids:
+                raise MetaRsiError(
+                    "E_META_FABRICATION",
+                    f"select_and_weight_sft emitted unknown/fabricated task_id `{tid}`",
+                )
+            if tid in seen:
+                continue
+            seen.add(tid)
+            w = float(item.get("sample_weight", 1.0))
+            if not (0.25 <= w <= 4.0):
+                raise MetaRsiError("E_META_CONTRACT", f"sample_weight {w} out of [0.25, 4.0]")
+            cleaned.append(
+                {
+                    "task_id": tid,
+                    "sample_weight": round(w, 4),
+                    "priority": int(item.get("priority", 1)),
+                }
+            )
+        return cleaned
+
+    def select_warmstart_parent(
+        self, cluster_id: int | str, lineage_ctx: Mapping[str, Any]
+    ) -> str | None:
+        avail = set(str(a) for a in lineage_ctx.get("available_adapters", []))
+        res = self._ns["select_warmstart_parent"](cluster_id, copy.deepcopy(dict(lineage_ctx)))
+        if res is None:
+            return None
+        s = str(res)
+        if s not in avail:
+            raise MetaRsiError(
+                "E_META_UNKNOWN_ADAPTER",
+                f"select_warmstart_parent returned unknown adapter `{s}`",
+            )
+        return s
+
+    def run_self_test_battery(self) -> dict[str, Any]:
+        """Verify determinism + output contracts on synthetic DEV smoke fixtures."""
+        ctx = {
+            "domains": sorted(ALLOWED_DOMAINS),
+            "domain_weights": {d: 1.0 for d in ALLOWED_DOMAINS},
+            "attempts": 6,
+            "frontier_temp": 0.90,
+        }
+        p1 = self.propose_frontier_strategy(ctx)
+        p2 = self.propose_frontier_strategy(ctx)
+        if p1 != p2:
+            raise MetaRsiError("E_META_NONDETERMINISTIC", "propose_frontier_strategy is non-deterministic")
+
+        fb1 = self.build_repair_feedback("Spec", "pub fn f() -> i64 { buf.len() as i64 }", "E_NOBLE_LEN", 1)
+        fb2 = self.build_repair_feedback("Spec", "pub fn f() -> i64 { buf.len() as i64 }", "E_NOBLE_LEN", 1)
+        if fb1 != fb2:
+            raise MetaRsiError("E_META_NONDETERMINISTIC", "build_repair_feedback is non-deterministic")
+
+        sft = self.select_and_weight_sft(
+            [{"task_id": "t_rep_1", "repair_turns_used": 2}],
+            [{"task_id": "t_t0_1"}],
+            {"repair_diff_weight": 2.0, "turn0_weight": 1.0},
+        )
+        if not sft:
+            raise MetaRsiError("E_META_EMPTY_SFT", "select_and_weight_sft dropped all valid rows")
+
+        ws = self.select_warmstart_parent(
+            0,
+            {
+                "available_adapters": ["g1_c2", "g1_c3"],
+                "slot_to_adapter": {"2": "g1_c2", "3": "g1_c3"},
+                "adapter_dev_gains": {"g1_c2": 0.0, "g1_c3": 3.0},
+            },
+        )
+        return {
+            "ok": True,
+            "ast_nodes": self.audit.node_count,
+            "source_sha256": self.audit.source_sha256,
+            "smoke_plan_len": len(p1),
+            "smoke_feedback_len": len(fb1),
+            "smoke_sft_len": len(sft),
+            "smoke_warmstart": ws,
+        }
+
+
+@dataclass(frozen=True)
+class MetaPromotionDecision:
+    promote: bool
+    verdict: str  # "PROMOTE_META" | "HOLD_META"
+    reason: str
+    wins: int
+    losses: int
+    p_one_sided: float
+    anchor_regressions: int
+
+
+def evaluate_meta_promotion_gate(
+    *,
+    meta_wins: int,
+    meta_losses: int,
+    anchor_regressions: int,
+    ast_ok: bool,
+    sandbox_ok: bool,
+    min_net_gain: int = 2,
+    max_p_one_sided: float = 0.25,
+) -> MetaPromotionDecision:
+    """Causal paired meta-gate: promotes `M_{t+1}` ONLY when it strictly beats `M_t`
+    on matched-compute DEV-Meta repair/consolidation tasks with zero anchor regressions."""
+    p1 = round(exact_one_sided_sign_p(meta_wins, meta_losses), 6)
+    if not ast_ok or not sandbox_ok:
+        return MetaPromotionDecision(False, "HOLD_META", "SANDBOX_OR_AST_FAIL", meta_wins, meta_losses, p1, anchor_regressions)
+    if anchor_regressions > 0:
+        return MetaPromotionDecision(False, "HOLD_META", "META_ANCHOR_REGRESSION", meta_wins, meta_losses, p1, anchor_regressions)
+    net = int(meta_wins) - int(meta_losses)
+    if net < int(min_net_gain) or meta_losses > 0 or p1 > float(max_p_one_sided):
+        return MetaPromotionDecision(False, "HOLD_META", "INSUFFICIENT_META_GAIN", meta_wins, meta_losses, p1, anchor_regressions)
+    return MetaPromotionDecision(True, "PROMOTE_META", "CAUSAL_META_GAIN_CONFIRMED", meta_wins, meta_losses, p1, anchor_regressions)
+
+
+_PY_BLOCK_RE = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
+_RS_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
+
+
+def build_meta_mutation_prompt(
+    *,
+    parent_source: str,
+    dev_diagnostics: Mapping[str, Any],
+    target_kernel_name: str | None = None,
+    target_kernel_source: str | None = None,
+) -> str:
+    """Build a strictly DEV-only prompt asking `G_t` (`teacher_calls = 0`) to improve its own
+    executable `MetaImproverProgram` (`M_t -> M_{t+1}`) and optionally optimize a Noble loop kernel."""
+    diag_lines = [f"  - {k}: {v}" for k, v in sorted(dev_diagnostics.items())]
+    kernel_part = ""
+    if target_kernel_name and target_kernel_source:
+        kernel_part = (
+            f"\n\nOPTIONAL PART 2 — Self-Hosted Noble Loop Kernel Optimization (`{target_kernel_name}`):\n"
+            "You may ALSO emit one ```rust block with a strictly shorter/fewer-NSSA-statement equivalent "
+            "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity:\n"
+            f"```rust\n{target_kernel_source.strip()}\n```\n"
+        )
+    return (
+        "You are performing REAL CODE-LEVEL META-RSI: improving the executable Python code of your own "
+        "learning loop (`MetaImproverProgram`) based strictly on DEV-only failure diagnostics.\n\n"
+        "Strict Sandbox Constraints (fail-closed AST validator):\n"
+        "- Pure Python ONLY: ZERO `import` statements, ZERO `while` loops (bounded `for` loops only), "
+        "ZERO `try`/`except`, ZERO `class`, ZERO dunder attributes (`__*`), ZERO I/O/eval/exec.\n"
+        "- Available safe helpers: `clamp(x, lo, hi)`, `floor`, `ceil`, `sqrt`, `log`, `exp`, plus basic builtins.\n"
+        "- MUST define all 4 top-level functions with exact arities:\n"
+        "  1. `propose_frontier_strategy(epoch_ctx)` -> list of `{domain, addendum, temperature}`\n"
+        "  2. `build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)` -> non-empty str\n"
+        "  3. `select_and_weight_sft(solved_rows, turn0_rows, policy_ctx)` -> list of `{task_id, sample_weight, priority}` (strict subset of input task_ids, weight in [0.25, 4.0])\n"
+        "  4. `select_warmstart_parent(cluster_id, lineage_ctx)` -> adapter_name in `available_adapters` or None\n\n"
+        "Prior Epoch DEV-Only Failure Diagnostics:\n"
+        + "\n".join(diag_lines)
+        + "\n\nCurrent Parent `MetaImproverProgram` (`M_t`):\n```python\n"
+        + parent_source.strip()
+        + "\n```"
+        + kernel_part
+        + "\n\nEmit your improved `M_{t+1}` inside ONE ```python block (complete file with all 4 functions)."
+    )
+
+
+def parse_meta_mutation_proposal(raw_text: str) -> tuple[str | None, str | None]:
+    """Extract candidate `(meta_python_source, optional_kernel_rust_source)` from `G_t`'s output."""
+    py_m = _PY_BLOCK_RE.search(raw_text or "")
+    rs_m = _RS_BLOCK_RE.search(raw_text or "")
+    py_src = py_m.group(1).strip() if py_m else None
+    rs_src = rs_m.group(1).strip() if rs_m else None
+    return py_src, rs_src

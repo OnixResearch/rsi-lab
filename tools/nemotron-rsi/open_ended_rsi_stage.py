@@ -24,6 +24,7 @@ if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
 import live_fork_rsi_runner as lfr  # noqa: E402
+import meta_rsi_core as mrc  # noqa: E402
 import noble_ca_bridge as nca  # noqa: E402
 import noble_v3_tasks as nv3  # noqa: E402
 import open_ended_frontier as oef  # noqa: E402
@@ -77,6 +78,13 @@ def _publish_file_to_ca_if_available(path: Path) -> dict[str, Any] | None:
 def _pair_codes_from_bools(cand: Sequence[bool], base: Sequence[bool]) -> list[int]:
     """Encode paired outcomes for `rsi_paired_gate` (bit0=base_pass, bit1=cand_pass)."""
     return [((1 if b else 0) | ((1 if c else 0) << 1)) for c, b in zip(cand, base)]
+
+
+def _load_active_meta_sandbox(ws: Path) -> mrc.MetaProgramSandbox:
+    active_p = ws / "active_meta_program.py"
+    if active_p.is_file():
+        return mrc.MetaProgramSandbox(active_p.read_text(encoding="utf-8"))
+    return mrc.MetaProgramSandbox(mrc.DEFAULT_META_PROGRAM_SOURCE)
 
 
 def _weighted_domain_schedule(
@@ -257,18 +265,31 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     epoch_idx = int(plan["epoch_index"])
     n_attempts = int(args.attempts)
     seed = int(args.seed) + epoch_idx * 9973
-    domains = _weighted_domain_schedule(policy, count=n_attempts, seed=seed)
+    meta_sb = _load_active_meta_sandbox(ws)
+    strategy_plan = meta_sb.propose_frontier_strategy(
+        {
+            "domains": [d for d, _ in policy.domain_weights],
+            "domain_weights": {d: w for d, w in policy.domain_weights},
+            "attempts": n_attempts,
+            "frontier_temp": policy.frontier_temp,
+            "epoch_index": epoch_idx,
+        }
+    )
 
     verified: list[dict[str, Any]] = []
     reject_stats: dict[str, int] = {}
     t0 = time.perf_counter()
 
-    for idx, dom in enumerate(domains):
+    for idx, step in enumerate(strategy_plan[:n_attempts]):
+        dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
+        addendum = str(step.get("addendum", "")).strip()
+        step_temp = float(step.get("temperature", policy.frontier_temp))
         user_msg = (
             f"Epoch {epoch_idx} Frontier Proposal #{idx + 1} (domain: {dom}).\n"
             f"{dom_hint}\n"
-            f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
+            + (f"{addendum}\n" if addendum else "")
+            + f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
         )
         try:
             full_prompt = f"{oef.PROPOSER_SYSTEM_PROMPT}\n\n{user_msg}"
@@ -276,7 +297,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 str(args.endpoint),
                 str(plan["base_model_id"]),
                 full_prompt,
-                temperature=policy.frontier_temp,
+                temperature=step_temp,
                 max_tokens=1100,
                 seed=seed + idx * 31,
             )
@@ -531,9 +552,15 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 max_loras=16,
             )
 
+    meta_sb = _load_active_meta_sandbox(ws)
     t0 = time.perf_counter()
 
-    def _search_arm(arm_name: str, router: rsr.UnsupervisedSkillRouter | None) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]]]:
+    def _search_arm(
+        arm_name: str,
+        router: rsr.UnsupervisedSkillRouter | None,
+        *,
+        use_meta: bool,
+    ) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]]]:
         t0_ok: dict[str, bool] = {}
         rep_ok: dict[str, bool] = {}
         sft_rows: list[dict[str, Any]] = []
@@ -563,20 +590,26 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         "code": code0,
                         "completion": code0,
                         "is_fix": False,
+                        "repair_turns_used": 0,
                     }
                 )
                 continue
 
-            # Multi-turn repair (`PolicyGenome.repair_turns`)
+            # Multi-turn repair (`PolicyGenome.repair_turns` + active `MetaImproverProgram` feedback!)
             solved_rep = False
             last_err = err0
             turn0_code = _extract_rust_block(g0.text)
+            last_code = turn0_code
             for turn in range(1, policy.repair_turns + 1):
-                rep_prompt = (
-                    f"{prompt}\n\n--- Repair Turn {turn} ---\n"
-                    f"Previous attempt failed Noble v3 verification: {last_err}\n"
-                    "Fix the exact contract or logic bug and emit ONLY the complete ```rust function."
-                )
+                if use_meta:
+                    fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
+                    rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{last_code}\n```\n\n{fb}"
+                else:
+                    rep_prompt = (
+                        f"{prompt}\n\n--- Repair Turn {turn} ---\n"
+                        f"Previous attempt failed Noble v3 verification: {last_err}\n"
+                        "Fix the exact contract or logic bug and emit ONLY the complete ```rust function."
+                    )
                 gr = _run_routed_or_base_generate(
                     endpoint=ep,
                     base_model_id=base_mid,
@@ -599,15 +632,31 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "completion": coder,
                             "rejected": turn0_code,
                             "is_fix": True,
+                            "repair_turns_used": turn,
                         }
                     )
                     break
+                last_code = _extract_rust_block(gr.text)
                 last_err = errr
             rep_ok[tid] = solved_rep
         return t0_ok, rep_ok, sft_rows
 
-    g_t0, g_rep, g_sft = _search_arm("g_next", parent_router)
-    f_t0, f_rep, f_sft = _search_arm("frozen_g0", None)
+    g_t0, g_rep, g_sft_raw = _search_arm("g_next", parent_router, use_meta=True)
+    # Apply `MetaImproverProgram.select_and_weight_sft` (strictly preserving verified input rows!)
+    g_fix_rows = [r for r in g_sft_raw if r.get("is_fix")]
+    g_t0_rows = [r for r in g_sft_raw if not r.get("is_fix")]
+    g_by_tid = {str(r["task_id"]): r for r in g_sft_raw}
+    curated = meta_sb.select_and_weight_sft(
+        g_fix_rows,
+        g_t0_rows,
+        {"repair_diff_weight": policy.repair_diff_weight, "turn0_weight": 1.0},
+    )
+    g_sft: list[dict[str, Any]] = []
+    for item in curated:
+        base_row = dict(g_by_tid[str(item["task_id"])])
+        base_row["sample_weight"] = float(item["sample_weight"])
+        g_sft.append(base_row)
+    f_t0, f_rep, f_sft = _search_arm("frozen_g0", None, use_meta=False)
 
     # Deranged cross-task shuffled placebo targets
     pl_sft: list[dict[str, Any]] = []
@@ -675,8 +724,29 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     rem_base = str(args.remote_adapters_base).rstrip("/")
     rem_data = f"{rem_base}/{epoch_id}/sft_data"
 
-    # Warm-start `G_{t+1}` from the most recent promoted adapter in `ChampionState_t`
-    parent_init = st.adapter_registry[-1].remote_path if st.adapter_registry else None
+    # Warm-start `G_{t+1}` via active `MetaImproverProgram.select_warmstart_parent`
+    meta_sb = _load_active_meta_sandbox(ws)
+    avail_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
+    slot_to_ad = {
+        str(s): rec.adapter_name
+        for rec in st.adapter_registry
+        for s in rec.slot_ids
+    }
+    chosen_parent_name = meta_sb.select_warmstart_parent(
+        next_gen,
+        {
+            "available_adapters": sorted(avail_map.keys()),
+            "slot_to_adapter": slot_to_ad,
+            "adapter_dev_gains": {
+                rec.adapter_name: float(rec.origin_generation) for rec in st.adapter_registry
+            },
+        },
+    )
+    parent_init = (
+        avail_map.get(chosen_parent_name)
+        if chosen_parent_name
+        else (st.adapter_registry[-1].remote_path if st.adapter_registry else None)
+    )
     t0 = time.perf_counter()
     empty_rep = ws / "empty_replay.jsonl"
     empty_rep.write_text("", encoding="utf-8")
@@ -1192,8 +1262,35 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
             history=st.history + (entry,),
         )
 
-    # Collect immutable Noble Mantle CA Store BLAKE3 pins for router, anchors, and lockbox receipt
+    # Persist promoted meta-generation, active `MetaImproverProgram`, and evolved Noble loop kernels
+    meta_rcpt_path = ws / "meta_eval_receipt.json"
+    meta_rcpt = (
+        json.loads(meta_rcpt_path.read_text(encoding="utf-8"))
+        if meta_rcpt_path.is_file()
+        else None
+    )
+    next_meta_gen = (
+        int(meta_rcpt.get("meta_generation_after", st.meta_generation))
+        if meta_rcpt
+        else st.meta_generation
+    )
+    next_meta_prog_b3 = (
+        meta_rcpt.get("active_meta_program_blake3")
+        if meta_rcpt and meta_rcpt.get("active_meta_program_blake3")
+        else st.meta_program_blake3
+    )
+    next_meta_kernel_b3 = (
+        meta_rcpt.get("meta_kernel_slots_blake3")
+        if meta_rcpt and meta_rcpt.get("meta_kernel_slots_blake3")
+        else st.meta_kernel_slots_blake3
+    )
+
+    # Collect immutable Noble Mantle CA Store BLAKE3 pins for router, anchors, meta program, and lockbox receipt
     ca_blobs: dict[str, str] = dict(st.ca_store_blobs)
+    if next_meta_prog_b3:
+        ca_blobs["meta_program_active"] = str(next_meta_prog_b3)
+    if next_meta_kernel_b3:
+        ca_blobs["meta_kernel_slots"] = str(next_meta_kernel_b3)
     if nca.discover_rsi_noble_ca_bin():
         r_put = _publish_file_to_ca_if_available(Path(next_state.router_path))
         if r_put:
@@ -1221,6 +1318,9 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
             policy_genome=next_state.policy_genome,
             history=next_state.history,
             ca_store_blobs=tuple(sorted(ca_blobs.items())),
+            meta_generation=next_meta_gen,
+            meta_program_blake3=next_meta_prog_b3,
+            meta_kernel_slots_blake3=next_meta_kernel_b3,
         )
 
     saved = next_state.save(state_path)

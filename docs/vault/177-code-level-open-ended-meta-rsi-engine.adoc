@@ -1,0 +1,44 @@
+= Vault 177: Real Code-Level Open-Ended Meta-RSI Engine (`(G_t, M_t) -> (G_{t+1}, M_{t+1})`)
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-25
+* **Repository:** `OnixResearch/rsi-lab` (`rwkv-clm`)
+* **Status:** **BUILT, RED-TEAMED, & LIVE-VERIFIED (`14/14` Rust tests + `25/25` Python tests + `16`-node Lattice DAG imported + Noble Mantle CA Store `evolve-kernel` hot-swap live)**
+
+== 1. Why This Closes the Real Meta-RSI Gap
+
+Prior to Vault 177, `open_ended_lineage.py` evolved only a human-written 10-knob scalar table (`PolicyGenome`). Real open-ended Meta-RSI requires the agent `G_t` itself to mutate **executable code of its own learning & verification loop** (`M_t -> M_{t+1}`), verify safety and parity fail-closed, store winning artifacts content-addressed in the **Noble Mantle CA Store**, and causally prove `M_{t+1}` improves learning yield over `M_t` under matched compute before promotion.
+
+== 2. Architecture (Two Co-Evolving Executable Meta-Layers)
+
+1. **Meta-Layer 1 — Self-Evolving Native Noble Loop Kernels (`rsi-noble-ca evolve-kernel`):**
+   * Implemented in `crates/rsi-noble-core/src/port.rs` (`transpile_rust_to_nssa`) and `crates/rsi-noble-core/src/bin/rsi-noble-ca.rs` (`evolve-kernel`, `#![forbid(unsafe_code)]`).
+   * Given an AI-proposed candidate Noble Rust-subset kernel (`.rs`) for `skill_router_dot`, `paired_gate`, `q16_gemv_relu`, or `evidence_tlv_crc`:
+     .. Enforces `@pre`/`@post`/`@ct` contracts + `100%` differential parity + strict NSSA statement reduction (`admit_candidate_kernel`).
+     .. Transpiles `.rs -> .nssa` and lowers via `noble-lower compile-store-world-regalloc` -> native x86-64 ELF64 `.so`.
+     .. Publishes `.rs`, `.nssa`, and `.so` into **Noble Mantle CA Store (`--backend snix`)**, loads the ELF64 `.so` anti-TOCTOU by BLAKE3 digest, and executes **all 16/16 differential vectors natively on CPU**.
+     .. Enforces strict Pareto dominance against the incumbent in `rsi_noble_meta_kernels.json` (fewer NSSA statements OR smaller `regalloc_text_len`, zero stack/branch regression), then hot-swaps and publishes the updated manifest into Mantle CA Store.
+
+2. **Meta-Layer 2 — AI-Authored AST-Sandboxed `MetaImproverProgram` (`tools/nemotron-rsi/meta_rsi_core.py` + `open_ended_meta_stage.py`):**
+   * Defines 4 executable pure Python hooks directly invoked by the Open-Ended RSI epoch:
+     .. `propose_frontier_strategy(epoch_ctx)` (used by `propose-frontier`)
+     .. `build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)` (used by `search-frontier`)
+     .. `select_and_weight_sft(solved_rows, turn0_rows, policy_ctx)` (used by `search-frontier`, enforcing anti-fabrication invariant: strict subset of verified input `task_id`s, weights in `[0.25, 4.0]`)
+     .. `select_warmstart_parent(cluster_id, lineage_ctx)` (used by `train-epoch`, verifying adapter exists in `available_adapters`)
+   * **Fail-Closed AST Sandbox (`validate_meta_program_ast` + `MetaProgramSandbox`):** Strictly forbids all `import`/`from`, `while`, `try`/`except`, `class`, `open`/`eval`/`exec`/`getattr`/`__import__`, and all `__*` dunder attributes; enforces `<= 16 KiB` source, `<= 1,200` AST nodes, and deterministic execution.
+   * **Causal Paired Meta-Gate (`eval-and-gate-meta`):** Evaluates `M_cand` vs `M_parent` head-to-head on disjoint DEV-Meta Noble v3 repair tasks under matched compute using the exact same `G_t` weights, gates paired outcomes through certified CA-stored `rsi_paired_gate`, and promotes `M_{t+1}` ONLY on strictly positive zero-loss causal gain (`meta_wins - meta_losses >= 2`, `meta_losses == 0`, `anchor_regressions == 0`), persisting `M_{t+1}` into Noble Mantle CA Store + 4 KiB Bao verification and pinning `(meta_generation, meta_program_blake3, meta_kernel_slots_blake3)` inside `ChampionState`.
+
+3. **16-Node Typed Lattice Nickel DAG (`workflows/open_ended_meta_rsi_epoch.ncl`):**
+   * Chains `plan-epoch -> propose-meta-mutation -> eval-and-gate-meta -> propose-frontier -> data-lab audit-frontier-novelty -> expand-router-and-split -> search-frontier -> data-lab lint-noble-sft -> train-epoch -> eval-epoch -> Condition(eval-lockbox-gate) -> [seal/eval environment-lab noble-nssa-t3-epoch | skip] -> Merge(First) -> finalize-epoch`.
+
+== 3. Verification Receipts
+
+* `cargo test -p rsi-noble-core` + `cargo clippy --all-targets -- -D warnings`: **14/14 PASS**, `0` warnings.
+* Live `rsi-noble-ca evolve-kernel` smoke: `skill_router_dot` evolved (`36` NSSA stmts, `273`B x86-64 ELF64, `96`B stack, `16/16` CPU vectors verified -> `evolved_and_hotswapped`, `generation = 1`); repeat identical candidate cleanly returned `retained_incumbent`.
+* `unittest` (`test_open_ended_meta_rsi`, `test_open_ended_cross_run_rsi`, `test_routed_skill_rsi_v4`, `test_noble_v3_rsi`, `test_agents_md_size_cap`): **25/25 PASS** (`2.56s`), including red-team rejection of `import os`, `while True`, `().__class__`, `open()`, missing hooks, fabricated `task_id`, and live `lattice import workflows/open_ended_meta_rsi_epoch.ncl`.
+
+== 4. Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** Latest campaign verdict `HOLD` (`v42`, Sprint 76; `v50` running live); remaining `α` budget `0.0` spent (`sleep_consolidation`/`open_ended_rsi` disjoint); `no_advance_streak = 0` (production Harbor/Rust bundle untouched).
+* **Upstream Friction:** `noble-lang: tools/noble-ca-fabric/Cargo.toml dangling noble-sqlite path deps fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`

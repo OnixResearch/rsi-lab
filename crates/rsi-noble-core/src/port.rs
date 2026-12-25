@@ -78,6 +78,43 @@ impl CliNobleToolchain {
     pub fn binary_path(&self) -> &Path {
         &self.binary
     }
+
+    /// Transpile a verified Noble Rust-subset source string into canonical `.nssa`.
+    pub fn transpile_rust_to_nssa(&self, rust_source: &str) -> Result<String, NobleCoreError> {
+        let seq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let work_dir = std::env::temp_dir().join(format!(
+            "rsi_noble_transpile_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        std::fs::create_dir_all(&work_dir).map_err(NobleCoreError::StdinWrite)?;
+        let res = (|| -> Result<String, NobleCoreError> {
+            let rs_path = work_dir.join("cand.rs");
+            let nssa_path = work_dir.join("cand.nssa");
+            std::fs::write(&rs_path, rust_source.as_bytes()).map_err(NobleCoreError::StdinWrite)?;
+            let out = Command::new(&self.binary)
+                .arg("transpile")
+                .arg(&rs_path)
+                .arg(&nssa_path)
+                .output()
+                .map_err(|source| NobleCoreError::SpawnFailed {
+                    path: self.binary.clone(),
+                    source,
+                })?;
+            if !out.status.success() {
+                return Err(NobleCoreError::NonZeroExit {
+                    status: out.status.code().unwrap_or(-1),
+                    stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                });
+            }
+            std::fs::read_to_string(&nssa_path).map_err(NobleCoreError::StdinWrite)
+        })();
+        let _ = std::fs::remove_dir_all(&work_dir);
+        res
+    }
 }
 
 impl NobleToolchainPort for CliNobleToolchain {

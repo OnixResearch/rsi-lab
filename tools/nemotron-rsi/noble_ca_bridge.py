@@ -297,3 +297,21 @@ def verify_certified_kernels(
     ca_bin: str | None = None,
 ) -> dict[str, Any]:
     return _run_ca_json(["verify-certified"], state_dir=state_dir, ca_bin=ca_bin)
+
+
+def evolve_kernel(
+    *,
+    kernel_id: str,
+    candidate_rs_path: Path | str,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Run fail-closed contract + 16/16 native CPU parity + strict Pareto evolution on a Noble core kernel."""
+    p = Path(candidate_rs_path).resolve()
+    if not p.is_file():
+        raise NobleCaBridgeError("E_CA_INPUT_MISSING", f"candidate kernel file missing: {p}")
+    return _run_ca_json(
+        ["evolve-kernel", "--kernel", str(kernel_id), "--candidate-rs", str(p)],
+        state_dir=state_dir,
+        ca_bin=ca_bin,
+    )

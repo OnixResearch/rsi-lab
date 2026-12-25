@@ -283,6 +283,9 @@ class ChampionState:
     history: tuple[EpochLedgerEntry, ...]
     state_sha256: str = ""
     ca_store_blobs: tuple[tuple[str, str], ...] = ()
+    meta_generation: int = 0
+    meta_program_blake3: str | None = None
+    meta_kernel_slots_blake3: str | None = None
 
     def payload_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -303,6 +306,10 @@ class ChampionState:
         }
         if self.ca_store_blobs:
             payload["ca_store_blobs"] = {str(k): str(v) for k, v in sorted(self.ca_store_blobs)}
+        if self.meta_generation > 0 or self.meta_program_blake3 or self.meta_kernel_slots_blake3:
+            payload["meta_generation"] = int(self.meta_generation)
+            payload["meta_program_blake3"] = self.meta_program_blake3
+            payload["meta_kernel_slots_blake3"] = self.meta_kernel_slots_blake3
         return payload
 
     def sealed(self) -> "ChampionState":
@@ -330,6 +337,9 @@ class ChampionState:
             history=self.history,
             state_sha256=digest,
             ca_store_blobs=tuple(sorted((str(k), str(v)) for k, v in self.ca_store_blobs)),
+            meta_generation=int(self.meta_generation),
+            meta_program_blake3=self.meta_program_blake3,
+            meta_kernel_slots_blake3=self.meta_kernel_slots_blake3,
         )
 
     def save(self, path: Path) -> "ChampionState":
@@ -416,6 +426,9 @@ class ChampionState:
             ca_store_blobs=tuple(
                 sorted((str(k), str(v)) for k, v in (raw.get("ca_store_blobs") or {}).items())
             ),
+            meta_generation=int(raw.get("meta_generation", 0)),
+            meta_program_blake3=raw.get("meta_program_blake3"),
+            meta_kernel_slots_blake3=raw.get("meta_kernel_slots_blake3"),
         )
         expected_sha = state.sealed().state_sha256
         if recorded_sha != expected_sha:

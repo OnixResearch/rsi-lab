@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rsi_noble_core::{
-    certify_and_publish_kernel_to_ca_store, compile_and_publish_arbitrary_nssa_to_ca_store,
-    compile_and_publish_nssa_to_ca_store, differential_test_battery, CaStoredKernelRecord,
-    CertifiedCaKernelRecord, CliNobleLower, EvalJsonArg, LoadedNativeKernel, NobleCaStorePort,
+    admit_candidate_kernel, certify_and_publish_kernel_to_ca_store,
+    compile_and_publish_arbitrary_nssa_to_ca_store, compile_and_publish_nssa_to_ca_store,
+    differential_test_battery, CaStoredKernelRecord, CertifiedCaKernelRecord, CliNobleLower,
+    CliNobleToolchain, EvalJsonArg, KernelAdmissionVerdict, LoadedNativeKernel, NobleCaStorePort,
     NobleCoreKernelId, NobleIrohCaStore, NobleProofTools,
 };
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,40 @@ struct RsiNobleCertifiedSlotManifest {
     store_backend: String,
     trust_model: String,
     kernels: Vec<CertifiedCaKernelRecord>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct EvolvedMetaKernelRecord {
+    kernel_id: NobleCoreKernelId,
+    generation: u64,
+    parent_elf_blake3: Option<String>,
+    rs_blob_blake3: String,
+    nssa_stmt_count: usize,
+    nssa_branch_count: usize,
+    slot: CaStoredKernelRecord,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RsiNobleMetaKernelManifest {
+    schema: String,
+    store_backend: String,
+    kernels: Vec<EvolvedMetaKernelRecord>,
+}
+
+fn meta_kernel_manifest_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("rsi_noble_meta_kernels.json")
+}
+
+fn parse_kernel_id(raw: &str) -> Result<NobleCoreKernelId, String> {
+    match raw.trim() {
+        "skill_router_dot" | "rsi_skill_router_dot" => Ok(NobleCoreKernelId::SkillRouterDot),
+        "paired_gate" | "rsi_paired_gate" => Ok(NobleCoreKernelId::PairedGate),
+        "q16_gemv_relu" | "rsi_q16_gemv_relu" => Ok(NobleCoreKernelId::Q16GemvRelu),
+        "evidence_tlv_crc" | "rsi_evidence_tlv_crc" => Ok(NobleCoreKernelId::EvidenceTlvCrc),
+        other => Err(format!(
+            "unknown kernel `{other}` (expected skill_router_dot|paired_gate|q16_gemv_relu|evidence_tlv_crc)"
+        )),
+    }
 }
 
 fn arg_val(args: &[String], flag: &str) -> Option<String> {
@@ -499,6 +534,134 @@ fn cmd_ouroboros_verify(state_dir: &Path, store_dir: &Path) -> Result<(), String
     Ok(())
 }
 
+fn cmd_evolve_kernel(state_dir: &Path, kernel_raw: &str, candidate_rs_path: &Path) -> Result<(), String> {
+    let id = parse_kernel_id(kernel_raw)?;
+    let cand_rs = fs::read_to_string(candidate_rs_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", candidate_rs_path.display()))?;
+    let tc = CliNobleToolchain::discover();
+    let verdict = admit_candidate_kernel(&tc, id, &cand_rs).map_err(|e| e.to_string())?;
+    let (nssa_stmts, nssa_branches) = match verdict {
+        KernelAdmissionVerdict::AdmitOptimized { candidate, .. } => {
+            (candidate.nssa_stmt_count, candidate.nssa_branch_count)
+        }
+        other => {
+            let resp = serde_json::json!({
+                "status": "rejected",
+                "admitted": false,
+                "kernel_id": id,
+                "verdict": format!("{other:?}"),
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+            );
+            return Ok(());
+        }
+    };
+
+    // Transpile verified Rust candidate -> .nssa -> native ELF64 .so and publish into Mantle CA Store
+    let nssa_src = tc
+        .transpile_rust_to_nssa(&cand_rs)
+        .map_err(|e| e.to_string())?;
+    let lower = CliNobleLower::discover();
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    ca_store.init_store().map_err(|e| e.to_string())?;
+    let rs_put = ca_store
+        .put_blob_verified(cand_rs.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let (slot_rec, _compiled) =
+        compile_and_publish_nssa_to_ca_store(&lower, &ca_store, id, &nssa_src)
+            .map_err(|e| e.to_string())?;
+
+    // Fail-closed live native x86-64 CPU execution across ALL differential vectors from Noble CA Store!
+    let loaded =
+        LoadedNativeKernel::load_from_ca_store(&ca_store, &slot_rec).map_err(|e| e.to_string())?;
+    verify_loaded_differential_battery(id, &loaded)?;
+
+    let mpath = meta_kernel_manifest_path(state_dir);
+    let mut manifest = if mpath.is_file() {
+        let raw = fs::read_to_string(&mpath).map_err(|e| e.to_string())?;
+        serde_json::from_str::<RsiNobleMetaKernelManifest>(&raw).map_err(|e| e.to_string())?
+    } else {
+        RsiNobleMetaKernelManifest {
+            schema: "rsi-noble-meta-kernels/v1".to_owned(),
+            store_backend: "noble-mantle-snix".to_owned(),
+            kernels: Vec::new(),
+        }
+    };
+
+    // Check strict Pareto dominance against any previously evolved incumbent for this kernel
+    if let Some(prev) = manifest.kernels.iter().find(|k| k.kernel_id == id) {
+        let strictly_better = nssa_stmts < prev.nssa_stmt_count
+            || slot_rec.regalloc_text_len < prev.slot.regalloc_text_len;
+        let no_regression = nssa_stmts <= prev.nssa_stmt_count
+            && nssa_branches <= prev.nssa_branch_count
+            && slot_rec.static_stack_bound_bytes <= prev.slot.static_stack_bound_bytes;
+        if !(strictly_better && no_regression) {
+            let resp = serde_json::json!({
+                "status": "retained_incumbent",
+                "admitted": false,
+                "kernel_id": id,
+                "incumbent_generation": prev.generation,
+                "incumbent_stmts": prev.nssa_stmt_count,
+                "candidate_stmts": nssa_stmts,
+                "incumbent_text_len": prev.slot.regalloc_text_len,
+                "candidate_text_len": slot_rec.regalloc_text_len,
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+            );
+            return Ok(());
+        }
+    }
+
+    let (next_gen, parent_elf) = manifest
+        .kernels
+        .iter()
+        .find(|k| k.kernel_id == id)
+        .map(|p| (p.generation + 1, Some(p.slot.elf_blob_blake3.clone())))
+        .unwrap_or((1, None));
+
+    let evolved = EvolvedMetaKernelRecord {
+        kernel_id: id,
+        generation: next_gen,
+        parent_elf_blake3: parent_elf,
+        rs_blob_blake3: rs_put.full_blob_blake3.clone(),
+        nssa_stmt_count: nssa_stmts,
+        nssa_branch_count: nssa_branches,
+        slot: slot_rec.clone(),
+    };
+    manifest.kernels.retain(|k| k.kernel_id != id);
+    manifest.kernels.push(evolved.clone());
+
+    let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    fs::write(&mpath, format!("{json}\n")).map_err(|e| e.to_string())?;
+    let man_put = ca_store
+        .put_blob_verified(json.as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    let resp = serde_json::json!({
+        "status": "evolved_and_hotswapped",
+        "admitted": true,
+        "kernel_id": id,
+        "generation": next_gen,
+        "nssa_stmt_count": nssa_stmts,
+        "nssa_branch_count": nssa_branches,
+        "regalloc_text_len": slot_rec.regalloc_text_len,
+        "static_stack_bound_bytes": slot_rec.static_stack_bound_bytes,
+        "rs_blob_blake3": rs_put.full_blob_blake3,
+        "nssa_blob_blake3": slot_rec.nssa_blob_blake3,
+        "elf_blob_blake3": slot_rec.elf_blob_blake3,
+        "manifest_blob_blake3": man_put.full_blob_blake3,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let sub = args.get(1).map(String::as_str).unwrap_or("");
@@ -572,6 +735,10 @@ fn main() -> ExitCode {
         "ouroboros-verify" => match arg_val(&args, "--store-dir") {
             Some(sd) => cmd_ouroboros_verify(&state_dir, Path::new(&sd)),
             None => Err("ouroboros-verify requires --store-dir <DIR>".to_owned()),
+        },
+        "evolve-kernel" => match (arg_val(&args, "--kernel"), arg_val(&args, "--candidate-rs")) {
+            (Some(k), Some(rs)) => cmd_evolve_kernel(&state_dir, &k, Path::new(&rs)),
+            _ => Err("evolve-kernel requires --kernel <ID> --candidate-rs <FILE>".to_owned()),
         },
         "paired-gate" => {
             let pairs = arg_val(&args, "--pairs").unwrap_or_default();
