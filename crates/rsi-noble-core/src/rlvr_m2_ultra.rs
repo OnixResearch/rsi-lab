@@ -154,6 +154,12 @@ pub enum NobleRlvrError {
     HotswapRejected(String),
     #[error("RLVR continuous-batch rollout burst rejected: {0}")]
     RolloutBurstRejected(String),
+    #[error("Wave 31 prefix-reuse RLVR receipt rejected: {0}")]
+    PrefixReuseRejected(String),
+    #[error("Wave 30-31 EAGLE-3 speculative rollout receipt rejected: {0}")]
+    Eagle3SpecRejected(String),
+    #[error("Pure-Mantle runtime purity receipt rejected: {0}")]
+    MantlePurityRejected(String),
 }
 
 /// Pure RLVR reward function: zero reward unless both formal `.npkg` v3 admission
@@ -450,6 +456,148 @@ pub fn verify_rollout_burst(
     Ok(())
 }
 
+/// Wave 31: Multi-rollout shared-system-prompt & exact-warm prefix reuse receipt.
+/// Applies uniformly to GQA Q4-KV, MLA-absorbed KV, EAGLE-3 KV, and Recurrent (Mamba-2 / RWKV-7) checkpoints.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoblePrefixReuseReceipt {
+    pub model_id: String,
+    pub prompt_tokens: usize,
+    pub cold_prefill_ms: f64,
+    pub shared_sys_hit_tokens: usize,
+    pub shared_sys_prefill_ms: f64,
+    pub exact_warm_hit_tokens: usize,
+    pub exact_warm_prefill_ms: f64,
+    pub warm_output_matches_shared: bool,
+}
+
+/// Fail-closed verification of Wave 31 prefix reuse across RLVR rollouts sharing a system prompt.
+pub fn verify_prefix_reuse_receipt(
+    receipt: &NoblePrefixReuseReceipt,
+    min_shared_speedup_x: f64,
+    min_warm_speedup_x: f64,
+) -> Result<(f64, f64), NobleRlvrError> {
+    if receipt.model_id.trim().is_empty() || receipt.prompt_tokens < 64 {
+        return Err(NobleRlvrError::PrefixReuseRejected(
+            "invalid model_id or prompt_tokens < 64".to_string(),
+        ));
+    }
+    if !receipt.cold_prefill_ms.is_finite()
+        || receipt.cold_prefill_ms <= 0.0
+        || !receipt.shared_sys_prefill_ms.is_finite()
+        || receipt.shared_sys_prefill_ms <= 0.0
+        || !receipt.exact_warm_prefill_ms.is_finite()
+        || receipt.exact_warm_prefill_ms <= 0.0
+    {
+        return Err(NobleRlvrError::PrefixReuseRejected(
+            "non-finite or non-positive prefill latency".to_string(),
+        ));
+    }
+    if !receipt.warm_output_matches_shared {
+        return Err(NobleRlvrError::PrefixReuseRejected(
+            "exact-warm reply diverged from shared-prefix reply".to_string(),
+        ));
+    }
+    if receipt.shared_sys_hit_tokens < 32
+        || receipt.exact_warm_hit_tokens + 1 != receipt.prompt_tokens
+    {
+        return Err(NobleRlvrError::PrefixReuseRejected(format!(
+            "unexpected hit counts: shared={} warm={} prompt={}",
+            receipt.shared_sys_hit_tokens, receipt.exact_warm_hit_tokens, receipt.prompt_tokens
+        )));
+    }
+    let shared_x = receipt.cold_prefill_ms / receipt.shared_sys_prefill_ms;
+    let warm_x = receipt.cold_prefill_ms / receipt.exact_warm_prefill_ms;
+    if shared_x < min_shared_speedup_x {
+        return Err(NobleRlvrError::PrefixReuseRejected(format!(
+            "shared-system-prompt prefill speedup {shared_x:.2}x < floor {min_shared_speedup_x:.2}x"
+        )));
+    }
+    if warm_x < min_warm_speedup_x {
+        return Err(NobleRlvrError::PrefixReuseRejected(format!(
+            "exact-warm prefill speedup {warm_x:.2}x < floor {min_warm_speedup_x:.2}x"
+        )));
+    }
+    Ok((shared_x, warm_x))
+}
+
+/// Wave 30-31: Native EAGLE-3 Q4 g64 + GPU-chained d2t + batched B=C prefill KV sync rollout receipt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NobleEagle3SpecReceipt {
+    pub model_id: String,
+    pub draft_k: usize,
+    pub mean_accepted_per_step: f64,
+    pub decode_tok_s: f64,
+    pub batched_kv_sync_bit_exact: bool,
+    pub sse_chunks: usize,
+    pub sse_saw_done: bool,
+}
+
+pub fn verify_eagle3_spec_receipt(
+    receipt: &NobleEagle3SpecReceipt,
+    min_decode_tok_s: f64,
+) -> Result<(), NobleRlvrError> {
+    if receipt.draft_k == 0 || receipt.draft_k > 7 {
+        return Err(NobleRlvrError::Eagle3SpecRejected(format!(
+            "draft_k={} outside 1..=7",
+            receipt.draft_k
+        )));
+    }
+    if !receipt.mean_accepted_per_step.is_finite() || receipt.mean_accepted_per_step < 1.5 {
+        return Err(NobleRlvrError::Eagle3SpecRejected(format!(
+            "mean_accepted_per_step={:.2} < 1.5",
+            receipt.mean_accepted_per_step
+        )));
+    }
+    if !receipt.decode_tok_s.is_finite() || receipt.decode_tok_s < min_decode_tok_s {
+        return Err(NobleRlvrError::Eagle3SpecRejected(format!(
+            "decode_tok_s={:.2} < floor {min_decode_tok_s:.2}",
+            receipt.decode_tok_s
+        )));
+    }
+    if !receipt.batched_kv_sync_bit_exact || !receipt.sse_saw_done || receipt.sse_chunks < 5 {
+        return Err(NobleRlvrError::Eagle3SpecRejected(
+            "EAGLE-3 batched KV sync parity or SSE stream completion check failed".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Wave 30-31: Pure-Mantle zero-Nix runtime purity receipt for live Noble GPU inference processes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NobleMantleRuntimePurityReceipt {
+    pub service_name: String,
+    pub exe_path: String,
+    pub maps_nix: u64,
+    pub env_nix: u64,
+    pub maps_mantle: u64,
+    pub has_mantleprov01: bool,
+    pub bpf_lsm_enforce: bool,
+}
+
+pub fn verify_mantle_runtime_purity(
+    receipt: &NobleMantleRuntimePurityReceipt,
+) -> Result<(), NobleRlvrError> {
+    if !receipt.exe_path.starts_with("/mantle/store/") || receipt.exe_path.contains("..") {
+        return Err(NobleRlvrError::MantlePurityRejected(format!(
+            "exe_path `{}` outside /mantle/store/",
+            receipt.exe_path
+        )));
+    }
+    if receipt.maps_nix != 0 || receipt.env_nix != 0 {
+        return Err(NobleRlvrError::MantlePurityRejected(format!(
+            "Nix runtime leak on `{}`: maps_nix={} env_nix={}",
+            receipt.service_name, receipt.maps_nix, receipt.env_nix
+        )));
+    }
+    if receipt.maps_mantle == 0 || !receipt.has_mantleprov01 || !receipt.bpf_lsm_enforce {
+        return Err(NobleRlvrError::MantlePurityRejected(format!(
+            "missing Mantle provenance/BPF-LSM enforcement on `{}`",
+            receipt.service_name
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,5 +802,49 @@ mod tests {
         );
         assert_eq!(rollout_burst_floor_tok_s("noble/qwen3-4b-4bit"), 100.0);
         assert_eq!(rollout_burst_floor_tok_s("noble/rwkv7-g1n-13.3b-4bit"), 100.0);
+    }
+
+    #[test]
+    fn verifies_wave30_31_prefix_reuse_eagle3_and_mantle_runtime_purity_fail_closed() {
+        let mut prefix = NoblePrefixReuseReceipt {
+            model_id: "noble/nemotron-3.5-super-120b-a12b-4bit".to_string(),
+            prompt_tokens: 920,
+            cold_prefill_ms: 5853.2,
+            shared_sys_hit_tokens: 768,
+            shared_sys_prefill_ms: 1026.8,
+            exact_warm_hit_tokens: 919,
+            exact_warm_prefill_ms: 41.6,
+            warm_output_matches_shared: true,
+        };
+        let (sx, wx) = verify_prefix_reuse_receipt(&prefix, 4.0, 50.0).expect("valid prefix reuse");
+        assert!(sx > 5.5 && wx > 140.0);
+        prefix.warm_output_matches_shared = false;
+        assert!(verify_prefix_reuse_receipt(&prefix, 4.0, 50.0).is_err());
+
+        let mut e3 = NobleEagle3SpecReceipt {
+            model_id: "noble/qwen3-coder-30b-a3b-4bit".to_string(),
+            draft_k: 3,
+            mean_accepted_per_step: 3.24,
+            decode_tok_s: 205.63,
+            batched_kv_sync_bit_exact: true,
+            sse_chunks: 48,
+            sse_saw_done: true,
+        };
+        assert!(verify_eagle3_spec_receipt(&e3, 150.0).is_ok());
+        e3.sse_saw_done = false;
+        assert!(verify_eagle3_spec_receipt(&e3, 150.0).is_err());
+
+        let mut purity = NobleMantleRuntimePurityReceipt {
+            service_name: "noble-qwen3-coder-30b-serve".to_string(),
+            exe_path: "/mantle/store/7xc01nqgdmdlpvw9x1fmnjv83viys9p9-onix-noble-qwen3-serve/bin/onix-noble-qwen3-serve".to_string(),
+            maps_nix: 0,
+            env_nix: 0,
+            maps_mantle: 165,
+            has_mantleprov01: true,
+            bpf_lsm_enforce: true,
+        };
+        assert!(verify_mantle_runtime_purity(&purity).is_ok());
+        purity.maps_nix = 1;
+        assert!(verify_mantle_runtime_purity(&purity).is_err());
     }
 }
