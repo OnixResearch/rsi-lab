@@ -1,0 +1,44 @@
+= Vault 182: Independent Adversarial Audit of `v58` (`12/12` Clean + 3 Explicit Caveats) & `meta_epoch_003` Live Self-Hosted Kernel Evolution on `v58` Champion
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-25
+* **Commits:** `e2f982bb` (`v58` archival), `e62f314c` (`meta_epoch_003` upgrades & `v58` `ChampionState` bootstrap), `c215f8b9` (`meta_epoch_004` 12-task DEV-Meta slice & NSSA lowering rule)
+* **Verdicts:**
+  - **Adversarial Audit of `v58` (`WEIGHT_RSI_CONFIRMED`):** **`12/12` Integrity Checks PASS (`0` Statistical Mismatches, `0` Integrity Defects)** with `3` explicit red-team caveats documented.
+  - **`meta_epoch_003` (`workflows/open_ended_meta_rsi_epoch.ncl` on `v58` `G2` Champion):** **`16/16` Lattice Nodes `0` Failures (`1h 00m 09s`)** — first live distinct `M_cand != M_0` causal race (`767` AST nodes), first live AI-authored `skill_router_dot` kernel reaching `rsi-noble-ca evolve-kernel` (`16/16` native CPU parity, correctly rejected by Pareto complexity gate `39 -> 49` NSSA stmts), **`18/18`** brand-new novelty-accepted Mantle-CA Noble kernels, and **`+22.3 pp` zero-shot transfer** of `v58` `G2` onto brand-new AI-invented kernels (`5/9 = 55.6%` vs `G0_raw 3/9 = 33.3%`).
+
+== 1. Independent Adversarial Audit of `Nemotron-NobleV3-RSI-v58` (`12/12` Clean)
+
+Every claim in Vault 181 was re-verified directly from raw aggregate receipts, training manifests, `data-lab` audit bundles, and live `rsi-noble-ca` cryptographic checks:
+
+1. **Pre-VAL Freeze & Zero Post-Freeze Drift (`PASS`):** `aa8b9715` landed at `2026-12-25T14:42:08Z`, `1s` before Node `0` (`14:42:09Z`); `0` edits to `routed_skill_v4_stage.py` or `workflows/nemotron-noblev3-rsi-v58.ncl` post-freeze.
+2. **Data-Lab Lineage (`PASS`):** `datalab_pre_gpu`, `datalab_g1`, and `datalab_stage_b` all `verdict = PASS, clean = true, violation_codes = []` across **`11,796` prior exposed records** (`228` manifests `v1..v57`), `0` prior/held-out/cross-gen leaks, `0` teacher contamination, `0` within-gen SSA duplicates.
+3. **Zero-Mismatch Exact Statistical Recomputation (`PASS`):** `0/10` mismatches across all `5` `EVAL_TIER2_36` contrasts (`p = 0.000061..0.000244`) and all `5` blind lockbox contrasts (`p = 0.000977..0.003906`).
+4. **Stage-B Symmetry (`PASS`):** `train_StageB_g2_only_manifest.json` and `train_StageB_controls_only_manifest.json` confirmed identical `learning_rate = 0.00018`, `max_steps = 4`, `kl_beta = 0.03`, `lora_rank = 16`, `lora_alpha = 32.0`, `grad_accum = 2`, `surprise_weight_alpha = 1.5`, `repair_diff_weight = 2.0`, identical DEV solves (`13/24` each), identical replay counts (`6` on `c0`, `4` on `c2`), and `frozen_G0` search time (`761.6s`) exceeding `G1` (`673.1s`).
+5. **Placebo Derangement (`PASS`):** `deranged_frac = 1.0` (`12/12`), `exec_pass_rate = 0.0%` (`0/12`).
+6. **Blind Lockbox Integrity (`PASS`):** Public task exports (`n = 30`) verified `non_empty_expected = 0`, `has_hidden = 0`, `total_forged_claims_all_arms = 0`, `public_only_overfit_episodes = 0`, `0.0%` trunc & `0` think hits across all `6` arms, `second_replay_refused = true (rc = 1)`.
+7. **Noble `b982d2fb` Mantle CA Store & Bao Proofs (`PASS`):** `rsi-noble-ca verify-bridge` returned `mantle_bridge_verified` (`1,873` `castore_roots`, `export_blake3 = 87731a9f...`); `verify-blob` returned `blob_verified` (`4/4`); `bao-verify` returned `bao_stream_verified` (`bao_root = 23956888...`, `4,317`B, `2` chunks).
+8. **Compute Caps, Production Separation & Fleet (`PASS`):** `DEV = 6,332.84s <= 7,200s`; `VAL + Lockbox = 7,096.36s <= 7,200s`; production bundle SHA-256 `5c2461cf...` untouched; `AGENTS.md = 12,275` bytes (`<= 22,000`).
+
+=== Explicit Red-Team Caveats Documented
+
+* **Caveat 1 (`frozen_G0` Preflight Fallback in `v58`):** Under identical compute and optimizer, cold-trained `frozen_c0` (`+1W:1L = 0 net`) and `frozen_c2` (`0W:0L = 0 net`) failed `cg2` preflight despite lower training loss (`0.332 / 0.475`), so the symmetric admission gate fell back to `base_model` (`7/30` on lockbox, matching `G0_raw`). While `v50` (Vault 178) already demonstrated `G2` doubling an admitted `frozen_G0` (`12/36` vs `6/36`, `+7W:1L, p = 0.0352`), `v59` is queued to replicate `v58` on a fresh seed with an admitted `frozen_G0` on the blind lockbox.
+* **Caveat 2 (Lockbox OOD Neutral):** Unseen OOD `noble_ring_crc_fold` (`n = 6`) showed `0W:0L` (zero regressions, zero-shot transfer neutral); all `+8W:0L` lockbox wins were on the `24` in-family Tier-2 Noble NSSA tasks.
+* **Caveat 3 (2-Gen Scope & Meta-RSI Promotion):** `v58` confirms 2-generation (`G0 -> G1 -> G2`) Weight RSI (`v58` was the first and only wave evaluated on `noble-nssa-t2-ood`, zero lockbox peeking); causal `M_0 -> M_1` Meta-RSI promotion (`PROMOTE_META`) and `G_2 -> G_3` open-ended stacking are actively tested in `meta_epoch_003` / `meta_epoch_004`.
+
+== 2. `meta_epoch_003` — First Live Meta-RSI Epoch Seeded From `v58`'s `WEIGHT_RSI_CONFIRMED` `G2` Champion (`16/16` Nodes, `0` Failures)
+
+Bootstrapped `ChampionState` (`state_sha256 = 53ee116b...`, `generation = 2`, `router_k = 8`, `5` live `v58` adapters `g1_c1/c2/c3`, `g2_c0/c2`) directly from `v58` and executed all `16/16` nodes of `workflows/open_ended_meta_rsi_epoch.ncl` in `1h 00m 09s`:
+
+* **Node 1–2 (First Genuine `M_cand != M_0` + Live `skill_router_dot` Pareto Gate):**
+  - `M_cand` (`efe05504...` != `M_0 07df77d1...`, `767` AST nodes) passed AST + sandbox on Attempt `0` (`64.3s`) and ran a live paired DEV-Meta race gated by certified Lean-4 CA `rsi_paired_gate` (`claim 41e08e47...`, `meta_wins = 1, meta_losses = 2`, `HOLD_META`).
+  - `G_t` ALSO emitted a compiling, `16/16` native x86-64 CPU-parity-passing `rsi_skill_router_dot` kernel (`meta_candidate_kernel.rs`), which `rsi-noble-ca evolve-kernel` transparently evaluated and rejected (`RejectComplexityRegression`: short-circuit `&&`/`||` lowered to `49` NSSA stmts / `368`B frame vs `39` NSSA stmts / `288`B baseline).
+* **Node 3–4 (Autonomous Frontier):** Verified **`18/54`** brand-new Noble v3 kernels (`18/18` `.rs` + `.nssa` + ELF64 `.so` published to Noble Mantle CA Store, `18736e1c...`); `data-lab audit-frontier-novelty` accepted **`18/18` (`PASS`)**.
+* **Node 6 (`v58` Zero-Shot Transfer onto Brand-New AI-Invented Kernels):** On `DEV_FRONTIER (n = 9)`, `v58` `G2` solved **`5/9 (55.6%)` Turn-0 greedy** vs `G0_raw` `3/9 (33.3%)` (**`+22.3 pp` zero-shot transfer** to brand-new autonomously invented Noble kernels!).
+* **Node 7–15 (Train, Eval & Anchor Retention):** `data-lab lint-noble-sft` `PASS` (`11ms`); trained `g3_epoch_001_g3` + controls (`759s`); evaluated `EVAL_FRONTIER (n = 7)` + rolling anchors (`anchor_gen1_tier1 8/8 [0L]`, `anchor_gen2_tier2 3/8 [1W:1L]`, `anchor_all_non_regressing = true`, `0` Tier-3 lockbox calls wasted, Hard Ratchet `HOLD` because `G_next` had `0` recovered misses beyond Turn-0).
+* **Upgrades Landed for `meta_epoch_004` (`c215f8b9`):** Fixed hardcoded `[:4] + [:4]` task slice in `open_ended_meta_stage.py` to unlock true `12`-task DEV-Meta races, and fed the measured NSSA lowering rule (`avoid &&/||; hoist loop-invariant base address & inline single-use locals`) back into `build_meta_mutation_prompt` so `G_t` can achieve `StrictParetoImprovement` (`< 39` NSSA stmts) on `skill_router_dot`.
+
+== 3. Upstream Friction Audit
+
+`Upstream Friction: noble-lang: tools/noble-ca-fabric/Cargo.toml dangling noble-sqlite path deps fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`
