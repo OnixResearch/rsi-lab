@@ -604,7 +604,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             t0_ok[tid] = ok0
             if ok0:
                 rep_ok[tid] = True
-                code0 = _extract_rust_block(g0.text)
+                code0 = nv3.strip_dead_shadowed_for_inits(_extract_rust_block(g0.text))
                 sft_rows.append(
                     {
                         "record_id": f"{arm_name}_{tid}_t0",
@@ -645,7 +645,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 okr, errr = _eval_frontier_task_code(task, gr.text, noble_bin=noble_bin, use_hidden=True)
                 if okr:
                     solved_rep = True
-                    coder = _extract_rust_block(gr.text)
+                    coder = nv3.strip_dead_shadowed_for_inits(_extract_rust_block(gr.text))
                     sft_rows.append(
                         {
                             "record_id": f"{arm_name}_{tid}_fix_t{turn}",

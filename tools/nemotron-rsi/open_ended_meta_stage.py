@@ -181,7 +181,10 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
             if not audit.ok:
                 reject_reasons.append(f"{audit.error_code}:{audit.detail[:120]}")
                 continue
-            if audit.source_sha256 == hashlib.sha256(parent_src.encode("utf-8")).hexdigest():
+            if (
+                hashlib.sha256((py_src.strip() + "\n").encode("utf-8")).hexdigest()
+                == hashlib.sha256((parent_src.strip() + "\n").encode("utf-8")).hexdigest()
+            ):
                 reject_reasons.append("E_META_IDENTICAL_TO_PARENT")
                 continue
             try:
