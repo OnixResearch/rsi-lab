@@ -1,0 +1,96 @@
+= Vault 178: `Nemotron-NobleV3-RSI-v50` — Cross-Skill `G1 -> G2` Warm-Start Shatters Deadlock (`5/5` Berger IUT Sweep `12/36` vs `6/36` `frozen_G0`, `p <= 0.0352`)
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-25
+* **Commit (Pre-VAL Freeze):** `7c21f52b` (`workflows/nemotron-noblev3-rsi-v50.ncl`, `docs/prereg/2026-12-25-nemotron-noblev3-rsi-v50.md`)
+* **Corpus:** Fresh disjoint seed `2028115401`, **`196` prior manifests (`v1..v49` × 4 splits) excluded** via `data-lab audit-multigen-lineage` (`0` overlap violations).
+* **Verdict:** **`HOLD` (Missed `PROMOTE` + Blind External Lockbox by literally `1` single Tier-1 item: `all_5_contrasts_pass = true` on `EVAL_TIER2_36`, `0L` on all retention/OOD suites, `EVAL_TIER1_16 +1W:0L` vs `net >= 2`)**
+
+== 1. Headline Result: `--cross-skill-g1-warmstart` Cured the `v38..v42` Deadlock on Its First Full Evaluation
+
+Across `v38..v42`, `c0` (`q4_dot`) was rejected in Stage A so `g2_c0` trained cold (`init = None`, cloning `frozen_c0`), tying `frozen_G0` (`11/36 vs 11/36` in `v42`). In `v50`, `--cross-skill-g1-warmstart` (`select_stage_b_g1_init`) warm-started `g2_c0` from Stage-A's highest-DEV-gain admitted adapter (`g1_c3`, `cross_skill_best_g1`) while `frozen_G0` remained strictly cold (`init = None`) and `placebo_shuffled` received the identical `g1_init` with shuffled targets.
+
+**Result:** `G2` **DOUBLED** `frozen_G0` (`12/36` vs `6/36`, `+7W:1L, p = 0.035156`) and swept **ALL `5/5` Berger IUT causal contrasts (`all_5_contrasts_pass = true`)** within budget (`DEV = 6,584.8s <= 7,200s`, `VAL = 4,843.5s <= 7,200s`, leaving `2,356.5s` headroom for the `~1,780s` blind external lockbox!).
+
+== 2. Complete Measured Scoreboard (`B = 1`, `temp = 0.0`, `0.0%` Truncation, `0` Think Hits)
+
+[cols="2,1,1,1,1"]
+|===
+| Split / Contrast | `G2` | Control / Baseline | Paired `W:L` | Exact One-Sided `p` / Gate
+
+| **Stage A `DEV_GUARD_48`** (`admitted = [1, 2, 3]`)
+| `G1`
+| `G0_raw`
+| `+7W:1L`
+| `p = 0.035156` (**PASS**)
+
+| **Stage B `cg2` Preflight** (`g2_c0` `init=g1_c3`, `g2_c2` `init=g1_c2`)
+| `g2_c0` `+3W:0L`, `g2_c2` `+3W:0L`
+| `G1` / `G0`
+| `+6W:0L`
+| **PASS** (`loss 0.713 / 0.2255` vs `frozen 0.8232 / 0.2640`)
+
+| **`EVAL_TIER2_36` vs `G0_raw`**
+| **12/36 (33.3%)**
+| 0/36 (0.0%)
+| **+12W:0L**
+| **`p = 0.000244` (PASS)**
+
+| **`EVAL_TIER2_36` vs `G1`**
+| **12/36 (33.3%)**
+| 0/36 (0.0%)
+| **+12W:0L**
+| **`p = 0.000244` (PASS)**
+
+| **`EVAL_TIER2_36` vs `frozen_G0`**
+| **12/36 (33.3%)**
+| 6/36 (16.7%)
+| **+7W:1L**
+| **`p = 0.035156` (PASS)**
+
+| **`EVAL_TIER2_36` vs `placebo_shuffled`**
+| **12/36 (33.3%)**
+| 1/36 (2.8%)
+| **+11W:0L**
+| **`p = 0.000488` (PASS)**
+
+| **`EVAL_TIER2_36` vs `placebo_wrong_route`**
+| **12/36 (33.3%)**
+| 1/36 (2.8%)
+| **+12W:1L**
+| **`p = 0.001709` (PASS)**
+
+| **`EVAL_TIER1_16` (Continual Retention)**
+| **9/16 (56.3%)**
+| `G0` 8/16, `G1` 9/16
+| `+1W:0L vs G0`, `0W:0L vs G1`
+| Zero forgetting (`0L`), missed `net_vs_G0 >= 2` by `1` item
+
+| **`EVAL_OOD_16`**
+| **6/16 (37.5%)**
+| `G0` 6/16
+| `0W:0L`
+| **PASS (`ood_ok = true`)**
+
+| **`RET_CODING_48` & `OOF_CHAT_64`**
+| **48/48 (100%)**, **41/64**
+| `G0` 48/48, 41/64
+| `0L`, `0L`
+| **PASS (`retention_ok = true`)**
+|===
+
+== 3. Noble `b982d2fb` Mantle CA Store Receipts (Live)
+
+* **Stage-A Certified Native Gate:** Triple-kernel certified `rsi_paired_gate` ELF64 `.so` loaded from Mantle CA Store (`lean4.35+nanoda-8MB+con-ron-verified+leanchecker-paranoid`).
+* **Back-to-Back `EVAL_TIER1_16` Parity Hygiene:** `0` parity flips across all 21 Lattice nodes (`21/21` succeeded, `0` failures).
+* **Mantle CA Store Blobs Published & Verified:**
+  * `router_g1`: `22bd34d9d867d5c10842733b93ec0c1a52994d01645ce5fb44784ded64d37078`
+  * `router_g2`: `ce972f2e70fbc472db909fb145954cf4db5f3e82cf0d80403f5f710d778a9553`
+  * `stage_b_eval_confirm`: `213bf6111967cb9210fef2655e9e43e76acb91209b605e982b01f36a445a5018`
+  * `mantle_bridge`: `mantle_bridge_exported_and_verified` (`1,751` `castore_roots`, `export_blake3 = 62f15f4edf49af319e9f9f5d1bebe036e401ecf8ce4af84263f70bb0668c8dc5`).
+
+== 4. Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** Latest campaign verdict `HOLD` (`v50`, Sprint 76 — `5/5` Berger IUT pass, 1 Tier-1 item shy of `PROMOTE`, `0` lockbox calls spent); remaining `α` budget `0.0` spent (`sleep_consolidation` disjoint); `no_advance_streak = 0` (production Harbor/Rust bundle untouched).
+* **Upstream Friction:** `noble-lang: tools/noble-ca-fabric/Cargo.toml dangling noble-sqlite path deps fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`
