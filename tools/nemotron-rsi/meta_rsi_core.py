@@ -607,9 +607,12 @@ def build_meta_mutation_prompt(
     if target_kernel_name and target_kernel_source:
         kernel_part = (
             f"\n\nPART 2 — Self-Hosted Noble Loop Kernel Optimization (`{target_kernel_name}`):\n"
-            "ALSO emit one ```rust block with a strictly shorter/fewer-NSSA-statement equivalent "
-            "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity "
-            "(for example, collapse redundant `if best_cluster < 0i64` / `else if dot > best_score` branches into a single `if dot >= threshold && (best_cluster < 0i64 || dot > best_score)` or simpler integer indexing):\n"
+            "ALSO emit one ```rust block with a strictly fewer-NSSA-statement equivalent "
+            "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity.\n"
+            "Measured Noble NSSA lowering rule (from prior DEV kernel evolution receipt): "
+            "Do NOT use `&&`/`||` (short-circuit operators expand to MORE NSSA statements: 39 -> 49). "
+            "Instead, hoist loop-invariant expressions like `let base: u64 = (c & 3u64) << 4u64;` outside the inner `for d` loop, "
+            "eliminate redundant single-use locals (`qv`, `cv`), and minimize temporary `let` bindings so NSSA statement count drops strictly below `39`:\n"
             f"```rust\n{target_kernel_source.strip()}\n```\n"
         )
     return (

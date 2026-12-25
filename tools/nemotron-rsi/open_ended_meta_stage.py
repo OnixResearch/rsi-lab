@@ -310,15 +310,16 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
             prior_manifests=(),
             tier1_families=nv3.NOBLE_T1_FAMILIES,
             tier2_families=nv3.NOBLE_T2_FAMILIES,
-            g1_per_family=2,
-            g2_per_family=2,
+            g1_per_family=3,
+            g2_per_family=3,
             cg1_per_family=1,
             cg2_per_family=1,
             guard_per_family=1,
             eval_t2_per_family=1,
         )
         # Disjoint DEV-Meta benchmark mixing Tier-1 & Tier-2 tasks
-        meta_tasks = list(corpus.dev_search_g1_64[:4]) + list(corpus.dev_search_g2_40[:4])
+        half = max(1, int(args.meta_val_tasks) // 2)
+        meta_tasks = list(corpus.dev_search_g1_64[:half]) + list(corpus.dev_search_g2_40[: int(args.meta_val_tasks) - half])
         meta_tasks = meta_tasks[: max(2, int(args.meta_val_tasks))]
         pair_codes: list[int] = []
 
