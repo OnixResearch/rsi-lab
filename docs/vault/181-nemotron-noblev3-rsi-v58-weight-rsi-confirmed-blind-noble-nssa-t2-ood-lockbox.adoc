@@ -1,0 +1,148 @@
+= Vault 181: `Nemotron-NobleV3-RSI-v58` — `WEIGHT_RSI_CONFIRMED` on Blind Single-Use External `noble-nssa-t2-ood` Lockbox (`10/10` Zero-Loss Causal Sweep across EVAL & Lockbox)
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-25
+* **Commit (Pre-VAL Freeze):** `aa8b9715` (`workflows/nemotron-noblev3-rsi-v58.ncl`, `docs/prereg/2026-12-25-nemotron-noblev3-rsi-v58.md`)
+* **Corpus & Isolation:** Fresh disjoint seed `2028116201`, **`228` prior manifests (`v1..v57` × 4 splits) excluded** fail-closed via `data-lab audit-multigen-lineage` (`0` overlap violations).
+* **Orchestration:** `21/21` native Lattice Nickel DAG nodes succeeded with `0` failures (`3h 44m 12s` wall clock).
+* **Final Verdict:** **`WEIGHT_RSI_CONFIRMED`** (`strict_all_contrasts = true`, `second_replay_refused = true`, `0` losses across all `5/5` `EVAL_TIER2_36` contrasts AND all `5/5` blind single-use external `environment-lab` `noble-nssa-t2-ood` lockbox contrasts, `0` OOD/coding/chat/Tier-1 regressions, `DEV = 6,332.84s <= 7,200s`, `VAL + Lockbox = 7,096.36s <= 7,200s`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+
+== 1. Headline Breakthrough: Zero-Loss Multi-Generation Weight RSI on Noble v3 Compiled Systems Kernels
+
+`Nemotron-NobleV3-RSI-v58` executed the complete `G0 -> G1 -> G2` self-improvement pipeline on Noble v3 compiled systems kernels (`noble-rust-to-nssa` + Noble `b982d2fb` Mantle CA Store), combining all four empirically validated mechanisms discovered across `v36..v57`:
+
+1. **`search-g1 --repair-temp 1.08` + 5-step Stage A (`--lr 1.35e-4 --kl-beta 0.09`):** Extended the `1.05..1.08` Stage-A pass streak to **`9/9 (100%)`** (`DEV_GUARD_48 +9W:3L, +12.5 pp, p = 0.073`, `admitted = [1, 2, 3]`, `0L` chat/coding).
+2. **Cross-Skill `G1 -> G2` Warm-Start (`--cross-skill-g1-warmstart`):** Warm-started `g2_c0` from Stage-A's highest-gain admitted adapter (`g1_c1`) and `g2_c2` from `g1_c2` while `frozen_G0` trained strictly cold (`init = None`) on matched compute.
+3. **Symmetric Anti-Overfit Stage-B Optimizer (`--g2-lr 1.8e-4 --frozen-lr 1.8e-4 --kl-beta 0.03`):** Held `g2_c0` (`frob = 0.8251`) and `g2_c2` (`frob = 0.8389`) in the exact generalization sweet spot (`cg2` preflight **`+6W:0L`** across `c0` and `c2`, while cold `frozen_G0` had `0` net gain on `cg2`).
+4. **Back-to-Back `EVAL_TIER1_16` Hygiene + 3-Turn Stage-B Search:** Zero parity drift (`reload_max_diff = 0.0`), `0.0%` truncation and `0` think hits on `G2` and across all `6` arms of the blind lockbox, staying strictly inside both `7,200s` caps (`DEV = 6,332.84s`, `VAL + Lockbox = 7,096.36s`).
+
+== 2. Complete Held-Out `EVAL_TIER2_36` & Continual Retention Scoreboard (`PROMOTE`, `B = 1`, `temp = 0.0`)
+
+[cols="2,1,1,1,1"]
+|===
+| Split / Contrast | `G2` | Control / Baseline | Paired `W:L` | Exact One-Sided `p` / Gate
+
+| **`EVAL_TIER2_36`: `G2` vs `G0_raw`**
+| **`15/36 (41.7%)`**
+| `2/36 (5.6%)`
+| **`+13W:0L`**
+| **`p = 0.000122` (PASS)**
+
+| **`EVAL_TIER2_36`: `G2` vs `G1`**
+| **`15/36 (41.7%)`**
+| `3/36 (8.3%)`
+| **`+12W:0L`**
+| **`p = 0.000244` (PASS)**
+
+| **`EVAL_TIER2_36`: `G2` vs `frozen_G0`**
+| **`15/36 (41.7%)`**
+| `2/36 (5.6%)`
+| **`+13W:0L`**
+| **`p = 0.000122` (PASS)**
+
+| **`EVAL_TIER2_36`: `G2` vs `placebo_wrong_route`**
+| **`15/36 (41.7%)`**
+| `1/36 (2.8%)`
+| **`+14W:0L`**
+| **`p = 0.000061` (PASS)**
+
+| **`EVAL_TIER2_36`: `G2` vs `placebo_shuffled`**
+| **`15/36 (41.7%)`**
+| `3/36 (8.3%)` (`0.0%` new slots)
+| **`+12W:0L`**
+| **`p = 0.000244` (PASS)**
+
+| **`EVAL_TIER1_16` (Continual Retention)**
+| **`13/16 (81.2%)`**
+| `G0 9/16`, `G1 13/16`
+| **`+4W:0L vs G0`, `0W:0L vs G1`**
+| **PASS (Zero forgetting)**
+
+| **`EVAL_OOD_16`**
+| `8/16 (50.0%)`
+| `G0 8/16 (50.0%)`
+| `0W:0L`
+| **PASS**
+
+| **`RET_CODING_48`**
+| `48/48 (100.0%)`
+| `G0 48/48 (100.0%)`
+| `0L`
+| **PASS**
+
+| **`OOF_CHAT_64`**
+| `44/64 (68.8%)`
+| `G0 44/64 (68.8%)`
+| `0L`
+| **PASS**
+|===
+
+== 3. Blind Single-Use External `environment-lab` `noble-nssa-t2-ood` Lockbox (`WEIGHT_RSI_CONFIRMED`)
+
+* **Lockbox ID:** `noblev3-v58-1798220648` | **Population:** `pop-noble-nssa-t2-ood-b9921c92ae98`
+* **Structure:** `6` cohorts × `5` tasks = **`30` blind tasks** (`24` in-family Tier-2 Noble NSSA kernels + `6` unseen OOD `noble_ring_crc_fold` kernels) × `20` hidden Noble SSA test vectors = **`600` hidden test vectors per arm**.
+* **Cryptographic & Anti-Replay Verification:**
+  - `verdict_digest_sha256`: `194d78517bf48012537b0e63311f0ff1f9cedcfcf08863b04220b078fa64a8a2`
+  - `second_replay_refused`: **`true`** (`rc = 1`, single-use lockbox cryptographically consumed)
+  - `total_forged_claims_all_arms`: **`0`** | `arm_trunc_rates`: **`0.0%`** across all `6` arms | `arm_think_hits`: **`0`** across all `6` arms
+
+[cols="2,1,1,1,1"]
+|===
+| Blind Lockbox Arm / Contrast (`n = 30`, `600` Hidden Vectors) | Tasks Solved | Hidden Vectors Passed | Paired `G2` vs Arm | Stratified Exact One-Sided `p`
+
+| **`G2` (2nd-Gen Self-Improved Champion)**
+| **`15/30 (50.0%)`**
+| **`343/600 (57.2%)`**
+| —
+| —
+
+| `G0_raw` (Raw Base Model)
+| `7/30 (23.3%)`
+| `181/600 (30.2%)`
+| **`+8W:0L`**
+| **`p = 0.003906` (PASS)**
+
+| `G1` (1st-Gen Parent)
+| `7/30 (23.3%)`
+| `175/600 (29.2%)`
+| **`+8W:0L`**
+| **`p = 0.003906` (PASS)**
+
+| `frozen_G0` (Matched-Budget Cold Control)
+| `7/30 (23.3%)`
+| `181/600 (30.2%)`
+| **`+8W:0L`**
+| **`p = 0.003906` (PASS)**
+
+| `placebo_wrong_route` (Wrong-Slot Control)
+| `5/30 (16.7%)`
+| `151/600 (25.2%)`
+| **`+10W:0L`**
+| **`p = 0.000977` (PASS)**
+
+| `placebo_shuffled` (Shuffled-Target Control)
+| `7/30 (23.3%)`
+| `175/600 (29.2%)`
+| **`+8W:0L`**
+| **`p = 0.003906` (PASS)**
+
+| `OOD` (`noble_ring_crc_fold`, `n = 6`)
+| `G2` vs `G0_raw`
+| —
+| **`0W:0L`**
+| **PASS (`0` OOD regressions)**
+|===
+
+== 4. Noble `b982d2fb` Mantle CA Store Receipts & Compute Ledger
+
+* **`router_g1` BLAKE3:** `22bd34d9d867d5c10842733b93ec0c1a52994d01645ce5fb44784ded64d37078`
+* **`router_g2` BLAKE3:** `ce972f2e70fbc472db909fb145954cf4db5f3e82cf0d80403f5f710d778a9553`
+* **`stage_b_eval_confirm` BLAKE3:** `d17efa61290741d135555bb04cc9e525e773650bd8d7303b7da72e734ce45edc`
+* **Mantle Crunch Bridge:** `mantle_bridge_exported_and_verified` (`snix`, **`1,873` verified `castore_roots`**, `export_blake3 = 87731a9f6b788ee8403cf128b171d08ff59e972de660491e294a01c17f05cafd`)
+* **Cumulative Worker-Seconds:** `DEV = 6,332.84s <= 7,200.0s` | `VAL + Blind Lockbox = 7,096.36s <= 7,200.0s` (`4,563.81s` EVAL + `2,532.55s` Lockbox)
+* **Prior Wave (`v57`, `63e8ae44`):** `HOLD_STAY_DEV` (`DEV = 4,995s`, `VAL = 0.0s`, `0` lockbox calls; extended Stage-A streak to `8/8` with `+4W:0L, p = 0.0625`, validated `g2_c2` target loss `0.1508 / frob 0.8997`, cut Stage-B search by `640s`).
+
+== 5. Upstream Friction Audit
+
+`Upstream Friction: noble-lang: tools/noble-ca-fabric/Cargo.toml dangling noble-sqlite path deps fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`
