@@ -625,6 +625,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
             ood_cal_prompts=ood_cal,
             k_g2=k_new,
             seed=20280000 + int(plan["epoch_index"]),
+            freeze_prior_slots=True,
         )
         # Strictly DEV-only prior-safe per-slot margins so new G3+ centroids NEVER poach prior anchor slots!
         prior_score_rows = [exp_router.raw_scores(p) for p in prior_prompts]
@@ -633,7 +634,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
             k_before=prior_router.k,
             k_after=exp_router.k,
             base_tau=exp_router.threshold_tau,
-            margin=0.03,
+            margin=0.05,
         )
         exp_router = exp_router.with_slot_thresholds(slot_taus)
         exp_path = ws / "router_expanded_prelim.json"

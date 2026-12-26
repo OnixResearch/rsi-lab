@@ -114,7 +114,7 @@ class TestOpenEndedMultidomain(unittest.TestCase):
             "}\n"
         )
         vars_out = oem.expand_noble_family_variants(
-            base_spec="Fold len bytes with P_A and P_B.",
+            base_spec="Fold len bytes with P_A=17u64 and P_B=5u64.",
             base_source=base_rs,
             base_fn_name="noble_fam_01",
             param_pairs=[(11, 3), (29, 7), (43, 13)],
@@ -122,6 +122,11 @@ class TestOpenEndedMultidomain(unittest.TestCase):
         self.assertEqual(len(vars_out), 3)
         self.assertIn("let P_A: u64 = 29u64;", vars_out[1]["source"])
         self.assertIn("let P_B: u64 = 7u64;", vars_out[1]["source"])
+        # Regression: SPEC must NEVER contradict variant P_A/P_B values!
+        self.assertNotIn("P_A=17u64", vars_out[1]["spec"])
+        self.assertNotIn("P_B=5u64", vars_out[1]["spec"])
+        self.assertIn("P_A=29u64", vars_out[1]["spec"])
+        self.assertIn("P_B=7u64", vars_out[1]["spec"])
 
         # Prior-safe slot thresholds prevent new slots 8..10 from poaching prior prompts!
         prior_scores = [

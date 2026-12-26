@@ -381,6 +381,7 @@ class UnsupervisedSkillRouter:
         min_alignment_cos: float = 0.85,
         min_assignment_agreement: float = 0.95,
         max_iters: int = 40,
+        freeze_prior_slots: bool = False,
     ) -> tuple["UnsupervisedSkillRouter", dict[str, Any]]:
         """Generation-staged unsupervised router expansion (`K_1 -> K_1 + K_2`, zero family labels).
 
@@ -411,6 +412,11 @@ class UnsupervisedSkillRouter:
             for tk, cnt in df.items()
             if cnt >= 2 and cnt <= max(2, int(0.90 * n_all))
         }
+        if freeze_prior_slots:
+            # Preserve exact prior IDF weights for all existing tokens so prior slots 0..k_g1-1
+            # experience ZERO vocabulary/cosine drift on previously mastered anchor skills!
+            for tk, w in prior_router.idf.items():
+                idf[tk] = float(w)
         if not idf:
             raise RoutedSkillError("E_ROUTER_EMPTY_VOCAB", "Empty shared TF-IDF vocabulary")
 
@@ -466,32 +472,38 @@ class UnsupervisedSkillRouter:
                     cents[c] = _l2_normalize(acc)
             return cents, asgn
 
-        init_g1 = [_l2_normalize({tk: w for tk, w in c.items() if tk in idf}) for c in prior_router.centroids]
-        cents_g1, asgn_g1_raw = _spherical_kmeans(vecs_g1, k_g1, init_g1, seed)
+        if freeze_prior_slots:
+            cents_g1_aligned = [dict(c) for c in prior_router.centroids]
+            alignment_mean_cos = 1.0
+            exact_agreement = 1.0
+            best_perm = tuple(range(k_g1))
+        else:
+            init_g1 = [_l2_normalize({tk: w for tk, w in c.items() if tk in idf}) for c in prior_router.centroids]
+            cents_g1, asgn_g1_raw = _spherical_kmeans(vecs_g1, k_g1, init_g1, seed)
 
-        # Exact Hungarian alignment of G1 centroids to prior_router
-        prior_asgn = [
-            max(range(k_g1), key=lambda c: (prior_router.raw_scores(p)[c], -c))
-            for p in dev_prompts_g1
-        ]
-        best_perm: tuple[int, ...] = tuple(range(k_g1))
-        best_sum = -1e9
-        for perm in itertools.permutations(range(k_g1)):
-            s = sum(_cosine_sparse(cents_g1[perm[old_id]], prior_router.centroids[old_id]) for old_id in range(k_g1))
-            if s > best_sum:
-                best_sum = s
-                best_perm = perm
-        alignment_mean_cos = best_sum / float(k_g1)
-        inv_perm = {new_id: old_id for old_id, new_id in enumerate(best_perm)}
-        aligned_asgn_g1 = [inv_perm[a] for a in asgn_g1_raw]
-        exact_agreement = sum(1 for a, b in zip(aligned_asgn_g1, prior_asgn) if a == b) / float(len(prior_asgn))
-        if alignment_mean_cos < min_alignment_cos or exact_agreement < min_assignment_agreement:
-            raise RoutedSkillError(
-                "E_CLUSTER_ALIGNMENT_DRIFT",
-                f"Router_1->Router_2 alignment failed: mean_cos={alignment_mean_cos:.4f} (<{min_alignment_cos}) "
-                f"or agreement={exact_agreement:.4f} (<{min_assignment_agreement})",
-            )
-        cents_g1_aligned = [cents_g1[best_perm[old_id]] for old_id in range(k_g1)]
+            # Exact Hungarian alignment of G1 centroids to prior_router
+            prior_asgn = [
+                max(range(k_g1), key=lambda c: (prior_router.raw_scores(p)[c], -c))
+                for p in dev_prompts_g1
+            ]
+            best_perm = tuple(range(k_g1))
+            best_sum = -1e9
+            for perm in itertools.permutations(range(k_g1)):
+                s = sum(_cosine_sparse(cents_g1[perm[old_id]], prior_router.centroids[old_id]) for old_id in range(k_g1))
+                if s > best_sum:
+                    best_sum = s
+                    best_perm = perm
+            alignment_mean_cos = best_sum / float(k_g1)
+            inv_perm = {new_id: old_id for old_id, new_id in enumerate(best_perm)}
+            aligned_asgn_g1 = [inv_perm[a] for a in asgn_g1_raw]
+            exact_agreement = sum(1 for a, b in zip(aligned_asgn_g1, prior_asgn) if a == b) / float(len(prior_asgn))
+            if alignment_mean_cos < min_alignment_cos or exact_agreement < min_assignment_agreement:
+                raise RoutedSkillError(
+                    "E_CLUSTER_ALIGNMENT_DRIFT",
+                    f"Router_1->Router_2 alignment failed: mean_cos={alignment_mean_cos:.4f} (<{min_alignment_cos}) "
+                    f"or agreement={exact_agreement:.4f} (<{min_assignment_agreement})",
+                )
+            cents_g1_aligned = [cents_g1[best_perm[old_id]] for old_id in range(k_g1)]
 
         # Fit K_2 new centroids on DEV_SEARCH_G2 inside the shared vocabulary
         cents_g2, _ = _spherical_kmeans(vecs_g2, k_g2, None, seed + 17)
@@ -499,12 +511,15 @@ class UnsupervisedSkillRouter:
         k_total = k_g1 + k_g2
 
         # Leak-free OOD threshold calibration strictly on DEV prompts + DEV_OOD_CAL margin midpoint
-        tmp = cls(k=k_total, idf=idf, centroids=all_centroids, threshold_tau=0.0)
-        ood_max_cos = [max(tmp.raw_scores(p)) for p in ood_cal_prompts]
-        in_max_cos = [max(tmp.raw_scores(p)) for p in all_prompts]
-        p95_ood = _quantile(ood_max_cos, 0.95)
-        p05_in = _quantile(in_max_cos, 0.05)
-        tau = max(0.16, min(0.45, max(p95_ood + 0.08, 0.5 * (p95_ood + p05_in))))
+        if freeze_prior_slots:
+            tau = float(prior_router.threshold_tau)
+        else:
+            tmp = cls(k=k_total, idf=idf, centroids=all_centroids, threshold_tau=0.0)
+            ood_max_cos = [max(tmp.raw_scores(p)) for p in ood_cal_prompts]
+            in_max_cos = [max(tmp.raw_scores(p)) for p in all_prompts]
+            p95_ood = _quantile(ood_max_cos, 0.95)
+            p05_in = _quantile(in_max_cos, 0.05)
+            tau = max(0.16, min(0.45, max(p95_ood + 0.08, 0.5 * (p95_ood + p05_in))))
         router = cls(
             k=k_total,
             idf=idf,

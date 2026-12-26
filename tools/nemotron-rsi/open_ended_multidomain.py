@@ -406,6 +406,10 @@ def parse_and_expand_python_family(
     return variants, "OK"
 
 
+_NOBLE_SPEC_PA_RE = re.compile(r"\bP_A\s*=\s*\d+(?:u64)?\b")
+_NOBLE_SPEC_PB_RE = re.compile(r"\bP_B\s*=\s*\d+(?:u64)?\b")
+
+
 def expand_noble_family_variants(
     *,
     base_spec: str,
@@ -414,7 +418,11 @@ def expand_noble_family_variants(
     param_pairs: Sequence[tuple[int, int]],
 ) -> list[dict[str, Any]]:
     """Expand a parameterized Noble v3 kernel containing `let P_A: u64 = ...u64;` / `let P_B: u64 = ...u64;`
-    into structurally coherent family variants with distinct `(P_A, P_B)` constants."""
+    into structurally coherent family variants with distinct `(P_A, P_B)` constants.
+
+    Updates any literal `P_A=...` / `P_B=...` inside `base_spec` so the variant prompt NEVER
+    contradicts its own parameterized constants!
+    """
     matches = list(_NOBLE_PARAM_RE.finditer(base_source))
     found_names = {m.group(2) for m in matches}
     if not ({"P_A", "P_B"} <= found_names):
@@ -426,7 +434,9 @@ def expand_noble_family_variants(
             return f"{m.group(1)}{val}u64{m.group(4)}"
 
         v_src = _NOBLE_PARAM_RE.sub(_sub, base_source)
-        v_spec = f"{base_spec.strip()} (Variant parameters: P_A={int(pa)}u64, P_B={int(pb)}u64.)"
+        spec_clean = _NOBLE_SPEC_PA_RE.sub(f"P_A={int(pa)}u64", base_spec.strip())
+        spec_clean = _NOBLE_SPEC_PB_RE.sub(f"P_B={int(pb)}u64", spec_clean)
+        v_spec = f"{spec_clean} (Variant parameters: P_A={int(pa)}u64, P_B={int(pb)}u64.)"
         out.append(
             {
                 "variant_idx": idx,

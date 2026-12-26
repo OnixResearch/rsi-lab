@@ -75,7 +75,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "--attempts \"${RSI_META_ATTEMPTS:-6}\" --meta-candidates \"${RSI_META_CANDIDATES:-3}\" "
       ++ "--meta-screen-tasks \"${RSI_META_SCREEN_TASKS:-6}\" "
-      ++ "--kernel-repair-turns \"${RSI_META_KERNEL_REPAIR_TURNS:-4}\" "
+      ++ "--kernel-repair-turns \"${RSI_META_KERNEL_REPAIR_TURNS:-6}\" "
       ++ "--budget-calls \"${RSI_META_BUDGET_CALLS:-3}\" "
       ++ "--turn1-temp \"${RSI_META_TURN1_TEMP:-0.0}\" --turn2-temp \"${RSI_META_TURN2_TEMP:-0.35}\" "
       ++ "--target-kernel \"${RSI_META_TARGET_KERNEL:-skill_router_dot}\" "

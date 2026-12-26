@@ -1,0 +1,26 @@
+= Vault Note 190: Live `meta_epoch_009` (`22/22` Multi-Domain Families = `149` Cumulative, `24` DEV / `24` EVAL, Kernel Repair Hit `15/16`) & Full-RSI v2.2 Fixes (`freeze_prior_slots` + Consistent `P_A`/`P_B` Specs)
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_v2_1: 999f55d1d9c4cacbb73666f3e9f1d5cfbdeee85c
+
+== Summary
+
+* **Epoch:** `meta_epoch_009` (`open-ended-meta-rsi-epoch`, Full-RSI v2.1, `16/16` typed Lattice Nickel DAG nodes, `0` failures, `1h 50m 58s`, `teacher_calls = 0`, `0` Tier-3 lockbox verdicts wasted, `0.0` existing-campaign `α` spent).
+* **Key Results (`meta_epoch_009`):**
+  1. **Full 8-Family Multi-Domain Scaling Achieved (`4` Noble + `4` Python -> `24` DEV / `24` EVAL / `8` Anchor):** `propose-frontier` autonomously invented and verified **`22/22` (`100%` novelty-accepted!)** brand-new skill families (`10` Noble v3 + `12` Verified Python Algo -> **`149` cumulative autonomous AI-invented families** across `meta_epoch_002..009`, **`2,672` verified Noble Mantle CA Store `castore_roots`**, `mantle_bridge_export_blake3 = 1c3bf416…`). Expanding `8` coherent families landed DEV Turn-0 right in the Goldilocks band (`6/24 = 25.0%`), and the expanded router routed **`24/24 (100%)`** of DEV tasks cleanly to slots `8..11` (`cos = 0.783..1.000`).
+  2. **Error-Loop Kernel Escape Worked Live (`15/16` Parity on Turn 4!):** On `skill_router_dot`, Nemotron escaped a repeated `60`-statement `RejectComplexityRegression` trap via our Turn-3 error-loop reset (`Turns 1–2: 60 stmts` -> `Turn 3: reset` -> `Turn 4: 15/16 cases passed`, just `1` boundary case `case 0: expected ret -1, got 0` shy of genuine `< 39`-stmt `StrictParetoImprovement` when turns hit the `4`-turn cap!).
+  3. **Custom Algorithmic Meta-Program Sustained:** Generated `3/3` distinct AST+sandbox-valid candidates (`0` rejects) with `smoke_has_custom_schedule = true` (`846` AST nodes, `a46545f0…`, `0W:0L` on `14` misses, `HOLD_META`).
+  4. **Hard Ratchet Protected `ChampionState`:** Caught a `1`-item `anchor_gen2_tier2` regression (`3/8 -> 2/8`, `anchor_gen1_tier1 8/8`, `0` chat/coding losses, `0.0%` trunc, `0` think hits, `HOLD` `ANCHOR_REGRESSION`).
+
+== Two Surgical Root-Cause Fixes Landed for `meta_epoch_010` (Full-RSI v2.2)
+
+1. **Self-Contradictory Noble `P_A`/`P_B` Variant Specs (`open_ended_multidomain.py`):** DEV inspection of `frontier_dev.jsonl` revealed that `expand_noble_family_variants` substituted `let P_A: u64 = ...; let P_B: u64 = ...;` in the Rust source while leaving literal `P_A=19u64, P_B=7u64` untouched inside `base_spec`, contradicting the appended `(Variant parameters: P_A=45u64, P_B=18u64.)` and causing all `12` Noble DEV variants to miss. Fixed with regex substitution inside `base_spec` + regression test.
+2. **Zero-Drift Prior-Slot Router Freezing (`routed_skill_router.py` `freeze_prior_slots=True`):** Previously `fit_expanded` recomputed TF-IDF weights and refit `0..7` centroids on `prior_prompts + dev_prompts`, slightly shifting `anchor_gen2_tier2` cosines on every epoch (`5/6` epochs had a `1`-item routing flip). `freeze_prior_slots=True` now locks `prior_router.idf` for all existing tokens, preserves `prior_router.centroids[0..k_before-1]` verbatim, preserves `prior_router.threshold_tau`, and raises `prior_safe_slot_thresholds` margin to `0.05` on slots `8..11`.
+3. **Extended Kernel Repair Budget (`--kernel-repair-turns 6`):** Gives `skill_router_dot` two extra turns after the Turn-3 error-loop reset to close `15/16 -> 16/16` parity and seal our first genuine `< 39`-stmt `StrictParetoImprovement`.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + back-to-back `PROMOTE` (`v59`, Caveat 1 closed) + `12/12 (100%)` Stage-A streak (`v60..v61`) + `149` cumulative autonomous families (`meta_epoch_009`; Full-RSI v2.2 launching as `meta_epoch_010`) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
