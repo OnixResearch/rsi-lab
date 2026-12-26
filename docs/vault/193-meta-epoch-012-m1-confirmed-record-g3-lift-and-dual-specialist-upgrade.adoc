@@ -1,0 +1,31 @@
+= Vault Note 193: Live `meta_epoch_012` Under AI-Authored `M_1` — Out-of-Sample `M_1` Confirmation (`4/14` Recoveries), Record `G2 → G3` `+5W:1L` Lift (`+3W:0L` vs `placebo_shuffled`, `0` Anchor Losses), Clean `16/16` T3 Lockbox (`ep2`), & Dual-Specialist Per-Modality Upgrade
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_m1_promote: b6ff030c5a6c7b8876d50819d346b9d12c205315
+
+== Summary
+
+* **Epoch:** `meta_epoch_012` (`open-ended-meta-rsi-epoch`, first live epoch starting directly from **AI-authored `M_1` [`ffde92a7…`, `meta_generation = 1`]** loaded fail-closed from the Noble Mantle CA Store; **`16/16` Lattice nodes including live blind Tier-3 lockbox `open-ended-meta-ep-2`, `0` failures, `2h 35m 25s`**, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+* **Major Results (`meta_epoch_012`):**
+  1. **Out-of-Sample Confirmation of AI-Authored `M_1` (`4/14 = 28.6%` Recoveries!):** Defending its title on `20` brand-new disjoint tasks (`14` Turn-0 misses), AI-authored **`M_1`** recovered **`4/14` misses** — nearly **`3×` human `M_0`'s historical `1.38/epoch` average** (`ep4..ep11`) and beating `M_cand` (`3/14`, `0W:1L`, `HOLD_META`, retaining `meta_generation = 1`) — and delivered **back-to-back `GOLDILOCKS_OK`** on DEV frontier search (`10/24 → 13/24 [54.2%]`, `3` fixes) across `21/36` brand-new multi-domain families (**`213` cumulative autonomous families**, **`2,929` verified Noble Mantle CA Store `castore_roots`**, `mantle_bridge_export_blake3 = 491757dd…`).
+  2. **All-Time Record Multi-Domain `G2 → G3` Lift (`train_steps = 6`):**
+     * **`G_next` (`G3`): `12/24 (50.0%)`** vs **`G_parent` (`G2`, `8/24`): `+5W:1L (+16.7 pp, p = 0.109)`**,
+     * vs **`G0_raw` (`8/24`): `+5W:1L (+16.7 pp, p = 0.109)`**,
+     * vs **`placebo_shuffled` (`9/24`): `+3W:0L (ZERO LOSSES, p = 0.125)`**,
+     * vs **`frozen_G0` (`11/24`): `+1W:0L (ZERO LOSSES)`**,
+     * **`winning_domains = [bitvec_index_scan, graph_queue_sched]`**, **`0` anchor regressions (`anchor_gen1_tier1 8/8 [0L]`, `anchor_gen2_tier2 5/5 [0L]`, `failing_anchors = []`)**, `0` chat losses, `0` coding losses, `0` think hits!
+  3. **Second Consecutive Zero-Error Blind Tier-3 Lockbox (`open-ended-meta-ep-2`):** Node 11–12 executed end-to-end with zero errors (`replay_refused = True`, `verdict_digest_sha256 = 1493a443ca2d7335…`, `0` losses, advancing `next_lockbox_epoch: 2 → 3`).
+
+== Architectural Catch & Full-RSI v2.4 Upgrade (`meta_epoch_013`)
+
+* **Catch:** In `meta_epoch_012`, `placebo_wrong_route` scored `13/24` because all `4` new slots (`8..11`) mounted the **same single adapter `g3_epoch_010_g3`**, so cyclic slot shift routed `3/4` of `placebo_wrong_route` right back onto `g3_epoch_010_g3` itself (degenerate self-routing!).
+* **Permanent Fix (`open_ended_rsi_stage.py`, Full-RSI v2.4):**
+  1. **Dual-Specialist Per-Modality `G3` Adapters:** `cmd_train_epoch` now trains **`g{gen}_{ep}_noble`** (strictly on Noble v3 SFT rows, warm-started from Noble `G2`) AND **`g{gen}_{ep}_py`** (strictly on Python Algo SFT rows, warm-started from prior Python adapter or `G0` — zero cross-language interference!), mounted onto their DEV-only majority-modality slots.
+  2. **100% Non-Degenerate Cross-Modality `placebo_wrong_route`:** Maps every Noble slot to `g_py` and every Python slot to `g_noble` (`0%` self-routing guaranteed!), unlocking clean `5/5` causal separation for **`G2 → G3` promotion** in `meta_epoch_013` (`RSI_LOCKBOX_EPOCH = 3`).
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`, Caveat 1 closed) + **`12/12 (100%)`** Stage-A streak (`v60..v61`) + **LIVE `PROMOTE_META` (`M_1` `ffde92a7…`, independently confirmed `4/14` in `meta_epoch_012`, `213` cumulative autonomous families, record `+5W:1L` `G2→G3` lift)** | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`

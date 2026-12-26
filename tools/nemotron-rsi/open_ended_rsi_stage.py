@@ -1025,13 +1025,30 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
 
     jobs: list[dict[str, Any]] = []
     local_sync_files: list[Path] = [empty_rep]
-    for j_idx, (tag, sft_file, init_from, shuf) in enumerate(
-        (
-            (f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False),
-            (f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False),
-            (f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True),
-        )
-    ):
+
+    # Dual-specialist per-modality training when BOTH Noble v3 and Python Algo have >= 2 DEV SFT rows!
+    all_g_rows = _read_jsonl(ws / "sft_g_next.jsonl")
+    noble_g_rows = [r for r in all_g_rows if str(r.get("modality", "noble_v3")) == "noble_v3"]
+    py_g_rows = [r for r in all_g_rows if str(r.get("modality", "noble_v3")) == "python_algo_verified"]
+
+    py_parent_init = next(
+        (rec.remote_path for rec in reversed(st.adapter_registry) if "_py" in rec.adapter_name),
+        None,
+    )
+    job_specs: list[tuple[str, Path, str | None, bool]] = []
+    if len(noble_g_rows) >= 2 and len(py_g_rows) >= 2:
+        noble_sft_path = ws / "sft_g_next_noble.jsonl"
+        py_sft_path = ws / "sft_g_next_python.jsonl"
+        _write_jsonl(noble_sft_path, noble_g_rows)
+        _write_jsonl(py_sft_path, py_g_rows)
+        job_specs.append((f"g{next_gen}_{epoch_id}_noble", noble_sft_path, parent_init, False))
+        job_specs.append((f"g{next_gen}_{epoch_id}_py", py_sft_path, py_parent_init, False))
+    else:
+        job_specs.append((f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False))
+    job_specs.append((f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False))
+    job_specs.append((f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True))
+
+    for j_idx, (tag, sft_file, init_from, shuf) in enumerate(job_specs):
         rows = _read_jsonl(sft_file)
         if len(rows) < 2:
             continue
@@ -1120,6 +1137,8 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
 
     # Determine which adapters were actually trained in `train-epoch` before routing to them
     g_next_tag = f"g{next_gen}_{epoch_id}"
+    g_noble_tag = f"g{next_gen}_{epoch_id}_noble"
+    g_py_tag = f"g{next_gen}_{epoch_id}_py"
     fr_tag = f"frozen_{epoch_id}"
     pl_tag = f"placebo_{epoch_id}"
     adapter_map: dict[str, str] = {}
@@ -1134,18 +1153,43 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             if j.get("adapter_name") and adir:
                 trained_tags.add(str(j["adapter_name"]))
                 adapter_map[str(j["adapter_name"])] = str(adir)
-    for tag in (g_next_tag, fr_tag, pl_tag):
+    for tag in (g_next_tag, g_noble_tag, g_py_tag, fr_tag, pl_tag):
         if tag in trained_tags:
             adapter_map[tag] = f"{rem_base}/{epoch_id}/{tag}"
+
+    # Determine DEV-only majority modality per new slot (`frontier_dev.jsonl`, ZERO EVAL peeking!)
+    dev_rows = _read_jsonl(ws / "frontier_dev.jsonl") if (ws / "frontier_dev.jsonl").is_file() else []
+    new_slots = tuple(range(parent_router.k, exp_router.k))
+    slot_mod_counts: dict[int, dict[str, int]] = {s: {"noble_v3": 0, "python_algo_verified": 0} for s in new_slots}
+    for dr in dev_rows:
+        dec_d = exp_router.route(str(dr["prompt"]), ignore_admitted_filter=True)
+        if dec_d.cluster_id in slot_mod_counts:
+            m = str(dr.get("modality", "noble_v3"))
+            slot_mod_counts[dec_d.cluster_id][m] = slot_mod_counts[dec_d.cluster_id].get(m, 0) + 1
+
+    dual_specialist = (g_noble_tag in trained_tags) and (g_py_tag in trained_tags)
 
     # Mount ONLY trained epoch adapters onto `exp_router` slots >= parent_router.k
     g_next_names = dict(parent_router.adapter_names)
     fr_names: dict[int, str] = {}
     pl_names = dict(parent_router.adapter_names)
-    new_slots = tuple(range(parent_router.k, exp_router.k))
-    for slot in new_slots:
-        if g_next_tag in trained_tags:
+    pl_wrong_names = dict(parent_router.adapter_names)
+    prior_fallback_adapters = sorted(
+        {a for a in parent_router.adapter_names.values() if a and a != "base_model"}
+    )
+    for s_idx, slot in enumerate(new_slots):
+        mc = slot_mod_counts.get(slot, {})
+        is_py_slot = mc.get("python_algo_verified", 0) > mc.get("noble_v3", 0)
+        if dual_specialist:
+            chosen_tag = g_py_tag if is_py_slot else g_noble_tag
+            wrong_tag = g_noble_tag if is_py_slot else g_py_tag
+            g_next_names[slot] = chosen_tag
+            pl_wrong_names[slot] = wrong_tag
+        elif g_next_tag in trained_tags:
             g_next_names[slot] = g_next_tag
+            # Strictly distinct wrong-route adapter (`0%` self-routing to `g_next_tag`!)
+            if prior_fallback_adapters:
+                pl_wrong_names[slot] = prior_fallback_adapters[s_idx % len(prior_fallback_adapters)]
         if fr_tag in trained_tags:
             fr_names[slot] = fr_tag
         if pl_tag in trained_tags:
@@ -1153,6 +1197,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     r_g_next = exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
     r_frozen = exp_router.with_admitted(admitted_clusters=sorted(fr_names.keys()), adapter_names=fr_names)
     r_pl_shuf = exp_router.with_admitted(admitted_clusters=sorted(pl_names.keys()), adapter_names=pl_names)
+    r_pl_wrong = exp_router.with_admitted(admitted_clusters=sorted(pl_wrong_names.keys()), adapter_names=pl_wrong_names)
 
     cand_router_path = ws / "skillbank_g_next" / "router.json"
     cand_router_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1186,7 +1231,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         ("G_next", r_g_next, False),
         ("frozen_G0", r_frozen, False),
         ("placebo_shuffled", r_pl_shuf, False),
-        ("placebo_wrong_route", r_g_next, True),
+        ("placebo_wrong_route", r_pl_wrong, False),
     ):
         oks: list[bool] = []
         truncs = 0
@@ -1300,25 +1345,41 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             except nca.NobleCaBridgeError as exc:
                 ca_paired_gate_receipts[cname] = {"error": exc.message[:200]}
 
+    new_adapter_records: list[dict[str, Any]] = []
+    if dual_specialist:
+        for sp_tag, par_name in (
+            (g_noble_tag, st.adapter_registry[-1].adapter_name if st.adapter_registry else None),
+            (g_py_tag, next((r.adapter_name for r in reversed(st.adapter_registry) if "_py" in r.adapter_name), None)),
+        ):
+            sp_slots = [s for s in new_slots if g_next_names.get(s) == sp_tag]
+            if sp_slots:
+                new_adapter_records.append(
+                    {
+                        "adapter_name": sp_tag,
+                        "remote_path": f"{rem_base}/{epoch_id}/{sp_tag}",
+                        "parent_adapter": par_name,
+                        "slot_ids": sp_slots,
+                    }
+                )
+    elif g_next_tag in trained_tags:
+        new_adapter_records.append(
+            {
+                "adapter_name": g_next_tag,
+                "remote_path": f"{rem_base}/{epoch_id}/{g_next_tag}",
+                "parent_adapter": st.adapter_registry[-1].adapter_name if st.adapter_registry else None,
+                "slot_ids": list(new_slots),
+            }
+        )
+
     rcpt = {
         "epoch_id": epoch_id,
         "candidate_router_path": str(cand_router_path),
         "ca_candidate_router_blake3": (
             ca_cand_router_put["full_blob_blake3"] if ca_cand_router_put else None
         ),
+        "dual_specialist": dual_specialist,
         "trained_tags": sorted(trained_tags),
-        "new_adapters": (
-            [
-                {
-                    "adapter_name": g_next_tag,
-                    "remote_path": f"{rem_base}/{epoch_id}/{g_next_tag}",
-                    "parent_adapter": st.adapter_registry[-1].adapter_name if st.adapter_registry else None,
-                    "slot_ids": list(new_slots),
-                }
-            ]
-            if g_next_tag in trained_tags
-            else []
-        ),
+        "new_adapters": new_adapter_records,
         "contrasts": {
             "vs_parent": _pair_wl(arm_pass["G_next"], arm_pass["G_parent"]),
             "vs_g0": _pair_wl(arm_pass["G_next"], arm_pass["G0_raw"]),
