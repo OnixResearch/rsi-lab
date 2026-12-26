@@ -263,6 +263,69 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
         assert prop is not None
         self.assertEqual(prop.fn_name, "noble_ep2_ct_01_fold")
 
+    def test_select_best_meta_candidate_prefers_zero_loss_and_net_gain(self) -> None:
+        self.assertIsNone(mrc.select_best_meta_candidate([]))
+        rows = [
+            {"candidate_idx": 0, "wins": 3, "losses": 1},
+            {"candidate_idx": 1, "wins": 1, "losses": 0},
+            {"candidate_idx": 2, "wins": 2, "losses": 0},
+        ]
+        self.assertEqual(mrc.select_best_meta_candidate(rows), 2)
+        # Tie-break deterministically by lowest candidate_idx
+        tied = [
+            {"candidate_idx": 2, "wins": 1, "losses": 0},
+            {"candidate_idx": 0, "wins": 1, "losses": 0},
+        ]
+        self.assertEqual(mrc.select_best_meta_candidate(tied), 0)
+
+    def test_build_kernel_repair_prompt_includes_exact_verdict(self) -> None:
+        p = mrc.build_kernel_repair_prompt(
+            target_kernel_name="skill_router_dot",
+            baseline_source="pub fn f() -> i64 { 0 }",
+            prev_candidate_source="pub fn f() -> i64 { -3 }",
+            evolve_verdict="E_R2N_CONTRACT_COUNTEREXAMPLE: observed ret=-3",
+            turn_idx=2,
+        )
+        self.assertIn("skill_router_dot", p)
+        self.assertIn("E_R2N_CONTRACT_COUNTEREXAMPLE: observed ret=-3", p)
+        self.assertIn("repair turn 2", p)
+
+    def test_dry_check_kernel_evolution_does_not_mutate_live_ca_store(self) -> None:
+        if not nca.discover_rsi_noble_ca_bin():
+            self.skipTest("rsi-noble-ca missing")
+        with tempfile.TemporaryDirectory(prefix="oe_meta_dry_") as td:
+            live_ca = Path(td) / "live_ca"
+            live_ca.mkdir()
+            opt_src = """/// @pre readable_const 0 16
+/// @pre readable_const 1 64
+/// @pre arg_bounds 2 1 4
+/// @pre arg_bounds 3 0 1048576
+/// @post ret >= -1
+pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, threshold: u64) -> i64 {
+    let mut best_cluster: i64 = -1i64;
+    let mut best_score: u64 = 0u64;
+    for c in 0..n_clusters {
+        let mut dot: u64 = 0u64;
+        for d in 0..16u64 {
+            dot = dot.wrapping_add((query[d & 15u64] as u64).wrapping_mul(centroids[(((c & 3u64) << 4u64).wrapping_add(d)) & 63u64] as u64));
+        }
+        if dot >= threshold {
+            if best_cluster < 0i64 {
+                best_cluster = c as i64;
+                best_score = dot;
+            } else if dot > best_score {
+                best_cluster = c as i64;
+                best_score = dot;
+            }
+        }
+    }
+    return best_cluster;
+}
+"""
+            rcpt = oems._dry_check_kernel_evolution("skill_router_dot", opt_src, ca_state_dir=live_ca)
+            self.assertTrue(rcpt["admitted"], msg=rcpt)
+            self.assertEqual(list(live_ca.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

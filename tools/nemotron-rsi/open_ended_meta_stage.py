@@ -20,7 +20,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
+import tempfile
 import time
 from typing import Any, Sequence
 
@@ -116,6 +118,142 @@ def _load_or_seed_parent_meta_source(
     return src, b3, bao_root
 
 
+def _dry_check_kernel_evolution(
+    kernel_id: str,
+    rs_src: str,
+    *,
+    ca_state_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Run `rsi-noble-ca evolve-kernel` inside an isolated scratch state dir so the real
+    Noble Mantle CA Store is NEVER mutated during multi-turn kernel proposal repair."""
+    with tempfile.TemporaryDirectory(prefix="rsi_kernel_dry_") as td:
+        tdir = Path(td)
+        scratch_ca = tdir / "ca_store"
+        scratch_ca.mkdir(parents=True, exist_ok=True)
+        # Preserve any live incumbent kernel manifest so Pareto checks match production!
+        live_ca = Path(ca_state_dir) if ca_state_dir else (Path.home() / ".local" / "share" / "rsi-noble-ca")
+        live_manifest = live_ca / "meta_kernel_manifest.json"
+        if live_manifest.is_file():
+            shutil.copy2(live_manifest, scratch_ca / "meta_kernel_manifest.json")
+        cand_file = tdir / "candidate_kernel.rs"
+        cand_file.write_text(rs_src.strip() + "\n", encoding="utf-8")
+        try:
+            return nca.evolve_kernel(
+                kernel_id=kernel_id,
+                candidate_rs_path=cand_file,
+                state_dir=scratch_ca,
+            )
+        except nca.NobleCaBridgeError as exc:
+            return {"admitted": False, "status": "bridge_error", "verdict": exc.message[:300]}
+
+
+def _screen_meta_candidates_on_dev(
+    *,
+    st: oel.ChampionState,
+    parent_sb: mrc.MetaProgramSandbox,
+    candidates: list[tuple[str, dict[str, Any]]],
+    endpoint: str,
+    noble_bin: str,
+    n_tasks: int,
+    turn1_temp: float,
+    turn2_temp: float,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Screen K distinct valid `MetaImproverProgram` candidates on strictly disjoint DEV-Meta-Screen
+    tasks (seed `2028970001 + (len(history)+1)*1009`, zero overlap with `eval-and-gate-meta`'s
+    `2028980001 + ...`) and return `(winner_idx, screening_rows)`."""
+    screen_seed = 2028970001 + (len(st.history) + 1) * 1009
+    corpus = t4.build_routed_skill_v4_corpus(
+        base_seed=screen_seed,
+        prior_manifests=(),
+        tier1_families=nv3.NOBLE_T1_FAMILIES,
+        tier2_families=nv3.NOBLE_T2_FAMILIES,
+        g1_per_family=2,
+        g2_per_family=2,
+        cg1_per_family=1,
+        cg2_per_family=1,
+        guard_per_family=1,
+        eval_t2_per_family=1,
+    )
+    half = max(1, int(n_tasks) // 2)
+    screen_tasks = list(corpus.dev_search_g1_64[:half]) + list(corpus.dev_search_g2_40[: int(n_tasks) - half])
+    screen_tasks = screen_tasks[: max(2, int(n_tasks))]
+    cand_sbs = [mrc.MetaProgramSandbox(src) for src, _ in candidates]
+
+    def _run_screen_task(idx_task: tuple[int, Any]) -> tuple[bool, bool, list[bool]]:
+        idx, task = idx_task
+        prompt = task.format_prompt()
+        g0 = sss._vllm_generate(
+            endpoint,
+            st.base_model_id,
+            prompt,
+            temperature=0.0,
+            seed=screen_seed + idx * 13,
+        )
+        ok0, err0 = _eval_noble_task_code(task, g0.text, noble_bin=noble_bin)
+        if ok0:
+            return False, False, [False] * len(cand_sbs)
+
+        def _repair_with(sb: mrc.MetaProgramSandbox) -> bool:
+            prev_code = _extract_rust_code(g0.text)
+            prev_err = err0
+            for turn, temp in ((1, turn1_temp), (2, turn2_temp)):
+                fb = sb.build_repair_feedback(prompt, prev_code, prev_err, turn)
+                rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{prev_code}\n```\n\n{fb}"
+                gr = sss._vllm_generate(
+                    endpoint,
+                    st.base_model_id,
+                    rep_prompt,
+                    temperature=temp,
+                    seed=screen_seed + idx * 100 + turn * 7,
+                )
+                ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=noble_bin)
+                if ok_r:
+                    return True
+                prev_code = _extract_rust_code(gr.text)
+                prev_err = err_r
+            return False
+
+        p_ok = _repair_with(parent_sb)
+        c_oks = [_repair_with(csb) for csb in cand_sbs]
+        return True, p_ok, c_oks
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(_run_screen_task, list(enumerate(screen_tasks))))
+
+    rows: list[dict[str, Any]] = []
+    for cidx in range(len(candidates)):
+        wins = 0
+        losses = 0
+        t0_misses = 0
+        cand_rec = 0
+        par_rec = 0
+        for missed0, p_ok, c_oks in results:
+            if not missed0:
+                continue
+            t0_misses += 1
+            if p_ok:
+                par_rec += 1
+            if c_oks[cidx]:
+                cand_rec += 1
+            if c_oks[cidx] and not p_ok:
+                wins += 1
+            elif p_ok and not c_oks[cidx]:
+                losses += 1
+        rows.append(
+            {
+                "candidate_idx": cidx,
+                "source_sha256": candidates[cidx][1]["source_sha256"],
+                "turn0_misses": t0_misses,
+                "parent_recovered": par_rec,
+                "cand_recovered": cand_rec,
+                "wins": wins,
+                "losses": losses,
+            }
+        )
+    best_idx = mrc.select_best_meta_candidate(rows)
+    return (0 if best_idx is None else best_idx), rows
+
+
 def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
     ws = Path(args.ws).resolve()
     ws.mkdir(parents=True, exist_ok=True)
@@ -124,6 +262,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
     ca_sd = args.ca_state_dir
 
     parent_src, parent_b3, parent_bao = _load_or_seed_parent_meta_source(st, ws, ca_state_dir=ca_sd)
+    parent_sb = mrc.MetaProgramSandbox(parent_src)
     # Build strictly DEV-only aggregate diagnostics from ChampionState.history (ZERO VAL/EVAL trajectories!)
     dev_diag: dict[str, Any] = {
         "champion_generation": st.generation,
@@ -150,23 +289,28 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         target_kernel_source=target_k_src,
     )
 
-    best_cand_src: str | None = None
-    best_cand_smoke: dict[str, Any] | None = None
+    valid_cands: list[tuple[str, dict[str, Any]]] = []
+    seen_shas: set[str] = {hashlib.sha256((parent_src.strip() + "\n").encode("utf-8")).hexdigest()}
     cand_kernel_rs: str | None = None
+    kernel_repair_trace: list[dict[str, Any]] = []
+    kernel_dry_admitted = False
     reject_reasons: list[str] = []
     t0 = time.perf_counter()
 
     if not args.dry_run:
         n_att = max(1, int(args.attempts))
+        want_cands = max(1, int(args.meta_candidates))
         for idx in range(n_att):
+            if len(valid_cands) >= want_cands and cand_kernel_rs is not None:
+                break
             try:
                 gen = sss._vllm_generate(
                     str(args.endpoint),
                     st.base_model_id,
                     prompt,
-                    temperature=min(1.15, 0.75 + 0.12 * idx),
+                    temperature=min(1.15, 0.72 + 0.08 * idx),
                     max_tokens=4096,
-                    seed=20289900 + st.meta_generation * 100 + idx * 17,
+                    seed=20289900 + st.meta_generation * 100 + len(st.history) * 31 + idx * 17,
                 )
                 py_src, rs_src = mrc.parse_meta_mutation_proposal(gen.text)
             except Exception as exc:  # noqa: BLE001
@@ -177,6 +321,8 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                     cand_kernel_rs = rs_src
                 else:
                     reject_reasons.append("E_META_KERNEL_FORBIDDEN_LOOP")
+            if len(valid_cands) >= want_cands:
+                continue
             if not py_src:
                 reject_reasons.append("E_META_NO_PY_BLOCK")
                 continue
@@ -184,21 +330,90 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
             if not audit.ok:
                 reject_reasons.append(f"{audit.error_code}:{audit.detail[:120]}")
                 continue
-            if (
-                hashlib.sha256((py_src.strip() + "\n").encode("utf-8")).hexdigest()
-                == hashlib.sha256((parent_src.strip() + "\n").encode("utf-8")).hexdigest()
-            ):
-                reject_reasons.append("E_META_IDENTICAL_TO_PARENT")
+            norm_py = py_src.strip() + "\n"
+            py_sha = hashlib.sha256(norm_py.encode("utf-8")).hexdigest()
+            if py_sha in seen_shas:
+                reject_reasons.append("E_META_IDENTICAL_OR_DUPLICATE")
                 continue
             try:
-                sb = mrc.MetaProgramSandbox(py_src)
+                sb = mrc.MetaProgramSandbox(norm_py)
                 smoke = sb.run_self_test_battery()
             except Exception as exc:  # noqa: BLE001
                 reject_reasons.append(f"E_META_SMOKE:{str(exc)[:80]}")
                 continue
-            best_cand_src = py_src.strip() + "\n"
-            best_cand_smoke = smoke
-            break
+            seen_shas.add(py_sha)
+            valid_cands.append((norm_py, smoke))
+
+        # Verifier-guided multi-turn repair loop for self-hosted Noble loop kernel evolution!
+        k_turns = max(0, int(args.kernel_repair_turns))
+        if target_k and target_k_src and k_turns > 0 and nca.discover_rsi_noble_ca_bin():
+            cur_rs = cand_kernel_rs
+            for k_turn in range(k_turns + 1):
+                if cur_rs:
+                    dry_rcpt = _dry_check_kernel_evolution(target_k, cur_rs, ca_state_dir=ca_sd)
+                    kernel_repair_trace.append(
+                        {
+                            "turn": k_turn,
+                            "admitted": bool(dry_rcpt.get("admitted")),
+                            "status": dry_rcpt.get("status"),
+                            "verdict": str(dry_rcpt.get("verdict") or "")[:240],
+                        }
+                    )
+                    if dry_rcpt.get("admitted"):
+                        cand_kernel_rs = cur_rs
+                        kernel_dry_admitted = True
+                        break
+                    last_verdict = str(dry_rcpt.get("verdict") or dry_rcpt.get("status") or "REJECTED")
+                else:
+                    last_verdict = "No valid Noble Rust candidate kernel block was emitted in initial proposal."
+                if k_turn >= k_turns:
+                    break
+                k_prompt = mrc.build_kernel_repair_prompt(
+                    target_kernel_name=target_k,
+                    baseline_source=target_k_src,
+                    prev_candidate_source=cur_rs,
+                    evolve_verdict=last_verdict,
+                    turn_idx=k_turn + 1,
+                )
+                try:
+                    k_gen = sss._vllm_generate(
+                        str(args.endpoint),
+                        st.base_model_id,
+                        k_prompt,
+                        temperature=0.25 if k_turn == 0 else min(0.85, 0.35 + 0.15 * k_turn),
+                        max_tokens=2048,
+                        seed=20289950 + len(st.history) * 37 + k_turn * 19,
+                    )
+                    _, next_rs = mrc.parse_meta_mutation_proposal(k_gen.text)
+                    if next_rs:
+                        cur_rs = next_rs
+                        cand_kernel_rs = next_rs
+                except Exception as exc:  # noqa: BLE001
+                    kernel_repair_trace.append({"turn": k_turn + 1, "error": f"E_VLLM:{type(exc).__name__}"})
+
+    best_cand_src: str | None = None
+    best_cand_smoke: dict[str, Any] | None = None
+    screening_rows: list[dict[str, Any]] = []
+    selected_idx: int | None = None
+    if len(valid_cands) == 1:
+        selected_idx = 0
+        best_cand_src, best_cand_smoke = valid_cands[0]
+    elif len(valid_cands) > 1:
+        if not args.dry_run and int(args.meta_screen_tasks) > 0:
+            selected_idx, screening_rows = _screen_meta_candidates_on_dev(
+                st=st,
+                parent_sb=parent_sb,
+                candidates=valid_cands,
+                endpoint=str(args.endpoint),
+                noble_bin=str(args.noble_bin),
+                n_tasks=int(args.meta_screen_tasks),
+                turn1_temp=float(args.turn1_temp),
+                turn2_temp=float(args.turn2_temp),
+            )
+            best_cand_src, best_cand_smoke = valid_cands[selected_idx]
+        else:
+            selected_idx = 0
+            best_cand_src, best_cand_smoke = valid_cands[0]
 
     cand_b3: str | None = None
     if best_cand_src:
@@ -214,9 +429,14 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         "parent_meta_blake3": parent_b3,
         "parent_meta_bao_root": parent_bao,
         "candidate_valid": best_cand_src is not None,
+        "candidates_generated": len(valid_cands),
+        "selected_candidate_idx": selected_idx,
+        "candidate_screening": screening_rows,
         "candidate_meta_blake3": cand_b3,
         "candidate_smoke": best_cand_smoke,
         "candidate_kernel_present": cand_kernel_rs is not None,
+        "kernel_dry_admitted": kernel_dry_admitted,
+        "kernel_repair_trace": kernel_repair_trace,
         "target_kernel": target_k,
         "reject_reasons": reject_reasons,
         "elapsed_secs": round(time.perf_counter() - t0, 2),
@@ -342,18 +562,20 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
 
             # Matched 2-turn repair race: M_parent vs M_cand from the EXACT same Turn-0 failure!
             arm_solved: dict[str, bool] = {}
+            t1_temp = float(args.turn1_temp)
+            t2_temp = float(args.turn2_temp)
             for arm_name, sb in (("parent", parent_sb), ("cand", cand_sb)):
                 prev_code = _extract_rust_code(g0.text)
                 prev_err = err0
                 solved = False
-                for turn in (1, 2):
+                for turn, temp in ((1, t1_temp), (2, t2_temp)):
                     fb = sb.build_repair_feedback(prompt, prev_code, prev_err, turn)
                     rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{prev_code}\n```\n\n{fb}"
                     gr = sss._vllm_generate(
                         str(args.endpoint),
                         st.base_model_id,
                         rep_prompt,
-                        temperature=0.70,
+                        temperature=temp,
                         seed=epoch_seed + idx * 100 + turn * 7,
                     )
                     ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=str(args.noble_bin))
@@ -460,7 +682,13 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
     pm.add_argument("--ws", required=True)
     pm.add_argument("--endpoint", required=True)
-    pm.add_argument("--attempts", type=int, default=3)
+    pm.add_argument("--attempts", type=int, default=6)
+    pm.add_argument("--meta-candidates", type=int, default=3)
+    pm.add_argument("--meta-screen-tasks", type=int, default=0)
+    pm.add_argument("--kernel-repair-turns", type=int, default=4)
+    pm.add_argument("--turn1-temp", type=float, default=0.0)
+    pm.add_argument("--turn2-temp", type=float, default=0.35)
+    pm.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
     pm.add_argument("--target-kernel", default="skill_router_dot")
     pm.add_argument("--ca-state-dir", default=None)
     pm.add_argument("--dry-run", action="store_true")
@@ -472,6 +700,8 @@ def build_parser() -> argparse.ArgumentParser:
     em.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
     em.add_argument("--meta-val-tasks", type=int, default=8)
     em.add_argument("--min-net-gain", type=int, default=2)
+    em.add_argument("--turn1-temp", type=float, default=0.0)
+    em.add_argument("--turn2-temp", type=float, default=0.35)
     em.add_argument("--ca-state-dir", default=None)
     em.add_argument("--dry-run", action="store_true")
     return p

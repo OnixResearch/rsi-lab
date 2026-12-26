@@ -650,6 +650,64 @@ def build_meta_mutation_prompt(
     )
 
 
+def build_kernel_repair_prompt(
+    *,
+    target_kernel_name: str,
+    baseline_source: str,
+    prev_candidate_source: str | None,
+    evolve_verdict: str,
+    turn_idx: int,
+) -> str:
+    """Build a verifier-guided Noble v3 loop kernel repair prompt from a live `rsi-noble-ca evolve-kernel` rejection."""
+    prev_block = ""
+    if prev_candidate_source and prev_candidate_source.strip():
+        prev_block = (
+            f"\nYour previous candidate (turn {int(turn_idx) - 1}):\n```rust\n"
+            f"{prev_candidate_source.strip()}\n```\n"
+        )
+    return (
+        f"You are performing REAL SELF-HOSTED NOBLE LOOP KERNEL EVOLUTION on `{target_kernel_name}` "
+        f"(repair turn {int(turn_idx)}).\n"
+        "Your candidate MUST be admitted by `rsi-noble-ca evolve-kernel`: 100% bit-exact differential "
+        "CPU parity on native x86-64 ELF64, all `/// @pre`/`/// @post` contracts formally verified, "
+        "ZERO `while`/`loop` constructs, and STRICTLY FEWER NSSA statements (and <= branches) than baseline.\n\n"
+        f"Live verifier rejection from `rsi-noble-ca evolve-kernel`:\n{evolve_verdict[:600]}\n"
+        + prev_block
+        + "\nReference baseline kernel to strictly dominate:\n```rust\n"
+        + baseline_source.strip()
+        + "\n```\n\n"
+        "Fix the exact rejection cause above without changing the function signature or `/// @pre`/`/// @post` contracts. "
+        "Emit ONLY the complete corrected Noble Rust-subset function inside ONE ```rust block."
+    )
+
+
+def select_best_meta_candidate(
+    candidate_scores: Sequence[Mapping[str, Any]],
+) -> int | None:
+    """Deterministically pick the best candidate index from DEV-Meta-Screen results.
+
+    Ranking priority (strictly higher is better):
+      1. Zero-loss flag (`losses == 0`)
+      2. Net gain (`wins - losses`)
+      3. Raw wins (`wins`)
+      4. Fewer losses (`-losses`)
+      5. Lowest candidate index (deterministic tie-break)
+    """
+    if not candidate_scores:
+        return None
+    best = max(
+        candidate_scores,
+        key=lambda row: (
+            1 if int(row.get("losses", 0)) == 0 else 0,
+            int(row.get("wins", 0)) - int(row.get("losses", 0)),
+            int(row.get("wins", 0)),
+            -int(row.get("losses", 0)),
+            -int(row.get("candidate_idx", 0)),
+        ),
+    )
+    return int(best["candidate_idx"])
+
+
 def parse_meta_mutation_proposal(raw_text: str) -> tuple[str | None, str | None]:
     """Extract candidate `(meta_python_source, optional_kernel_rust_source)` from `G_t`'s output.
 

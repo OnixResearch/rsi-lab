@@ -66,24 +66,30 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/00-plan.out\" 2> \"$W/logs/00-plan.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 1 900 (
+    L.shell 1 1800 (
       L.prologue
       ++ "W=$(cat); "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
       ++ "python3 \"$RSI/open_ended_meta_stage.py\" propose-meta-mutation --state-path \"$ST\" --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" "
-      ++ "--attempts \"${RSI_META_ATTEMPTS:-4}\" --target-kernel \"${RSI_META_TARGET_KERNEL:-skill_router_dot}\" "
+      ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
+      ++ "--attempts \"${RSI_META_ATTEMPTS:-6}\" --meta-candidates \"${RSI_META_CANDIDATES:-3}\" "
+      ++ "--meta-screen-tasks \"${RSI_META_SCREEN_TASKS:-6}\" "
+      ++ "--kernel-repair-turns \"${RSI_META_KERNEL_REPAIR_TURNS:-4}\" "
+      ++ "--turn1-temp \"${RSI_META_TURN1_TEMP:-0.0}\" --turn2-temp \"${RSI_META_TURN2_TEMP:-0.35}\" "
+      ++ "--target-kernel \"${RSI_META_TARGET_KERNEL:-skill_router_dot}\" "
       ++ "> \"$W/logs/01-propose-meta.out\" 2> \"$W/logs/01-propose-meta.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 2 1800 (
+    L.shell 2 2400 (
       L.prologue
       ++ "W=$(cat); "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
       ++ "python3 \"$RSI/open_ended_meta_stage.py\" eval-and-gate-meta --state-path \"$ST\" --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
-      ++ "--meta-val-tasks \"${RSI_META_VAL_TASKS:-12}\" --min-net-gain \"${RSI_META_MIN_NET_GAIN:-2}\" "
+      ++ "--meta-val-tasks \"${RSI_META_VAL_TASKS:-20}\" --min-net-gain \"${RSI_META_MIN_NET_GAIN:-2}\" "
+      ++ "--turn1-temp \"${RSI_META_TURN1_TEMP:-0.0}\" --turn2-temp \"${RSI_META_TURN2_TEMP:-0.35}\" "
       ++ "> \"$W/logs/02-eval-meta.out\" 2> \"$W/logs/02-eval-meta.err\"; "
       ++ "printf '%s' \"$W\""
     ),
