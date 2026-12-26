@@ -442,7 +442,15 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 # Error-loop escape: if the exact same rejection repeats, abandon the broken draft
                 # and restart cleanly from the canonical baseline!
                 verdict_sig = last_verdict[:120]
-                if prev_verdict_sig is not None and verdict_sig == prev_verdict_sig:
+                if "RejectComplexityRegression" in last_verdict:
+                    prompt_prev_rs = cur_rs
+                    last_verdict = (
+                        f"{last_verdict[:220]} — GREAT NEWS: your candidate ALREADY PASSED 16/16 behavioral parity! "
+                        "Keep your EXACT working control flow, bounds checks, and wrapping arithmetic, and ONLY remove "
+                        "redundant single-use `let` temporaries (e.g. inline `qv`, `cv`, and `base` directly into the "
+                        "`dot = dot.wrapping_add(...)` expression) so `nssa_stmt_count` drops STRICTLY below baseline (<= 38)."
+                    )
+                elif prev_verdict_sig is not None and verdict_sig == prev_verdict_sig:
                     prompt_prev_rs = None
                     last_verdict = (
                         f"REPEATED FAILURE ({last_verdict[:220]}). Abandon your previous broken draft completely! "

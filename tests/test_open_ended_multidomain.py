@@ -180,6 +180,43 @@ class TestOpenEndedMultidomain(unittest.TestCase):
             else:
                 self.assertTrue(item["completion"].startswith("cA"))
 
+    def test_dev_slot_preflight_prefers_zero_loss_winners_and_rejects_regressors(self) -> None:
+        # Case 1: prefer strict zero-loss winners (`wins > 0 and losses == 0`) over noisy slots
+        stats1 = {
+            8: {"n": 6, "wins": 2, "losses": 0},
+            9: {"n": 6, "wins": 2, "losses": 1},
+            10: {"n": 6, "wins": 0, "losses": 2},
+            11: {"n": 6, "wins": 1, "losses": 0},
+        }
+        self.assertEqual(oem.select_admitted_slots_from_dev_preflight(stats1), [8, 11])
+        # Case 2: if no zero-loss winner, admit strictly net-positive slots (`wins > losses`)
+        stats2 = {
+            8: {"n": 6, "wins": 3, "losses": 1},
+            9: {"n": 6, "wins": 1, "losses": 1},
+            10: {"n": 6, "wins": 0, "losses": 1},
+        }
+        self.assertEqual(oem.select_admitted_slots_from_dev_preflight(stats2), [8])
+        # Case 3: if all regress (`losses > 0` and `wins <= losses`), admit NONE (fail-closed!)
+        stats3 = {
+            8: {"n": 6, "wins": 0, "losses": 1},
+            9: {"n": 6, "wins": 1, "losses": 2},
+        }
+        self.assertEqual(oem.select_admitted_slots_from_dev_preflight(stats3), [])
+
+    def test_train_eval_prompt_and_fence_parity(self) -> None:
+        import open_ended_rsi_stage as oers
+
+        raw_p = "SPEC: compute shortest path"
+        p_py = oers._format_frontier_user_prompt(raw_p, "python_algo_verified")
+        self.assertIn("Python algorithm engineer", p_py)
+        # Idempotent if formatted twice
+        self.assertEqual(oers._format_frontier_user_prompt(p_py, "python_algo_verified"), p_py)
+        c_py = oers._format_fenced_completion("def solve(data, a, b):\n    return 0", "python_algo_verified")
+        self.assertTrue(c_py.startswith("```python\n"))
+        self.assertTrue(c_py.endswith("\n```"))
+        c_rs = oers._format_fenced_completion("pub fn f() -> i64 { 0 }", "noble_v3")
+        self.assertTrue(c_rs.startswith("```rust\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

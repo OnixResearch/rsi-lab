@@ -557,3 +557,35 @@ def compute_prior_safe_slot_thresholds(
                     max_prior = v
         out[cid] = round(min(0.98, max(float(base_tau), max_prior + float(margin))), 6)
     return out
+
+
+def select_admitted_slots_from_dev_preflight(
+    slot_stats: Mapping[int, Mapping[str, int]],
+) -> list[int]:
+    """Select newly trained specialist slots to mount onto `r_g_next` strictly from DEV-only
+    paired preflight counts (`wins`, `losses`, `n`), mirroring `v58`/`v59` zero-loss slot gating:
+      1. Prefer strict zero-loss winners (`wins > 0 and losses == 0`).
+      2. Otherwise admit net-positive slots (`wins > losses`).
+      3. Otherwise admit only zero-loss non-empty slots (`losses == 0 and n > 0`).
+      Slots with `losses > 0` and `wins <= losses` are ALWAYS rejected before EVAL.
+    """
+    ordered = sorted(int(s) for s in slot_stats.keys())
+    zero_loss_winners = [
+        s
+        for s in ordered
+        if int(slot_stats[s].get("wins", 0)) > 0 and int(slot_stats[s].get("losses", 0)) == 0
+    ]
+    if zero_loss_winners:
+        return zero_loss_winners
+    net_positive = [
+        s
+        for s in ordered
+        if int(slot_stats[s].get("wins", 0)) > int(slot_stats[s].get("losses", 0))
+    ]
+    if net_positive:
+        return net_positive
+    return [
+        s
+        for s in ordered
+        if int(slot_stats[s].get("losses", 0)) == 0 and int(slot_stats[s].get("n", 0)) > 0
+    ]

@@ -35,6 +35,7 @@ import routed_skill_router as rsr  # noqa: E402
 import routed_skill_v4_stage as v4  # noqa: E402
 import routed_skill_v4_tasks as t4  # noqa: E402
 import sleep_scale_stage as sss  # noqa: E402
+import sleep_scale_tasks as sst  # noqa: E402
 import vllm_hot_lora as vhl  # noqa: E402
 
 
@@ -729,6 +730,32 @@ def _eval_frontier_task_code(
     return ok, ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or res.get('error_message') or '')[:140]}")
 
 
+def _format_frontier_user_prompt(prompt: str, modality: str = "noble_v3") -> str:
+    """Single-source user-prompt formatter shared by BOTH training SFT rows and live vLLM inference/eval."""
+    if modality == "python_algo_verified":
+        sys_prefix = (
+            "You are an expert Python algorithm engineer. "
+            "Emit ONLY the complete Python function `solve(data, param_a, param_b)` inside a single ```python code block.\n\n"
+        )
+    else:
+        sys_prefix = (
+            "You are an expert Noble v3 systems-kernel engineer. "
+            "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block.\n\n"
+        )
+    if prompt.startswith(sys_prefix):
+        return prompt
+    return sys_prefix + prompt
+
+
+def _format_fenced_completion(code: str, modality: str = "noble_v3") -> str:
+    """Wrap raw verified code in the exact markdown fence requested at inference/eval time."""
+    stripped = code.strip()
+    if stripped.startswith("```"):
+        return stripped
+    fence = "python" if modality == "python_algo_verified" else "rust"
+    return f"```{fence}\n{stripped}\n```"
+
+
 def _run_routed_or_base_generate(
     *,
     endpoint: str,
@@ -745,20 +772,10 @@ def _run_routed_or_base_generate(
         dec = router.route(prompt, cyclic_shift_admitted=wrong_route)
         if dec.adapter_name and dec.adapter_name != "base_model":
             model_name = dec.adapter_name
-    if modality == "python_algo_verified":
-        sys_prefix = (
-            "You are an expert Python algorithm engineer. "
-            "Emit ONLY the complete Python function `solve(data, param_a, param_b)` inside a single ```python code block.\n\n"
-        )
-    else:
-        sys_prefix = (
-            "You are an expert Noble v3 systems-kernel engineer. "
-            "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block.\n\n"
-        )
     return sss._vllm_generate(
         endpoint,
         model_name,
-        sys_prefix + prompt,
+        _format_frontier_user_prompt(prompt, modality),
         temperature=temperature,
         max_tokens=2048,
         seed=seed,
@@ -830,9 +847,10 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         "record_id": f"{arm_name}_{tid}_t0",
                         "task_id": tid,
                         "modality": mod,
-                        "prompt": prompt,
+                        "family_id": str(task.get("family_id") or tid),
+                        "prompt": _format_frontier_user_prompt(prompt, mod),
                         "code": code0,
-                        "completion": code0,
+                        "completion": _format_fenced_completion(code0, mod),
                         "is_fix": False,
                         "repair_turns_used": 0,
                     },
@@ -885,9 +903,11 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "record_id": f"{arm_name}_{tid}_fix_t{turn}",
                             "task_id": tid,
                             "modality": mod,
-                            "prompt": prompt,
+                            "family_id": str(task.get("family_id") or tid),
+                            "prompt": _format_frontier_user_prompt(prompt, mod),
                             "code": coder,
-                            "completion": coder,
+                            "completion": _format_fenced_completion(coder, mod),
+                            "turn0_rejected": _format_fenced_completion(turn0_code, mod) if turn0_code.strip() else "",
                             "rejected": turn0_code,
                             "is_fix": True,
                             "repair_turns_used": turn,
@@ -1074,7 +1094,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         "surprise_weight_alpha": float(policy.surprise_weight_alpha),
         "surprise_weight_cap": 4.0,
         "surprise_weight_floor": 0.25,
-        "system_prompt": nv3.NOBLE_V3_SYSTEM_PROMPT,
+        "system_prompt": sst.SS_SYSTEM_PROMPT,
         "use_chat_template": True,
     }
     _write_json(ws / "train_epoch_manifest.json", manifest)
@@ -1156,31 +1176,118 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
 
     dual_specialist = (g_noble_tag in trained_tags) and (g_py_tag in trained_tags)
 
-    # Mount ONLY trained epoch adapters onto `exp_router` slots >= parent_router.k
-    g_next_names = dict(parent_router.adapter_names)
+    # Sync & hot-load parent + newly trained LoRA adapters via `v4._serve_adapters` (SHA-256 verified!)
+    v4._serve_adapters(
+        ws,
+        adapter_map,
+        base_model_dir=str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
+        max_loras=16,
+    )
+
+    # Mount candidate epoch adapters onto `exp_router` slots >= parent_router.k, then gate
+    # strictly on DEV (`frontier_dev.jsonl`, ZERO EVAL peeking!) so noisy/regressing slots are
+    # pruned before EVAL (mirroring `v58`/`v59` zero-loss per-slot admission).
+    prelim_g_next_names = dict(parent_router.adapter_names)
+    prelim_pl_wrong_names = dict(parent_router.adapter_names)
     fr_names: dict[int, str] = {}
     pl_names = dict(parent_router.adapter_names)
-    pl_wrong_names = dict(parent_router.adapter_names)
     prior_fallback_adapters = sorted(
         {a for a in parent_router.adapter_names.values() if a and a != "base_model"}
     )
+    cand_new_slot_adapters: dict[int, str] = {}
     for s_idx, slot in enumerate(new_slots):
         mc = slot_mod_counts.get(slot, {})
         is_py_slot = mc.get("python_algo_verified", 0) > mc.get("noble_v3", 0)
         if dual_specialist:
             chosen_tag = g_py_tag if is_py_slot else g_noble_tag
             wrong_tag = g_noble_tag if is_py_slot else g_py_tag
-            g_next_names[slot] = chosen_tag
-            pl_wrong_names[slot] = wrong_tag
+            prelim_g_next_names[slot] = chosen_tag
+            prelim_pl_wrong_names[slot] = wrong_tag
+            cand_new_slot_adapters[slot] = chosen_tag
         elif g_next_tag in trained_tags:
-            g_next_names[slot] = g_next_tag
+            prelim_g_next_names[slot] = g_next_tag
+            cand_new_slot_adapters[slot] = g_next_tag
             # Strictly distinct wrong-route adapter (`0%` self-routing to `g_next_tag`!)
             if prior_fallback_adapters:
-                pl_wrong_names[slot] = prior_fallback_adapters[s_idx % len(prior_fallback_adapters)]
+                prelim_pl_wrong_names[slot] = prior_fallback_adapters[s_idx % len(prior_fallback_adapters)]
         if fr_tag in trained_tags:
             fr_names[slot] = fr_tag
         if pl_tag in trained_tags:
             pl_names[slot] = pl_tag
+
+    def _resolve_model(router: rsr.UnsupervisedSkillRouter | None, prompt: str, wrong: bool) -> str:
+        if router is None:
+            return base_mid
+        dec = router.route(prompt, cyclic_shift_admitted=wrong)
+        if dec.adapter_name and dec.adapter_name != "base_model":
+            return dec.adapter_name
+        return base_mid
+
+    # Strictly DEV-only per-slot preflight gate (`frontier_dev.jsonl`, ZERO EVAL peeking!)
+    dev_slot_preflight: dict[str, dict[str, Any]] = {}
+    admitted_new_slots: list[int] = list(cand_new_slot_adapters.keys())
+    if dev_rows and cand_new_slot_adapters:
+        prelim_r_g_next = exp_router.with_admitted(
+            admitted_clusters=sorted(prelim_g_next_names.keys()),
+            adapter_names=prelim_g_next_names,
+        )
+        dev_cache: dict[tuple[str, int], bool] = {}
+        slot_stats: dict[int, dict[str, int]] = {
+            s: {"n": 0, "wins": 0, "losses": 0, "parent_pass": 0, "cand_pass": 0}
+            for s in cand_new_slot_adapters
+        }
+        for d_idx, dtask in enumerate(dev_rows):
+            dprompt = str(dtask["prompt"])
+            ddec = prelim_r_g_next.route(dprompt)
+            if ddec.cluster_id not in slot_stats:
+                continue
+            dmod = str(dtask.get("modality", "noble_v3"))
+            par_mid = _resolve_model(parent_router, dprompt, False)
+            cand_mid = _resolve_model(prelim_r_g_next, dprompt, False)
+            for mid, rtr in ((par_mid, parent_router), (cand_mid, prelim_r_g_next)):
+                dkey = (mid, d_idx)
+                if dkey not in dev_cache:
+                    sss.reset_vllm_prefix_cache(ep)
+                    dgen = _run_routed_or_base_generate(
+                        endpoint=ep,
+                        base_model_id=base_mid,
+                        router=rtr,
+                        wrong_route=False,
+                        prompt=dprompt,
+                        temperature=0.0,
+                        seed=20289600 + d_idx,
+                        modality=dmod,
+                    )
+                    dok, _derr = _eval_frontier_task_code(dtask, dgen.text, noble_bin=noble_bin, use_hidden=True)
+                    dev_cache[dkey] = dok
+            par_ok = dev_cache[(par_mid, d_idx)]
+            cand_ok = dev_cache[(cand_mid, d_idx)]
+            st_s = slot_stats[ddec.cluster_id]
+            st_s["n"] += 1
+            if par_ok:
+                st_s["parent_pass"] += 1
+            if cand_ok:
+                st_s["cand_pass"] += 1
+            if cand_ok and not par_ok:
+                st_s["wins"] += 1
+            elif par_ok and not cand_ok:
+                st_s["losses"] += 1
+        admitted_new_slots = oem.select_admitted_slots_from_dev_preflight(slot_stats)
+        for s in sorted(slot_stats.keys()):
+            dev_slot_preflight[str(s)] = {
+                **slot_stats[s],
+                "adapter": cand_new_slot_adapters[s],
+                "admitted": s in admitted_new_slots,
+            }
+
+    g_next_names = dict(parent_router.adapter_names)
+    pl_wrong_names = dict(parent_router.adapter_names)
+    for slot in admitted_new_slots:
+        if slot in prelim_g_next_names:
+            g_next_names[slot] = prelim_g_next_names[slot]
+        if slot in prelim_pl_wrong_names:
+            pl_wrong_names[slot] = prelim_pl_wrong_names[slot]
+
     r_g_next = exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
     r_frozen = exp_router.with_admitted(admitted_clusters=sorted(fr_names.keys()), adapter_names=fr_names)
     r_pl_shuf = exp_router.with_admitted(admitted_clusters=sorted(pl_names.keys()), adapter_names=pl_names)
@@ -1190,22 +1297,6 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     cand_router_path.parent.mkdir(parents=True, exist_ok=True)
     r_g_next.save(cand_router_path)
     ca_cand_router_put = _publish_file_to_ca_if_available(cand_router_path)
-
-    # Sync & hot-load parent + newly trained LoRA adapters via `v4._serve_adapters` (SHA-256 verified!)
-    v4._serve_adapters(
-        ws,
-        adapter_map,
-        base_model_dir=str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
-        max_loras=16,
-    )
-
-    def _resolve_model(router: rsr.UnsupervisedSkillRouter | None, prompt: str, wrong: bool) -> str:
-        if router is None:
-            return base_mid
-        dec = router.route(prompt, cyclic_shift_admitted=wrong)
-        if dec.adapter_name and dec.adapter_name != "base_model":
-            return dec.adapter_name
-        return base_mid
 
     t0 = time.perf_counter()
     arm_pass: dict[str, list[bool]] = {}
@@ -1348,13 +1439,13 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
                         "slot_ids": sp_slots,
                     }
                 )
-    elif g_next_tag in trained_tags:
+    elif g_next_tag in trained_tags and admitted_new_slots:
         new_adapter_records.append(
             {
                 "adapter_name": g_next_tag,
                 "remote_path": f"{rem_base}/{epoch_id}/{g_next_tag}",
                 "parent_adapter": st.adapter_registry[-1].adapter_name if st.adapter_registry else None,
-                "slot_ids": list(new_slots),
+                "slot_ids": list(admitted_new_slots),
             }
         )
 
@@ -1365,6 +1456,8 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             ca_cand_router_put["full_blob_blake3"] if ca_cand_router_put else None
         ),
         "dual_specialist": dual_specialist,
+        "admitted_new_slots": admitted_new_slots,
+        "dev_slot_preflight": dev_slot_preflight,
         "trained_tags": sorted(trained_tags),
         "new_adapters": new_adapter_records,
         "contrasts": {

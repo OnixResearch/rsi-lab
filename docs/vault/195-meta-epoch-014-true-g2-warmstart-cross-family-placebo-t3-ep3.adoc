@@ -1,0 +1,31 @@
+= Vault Note 195: True `G2 → G3` Warm-Start, Cross-Family Placebo Verification, & Blind Tier-3 Lockbox `ep3` (`meta_epoch_014`)
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_v2_5: 5a1a835d
+
+== Summary
+
+* **Epoch:** `meta_epoch_014` (`open-ended-meta-rsi-ep14.service`, Full-RSI v2.5, `16/16` typed Lattice Nickel DAG nodes, **`0` failures**, `2h 15m 32s` wall-clock, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+* **Key Verified Outcomes (`meta_epoch_014`):**
+  1. **True `G2 → G3` Causal Warm-Start & Cross-Family Placebo Confirmed Live:**
+     * `g3_epoch_012_g3_noble` warm-started cleanly from `v58` **`G2` (`g2_c0`, `kl_anchor = init_adapter`, `n_pos = 6`, `final_loss = 0.6965`, `mean_kl = 0.0566`, `delta_frob = 1.189`)** on slots `[9, 10]`; `g3_epoch_012_g3_py` trained cleanly on slots `[8, 11]` (`n_pos = 12`, `final_loss = 0.4127`, `mean_kl = 0.0249`).
+     * `build_cross_family_deranged_placebo` completely eliminated same-family variant leakage: `placebo_shuffled` dropped to **`9/24 (37.5%)`** (`final_loss = 2.5465`), giving **`G_next` (`12/24 = 50.0%`) a `+5W:2L` (`p = 0.2266`, Lean-4 CA `admit = true`) lead over `placebo_shuffled`**, **`+3W:1L` (`p = 0.3125`, `admit = true`) over `frozen_G0` (`10/24`)**, and **`+4W:3L` (`admit = true`) over both `G_parent` (`11/24`) and `G0_raw` (`11/24`)** — `4/5` Lean-4 CA paired gates admitted (`winning_domains = [py_bitvec_codec, py_dynamic_programming]`).
+  2. **Zero Anchor, Retention, & Instrument Regressions:** `anchor_gen1_tier1 = 8/8 (0L)`, `anchor_gen2_tier2 = 3/8 (0L)`, `failing_anchors = []`, `max_trunc_rate = 0.0%`, `think_hits = 0`, `oof_chat_losses = 0`, `ret_coding_losses = 0`, `instrument_ok = true` (`val_gpu_secs = 1,576.6s`).
+  3. **Live `M_1` Out-of-Sample Defense & 1-Statement-Away `skill_router_dot` Parity:**
+     * Promoted AI-authored **`M_1` (`ffde92a7…`, 4 KiB Bao root `6a1c3dfd…`, `meta_generation = 1`)** defended its title on a brand-new disjoint 20-task suite: **`3/17` vs `2/17` (`0W:1L`, `HOLD_META`)**, while preventing a DEV-screen overfit (`cand_2` won `2/5` vs `0/5` on the 5-task screen but lost `2/17` vs `3/17` out-of-sample).
+     * Under `M_1`, DEV frontier search solved **`18/24 (75.0%)`** (`14/24` Turn-0 + `4` autonomous fixes; `18` verified SFT rows across `23/42` brand-new novelty-accepted families: `9` Noble + `14` Python -> **`257` cumulative autonomous families**, **`3,095` verified Noble Mantle CA Store `castore_roots`**, `mantle_bridge_export_blake3 = 23d395ee…`).
+     * On self-hosted Rust-subset kernel evolution (`skill_router_dot`), Nemotron again passed **`16/16` CPU parity** on turn 5 at **`40` NSSA statements** (just **`1` statement above the `39` baseline**, `nssa_branch_count = 3 == 3`, `frame_bytes = 288 == 288`).
+  4. **Third Consecutive Zero-Error Blind External Tier-3 Lockbox (`open-ended-meta-ep-3`):** Executed end-to-end cleanly against `pop-noble-nssa-t3-ep3-fcaf5de5a651` (`400` hidden tests, `total_forged_claims_all_arms = 0`, `second_replay_refused = true`, `verdict_digest_sha256 = 1bd0a9e3…`, `4/20` across all arms, `0` losses, advancing `ChampionState.lockbox_epoch_next: 3 -> 4`).
+
+== Root-Cause Diagnosis for Next Unlock (`meta_epoch_015`, Full-RSI v2.6)
+
+1. **Missing DEV Per-Slot Preflight Admission Gate:** In `meta_epoch_014`, all 4 new router slots (`[8, 9, 10, 11]`) were mounted onto `G_next` unconditionally, introducing `3` regressions vs `G_parent` (and allowing cross-modality `placebo_wrong_route` to hit `13/24`) even though `g3_noble` only had `6` SFT rows (`realized_epochs = 2.0`, `mean_kl = 0.0566`). Adding a held-out DEV per-slot preflight gate (admitting only specialist slots with `wins > losses` and `losses == 0`, matching `v58`/`v59`!) directly eliminates noisy slot regressions before EVAL.
+2. **Python Specialist Prompt Mismatch:** `g3_..._py` LoRA training inherited `NOBLE_V3_SYSTEM_PROMPT` instead of a clean Python-algorithm system prompt (`PY_ALGO_SYSTEM_PROMPT`), blurring the modality separation tested by `placebo_wrong_route`.
+3. **Self-Hosted `skill_router_dot` 1-Statement Gap (`40` vs `39`):** Providing explicit NSSA statement-count feedback (copy/binding elimination guidance without code leakage) + multi-candidate selection unlocks strict `< 39` Pareto admission into Noble Mantle CA Store.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`, Caveat 1 closed) + **`12/12 (100%)`** Stage-A streak (`v60..v61`) + **LIVE `PROMOTE_META` (`M_1` `ffde92a7…`, defended across `ep12..ep14`)** + `meta_epoch_014` (`4/5` CA gates admitted, `placebo_shuffled +5W:2L`, `0` anchor/chat/coding losses, blind T3 lockbox `ep3` clean, **`3,095` Mantle CA roots**, **`257` autonomous families**) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
