@@ -66,7 +66,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/00-plan.out\" 2> \"$W/logs/00-plan.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 1 1800 (
+    L.shell 1 2400 (
       L.prologue
       ++ "W=$(cat); "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
@@ -76,12 +76,13 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "--attempts \"${RSI_META_ATTEMPTS:-6}\" --meta-candidates \"${RSI_META_CANDIDATES:-3}\" "
       ++ "--meta-screen-tasks \"${RSI_META_SCREEN_TASKS:-6}\" "
       ++ "--kernel-repair-turns \"${RSI_META_KERNEL_REPAIR_TURNS:-4}\" "
+      ++ "--budget-calls \"${RSI_META_BUDGET_CALLS:-3}\" "
       ++ "--turn1-temp \"${RSI_META_TURN1_TEMP:-0.0}\" --turn2-temp \"${RSI_META_TURN2_TEMP:-0.35}\" "
       ++ "--target-kernel \"${RSI_META_TARGET_KERNEL:-skill_router_dot}\" "
       ++ "> \"$W/logs/01-propose-meta.out\" 2> \"$W/logs/01-propose-meta.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 2 2400 (
+    L.shell 2 3000 (
       L.prologue
       ++ "W=$(cat); "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
@@ -89,6 +90,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "--meta-val-tasks \"${RSI_META_VAL_TASKS:-20}\" --min-net-gain \"${RSI_META_MIN_NET_GAIN:-2}\" "
+      ++ "--budget-calls \"${RSI_META_BUDGET_CALLS:-3}\" "
       ++ "--turn1-temp \"${RSI_META_TURN1_TEMP:-0.0}\" --turn2-temp \"${RSI_META_TURN2_TEMP:-0.35}\" "
       ++ "> \"$W/logs/02-eval-meta.out\" 2> \"$W/logs/02-eval-meta.err\"; "
       ++ "printf '%s' \"$W\""
@@ -96,7 +98,8 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell 3 2400 (
       L.prologue
       ++ "W=$(cat); "
-      ++ "python3 \"$RSI/open_ended_rsi_stage.py\" propose-frontier --ws \"$W\" "
+      ++ "MD_FLAG=\"\"; if [ \"${RSI_MULTIDOMAIN:-1}\" = \"1\" ]; then MD_FLAG=\"--multidomain\"; fi; "
+      ++ "python3 \"$RSI/open_ended_rsi_stage.py\" propose-frontier --ws \"$W\" $MD_FLAG "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" "
       ++ "--attempts \"${RSI_FRONTIER_ATTEMPTS:-54}\" --min-verified 8 "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
@@ -117,14 +120,15 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/04-novelty.out\" 2> \"$W/logs/04-novelty.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 5 120 (
+    L.shell 5 300 (
       L.prologue
       ++ "W=$(cat); "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" expand-router-and-split --ws \"$W\" "
+      ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "> \"$W/logs/05-expand.out\" 2> \"$W/logs/05-expand.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 6 2400 (
+    L.shell 6 3600 (
       L.prologue
       ++ "W=$(cat); "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
@@ -138,10 +142,12 @@ let L = import "./lib/rsi_lattice.ncl" in
       L.prologue
       ++ "W=$(cat); "
       ++ "rm -rf \"$W/sft_lint\"; "
+      ++ "if [ -s \"$W/sft_g_next_noble.jsonl\" ]; then "
       ++ "\"${DATA_LAB_BIN:-$HOME/.local/bin/data-lab}\" lint-noble-sft "
-      ++ "--input \"$W/sft_g_next.jsonl\" --corpus-id \"open-ended-meta-ep-${RSI_LOCKBOX_EPOCH:-0}\" "
+      ++ "--input \"$W/sft_g_next_noble.jsonl\" --corpus-id \"open-ended-meta-ep-${RSI_LOCKBOX_EPOCH:-0}\" "
       ++ "--out \"$W/sft_lint\" "
       ++ "> \"$W/logs/07-sft-lint.out\" 2> \"$W/logs/07-sft-lint.err\"; "
+      ++ "else mkdir -p \"$W/sft_lint\"; echo '{\"verdict\":\"PASS_NO_NOBLE_ROWS\"}' > \"$W/logs/07-sft-lint.out\"; fi; "
       ++ "printf '%s' \"$W\""
     ),
     L.shell 8 3600 (
@@ -154,7 +160,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/08-train.out\" 2> \"$W/logs/08-train.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 9 3600 (
+    L.shell 9 4200 (
       L.prologue
       ++ "W=$(cat); "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "

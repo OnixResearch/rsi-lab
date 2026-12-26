@@ -134,6 +134,30 @@ class TestOpenEndedMultidomain(unittest.TestCase):
         self.assertEqual(taus[8], 0.45)
         self.assertEqual(taus[9], 0.54)
 
+    def test_router_slot_thresholds_protect_prior_slots_and_roundtrip_json(self) -> None:
+        import routed_skill_router as rsr
+
+        r = rsr.UnsupervisedSkillRouter(
+            k=3,
+            idf={"alpha": 2.0, "beta": 2.0, "gamma": 2.0},
+            centroids=[{"alpha": 1.0}, {"beta": 1.0}, {"alpha": 0.6, "gamma": 0.8}],
+            threshold_tau=0.2,
+            admitted_clusters=[0, 1, 2],
+            adapter_names={0: "g1_a", 1: "g2_b", 2: "g3_new"},
+            normalize_centroids=False,
+        )
+        # Protect new slot 2 with high prior-safe threshold 0.90
+        r_safe = r.with_slot_thresholds({2: 0.90})
+        # Prompt matching prior slot 0 ("alpha") should NEVER route to slot 2!
+        dec_prior = r_safe.route("alpha")
+        self.assertEqual(dec_prior.cluster_id, 0)
+        self.assertEqual(dec_prior.adapter_name, "g1_a")
+        # Round-trip serialization preserves slot_thresholds
+        r_reloaded = rsr.UnsupervisedSkillRouter.from_dict(r_safe.to_dict())
+        self.assertEqual(r_reloaded.slot_thresholds, {2: 0.90})
+        # With empty slot_thresholds, JSON omits key for backward compatibility
+        self.assertNotIn("slot_thresholds", r.to_dict())
+
 
 if __name__ == "__main__":
     unittest.main()

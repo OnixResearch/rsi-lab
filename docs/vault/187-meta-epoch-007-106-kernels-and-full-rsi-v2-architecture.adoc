@@ -1,0 +1,34 @@
+= Vault Note 187: Live `meta_epoch_007` (`106` Cumulative Autonomous Noble Kernels, `2,518` Mantle CA Roots) & Full-RSI v2 Architecture (Multi-Domain Parameterized Families + Algorithmic Meta-RSI + Prior-Safe Router Margins)
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_ep7: 271e108f0398c3bccd30889da2f7e1a87f19a9d3
+:commit_full_rsi_v2_core: e2b60a37bf48170586962b00d89803e9b06aaf39
+
+== Summary
+
+* **Epoch:** `meta_epoch_007` (`open-ended-meta-rsi-epoch`, `16/16` typed Lattice Nickel DAG nodes, `0` failures, `1h 15m 58s`, `teacher_calls = 0`, `0` Tier-3 lockbox verdicts spent, `0.0` existing-campaign `α` spent).
+* **Aggregate Results (`meta_epoch_007`):**
+  1. **`17/17` Brand-New Novelty-Accepted Mantle-CA Noble Kernels (`106` Cumulative Autonomous Kernels Across `meta_epoch_002..007`):** `propose-frontier` verified and published `17/48` `.rs` + `.nssa` + native ELF64 `.so` kernels (`6b08aaf8…`), `data-lab audit-frontier-novelty` accepted `17/17` (`PASS`, `0` collisions against `334` prior exposed + `16` held-out specs), growing the live Noble Mantle CA Store to **`2,518` verified `castore_roots`** (`mantle_bridge_export_blake3 = efa758e9…`).
+  2. **Cheat-Proof Kernel Evolution Verified Live:** With Single-Source-of-Truth loading from `crates/rsi-noble-core/kernels/rsi_skill_router_dot.noble.rs` + fail-closed `E_META_KERNEL_IDENTICAL_TO_BASELINE`, `skill_router_dot` cleanly rejected a branchless bit-twiddling draft (`E_R2N_MIXED_SIGNEDNESS`) across `5` turns with zero false admissions.
+  3. **Meta-Program & Object-Level Eval:** `M_cand` (`09faf695…`) went `+1W:2L` (`HOLD_META`, `meta_generation = 0`). On DEV Turn-0, `v58 G_parent` outperformed `frozen_G0` `3x` (`3/8` vs `1/8`), and on `EVAL` all `6` arms tied at `5/7` (`0.0%` trunc, `0` think hits, `0` chat/coding losses, `failing_anchors = []`, Hard Ratchet `HOLD` `LOW_FRONTIER_SOLVE`).
+
+== Root-Cause Diagnosis Across `meta_epoch_003..007` & Full-RSI v2 Engineering Upgrade
+
+Auditing strictly DEV and aggregate receipts across all five live `open_ended_rsi_v58` epochs (`meta_epoch_003..007`) exposed three exact structural bottlenecks preventing promotion past `G2` and `M_0`:
+
+1. **One-Off Unrelated Frontier Tasks (`0–1` DEV recovered misses, `n_eval = 7` ceiling):** Every epoch proposed `16–22` isolated 1-off functions sliced `[:n_dev]` vs `[n_dev:]`, so DEV and EVAL did not share learnable parameterized skill families, and `anchor_gen2_tier2` suffered a `1`-task routing collision on `5/5` epochs from flat cosine competition.
+2. **Hint-Text-Only Meta-Mutations & Kernel Error Loops:** `MetaImproverProgram` could only tweak minor prompt wording inside `build_repair_feedback`, and repeated identical kernel compiler errors (`E_R2N_MIXED_SIGNEDNESS`) kept compounding the same broken draft.
+3. **Single Narrow Domain:** All autonomous tasks were limited to Noble v3 Rust-subset kernels.
+
+=== Full-RSI v2 Architecture Landed (`open_ended_multidomain.py`, `routed_skill_router.py`, `meta_rsi_core.py`, `open_ended_meta_stage.py`, `open_ended_rsi_stage.py`)
+
+* **Pillar 1 — Parameterized Skill-Family Invention + Prior-Safe Router Margins:** Every novelty-accepted family (up to `4` Noble v3 `P_A`/`P_B` families + `4` Verified Python Algorithmic families) deterministically expands AFTER `data-lab audit-frontier-novelty` into **`6` verified variants (`3` DEV + `2` held-out EVAL + `1` Anchor)** -> up to `24` DEV + `16` EVAL tasks with genuine structural transfer. Added strictly DEV-only `slot_thresholds` (`compute_prior_safe_slot_thresholds`) to `UnsupervisedSkillRouter` so new `G3+` centroids cannot poach prior `G1`/`G2` anchor slots (`0` routing interference).
+* **Pillar 2 — Algorithmic `plan_repair_schedule` Meta-Hook + Kernel Error-Loop Escape:** Added optional 5th hook `plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls)` allowing `M_cand` to evolve real repair search algorithms (`"rewrite_from_spec"` vs `"patch"`, adaptive temperature schedules) under a strict matched call budget (`<= 3` calls), plus automatic baseline-restart escape when a kernel compiler error repeats twice.
+* **Pillar 3 — Orthogonal Multi-Domain Verification (`python_algo_verified`):** Added AST-sandboxed, `RLIMIT_CPU`/`RLIMIT_AS`-isolated verifier & parameterized family expander (`py_graph_shortest_path`, `py_dynamic_programming`, `py_bitvec_codec`, `py_interval_sched`) with anti-triviality (`>= 4` distinct outputs) and parameter-sensitivity (`>= 3` distinct variant vectors) gates, verified by `20/20` unit & red-team tests.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + back-to-back `PROMOTE` (`v59`, Caveat 1 closed) + `11/11` Stage-A streak (`v60`) + `106` cumulative autonomous Noble kernels (`meta_epoch_007`, Full-RSI v2 launching in `meta_epoch_008`) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset to sft_g_next_noble.jsonl while Python rows use AST+sandbox verification); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`

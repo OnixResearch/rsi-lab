@@ -142,6 +142,7 @@ class UnsupervisedSkillRouter:
         alignment_mean_cos: float = 1.0,
         alignment_perm: Sequence[int] | None = None,
         normalize_centroids: bool = True,
+        slot_thresholds: Mapping[int, float] | None = None,
     ) -> None:
         if len(centroids) != k or k < 2:
             raise RoutedSkillError("E_ROUTER_INVALID", f"Invalid k={k}, centroids={len(centroids)}")
@@ -156,6 +157,9 @@ class UnsupervisedSkillRouter:
         self.adapter_names = {int(cid): str(nm) for cid, nm in (adapter_names or {i: f"skill_c{i}" for i in range(k)}).items()}
         self.alignment_mean_cos = float(alignment_mean_cos)
         self.alignment_perm = tuple(int(x) for x in (alignment_perm if alignment_perm is not None else range(k)))
+        self.slot_thresholds: dict[int, float] = (
+            {int(cid): float(t) for cid, t in slot_thresholds.items()} if slot_thresholds else {}
+        )
 
     def embed(self, prompt: str) -> dict[str, float]:
         norm = normalize_spec_for_routing(prompt)
@@ -188,10 +192,20 @@ class UnsupervisedSkillRouter:
           onto its own Tier-1 parent).
         """
         cosines = self.raw_scores(prompt)
-        best_cid = max(range(self.k), key=lambda i: (cosines[i], -i))
-        best_cos = cosines[best_cid]
-        if best_cos < self.threshold_tau:
-            return RouteDecision(cluster_id=None, max_cosine=best_cos, all_cosines=cosines, adapter_name="base_model")
+        if self.slot_thresholds:
+            eligible = [
+                i for i in range(self.k) if cosines[i] >= self.slot_thresholds.get(i, self.threshold_tau)
+            ]
+            if not eligible:
+                max_cos = max(cosines) if cosines else 0.0
+                return RouteDecision(cluster_id=None, max_cosine=max_cos, all_cosines=cosines, adapter_name="base_model")
+            best_cid = max(eligible, key=lambda i: (cosines[i], -i))
+            best_cos = cosines[best_cid]
+        else:
+            best_cid = max(range(self.k), key=lambda i: (cosines[i], -i))
+            best_cos = cosines[best_cid]
+            if best_cos < self.threshold_tau:
+                return RouteDecision(cluster_id=None, max_cosine=best_cos, all_cosines=cosines, adapter_name="base_model")
         if ignore_admitted_filter:
             return RouteDecision(
                 cluster_id=best_cid,
@@ -542,10 +556,29 @@ class UnsupervisedSkillRouter:
             adapter_names=adapter_names or self.adapter_names,
             alignment_mean_cos=self.alignment_mean_cos,
             alignment_perm=self.alignment_perm,
+            normalize_centroids=False,
+            slot_thresholds=self.slot_thresholds or None,
+        )
+
+    def with_slot_thresholds(self, slot_thresholds: Mapping[int, float]) -> "UnsupervisedSkillRouter":
+        merged = dict(self.slot_thresholds)
+        for cid, tau in slot_thresholds.items():
+            merged[int(cid)] = float(tau)
+        return UnsupervisedSkillRouter(
+            k=self.k,
+            idf=self.idf,
+            centroids=self.centroids,
+            threshold_tau=self.threshold_tau,
+            admitted_clusters=self.admitted_clusters,
+            adapter_names=self.adapter_names,
+            alignment_mean_cos=self.alignment_mean_cos,
+            alignment_perm=self.alignment_perm,
+            normalize_centroids=False,
+            slot_thresholds=merged or None,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "schema": "nemotron_routed_skill.router.v1",
             "k": self.k,
             "threshold_tau": self.threshold_tau,
@@ -556,9 +589,13 @@ class UnsupervisedSkillRouter:
             "idf": dict(sorted(self.idf.items())),
             "centroids": [dict(sorted(c.items())) for c in self.centroids],
         }
+        if self.slot_thresholds:
+            out["slot_thresholds"] = {str(k): v for k, v in sorted(self.slot_thresholds.items())}
+        return out
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "UnsupervisedSkillRouter":
+        raw_st = data.get("slot_thresholds")
         return cls(
             k=int(data["k"]),
             idf=data["idf"],
@@ -569,6 +606,7 @@ class UnsupervisedSkillRouter:
             alignment_mean_cos=float(data.get("alignment_mean_cos", 1.0)),
             alignment_perm=[int(x) for x in data.get("alignment_perm", range(int(data["k"])))],
             normalize_centroids=False,
+            slot_thresholds=({int(k): float(v) for k, v in raw_st.items()} if isinstance(raw_st, Mapping) else None),
         )
 
     def save(self, path: Path) -> str:

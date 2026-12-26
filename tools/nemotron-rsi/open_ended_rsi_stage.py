@@ -30,6 +30,7 @@ import noble_ca_bridge as nca  # noqa: E402
 import noble_v3_tasks as nv3  # noqa: E402
 import open_ended_frontier as oef  # noqa: E402
 import open_ended_lineage as oel  # noqa: E402
+import open_ended_multidomain as oem  # noqa: E402
 import routed_skill_router as rsr  # noqa: E402
 import routed_skill_v4_stage as v4  # noqa: E402
 import routed_skill_v4_tasks as t4  # noqa: E402
@@ -259,12 +260,33 @@ def cmd_plan_epoch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _python_variant_to_frontier_row(v: oem.PythonAlgoTask, *, epoch_index: int) -> dict[str, Any]:
+    """Normalize a verified `PythonAlgoTask` into the unified `VerifiedFrontierTask`-compatible row schema."""
+    d = v.to_dict()
+    cases = list(v.cases_json)
+    d.update(
+        {
+            "epoch_index": int(epoch_index),
+            "fn_name": "solve",
+            "signature": "def solve(data, param_a, param_b) -> int",
+            "require_ct": False,
+            "require_pre_count": 0,
+            "public_cases": cases[:3],
+            "hidden_cases": cases,
+            "ref_code_sha256": v.source_sha256,
+            "spec_sha256": hashlib.sha256(v.spec.encode("utf-8")).hexdigest(),
+        }
+    )
+    return d
+
+
 def cmd_propose_frontier(args: argparse.Namespace) -> int:
     ws = Path(args.ws).resolve()
     plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
     policy = oel.PolicyGenome.from_dict(plan["policy_genome"])
     epoch_idx = int(plan["epoch_index"])
     n_attempts = int(args.attempts)
+    multidomain = bool(getattr(args, "multidomain", False))
     seed = int(args.seed) + epoch_idx * 9973
     meta_sb = _load_active_meta_sandbox(ws)
     strategy_plan = meta_sb.propose_frontier_strategy(
@@ -286,13 +308,73 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
 
     def _run_one_attempt(item: tuple[int, Mapping[str, Any]]) -> tuple[int, dict[str, Any] | None, str | None]:
         idx, step = item
+        step_temp = float(step.get("temperature", policy.frontier_temp))
+
+        # Domain 2 (Verified Algorithmic Python Parameterized Skill Families) on 40% of attempts when `--multidomain`
+        if multidomain and (idx % 5 in (1, 3)):
+            py_dom = oem.PY_ALGO_DOMAINS[idx % len(oem.PY_ALGO_DOMAINS)]
+            py_prompt = oem.build_python_family_proposal_prompt(
+                domain=py_dom, epoch_index=epoch_idx, attempt_idx=idx
+            )
+            try:
+                gen = sss._vllm_generate(
+                    str(args.endpoint),
+                    str(plan["base_model_id"]),
+                    py_prompt,
+                    temperature=step_temp,
+                    max_tokens=2048,
+                    seed=seed + idx * 31,
+                )
+                raw_text = gen.text
+            except Exception as exc:  # noqa: BLE001
+                return idx, None, f"E_VLLM:{type(exc).__name__}"
+            fam_id = f"pyfam_ep{epoch_idx:03d}_{idx:03d}_{py_dom[3:10]}"
+            variants, err = oem.parse_and_expand_python_family(
+                raw_text, domain=py_dom, family_id=fam_id, seed=seed + idx * 31, n_variants=6
+            )
+            if not variants:
+                # 1-turn verifier-guided repair for Python family proposal
+                fix_py = (
+                    f"{py_prompt}\n\nPrevious proposal failed Python sandbox verifier: {err}\n"
+                    "Fix the exact error so `solve(data, param_a, param_b)` passes AST checks, returns non-trivial "
+                    "distinct integers depending on `data`, `param_a`, and `param_b`, and emit `SPEC:` + ONE ```python block."
+                )
+                try:
+                    gen2 = sss._vllm_generate(
+                        str(args.endpoint),
+                        str(plan["base_model_id"]),
+                        fix_py,
+                        temperature=min(1.15, step_temp + 0.05),
+                        max_tokens=2048,
+                        seed=seed + idx * 31 + 7,
+                    )
+                    variants, err = oem.parse_and_expand_python_family(
+                        gen2.text, domain=py_dom, family_id=fam_id, seed=seed + idx * 31 + 7, n_variants=6
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            if not variants:
+                return idx, None, err.split(":")[0]
+            var_rows = [_python_variant_to_frontier_row(v, epoch_index=epoch_idx) for v in variants]
+            rep = dict(var_rows[0])
+            rep["family_variants"] = var_rows
+            return idx, rep, None
+
+        # Domain 1 (Noble v3 Rust-Subset Parameterized Skill Families)
         dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
         addendum = str(step.get("addendum", "")).strip()
-        step_temp = float(step.get("temperature", policy.frontier_temp))
+        param_instruction = (
+            "PARAMETERIZED SKILL FAMILY: Define two named non-trivial `u64` constants at the top of your function body: "
+            "`let P_A: u64 = <odd_const_7_to_63>u64;` and `let P_B: u64 = <const_3_to_31>u64;` that genuinely affect the "
+            "output, and include multi-step stateful arithmetic/bit-mixing so the family is genuinely challenging."
+            if multidomain
+            else ""
+        )
         user_msg = (
             f"Epoch {epoch_idx} Frontier Proposal #{idx + 1} (domain: {dom}).\n"
             f"{dom_hint}\n"
+            + (f"{param_instruction}\n" if param_instruction else "")
             + (f"{addendum}\n" if addendum else "")
             + f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
         )
@@ -358,6 +440,9 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         if vt is None or winning_prop is None:
             return idx, None, v_err.split(":")[0]
         row = vt.to_dict()
+        row["modality"] = "noble_v3"
+        row["family_id"] = row["task_id"]
+        row["ref_code_source"] = winning_prop.ref_code
         # Publish verified frontier kernel (.rs + transpiled .nssa + native ELF64 .so) into Noble Mantle CA Store
         if ca_avail:
             try:
@@ -391,9 +476,12 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     ca_cand_put = _publish_file_to_ca_if_available(cand_path)
     summary = {
         "epoch_index": epoch_idx,
+        "multidomain": multidomain,
         "attempts": attempts_executed,
         "attempts_budget": n_attempts,
         "compiler_verified": len(verified),
+        "noble_families": sum(1 for v in verified if v.get("modality", "noble_v3") == "noble_v3"),
+        "python_families": sum(1 for v in verified if v.get("modality") == "python_algo_verified"),
         "ca_nssa_published": sum(
             1 for v in verified if (v.get("noble_ca_store") or {}).get("nssa_published")
         ),
@@ -412,14 +500,15 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     if len(verified) < int(args.min_verified):
         raise oel.OpenEndedRsiError(
             "E_TOO_FEW_VERIFIED_PROPOSALS",
-            f"Only {len(verified)}/{n_attempts} proposals passed Noble SSA compiler & anti-triviality gate (need >= {args.min_verified})",
+            f"Only {len(verified)}/{n_attempts} proposals passed verifier & anti-triviality gate (need >= {args.min_verified})",
         )
     return 0
 
 
 def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     """Filter novelty-accepted proposals using `data-lab audit-frontier-novelty` output,
-    expand `UnsupervisedSkillRouter` (`K_t -> K_t + K_new`), and write disjoint DEV/EVAL/ANCHOR splits."""
+    expand parameterized skill families into coherent disjoint DEV/EVAL/ANCHOR splits,
+    and expand `UnsupervisedSkillRouter` (`K_t -> K_t + K_new`) with prior-safe slot margins."""
     ws = Path(args.ws).resolve()
     plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
     novelty_res = json.loads((ws / "novelty_audit" / "results.json").read_text(encoding="utf-8"))
@@ -431,24 +520,94 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     if len(novel) < 8:
         raise oel.OpenEndedRsiError("E_TOO_FEW_NOVEL_TASKS", f"Only {len(novel)} novel frontier tasks (need >= 8)")
 
-    # Deterministic disjoint split: ~50% DEV_FRONTIER, ~40% EVAL_FRONTIER (min 6 when n>=14 for p<=0.05 power), rest ANCHOR_NEXT (min 2)
-    n = len(novel)
-    if n >= 16:
-        n_anc = max(2, n - (n * 90) // 100)
-        n_eval = max(7, ((n - n_anc) * 45) // 100)
-        n_dev = n - n_eval - n_anc
-    else:
-        n_dev = max(4, (n * 50) // 100)
-        n_eval = max(2, (n * 35) // 100)
-    dev_rows = novel[:n_dev]
-    eval_rows = novel[n_dev : n_dev + n_eval]
-    anc_rows = novel[n_dev + n_eval :] or eval_rows[:2]
+    # Expand coherent parameterized skill families (Noble P_A/P_B + Python algo) into 3 DEV / 2 EVAL / 1 ANCHOR!
+    noble_bin = str(getattr(args, "noble_bin", DEFAULT_NOBLE_BIN))
+    epoch_idx = int(plan["epoch_index"])
+    rng_fam = random.Random(20286000 + epoch_idx * 131)
+    expanded_families: list[list[dict[str, Any]]] = []
+    singleton_rows: list[dict[str, Any]] = []
+    noble_fam_count = 0
+    py_fam_count = 0
+
+    for row in novel:
+        mod = str(row.get("modality", "noble_v3"))
+        if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= 6:
+            if py_fam_count < 4:
+                expanded_families.append([dict(v) for v in row["family_variants"][:6]])
+                py_fam_count += 1
+            continue
+        ref_src = str(row.get("ref_code_source") or "")
+        if mod == "noble_v3" and ref_src and noble_fam_count < 4:
+            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(6)]
+            # Deduplicate pairs
+            uniq_pairs: list[tuple[int, int]] = []
+            for p in pairs:
+                if p not in uniq_pairs:
+                    uniq_pairs.append(p)
+            while len(uniq_pairs) < 6:
+                cand_p = (rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31))
+                if cand_p not in uniq_pairs:
+                    uniq_pairs.append(cand_p)
+            n_vars = oem.expand_noble_family_variants(
+                base_spec=str(row["spec"]),
+                base_source=ref_src,
+                base_fn_name=str(row["fn_name"]),
+                param_pairs=uniq_pairs,
+            )
+            verified_n_vars: list[dict[str, Any]] = []
+            if len(n_vars) == 6:
+                for vi, nv in enumerate(n_vars):
+                    raw_syn = f"SPEC: {nv['spec']}\n```rust\n{nv['source']}\n```"
+                    p_obj, _perr = oef.parse_noble_proposal(
+                        raw_syn, domain=str(row["domain"]), seed=20286100 + epoch_idx * 97 + vi * 17
+                    )
+                    if p_obj is None:
+                        continue
+                    vt_v, _verr = oef.verify_noble_proposal_with_compiler(
+                        p_obj,
+                        task_id=f"{row['task_id']}_v{vi:02d}",
+                        epoch_index=epoch_idx,
+                        noble_bin=noble_bin,
+                    )
+                    if vt_v is not None:
+                        vd = vt_v.to_dict()
+                        vd["modality"] = "noble_v3"
+                        vd["family_id"] = str(row.get("family_id") or row["task_id"])
+                        verified_n_vars.append(vd)
+            if len(verified_n_vars) >= 6:
+                expanded_families.append(verified_n_vars[:6])
+                noble_fam_count += 1
+                continue
+        singleton_rows.append(row)
+
+    dev_rows: list[dict[str, Any]] = []
+    eval_rows: list[dict[str, Any]] = []
+    anc_rows: list[dict[str, Any]] = []
+    if expanded_families:
+        f_dev, f_eval, f_anc = oem.split_family_variants_disjoint(
+            expanded_families, dev_per_family=3, eval_per_family=2, anchor_per_family=1
+        )
+        dev_rows.extend(f_dev)
+        eval_rows.extend(f_eval)
+        anc_rows.extend(f_anc)
+    # Include unexpanded singletons only if we don't already have >= 12 DEV & >= 8 EVAL from coherent families
+    if len(dev_rows) < 12 or len(eval_rows) < 8:
+        n = len(singleton_rows)
+        if n > 0:
+            n_anc = max(1, n - (n * 90) // 100) if n >= 6 else 0
+            n_eval = max(2, ((n - n_anc) * 45) // 100) if n >= 4 else max(1, n // 2)
+            n_dev = max(0, n - n_eval - n_anc)
+            dev_rows.extend(singleton_rows[:n_dev])
+            eval_rows.extend(singleton_rows[n_dev : n_dev + n_eval])
+            anc_rows.extend(singleton_rows[n_dev + n_eval :])
+    if not anc_rows:
+        anc_rows = list(eval_rows[:2])
 
     _write_jsonl(ws / "frontier_dev.jsonl", dev_rows)
     _write_jsonl(ws / "frontier_eval.jsonl", eval_rows)
     _write_jsonl(ws / "frontier_anchor_next.jsonl", anc_rows)
 
-    # Expand router K_t -> K_t + K_new preserving ALL prior centroids & OOD threshold calibration!
+    # Expand router K_t -> K_t + K_new preserving ALL prior centroids & prior-safe per-slot margins!
     prior_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
     prior_prompts = [r["spec"] for r in _read_jsonl(Path(plan["prior_exposed_path"]))[:64] if r.get("spec")]
     dev_prompts = [str(r["prompt"]) for r in dev_rows]
@@ -464,6 +623,16 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
             k_g2=k_new,
             seed=20280000 + int(plan["epoch_index"]),
         )
+        # Strictly DEV-only prior-safe per-slot margins so new G3+ centroids NEVER poach prior anchor slots!
+        prior_score_rows = [exp_router.raw_scores(p) for p in prior_prompts]
+        slot_taus = oem.compute_prior_safe_slot_thresholds(
+            prior_score_rows=prior_score_rows,
+            k_before=prior_router.k,
+            k_after=exp_router.k,
+            base_tau=exp_router.threshold_tau,
+            margin=0.03,
+        )
+        exp_router = exp_router.with_slot_thresholds(slot_taus)
         exp_path = ws / "router_expanded_prelim.json"
         exp_router.save(exp_path)
         ca_router_put = _publish_file_to_ca_if_available(exp_path)
@@ -471,6 +640,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
             "expanded": True,
             "k_before": prior_router.k,
             "k_after": exp_router.k,
+            "prior_safe_slot_thresholds": {str(k): v for k, v in sorted(slot_taus.items())},
             "router_path": str(exp_path),
             "ca_router_blake3": (ca_router_put["full_blob_blake3"] if ca_router_put else None),
             "meta": meta,
@@ -484,6 +654,9 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
 
     out = {
         "novel_count": len(novel),
+        "expanded_families": len(expanded_families),
+        "noble_families_expanded": noble_fam_count,
+        "python_families_expanded": py_fam_count,
         "dev_count": len(dev_rows),
         "eval_count": len(eval_rows),
         "anchor_next_count": len(anc_rows),
@@ -500,6 +673,18 @@ def _extract_rust_block(raw: str) -> str:
     return matches[-1].group(1).strip() if matches else cleaned.strip()
 
 
+def _extract_python_block(raw: str) -> str:
+    cleaned = oem.strip_thinking_trace(raw or "")
+    matches = list(oem._PY_FENCE_RE.finditer(cleaned)) or list(oem._PY_FENCE_FALLBACK_RE.finditer(cleaned))
+    return matches[-1].group(1).strip() if matches else cleaned.strip()
+
+
+def _extract_task_code(task: Mapping[str, Any], raw: str) -> str:
+    if str(task.get("modality", "noble_v3")) == "python_algo_verified":
+        return _extract_python_block(raw)
+    return _extract_rust_block(raw)
+
+
 def _eval_frontier_task_code(
     task: Mapping[str, Any],
     raw_text: str,
@@ -507,6 +692,21 @@ def _eval_frontier_task_code(
     noble_bin: str,
     use_hidden: bool = True,
 ) -> tuple[bool, str]:
+    mod = str(task.get("modality", "noble_v3"))
+    if mod == "python_algo_verified":
+        code = _extract_python_block(raw_text)
+        if not code:
+            return False, "E_EMPTY_CODE"
+        cases = list(task.get("hidden_cases" if use_hidden else "public_cases") or task.get("cases_json") or [])
+        res = oem.run_python_algo_in_sandbox(
+            source=code,
+            cases=cases,
+            param_a=int(task.get("param_a", 0)),
+            param_b=int(task.get("param_b", 0)),
+        )
+        ok = bool(res.get("ok", False))
+        return ok, ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or '')[:140]}")
+
     code = _extract_rust_block(raw_text)
     if not code:
         return False, "E_EMPTY_CODE"
@@ -534,16 +734,23 @@ def _run_routed_or_base_generate(
     prompt: str,
     temperature: float,
     seed: int,
+    modality: str = "noble_v3",
 ) -> sss.GenResponse:
     model_name = base_model_id
     if router is not None:
         dec = router.route(prompt, cyclic_shift_admitted=wrong_route)
         if dec.adapter_name and dec.adapter_name != "base_model":
             model_name = dec.adapter_name
-    sys_prefix = (
-        "You are an expert Noble v3 systems-kernel engineer. "
-        "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block.\n\n"
-    )
+    if modality == "python_algo_verified":
+        sys_prefix = (
+            "You are an expert Python algorithm engineer. "
+            "Emit ONLY the complete Python function `solve(data, param_a, param_b)` inside a single ```python code block.\n\n"
+        )
+    else:
+        sys_prefix = (
+            "You are an expert Noble v3 systems-kernel engineer. "
+            "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block.\n\n"
+        )
     return sss._vllm_generate(
         endpoint,
         model_name,
@@ -593,6 +800,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             idx, task = idx_task
             tid = str(task["task_id"])
             prompt = str(task["prompt"])
+            mod = str(task.get("modality", "noble_v3"))
+            fence = "python" if mod == "python_algo_verified" else "rust"
             # Turn 0 (greedy)
             g0 = _run_routed_or_base_generate(
                 endpoint=ep,
@@ -602,10 +811,12 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 prompt=prompt,
                 temperature=0.0,
                 seed=seed_base + idx * 17,
+                modality=mod,
             )
             ok0, err0 = _eval_frontier_task_code(task, g0.text, noble_bin=noble_bin, use_hidden=True)
             if ok0:
-                code0 = nv3.strip_dead_shadowed_for_inits(_extract_rust_block(g0.text))
+                raw0 = _extract_task_code(task, g0.text)
+                code0 = raw0 if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(raw0)
                 return (
                     idx,
                     tid,
@@ -614,6 +825,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     {
                         "record_id": f"{arm_name}_{tid}_t0",
                         "task_id": tid,
+                        "modality": mod,
                         "prompt": prompt,
                         "code": code0,
                         "completion": code0,
@@ -624,17 +836,17 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
 
             # Multi-turn repair (`PolicyGenome.repair_turns` + active `MetaImproverProgram` feedback!)
             last_err = err0
-            turn0_code = _extract_rust_block(g0.text)
+            turn0_code = _extract_task_code(task, g0.text)
             last_code = turn0_code
             for turn in range(1, policy.repair_turns + 1):
-                if use_meta:
+                if use_meta and mod == "noble_v3":
                     fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
-                    rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{last_code}\n```\n\n{fb}"
+                    rep_prompt = f"{prompt}\n\nPrevious code:\n```{fence}\n{last_code}\n```\n\n{fb}"
                 else:
                     rep_prompt = (
                         f"{prompt}\n\n--- Repair Turn {turn} ---\n"
-                        f"Previous attempt failed Noble v3 verification: {last_err}\n"
-                        "Fix the exact contract or logic bug and emit ONLY the complete ```rust function."
+                        f"Previous attempt failed verification: {last_err}\n"
+                        f"Fix the exact contract or logic bug and emit ONLY the complete ```{fence} function."
                     )
                 gr = _run_routed_or_base_generate(
                     endpoint=ep,
@@ -644,10 +856,12 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     prompt=rep_prompt,
                     temperature=policy.repair_temp,
                     seed=seed_base + idx * 17 + turn * 97,
+                    modality=mod,
                 )
                 okr, errr = _eval_frontier_task_code(task, gr.text, noble_bin=noble_bin, use_hidden=True)
                 if okr:
-                    coder = nv3.strip_dead_shadowed_for_inits(_extract_rust_block(gr.text))
+                    rawr = _extract_task_code(task, gr.text)
+                    coder = rawr if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(rawr)
                     return (
                         idx,
                         tid,
@@ -656,6 +870,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         {
                             "record_id": f"{arm_name}_{tid}_fix_t{turn}",
                             "task_id": tid,
+                            "modality": mod,
                             "prompt": prompt,
                             "code": coder,
                             "completion": coder,
@@ -664,7 +879,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "repair_turns_used": turn,
                         },
                     )
-                last_code = _extract_rust_block(gr.text)
+                last_code = _extract_task_code(task, gr.text)
                 last_err = errr
             return idx, tid, False, False, None
 
@@ -714,6 +929,10 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             )
 
     _write_jsonl(ws / "sft_g_next.jsonl", g_sft)
+    _write_jsonl(
+        ws / "sft_g_next_noble.jsonl",
+        [r for r in g_sft if str(r.get("modality", "noble_v3")) == "noble_v3"],
+    )
     _write_jsonl(ws / "sft_frozen.jsonl", f_sft)
     _write_jsonl(ws / "sft_placebo_shuf.jsonl", pl_sft)
 
@@ -957,6 +1176,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
                 prompt=str(task["prompt"]),
                 temperature=0.0,
                 seed=20289700 + idx,
+                modality=str(task.get("modality", "noble_v3")),
             )
             if gen.finish_reason == "length":
                 truncs += 1
@@ -991,13 +1211,14 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         p_oks: list[bool] = []
         c_oks: list[bool] = []
         for idx, task in enumerate(anc_rows):
+            mod = str(task.get("modality", "noble_v3"))
             gp = _run_routed_or_base_generate(
                 endpoint=ep, base_model_id=base_mid, router=parent_router, wrong_route=False,
-                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx,
+                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx, modality=mod,
             )
             gc = _run_routed_or_base_generate(
                 endpoint=ep, base_model_id=base_mid, router=r_g_next, wrong_route=False,
-                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx,
+                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx, modality=mod,
             )
             p_ok, _ = _eval_frontier_task_code(task, gp.text, noble_bin=noble_bin, use_hidden=True)
             c_ok, _ = _eval_frontier_task_code(task, gc.text, noble_bin=noble_bin, use_hidden=True)
@@ -1415,16 +1636,18 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
     pl.add_argument("--ws", required=True)
 
-    pr = sub.add_parser("propose-frontier", help="Have G_t propose and compiler-verify novel Noble v3 tasks")
+    pr = sub.add_parser("propose-frontier", help="Have G_t propose and verify novel multi-domain skill families")
     pr.add_argument("--ws", required=True)
     pr.add_argument("--endpoint", required=True)
     pr.add_argument("--attempts", type=int, default=32)
     pr.add_argument("--min-verified", type=int, default=8)
     pr.add_argument("--seed", type=int, default=20289001)
     pr.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+    pr.add_argument("--multidomain", action="store_true")
 
-    ex = sub.add_parser("expand-router-and-split", help="Apply novelty audit, expand router K_t -> K_t+K_new, split frontier")
+    ex = sub.add_parser("expand-router-and-split", help="Apply novelty audit, expand families & router K_t -> K_t+K_new with prior-safe margins")
     ex.add_argument("--ws", required=True)
+    ex.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
 
     sf = sub.add_parser("search-frontier", help="Live multi-turn search for G_t and frozen_G0 on novel DEV frontier")
     sf.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
