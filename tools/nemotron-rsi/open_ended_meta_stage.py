@@ -43,35 +43,25 @@ DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champ
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
 _RUST_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
 
-BUILTIN_KERNEL_SOURCES: dict[str, str] = {
-    "skill_router_dot": """/// @pre readable_const 0 16
-/// @pre readable_const 1 64
-/// @pre arg_bounds 2 1 4
-/// @pre arg_bounds 3 0 1048576
-/// @post ret >= -1
-pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, threshold: u64) -> i64 {
-    let mut best_cluster: i64 = -1i64;
-    let mut best_score: u64 = 0u64;
-    for c in 0..n_clusters {
-        let mut dot: u64 = 0u64;
-        for d in 0..16u64 {
-            let qv: u64 = query[d & 15u64] as u64;
-            let cv: u64 = centroids[(((c & 3u64) << 4u64).wrapping_add(d)) & 63u64] as u64;
-            dot = dot.wrapping_add(qv.wrapping_mul(cv));
-        }
-        if dot >= threshold {
-            if best_cluster < 0i64 {
-                best_cluster = c as i64;
-                best_score = dot;
-            } else if dot > best_score {
-                best_cluster = c as i64;
-                best_score = dot;
-            }
-        }
-    }
-    return best_cluster;
-}""",
+CANONICAL_KERNEL_PATHS: dict[str, Path] = {
+    "skill_router_dot": REPO_ROOT / "crates" / "rsi-noble-core" / "kernels" / "rsi_skill_router_dot.noble.rs",
 }
+
+
+def load_canonical_kernel_source(kernel_id: str | None) -> str | None:
+    """Load the exact Single-Source-of-Truth baseline Noble kernel source from `crates/rsi-noble-core`."""
+    if not kernel_id:
+        return None
+    p = CANONICAL_KERNEL_PATHS.get(kernel_id)
+    if p is None or not p.is_file():
+        return None
+    return p.read_text(encoding="utf-8").strip()
+
+
+def _normalize_kernel_source_sha256(src: str) -> str:
+    """Canonical SHA-256 over whitespace-trimmed lines so trivial echo copies are caught fail-closed."""
+    norm = "\n".join(line.strip() for line in (src or "").splitlines() if line.strip())
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
 
 
 def _write_json(path: Path, data: Any) -> None:
@@ -131,10 +121,10 @@ def _dry_check_kernel_evolution(
         scratch_ca = tdir / "ca_store"
         scratch_ca.mkdir(parents=True, exist_ok=True)
         # Preserve any live incumbent kernel manifest so Pareto checks match production!
-        live_ca = Path(ca_state_dir) if ca_state_dir else (Path.home() / ".local" / "share" / "rsi-noble-ca")
-        live_manifest = live_ca / "meta_kernel_manifest.json"
+        live_ca = Path(ca_state_dir) if ca_state_dir else (Path.home() / ".local" / "share" / "rsi-lab" / "noble-ca-store")
+        live_manifest = live_ca / "rsi_noble_meta_kernels.json"
         if live_manifest.is_file():
-            shutil.copy2(live_manifest, scratch_ca / "meta_kernel_manifest.json")
+            shutil.copy2(live_manifest, scratch_ca / "rsi_noble_meta_kernels.json")
         cand_file = tdir / "candidate_kernel.rs"
         cand_file.write_text(rs_src.strip() + "\n", encoding="utf-8")
         try:
@@ -281,7 +271,8 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         dev_diag["last_frontier_frozen_wl"] = f"{last.frontier_frozen_wins}W:{last.frontier_frozen_losses}L"
 
     target_k = str(args.target_kernel) if args.target_kernel else None
-    target_k_src = BUILTIN_KERNEL_SOURCES.get(target_k or "")
+    target_k_src = load_canonical_kernel_source(target_k)
+    target_k_base_sha = _normalize_kernel_source_sha256(target_k_src) if target_k_src else None
     prompt = mrc.build_meta_mutation_prompt(
         parent_source=parent_src,
         dev_diagnostics=dev_diag,
@@ -349,7 +340,21 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         if target_k and target_k_src and k_turns > 0 and nca.discover_rsi_noble_ca_bin():
             cur_rs = cand_kernel_rs
             for k_turn in range(k_turns + 1):
-                if cur_rs:
+                if cur_rs and target_k_base_sha and _normalize_kernel_source_sha256(cur_rs) == target_k_base_sha:
+                    kernel_repair_trace.append(
+                        {
+                            "turn": k_turn,
+                            "admitted": False,
+                            "status": "rejected",
+                            "verdict": "E_META_KERNEL_IDENTICAL_TO_BASELINE: candidate is identical to reference baseline",
+                        }
+                    )
+                    last_verdict = (
+                        "E_META_KERNEL_IDENTICAL_TO_BASELINE: you echoed the baseline verbatim. "
+                        "You MUST genuinely simplify the code (e.g., eliminate redundant temporary `let` bindings `qv`, `cv`, `base`) "
+                        "to reduce NSSA statements strictly below 39 while passing 16/16 parity and `@post ret >= -1`."
+                    )
+                elif cur_rs:
                     dry_rcpt = _dry_check_kernel_evolution(target_k, cur_rs, ca_state_dir=ca_sd)
                     kernel_repair_trace.append(
                         {
@@ -502,16 +507,27 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     next_kernel_slots_b3 = st.meta_kernel_slots_blake3
     k_path = ws / "meta_candidate_kernel.rs"
     if k_path.is_file() and prop.get("target_kernel") and nca.discover_rsi_noble_ca_bin():
-        try:
-            kernel_evolve_rcpt = nca.evolve_kernel(
-                kernel_id=str(prop["target_kernel"]),
-                candidate_rs_path=k_path,
-                state_dir=ca_sd,
-            )
-            if kernel_evolve_rcpt.get("admitted") and kernel_evolve_rcpt.get("manifest_blob_blake3"):
-                next_kernel_slots_b3 = str(kernel_evolve_rcpt["manifest_blob_blake3"])
-        except nca.NobleCaBridgeError as exc:
-            kernel_evolve_rcpt = {"admitted": False, "error": exc.message[:200]}
+        tk_name = str(prop["target_kernel"])
+        base_rs = load_canonical_kernel_source(tk_name)
+        cand_rs_text = k_path.read_text(encoding="utf-8")
+        if base_rs and _normalize_kernel_source_sha256(cand_rs_text) == _normalize_kernel_source_sha256(base_rs):
+            kernel_evolve_rcpt = {
+                "admitted": False,
+                "kernel_id": tk_name,
+                "status": "rejected",
+                "verdict": "E_META_KERNEL_IDENTICAL_TO_BASELINE",
+            }
+        else:
+            try:
+                kernel_evolve_rcpt = nca.evolve_kernel(
+                    kernel_id=tk_name,
+                    candidate_rs_path=k_path,
+                    state_dir=ca_sd,
+                )
+                if kernel_evolve_rcpt.get("admitted") and kernel_evolve_rcpt.get("manifest_blob_blake3"):
+                    next_kernel_slots_b3 = str(kernel_evolve_rcpt["manifest_blob_blake3"])
+            except nca.NobleCaBridgeError as exc:
+                kernel_evolve_rcpt = {"admitted": False, "error": exc.message[:200]}
 
     # 2. Causal paired evaluation of `M_cand` vs `M_parent` on disjoint DEV-Meta repair benchmark
     t0 = time.perf_counter()

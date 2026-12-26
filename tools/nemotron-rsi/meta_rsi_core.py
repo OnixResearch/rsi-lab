@@ -607,13 +607,14 @@ def build_meta_mutation_prompt(
     if target_kernel_name and target_kernel_source:
         kernel_part = (
             f"\n\nPART 2 — Self-Hosted Noble Loop Kernel Optimization (`{target_kernel_name}`):\n"
-            "ALSO emit one ```rust block with a strictly fewer-NSSA-statement equivalent "
+            "ALSO emit one ```rust block with a genuinely DIFFERENT, strictly fewer-NSSA-statement equivalent "
             "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity.\n"
-            "Measured Noble NSSA lowering rule (from prior DEV kernel evolution receipts): "
+            "CRITICAL: Identical copies of the baseline are rejected fail-closed (`E_META_KERNEL_IDENTICAL_TO_BASELINE`). "
+            "Measured Noble NSSA lowering rules (from prior DEV kernel evolution receipts): "
             "1. NEVER use `while` or `loop` (rejected fail-closed with `E_R2N_UNBOUNDED_LOOP_FORBIDDEN`) — keep bounded `for c in 0..n_clusters` and `for d in 0..16u64` loops ONLY! "
             "2. Do NOT use `&&`/`||` (short-circuit operators expand to MORE NSSA statements: 39 -> 49). "
-            "3. Instead, hoist loop-invariant `let base: u64 = (c & 3u64) << 4u64;` outside the inner `for d` loop, "
-            "eliminate single-use locals (`qv`, `cv`), and minimize temporary `let` bindings so NSSA statement count drops strictly below `39`:\n"
+            "3. Preserve `@post ret >= -1` and exact tie-breaking (`first best cluster` when `dot >= threshold`, strictly `dot > best_score` thereafter). "
+            "4. Eliminate redundant single-use temporary `let` bindings (`qv`, `cv`, `base`) or simplify inner expressions so NSSA statement count drops strictly below baseline (`< 39`):\n"
             f"```rust\n{target_kernel_source.strip()}\n```\n"
         )
     return (

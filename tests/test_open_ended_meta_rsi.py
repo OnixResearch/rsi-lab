@@ -326,6 +326,21 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
             self.assertTrue(rcpt["admitted"], msg=rcpt)
             self.assertEqual(list(live_ca.iterdir()), [])
 
+    def test_canonical_kernel_matches_crate_source_and_baseline_is_not_admitted(self) -> None:
+        crate_src = (
+            REPO_ROOT / "crates" / "rsi-noble-core" / "kernels" / "rsi_skill_router_dot.noble.rs"
+        ).read_text(encoding="utf-8").strip()
+        loaded = oems.load_canonical_kernel_source("skill_router_dot")
+        self.assertEqual(loaded, crate_src)
+        if not nca.discover_rsi_noble_ca_bin():
+            self.skipTest("rsi-noble-ca missing")
+        with tempfile.TemporaryDirectory(prefix="oe_meta_base_") as td:
+            live_ca = Path(td) / "live_ca"
+            live_ca.mkdir()
+            rcpt = oems._dry_check_kernel_evolution("skill_router_dot", crate_src, ca_state_dir=live_ca)
+            self.assertFalse(rcpt["admitted"], msg=rcpt)
+            self.assertIn("RetainEquivalent", str(rcpt.get("verdict")))
+
 
 if __name__ == "__main__":
     unittest.main()

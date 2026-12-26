@@ -1,0 +1,27 @@
+= Vault Note 186: Live `meta_epoch_006` (`16/16` Nodes, `M_cand +2W:1L`, `89` Cumulative Autonomous Kernels) + Self-Caught Kernel Prompt-Drift Audit Fix
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_meta_upgrade: 946e3e12e20dd421b1d19185e4207a119c4cb2f3
+
+== Summary
+
+* **Epoch:** `meta_epoch_006` (`open-ended-meta-rsi-epoch`, `16/16` typed Lattice Nickel DAG nodes, `0` failures, `1h 10m 12s` runtime, `teacher_calls = 0`, `0` Tier-3 lockbox verdicts spent, `0.0` existing-campaign `α` spent).
+* **Key Genuine Results:**
+  1. **`MetaImproverProgram` (`M_cand` vs `M_0`) Beat `M_0` Across `20` Tasks (`+2W:1L`, Certified Lean-4 CA `admit = true`):** Node 1 generated `3/3` distinct AST+sandbox-valid `MetaImproverProgram` candidates (`0` rejects); Node 2 ran our new low-variance `20`-task paired gate (`temp = 0.0` Turn 1, `temp = 0.35` Turn 2) where `M_cand` (`46786bb7…`) added concrete Noble v3 repair rules (signed-shift `u64` cast, `i64`/`u64` explicit casts, literal suffixes, operator fixes) and recovered **`5/16` Turn-0 misses vs `M_0`'s `4/16` (`+2W:1L`, `g0_pass = 8 -> g1_pass = 9`, certified Lean-4 CA `rsi_paired_gate: admit = true`)**. Held cleanly at `HOLD_META` by our strict zero-loss (`losses == 0`) meta-promotion gate.
+  2. **`16/16` Brand-New Novelty-Accepted Mantle-CA Noble Kernels (`89` Cumulative Autonomous Kernels Across `meta_epoch_002..006`):** `propose-frontier` compiler-verified and published `16/48` `.rs` + `.nssa` + native ELF64 `.so` kernels (`e378307f…`), `data-lab audit-frontier-novelty` accepted `16/16` (`PASS`, `0` collisions against `320` prior exposed + `16` held-out specs), and `v58` `G_parent` beat `G0_raw` zero-shot on the brand-new AI-invented frontier (`5/7 = 71.4%` vs `4/7 = 57.1%`).
+  3. **Hard Ratchet Protected `ChampionState`:** `anchor_gen1_tier1` stayed `8/8 (0L)`, `anchor_gen2_tier2` caught a 1-item regression (`3/8 -> 2/8`), and `finalize-epoch` held `ChampionState` (`HOLD`, `0` Tier-3 lockbox calls wasted, `2,399` verified Noble Mantle CA Store `castore_roots`, `mantle_bridge_export_blake3 = d9cd411e…`).
+
+== Adversarial Self-Audit Catch: `BUILTIN_KERNEL_SOURCES` Prompt Drift (Rolled Back & Permanently Fixed)
+
+* **What Our Post-Run Source Inspection Caught:** During `meta_epoch_006`, `rsi-noble-ca evolve-kernel` returned `admitted: true, generation: 1, nssa_stmt_count: 38` (vs `39` baseline) on Turn 1 of the new verifier-guided kernel repair loop (`RejectBehavioralMismatch 13/16` -> `evolved_and_hotswapped`). Inspecting `meta_candidate_kernel.rs` line-by-line immediately revealed that `BUILTIN_KERNEL_SOURCES["skill_router_dot"]` in `open_ended_meta_stage.py` had drifted from the canonical Rust crate source (`crates/rsi-noble-core/kernels/rsi_skill_router_dot.noble.rs` has `let base: u64 = (c & 3u64) << 4u64;` = `39` stmts, whereas the stale Python string omitted `let base` = `38` stmts). Thus echoing the prompt's reference block verbatim passed `38 < 39` without genuine AI optimization.
+* **Immediate Remediation (Zero Inflated Claims):**
+  1. **Rolled back** the spurious `skill_router_dot` generation-1 entry from `rsi_noble_meta_kernels.json` and reset `meta_kernel_slots_blake3 = null` in `champion_state.json`.
+  2. **Single Source of Truth:** Removed `BUILTIN_KERNEL_SOURCES` and replaced it with `load_canonical_kernel_source()` reading directly from `crates/rsi-noble-core/kernels/rsi_skill_router_dot.noble.rs`.
+  3. **Fail-Closed Identical-Copy Gate:** Added `_normalize_kernel_source_sha256()` check rejecting any baseline echo with `E_META_KERNEL_IDENTICAL_TO_BASELINE` in both `propose-meta-mutation` and `eval-and-gate-meta`, locked by regression test `test_canonical_kernel_matches_crate_source_and_baseline_is_not_admitted` (`15/15` tests passing).
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + back-to-back `PROMOTE` (`v59`, Caveat 1 closed) + `11/11` Stage-A streak (`v60`) + `89` cumulative autonomous Noble kernels (`meta_epoch_006`) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
