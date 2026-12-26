@@ -137,18 +137,27 @@ def strip_dead_shadowed_for_inits(code: str) -> str:
         if not m_let:
             continue
         var = m_let.group(1)
+        var_re = re.compile(rf"\b{re.escape(var)}\b")
         j = i + 1
-        while j < n and not lines[j].strip():
+        m_for = None
+        while j < n and (j - i) <= 8:
+            st = lines[j].strip()
+            if not st:
+                j += 1
+                continue
+            cand_for = _RE_FOR_LOOP.match(lines[j])
+            if cand_for and cand_for.group(1) == var:
+                m_for = cand_for
+                break
+            if "{" in st or "}" in st or var_re.search(st):
+                break
             j += 1
-        if j >= n:
-            continue
-        m_for = _RE_FOR_LOOP.match(lines[j])
-        if not m_for or m_for.group(1) != var:
+        if m_for is None:
             continue
         # Rust evaluates the `for` iterator expression BEFORE shadowing `var`, so
         # preserve `let mut j = n; for j in 0..j { ... }`!
         for_rhs = lines[j].split(" in ", 1)[1]
-        if re.search(rf"\b{re.escape(var)}\b", for_rhs):
+        if var_re.search(for_rhs):
             continue
         # Find closing brace of the `for` block to check post-loop references.
         depth = 0
