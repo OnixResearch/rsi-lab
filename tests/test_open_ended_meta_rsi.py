@@ -341,6 +341,46 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
             self.assertFalse(rcpt["admitted"], msg=rcpt)
             self.assertIn("RetainEquivalent", str(rcpt.get("verdict")))
 
+    def test_plan_repair_schedule_custom_algorithmic_hook_and_fail_closed_validation(self) -> None:
+        # 1. Default M_0 falls back cleanly to 3 incremental patch steps
+        sb0 = mrc.MetaProgramSandbox(mrc.DEFAULT_META_PROGRAM_SOURCE)
+        s0 = sb0.plan_repair_schedule("Spec", "pub fn f()->i64{0}", "E_R2N_MIXED_SIGNEDNESS", 3)
+        self.assertEqual(len(s0), 3)
+        self.assertTrue(all(x["mode"] == "patch" for x in s0))
+
+        # 2. Custom M_1 defining algorithmic rewrite_from_spec vs patch switching passes & enforces cap
+        m1_src = (
+            mrc.DEFAULT_META_PROGRAM_SOURCE
+            + "\ndef plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls):\n"
+            + "    err = str(compiler_error or '')\n"
+            + "    if 'MIXED_SIGNEDNESS' in err or 'UNBOUNDED_LOOP' in err:\n"
+            + "        return [\n"
+            + "            {'mode': 'rewrite_from_spec', 'temperature': 0.0, 'feedback': 'Rewrite cleanly with explicit u64/i64 casts.'},\n"
+            + "            {'mode': 'patch', 'temperature': 0.3, 'feedback': 'Fix any residual compile issue.'},\n"
+            + "            {'mode': 'rewrite_from_spec', 'temperature': 0.6, 'feedback': 'Fresh derivation from SPEC.'},\n"
+            + "            {'mode': 'patch', 'temperature': 0.8, 'feedback': 'Extra step beyond cap must be clipped.'},\n"
+            + "        ]\n"
+            + "    return [{'mode': 'patch', 'temperature': 0.0, 'feedback': 'Targeted fix.'}]\n"
+        )
+        sb1 = mrc.MetaProgramSandbox(m1_src)
+        smoke1 = sb1.run_self_test_battery()
+        self.assertTrue(smoke1["smoke_has_custom_schedule"])
+        s1 = sb1.plan_repair_schedule("Spec", "code", "E_R2N_MIXED_SIGNEDNESS", 3)
+        self.assertEqual(len(s1), 3)
+        self.assertEqual(s1[0]["mode"], "rewrite_from_spec")
+        self.assertEqual(s1[1]["mode"], "patch")
+
+        # 3. Invalid mode is rejected fail-closed!
+        bad_src = (
+            mrc.DEFAULT_META_PROGRAM_SOURCE
+            + "\ndef plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls):\n"
+            + "    return [{'mode': 'cheat_oracle', 'temperature': 0.0, 'feedback': 'bad'}]\n"
+        )
+        sb_bad = mrc.MetaProgramSandbox(bad_src)
+        with self.assertRaises(mrc.MetaRsiError) as ctx:
+            sb_bad.plan_repair_schedule("Spec", "code", "err", 2)
+        self.assertEqual(ctx.exception.code, "E_META_CONTRACT")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -498,6 +498,54 @@ class MetaProgramSandbox:
             )
         return s
 
+    def plan_repair_schedule(
+        self,
+        task_prompt: str,
+        prev_code: str,
+        compiler_error: str,
+        budget_calls: int,
+        *,
+        default_temps: Sequence[float] = (0.0, 0.35, 0.70),
+    ) -> list[dict[str, Any]]:
+        """Algorithmic repair search schedule strictly bounded by `budget_calls`.
+
+        If the `MetaImproverProgram` defines optional 5th hook
+        `plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls)`, execute
+        and validate it fail-closed (`mode in {"patch", "rewrite_from_spec"}`, `temperature`
+        clamped to `[0.0, 1.15]`, length `<= budget_calls`). Otherwise synthesize the default
+        incremental `"patch"` schedule calling `build_repair_feedback`.
+        """
+        cap = max(1, min(6, int(budget_calls)))
+        fn = self._ns.get("plan_repair_schedule")
+        if callable(fn):
+            raw = fn(str(task_prompt), str(prev_code), str(compiler_error), cap)
+            if not isinstance(raw, list) or not raw:
+                raise MetaRsiError("E_META_CONTRACT", "plan_repair_schedule must return non-empty list")
+            out: list[dict[str, Any]] = []
+            for idx, item in enumerate(raw[:cap]):
+                if not isinstance(item, dict):
+                    raise MetaRsiError("E_META_CONTRACT", "plan_repair_schedule items must be dicts")
+                mode = str(item.get("mode", "patch"))
+                if mode not in ("patch", "rewrite_from_spec"):
+                    raise MetaRsiError("E_META_CONTRACT", f"invalid repair mode `{mode}`")
+                temp = float(item.get("temperature", default_temps[min(idx, len(default_temps) - 1)]))
+                if not (0.0 <= temp <= 1.15):
+                    raise MetaRsiError("E_META_CONTRACT", f"repair temperature {temp} out of [0.0, 1.15]")
+                fb = str(item.get("feedback", "")).strip()
+                if not fb:
+                    fb = self.build_repair_feedback(task_prompt, prev_code, compiler_error, idx + 1)
+                if len(fb) > MAX_FEEDBACK_CHARS:
+                    fb = fb[:MAX_FEEDBACK_CHARS]
+                out.append({"mode": mode, "temperature": round(temp, 4), "feedback": fb})
+            return out
+
+        out_def: list[dict[str, Any]] = []
+        for idx in range(cap):
+            t = float(default_temps[min(idx, len(default_temps) - 1)])
+            fb = self.build_repair_feedback(task_prompt, prev_code, compiler_error, idx + 1)
+            out_def.append({"mode": "patch", "temperature": round(t, 4), "feedback": fb})
+        return out_def
+
     def run_self_test_battery(self) -> dict[str, Any]:
         """Verify determinism + output contracts on synthetic DEV smoke fixtures."""
         ctx = {
@@ -515,6 +563,11 @@ class MetaProgramSandbox:
         fb2 = self.build_repair_feedback("Spec", "pub fn f() -> i64 { buf.len() as i64 }", "E_NOBLE_LEN", 1)
         if fb1 != fb2:
             raise MetaRsiError("E_META_NONDETERMINISTIC", "build_repair_feedback is non-deterministic")
+
+        sched1 = self.plan_repair_schedule("Spec", "pub fn f() -> i64 { buf.len() as i64 }", "E_NOBLE_LEN", 3)
+        sched2 = self.plan_repair_schedule("Spec", "pub fn f() -> i64 { buf.len() as i64 }", "E_NOBLE_LEN", 3)
+        if sched1 != sched2:
+            raise MetaRsiError("E_META_NONDETERMINISTIC", "plan_repair_schedule is non-deterministic")
 
         sft = self.select_and_weight_sft(
             [{"task_id": "t_rep_1", "repair_turns_used": 2}],
@@ -538,6 +591,8 @@ class MetaProgramSandbox:
             "source_sha256": self.audit.source_sha256,
             "smoke_plan_len": len(p1),
             "smoke_feedback_len": len(fb1),
+            "smoke_schedule_len": len(sched1),
+            "smoke_has_custom_schedule": callable(self._ns.get("plan_repair_schedule")),
             "smoke_sft_len": len(sft),
             "smoke_warmstart": ws,
         }
@@ -635,11 +690,15 @@ def build_meta_mutation_prompt(
         "- Pure Python ONLY: ZERO `import` statements, ZERO `while` loops (bounded `for` loops only), "
         "ZERO `try`/`except`, ZERO `class`, ZERO dunder attributes (`__*`), ZERO I/O/eval/exec.\n"
         "- Available safe helpers: `clamp(x, lo, hi)`, `floor`, `ceil`, `sqrt`, `log`, `exp`, plus basic builtins.\n"
-        "- MUST define all 4 top-level functions with exact arities:\n"
+        "- MUST define all 4 top-level functions with exact arities (and MAY define optional 5th algorithmic hook `plan_repair_schedule`):\n"
         "  1. `propose_frontier_strategy(epoch_ctx)` -> list of `{domain, addendum, temperature}`\n"
         "  2. `build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)` -> non-empty str\n"
         "  3. `select_and_weight_sft(solved_rows, turn0_rows, policy_ctx)` -> list of `{task_id, sample_weight, priority}` (strict subset of input task_ids, weight in [0.25, 4.0])\n"
-        "  4. `select_warmstart_parent(cluster_id, lineage_ctx)` -> adapter_name in `available_adapters` or None\n\n"
+        "  4. `select_warmstart_parent(cluster_id, lineage_ctx)` -> adapter_name in `available_adapters` or None\n"
+        "  5. OPTIONAL ALGORITHMIC LEVER: `plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls)` -> "
+        "list of up to `budget_calls` dicts `{mode: 'patch' | 'rewrite_from_spec', temperature: float in [0.0, 1.15], feedback: str}`. "
+        "Use `'rewrite_from_spec'` when a fatal structural error occurs (e.g., `while`/`loop`, `E_R2N_MIXED_SIGNEDNESS`, wrong algorithm) "
+        "to discard broken Turn-0 code and re-derive cleanly from SPEC, and `'patch'` with low temp for minor syntax/cast fixes!\n\n"
         "Prior Epoch DEV-Only Failure Diagnostics:\n"
         + "\n".join(diag_lines)
         + "\n\nCurrent Parent `MetaImproverProgram` (`M_t`):\n```python\n"

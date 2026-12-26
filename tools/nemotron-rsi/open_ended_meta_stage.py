@@ -137,6 +137,61 @@ def _dry_check_kernel_evolution(
             return {"admitted": False, "status": "bridge_error", "verdict": exc.message[:300]}
 
 
+def _run_scheduled_repair(
+    *,
+    sb: mrc.MetaProgramSandbox,
+    task: Any,
+    prompt: str,
+    g0_text: str,
+    err0: str,
+    endpoint: str,
+    model_id: str,
+    noble_bin: str,
+    base_seed: int,
+    budget_calls: int,
+    turn1_temp: float,
+    turn2_temp: float,
+) -> bool:
+    """Execute `sb.plan_repair_schedule(...)` under a STRICT matched call budget (`budget_calls`).
+
+    Supports both `"patch"` (incremental edit of previous code) and `"rewrite_from_spec"`
+    (clean re-derivation from task SPEC + distilled error lesson, discarding broken code).
+    """
+    prev_code = _extract_rust_code(g0_text)
+    prev_err = err0
+    default_temps = (float(turn1_temp), float(turn2_temp), min(1.0, float(turn2_temp) + 0.35))
+    sched = sb.plan_repair_schedule(prompt, prev_code, prev_err, budget_calls, default_temps=default_temps)
+    for step_idx, step in enumerate(sched[: max(1, int(budget_calls))], start=1):
+        mode = str(step.get("mode", "patch"))
+        temp = float(step.get("temperature", default_temps[min(step_idx - 1, len(default_temps) - 1)]))
+        fb = str(step.get("feedback", ""))
+        if step_idx > 1:
+            # Refresh live diagnostic with the latest error on subsequent turns
+            live_fb = sb.build_repair_feedback(prompt, prev_code, prev_err, step_idx)
+            fb = f"{fb}\nLatest verifier error (turn {step_idx - 1}): {prev_err[:240]}\n{live_fb}"
+        if mode == "rewrite_from_spec":
+            rep_prompt = (
+                f"{prompt}\n\n"
+                f"NOTE: Discard your earlier failing attempt (error: {prev_err[:240]}) and rewrite cleanly from scratch.\n"
+                f"{fb}"
+            )
+        else:
+            rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{prev_code}\n```\n\n{fb}"
+        gr = sss._vllm_generate(
+            endpoint,
+            model_id,
+            rep_prompt,
+            temperature=temp,
+            seed=base_seed + step_idx * 7,
+        )
+        ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=noble_bin)
+        if ok_r:
+            return True
+        prev_code = _extract_rust_code(gr.text)
+        prev_err = err_r
+    return False
+
+
 def _screen_meta_candidates_on_dev(
     *,
     st: oel.ChampionState,
@@ -147,6 +202,7 @@ def _screen_meta_candidates_on_dev(
     n_tasks: int,
     turn1_temp: float,
     turn2_temp: float,
+    budget_calls: int = 3,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Screen K distinct valid `MetaImproverProgram` candidates on strictly disjoint DEV-Meta-Screen
     tasks (seed `2028970001 + (len(history)+1)*1009`, zero overlap with `eval-and-gate-meta`'s
@@ -183,28 +239,37 @@ def _screen_meta_candidates_on_dev(
         if ok0:
             return False, False, [False] * len(cand_sbs)
 
-        def _repair_with(sb: mrc.MetaProgramSandbox) -> bool:
-            prev_code = _extract_rust_code(g0.text)
-            prev_err = err0
-            for turn, temp in ((1, turn1_temp), (2, turn2_temp)):
-                fb = sb.build_repair_feedback(prompt, prev_code, prev_err, turn)
-                rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{prev_code}\n```\n\n{fb}"
-                gr = sss._vllm_generate(
-                    endpoint,
-                    st.base_model_id,
-                    rep_prompt,
-                    temperature=temp,
-                    seed=screen_seed + idx * 100 + turn * 7,
-                )
-                ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=noble_bin)
-                if ok_r:
-                    return True
-                prev_code = _extract_rust_code(gr.text)
-                prev_err = err_r
-            return False
-
-        p_ok = _repair_with(parent_sb)
-        c_oks = [_repair_with(csb) for csb in cand_sbs]
+        p_ok = _run_scheduled_repair(
+            sb=parent_sb,
+            task=task,
+            prompt=prompt,
+            g0_text=g0.text,
+            err0=err0,
+            endpoint=endpoint,
+            model_id=st.base_model_id,
+            noble_bin=noble_bin,
+            base_seed=screen_seed + idx * 100,
+            budget_calls=budget_calls,
+            turn1_temp=turn1_temp,
+            turn2_temp=turn2_temp,
+        )
+        c_oks = [
+            _run_scheduled_repair(
+                sb=csb,
+                task=task,
+                prompt=prompt,
+                g0_text=g0.text,
+                err0=err0,
+                endpoint=endpoint,
+                model_id=st.base_model_id,
+                noble_bin=noble_bin,
+                base_seed=screen_seed + idx * 100,
+                budget_calls=budget_calls,
+                turn1_temp=turn1_temp,
+                turn2_temp=turn2_temp,
+            )
+            for csb in cand_sbs
+        ]
         return True, p_ok, c_oks
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -339,6 +404,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         k_turns = max(0, int(args.kernel_repair_turns))
         if target_k and target_k_src and k_turns > 0 and nca.discover_rsi_noble_ca_bin():
             cur_rs = cand_kernel_rs
+            prev_verdict_sig: str | None = None
             for k_turn in range(k_turns + 1):
                 if cur_rs and target_k_base_sha and _normalize_kernel_source_sha256(cur_rs) == target_k_base_sha:
                     kernel_repair_trace.append(
@@ -373,10 +439,24 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                     last_verdict = "No valid Noble Rust candidate kernel block was emitted in initial proposal."
                 if k_turn >= k_turns:
                     break
+                # Error-loop escape: if the exact same rejection repeats, abandon the broken draft
+                # and restart cleanly from the canonical baseline!
+                verdict_sig = last_verdict[:120]
+                if prev_verdict_sig is not None and verdict_sig == prev_verdict_sig:
+                    prompt_prev_rs = None
+                    last_verdict = (
+                        f"REPEATED FAILURE ({last_verdict[:220]}). Abandon your previous broken draft completely! "
+                        "Start fresh from the reference baseline below, keep the exact control flow (`if dot >= threshold` / "
+                        "`if best_cluster < 0i64` / `else if dot > best_score`) and exact types, and ONLY inline redundant "
+                        "single-use `let` temporaries (such as `qv`, `cv`, or `base`) so NSSA statements drop strictly below 39."
+                    )
+                else:
+                    prompt_prev_rs = cur_rs
+                prev_verdict_sig = verdict_sig
                 k_prompt = mrc.build_kernel_repair_prompt(
                     target_kernel_name=target_k,
                     baseline_source=target_k_src,
-                    prev_candidate_source=cur_rs,
+                    prev_candidate_source=prompt_prev_rs,
                     evolve_verdict=last_verdict,
                     turn_idx=k_turn + 1,
                 )
@@ -414,6 +494,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 n_tasks=int(args.meta_screen_tasks),
                 turn1_temp=float(args.turn1_temp),
                 turn2_temp=float(args.turn2_temp),
+                budget_calls=int(args.budget_calls),
             )
             best_cand_src, best_cand_smoke = valid_cands[selected_idx]
         else:
@@ -576,31 +657,26 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
             if ok0:
                 return idx, False, False, False, 3
 
-            # Matched 2-turn repair race: M_parent vs M_cand from the EXACT same Turn-0 failure!
+            # Matched-budget algorithmic repair race: M_parent vs M_cand from the EXACT same Turn-0 failure!
             arm_solved: dict[str, bool] = {}
             t1_temp = float(args.turn1_temp)
             t2_temp = float(args.turn2_temp)
+            b_calls = max(1, int(args.budget_calls))
             for arm_name, sb in (("parent", parent_sb), ("cand", cand_sb)):
-                prev_code = _extract_rust_code(g0.text)
-                prev_err = err0
-                solved = False
-                for turn, temp in ((1, t1_temp), (2, t2_temp)):
-                    fb = sb.build_repair_feedback(prompt, prev_code, prev_err, turn)
-                    rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{prev_code}\n```\n\n{fb}"
-                    gr = sss._vllm_generate(
-                        str(args.endpoint),
-                        st.base_model_id,
-                        rep_prompt,
-                        temperature=temp,
-                        seed=epoch_seed + idx * 100 + turn * 7,
-                    )
-                    ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=str(args.noble_bin))
-                    if ok_r:
-                        solved = True
-                        break
-                    prev_code = _extract_rust_code(gr.text)
-                    prev_err = err_r
-                arm_solved[arm_name] = solved
+                arm_solved[arm_name] = _run_scheduled_repair(
+                    sb=sb,
+                    task=task,
+                    prompt=prompt,
+                    g0_text=g0.text,
+                    err0=err0,
+                    endpoint=str(args.endpoint),
+                    model_id=st.base_model_id,
+                    noble_bin=str(args.noble_bin),
+                    base_seed=epoch_seed + idx * 100,
+                    budget_calls=b_calls,
+                    turn1_temp=t1_temp,
+                    turn2_temp=t2_temp,
+                )
 
             p_ok = arm_solved["parent"]
             c_ok = arm_solved["cand"]
@@ -704,6 +780,7 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("--kernel-repair-turns", type=int, default=4)
     pm.add_argument("--turn1-temp", type=float, default=0.0)
     pm.add_argument("--turn2-temp", type=float, default=0.35)
+    pm.add_argument("--budget-calls", type=int, default=3)
     pm.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
     pm.add_argument("--target-kernel", default="skill_router_dot")
     pm.add_argument("--ca-state-dir", default=None)
@@ -718,6 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
     em.add_argument("--min-net-gain", type=int, default=2)
     em.add_argument("--turn1-temp", type=float, default=0.0)
     em.add_argument("--turn2-temp", type=float, default=0.35)
+    em.add_argument("--budget-calls", type=int, default=3)
     em.add_argument("--ca-state-dir", default=None)
     em.add_argument("--dry-run", action="store_true")
     return p

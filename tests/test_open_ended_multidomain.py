@@ -1,0 +1,139 @@
+"""Unit and red-team tests for Multi-Domain Parameterized Skill-Family Open-Ended RSI."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = REPO_ROOT / "tools" / "nemotron-rsi"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import open_ended_multidomain as oem  # noqa: E402
+
+
+class TestOpenEndedMultidomain(unittest.TestCase):
+    def test_red_team_python_ast_rejects_unsafe_imports_calls_and_dunders(self) -> None:
+        bad = [
+            ("import os\ndef solve(data, a, b): return 0\n", "E_PY_FORBIDDEN_IMPORT"),
+            ("from subprocess import run\ndef solve(data, a, b): return 0\n", "E_PY_FORBIDDEN_IMPORT"),
+            ("def solve(data, a, b): return eval('1+1')\n", "E_PY_FORBIDDEN_CALL"),
+            ("def solve(data, a, b): return ().__class__\n", "E_PY_DUNDER_ATTR"),
+            ("def helper(x): return x\n", "E_PY_MISSING_SOLVE_FN"),
+        ]
+        for src, code in bad:
+            ok, err = oem.validate_python_algo_ast(src)
+            self.assertFalse(ok, msg=f"expected fail for {code}")
+            self.assertTrue(err.startswith(code), msg=f"got {err}, expected {code}")
+
+    def test_parse_and_expand_python_family_verifies_6_variants_and_rejects_trivial(self) -> None:
+        # Genuine parameter-sensitive algorithmic family (weighted DP / rolling mix)
+        good_raw = (
+            "<think>Drafting algorithm...</think>\n"
+            "SPEC: Given integer list data and parameters param_a and param_b, iterate over each value x "
+            "at index i, compute step = (x * (param_a + (i % 3))) ^ (acc // 2), accumulate modulo "
+            "(1000003 + param_b * 17), and return the final integer accumulator.\n"
+            "```python\n"
+            "def solve(data, param_a, param_b):\n"
+            "    mod = 1000003 + param_b * 17\n"
+            "    acc = param_a * 7 + param_b\n"
+            "    for i, x in enumerate(data):\n"
+            "        step = (x * (param_a + (i % 3))) ^ (acc >> 1)\n"
+            "        acc = (acc + step + i * param_b) % mod\n"
+            "    return int(acc)\n"
+            "```\n"
+        )
+        variants, err = oem.parse_and_expand_python_family(
+            good_raw,
+            domain="py_dynamic_programming",
+            family_id="ep8_py_dp_01",
+            seed=20285001,
+            n_variants=6,
+        )
+        self.assertEqual(err, "OK")
+        self.assertEqual(len(variants), 6)
+        # Re-verify variant 0 passes sandbox against its own labeled test cases
+        v0 = variants[0]
+        res = oem.run_python_algo_in_sandbox(
+            source=v0.reference_code,
+            cases=v0.cases_json,
+            param_a=v0.param_a,
+            param_b=v0.param_b,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["cases_passed"], 12)
+
+        # Split into 3 DEV / 2 EVAL / 1 ANCHOR with zero task_id overlap
+        dev, ev, anc = oem.split_family_variants_disjoint([[v.to_dict() for v in variants]])
+        self.assertEqual((len(dev), len(ev), len(anc)), (3, 2, 1))
+        ids = [r["task_id"] for r in dev + ev + anc]
+        self.assertEqual(len(ids), len(set(ids)))
+
+        # Anti-triviality: constant output rejected fail-closed!
+        const_raw = (
+            "SPEC: Return a fixed constant integer independent of the data list and parameters for testing.\n"
+            "```python\n"
+            "def solve(data, param_a, param_b):\n"
+            "    return 42\n"
+            "```\n"
+        )
+        v_bad, err_bad = oem.parse_and_expand_python_family(
+            const_raw, domain="py_bitvec_codec", family_id="bad_const", seed=1
+        )
+        self.assertEqual(v_bad, [])
+        self.assertEqual(err_bad, "E_PY_TRIVIAL_CONST_OUTPUT")
+
+        # Parameter-insensitivity: ignores param_a & param_b -> rejected fail-closed!
+        insens_raw = (
+            "SPEC: Return the sum of all elements in the input data list ignoring both parameters completely.\n"
+            "```python\n"
+            "def solve(data, param_a, param_b):\n"
+            "    return sum(data)\n"
+            "```\n"
+        )
+        v_ins, err_ins = oem.parse_and_expand_python_family(
+            insens_raw, domain="py_bitvec_codec", family_id="bad_insens", seed=2
+        )
+        self.assertEqual(v_ins, [])
+        self.assertEqual(err_ins, "E_PY_PARAM_INSENSITIVE")
+
+    def test_expand_noble_family_variants_and_prior_safe_thresholds(self) -> None:
+        base_rs = (
+            "/// @pre readable_const 0 32\n"
+            "/// @pre arg_bounds 1 0 32\n"
+            "pub fn noble_fam_01(buf: &[u8], len: u64) -> i64 {\n"
+            "    let P_A: u64 = 17u64;\n"
+            "    let P_B: u64 = 5u64;\n"
+            "    let mut acc: u64 = P_A;\n"
+            "    for i in 0u64..len {\n"
+            "        acc = acc.wrapping_mul(P_B).wrapping_add(buf[i & 31u64] as u64);\n"
+            "    }\n"
+            "    return acc as i64;\n"
+            "}\n"
+        )
+        vars_out = oem.expand_noble_family_variants(
+            base_spec="Fold len bytes with P_A and P_B.",
+            base_source=base_rs,
+            base_fn_name="noble_fam_01",
+            param_pairs=[(11, 3), (29, 7), (43, 13)],
+        )
+        self.assertEqual(len(vars_out), 3)
+        self.assertIn("let P_A: u64 = 29u64;", vars_out[1]["source"])
+        self.assertIn("let P_B: u64 = 7u64;", vars_out[1]["source"])
+
+        # Prior-safe slot thresholds prevent new slots 8..10 from poaching prior prompts!
+        prior_scores = [
+            [0.80, 0.20, 0.10, 0.05, 0.05, 0.05, 0.05, 0.05, 0.42, 0.15],
+            [0.10, 0.75, 0.10, 0.05, 0.05, 0.05, 0.05, 0.05, 0.35, 0.51],
+        ]
+        taus = oem.compute_prior_safe_slot_thresholds(
+            prior_score_rows=prior_scores, k_before=8, k_after=10, base_tau=0.22, margin=0.03
+        )
+        self.assertEqual(taus[8], 0.45)
+        self.assertEqual(taus[9], 0.54)
+
+
+if __name__ == "__main__":
+    unittest.main()
