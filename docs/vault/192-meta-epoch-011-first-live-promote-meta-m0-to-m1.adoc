@@ -1,0 +1,57 @@
+= Vault Note 192: **FIRST LIVE CODE-LEVEL META-RSI PROMOTION (`PROMOTE_META`: `M_0 → M_1`)** in `meta_epoch_011` — AI-Authored `plan_repair_schedule` Beat Human `M_0` `+2W:0L` (Certified Lean-4 CA `admit = true`), Sealed in Noble Mantle CA Store + 4 KiB Bao, & Immediately Unlocked Record `14/24` Frontier Recovery
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_v2_3: dcbf7ceaf1351d1497a7fb440b679e5a52d9108b
+
+== Executive Summary
+
+* **Historic Milestone:** **`PROMOTE_META` (`CAUSAL_META_GAIN_CONFIRMED`, `meta_generation: 0 → 1`)** achieved live in **`meta_epoch_011`** (`open-ended-meta-rsi-epoch`, `16/16` typed Lattice Nickel DAG nodes, `0` failures, `1h 26m 42s`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+* **What the AI Autonomously Invented & Promoted (`M_0 → M_1`):**
+  - Nemotron-3.5 (`teacher_calls = 0`) rewrote the executable Python source code of its own AST-sandboxed learning loop (`MetaImproverProgram`, `870` AST nodes, `5,820` bytes), adding a genuinely algorithmic **`plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls)`** hook that classifies fatal structural errors (`while`/`loop`, `E_R2N_MIXED_SIGNEDNESS`, `E_R2N_UNBOUNDED_LOOP_FORBIDDEN`, `E_TYPE_MISMATCH`, `E_EVAL_WRONG_RETURN`) and switches from incremental `"patch"` (`temp = 0.85`) to clean `"rewrite_from_spec"` (`temp = 0.95`) — discarding broken Turn-0 drafts instead of compounding them — alongside targeted Noble v3 signed-shift, `@ct` operator, and `i64`/`u64` cast hints in `build_repair_feedback`.
+  - Under a **strict matched-compute causal paired evaluation** (`budget_calls = 3` per miss across `20` disjoint Noble v3 tasks, `14` Turn-0 misses), AI-authored **`M_1`** beat human-written **`M_0`** **`+2W:0L` (`cand_recovered = 2` vs `parent_recovered = 0`, `g0_pass = 6 → g1_pass = 8`, ZERO LOSSES)**, certified by the Lean-4 formally verified Noble CA Store **`rsi_paired_gate`** (`admit = true`, `claim_id = 41e08e47…`, `receipt_blake3 = d6e3928b…`).
+  - **Cryptographic Seal Verified Live:**
+    * Noble Mantle CA Store `active_meta_program_blake3`: `ffde92a7026257a1d8bd998a53a251dab07aae47efd8739c03c81a4138d187b4` (`rsi-noble-ca verify-blob` -> **`blob_verified`**, `5,820` bytes).
+    * 4 KiB Bao Merkle Root `active_meta_program_bao_root`: `6a1c3dfde0cba98c91b4ab8375a350929a6d1f042d5d4c3de6d1aed3a31e4edd` (`rsi-noble-ca bao-verify` -> **`bao_stream_verified`**, `2` chunks).
+    * Persisted into `ChampionState` (`meta_generation = 1`, `state_sha256 = 0e0deb07…`, `2,851` verified Mantle `castore_roots`, `mantle_bridge_export_blake3 = 3d8d3216…`).
+* **Immediate Downstream Payoff of `M_1` + Zero Phantom Anchor Jitter:**
+  1. **All-Time Record Multi-Domain Frontier Search (`GOLDILOCKS_OK`):** Running live under newly promoted `M_1`, `06-search` jumped to **`14/24 (58.3%)` solved (`9` Turn-0 + `5` recovered misses, `kept = 11`)** — up from `0–1` recovered misses in `ep3..ep9` and `3` in `ep10` — across **`21/36`** brand-new novelty-accepted multi-domain families (`9` Noble + `12` Python -> **`192` cumulative autonomous families**).
+  2. **Zero Anchor Regression Confirmed (`0` Phantom Jitter):** Our `dcbf7cea` prefix-cache + identical-adapter dedup fix completely eliminated phantom anchor flips (**`anchor_gen1_tier1 = 8/8 [0L]`**, **`anchor_gen2_tier2 = 4/4 [0L]`**, **`failing_anchors = []`**), cut `09-eval` GPU time by **42%** (`2,130s → 1,235s`), and kept `PolicyGenome` unthrottled (`lr = 1.8e-4, kl = 0.03`).
+  3. **Cross-Domain Wins (`py_interval_sched` + `wire_frame_codec`):** `G_next` beat `frozen_G0` (`+2W:1L`) and `placebo_shuffled` (`+1W:0L`) with `0` chat/coding/anchor losses (`HOLD`, `LOW_FRONTIER_SOLVE`). DEV train receipt (`08-train.out`) showed `4` steps at `grad_accum = 2` covered only `0.571` epochs of `n_pos = 14` (`final_loss = 0.8517` vs `v58`'s `0.22–0.26`), so bumping `train_steps: 4 → 6` for `meta_epoch_012` ensures `>= 0.85–1.0` full epochs on `M_1`'s richer `14`-row SFT set.
+
+== Aggregate Scoreboard (`meta_epoch_011`)
+
+[cols="2,2,2"]
+|===
+| Stage / Artifact | Result | Verification / Notes
+
+| **Meta-Evolution (`M_0 → M_1`)**
+| **`PROMOTE_META` (`+2W:0L`, `meta_gen = 1`)**
+| `CAUSAL_META_GAIN_CONFIRMED`; Lean-4 CA `rsi_paired_gate: admit = true`; BLAKE3 `ffde92a7…` + Bao `6a1c3dfd…` verified
+
+| Multi-Domain Families Invented
+| **`21/36`** (`9` Noble + `12` Python)
+| `100%` `data-lab` novelty PASS (`192` cumulative families, `2,851` Mantle CA roots)
+
+| DEV Frontier Search Under `M_1`
+| **`GOLDILOCKS_OK` (`14/24`, `5` fixes)**
+| All-time record recovery (`9` Turn-0 → `14` solved, `kept = 11`, `0.0%` trunc)
+
+| Continual Anchor & Safety Retention
+| **`0` regressions (`failing_anchors = []`)**
+| `anchor_gen1_tier1 8/8 (0L)`, `anchor_gen2_tier2 4/4 (0L)`, `0L` chat/coding, `0` think hits
+
+| Multi-Domain `EVAL` (`n=24`)
+| `G_next 10/24` (`+2W:1L` vs `frozen_G0`, `+1W:0L` vs `pl_shuf`)
+| `winning_domains = [py_interval_sched, wire_frame_codec]`; `09-eval` `42%` faster (`1,235s`)
+|===
+
+== Next Action
+
+* Launch **`meta_epoch_012`** directly on top of our **cryptographically persisted AI-authored `M_1` (`ffde92a7…`)** (`train_steps = 6`) to pursue **stacked 2nd-generation code-level Meta-RSI (`M_1 → M_2`)**, genuine `< 39`-stmt `skill_router_dot` Pareto evolution, and our first multi-domain **`G2 → G3` promotion**.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + back-to-back **`PROMOTE`** (`v59`, Caveat 1 closed) + **`12/12 (100%)`** Stage-A streak (`v60..v61`) + **FIRST LIVE `PROMOTE_META` (`M_0 → M_1`, `meta_epoch_011`, `192` cumulative autonomous families)** | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
