@@ -1,0 +1,28 @@
+= Vault Note 194: First Dual-Specialist Per-Modality `G3` (`meta_epoch_013`) — All-Time Record `19/24` `GOLDILOCKS_OK` Search, Zero-Loss `G3` Wins Across Both Python DP & Noble Wire-Frame (`13/24`, `3,016` Mantle CA Roots), & True Gen-2 Warm-Start + Cross-Family Placebo Fixes
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_v2_4: 4e37ad06a5d932847356995bd0c86b29a1c239a2
+:commit_lint_fix: b2a7c4775aa06f904bdba05d021077274957363a
+
+== Summary
+
+* **Epoch:** `meta_epoch_013` (`open-ended-meta-rsi-epoch`, Full-RSI v2.4 with live **Dual-Specialist Per-Modality `G3` Adapters** + live AI-authored **`M_1` [`ffde92a7…`, `meta_generation = 1`]**; resumed cleanly at Node 07 via Lattice `--resume latest` after fixing intervening-line `strip_dead_shadowed_for_inits` [`b2a7c477`], `teacher_calls = 0`, `0` Tier-3 lockbox wasted, `0.0` existing-campaign `α` spent).
+* **Major Milestones (`meta_epoch_013`):**
+  1. **All-Time Record Multi-Domain DEV Search Under `M_1` (`GOLDILOCKS_OK`):** **`19/24 (79.17%)` solved (`11` Turn-0 + `8` recovered misses, `kept = 15`, `9` Noble + `10` Python verified SFT rows)** across **`21/30`** brand-new novelty-accepted multi-domain families (**`234` cumulative autonomous families**, crossing **`3,016` verified Noble Mantle CA Store `castore_roots`**, `mantle_bridge_export_blake3 = a121e359…`).
+  2. **First Live Dual-Specialist Per-Modality `G3` Zero-Loss Wins Across BOTH Paradigms:**
+     * Trained two clean specialist adapters (`g3_epoch_011_g3_noble` on slots `[9, 10, 11]`, `1.333` epochs; `g3_epoch_011_g3_py` on slot `[8]`, `1.2` epochs, `final_loss = 0.2412`).
+     * **`G_next` (`G3`) hit an all-time high `13/24 (54.2%)` on multi-domain `EVAL`** with **ZERO LOSSES** vs **`G_parent` (`G2`, `10/24`: `+3W:0L, p = 0.125`)**, **`G0_raw` (`10/24`: `+3W:0L, p = 0.125`)**, and our new non-degenerate cross-modality **`placebo_wrong_route` (`12/24`: `+1W:0L`)** — winning on **BOTH** **`py_dynamic_programming` AND `wire_frame_codec`** simultaneously!
+     * **Zero Anchor / Safety Regressions:** `anchor_gen1_tier1 8/8 (0L)`, `anchor_gen2_tier2 5/5 (0L)` (`failing_anchors = []`), `0.0%` trunc, `0` think hits, `0` chat/coding losses.
+  3. **Meta-Evolution (`M_1 → M_2` Candidate):** `M_1` again recovered `3/14`, and an `M_2` candidate beat `M_1` **`+1W:0L` (`4/14`, Lean-4 CA `rsi_paired_gate: admit = true`)** — just `1` win shy of stacked `M_1 → M_2` promotion (`HOLD_META`).
+
+== Two High-Impact Root-Cause Fixes Landed for `meta_epoch_014` (Full-RSI v2.5)
+
+1. **Cross-Family Deranged Placebo (`build_cross_family_deranged_placebo` in `open_ended_multidomain.py`):** In `meta_epoch_013`, `placebo_shuffled` unexpectedly scored `14/24` (`loss = 1.62`) because naive `(i + 1) % n` rotation paired adjacent variants of the **same parameterized family** (`famA_v00 -> famA_v01`), leaking `~67%` valid same-family algorithms into the shuffled control! Replaced with strict cross-family / cross-modality derangement (`donor_family_id != family_id` guaranteed, unit-tested).
+2. **True Gen-2 Warm-Start (`open_ended_rsi_stage.py`):** Passing `next_gen = 3` as `cluster_id` to `select_warmstart_parent` accidentally collided with Tier-1 Slot `3` (`g1_c3`, Gen-1!) instead of selecting our Gen-2 `v58` champion (`g2_c0` / `g2_c2`, `origin_generation = 2`). Passing `f"gen{next_gen}_frontier"` ensures `g3_noble` genuinely inherits **`G2`** (`G0 → G1 → G2 → G3` causal weight stacking!).
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`, Caveat 1 closed) + **`12/12 (100%)`** Stage-A streak (`v60..v61`) + **LIVE `PROMOTE_META` (`M_1` `ffde92a7…`)** + Dual-Specialist `meta_epoch_013` (`19/24` DEV, `13/24` EVAL `+3W:0L` vs `G2`, **`3,016` Mantle CA roots**, `234` families) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`

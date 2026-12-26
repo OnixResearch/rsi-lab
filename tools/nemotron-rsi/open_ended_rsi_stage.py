@@ -926,21 +926,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
         g_sft.append(base_row)
     f_t0, f_rep, f_sft = _search_arm("frozen_g0", None, use_meta=False)
 
-    # Deranged cross-task shuffled placebo targets
-    pl_sft: list[dict[str, Any]] = []
-    if len(g_sft) >= 2:
-        for i, row in enumerate(g_sft):
-            donor = g_sft[(i + 1) % len(g_sft)]
-            pl_sft.append(
-                {
-                    "record_id": f"placebo_{row['task_id']}",
-                    "task_id": row["task_id"],
-                    "prompt": row["prompt"],
-                    "code": donor["completion"],
-                    "completion": donor["completion"],
-                    "is_fix": False,
-                }
-            )
+    # Strictly cross-family deranged shuffled placebo targets (ZERO same-family variant leakage!)
+    pl_sft = oem.build_cross_family_deranged_placebo(g_sft)
 
     _write_jsonl(ws / "sft_g_next.jsonl", g_sft)
     _write_jsonl(
@@ -1005,7 +992,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         for s in rec.slot_ids
     }
     chosen_parent_name = meta_sb.select_warmstart_parent(
-        next_gen,
+        f"gen{next_gen}_frontier",
         {
             "available_adapters": sorted(avail_map.keys()),
             "slot_to_adapter": slot_to_ad,

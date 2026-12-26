@@ -473,6 +473,70 @@ def split_family_variants_disjoint(
     return dev_rows, eval_rows, anc_rows
 
 
+def _row_family_key(row: Mapping[str, Any]) -> str:
+    fam = str(row.get("family_id") or "").strip()
+    if fam:
+        return fam
+    tid = str(row.get("task_id") or "")
+    return re.sub(r"_v\d+$", "", tid)
+
+
+def build_cross_family_deranged_placebo(
+    rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build strictly cross-family deranged `placebo_shuffled` SFT rows.
+
+    When parameterized families produce adjacent variants (`fam_A_v00`, `fam_A_v01`, ...),
+    naive `(i + 1) % n` rotation pairs same-family algorithms together (leaking valid solutions
+    into the placebo control). This helper guarantees `donor_family != row_family` whenever
+    `>= 2` distinct families exist (preferring cross-modality / cross-domain donors first).
+    """
+    n = len(rows)
+    if n < 2:
+        return []
+    fams = [_row_family_key(r) for r in rows]
+    mods = [str(r.get("modality", "noble_v3")) for r in rows]
+    doms = [str(r.get("domain", "")) for r in rows]
+    out: list[dict[str, Any]] = []
+    for i, row in enumerate(rows):
+        cand_order = [(i + off) % n for off in range(1, n)]
+        donor_idx: int | None = None
+        # Priority 1: different modality AND different family
+        for j in cand_order:
+            if fams[j] != fams[i] and mods[j] != mods[i]:
+                donor_idx = j
+                break
+        # Priority 2: different domain AND different family
+        if donor_idx is None:
+            for j in cand_order:
+                if fams[j] != fams[i] and doms[j] != doms[i]:
+                    donor_idx = j
+                    break
+        # Priority 3: different family
+        if donor_idx is None:
+            for j in cand_order:
+                if fams[j] != fams[i]:
+                    donor_idx = j
+                    break
+        if donor_idx is None:
+            donor_idx = (i + 1) % n
+        donor = rows[donor_idx]
+        out.append(
+            {
+                "record_id": f"placebo_{row['task_id']}",
+                "task_id": row["task_id"],
+                "modality": row.get("modality", "noble_v3"),
+                "family_id": fams[i],
+                "donor_family_id": fams[donor_idx],
+                "prompt": row["prompt"],
+                "code": donor["completion"],
+                "completion": donor["completion"],
+                "is_fix": False,
+            }
+        )
+    return out
+
+
 def compute_prior_safe_slot_thresholds(
     *,
     prior_score_rows: Sequence[Sequence[float]],

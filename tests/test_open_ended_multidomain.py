@@ -163,6 +163,23 @@ class TestOpenEndedMultidomain(unittest.TestCase):
         # With empty slot_thresholds, JSON omits key for backward compatibility
         self.assertNotIn("slot_thresholds", r.to_dict())
 
+    def test_cross_family_deranged_placebo_never_leaks_same_family_variants(self) -> None:
+        rows = [
+            {"task_id": "famA_v00", "modality": "noble_v3", "domain": "wire", "prompt": "p0", "completion": "cA0"},
+            {"task_id": "famA_v01", "modality": "noble_v3", "domain": "wire", "prompt": "p1", "completion": "cA1"},
+            {"task_id": "famA_v02", "modality": "noble_v3", "domain": "wire", "prompt": "p2", "completion": "cA2"},
+            {"task_id": "famB_v00", "modality": "python_algo_verified", "domain": "dp", "prompt": "p3", "completion": "cB0"},
+            {"task_id": "famB_v01", "modality": "python_algo_verified", "domain": "dp", "prompt": "p4", "completion": "cB1"},
+        ]
+        pl = oem.build_cross_family_deranged_placebo(rows)
+        self.assertEqual(len(pl), len(rows))
+        for item in pl:
+            self.assertNotEqual(item["family_id"], item["donor_family_id"])
+            if item["family_id"] == "famA":
+                self.assertTrue(item["completion"].startswith("cB"))
+            else:
+                self.assertTrue(item["completion"].startswith("cA"))
+
 
 if __name__ == "__main__":
     unittest.main()
