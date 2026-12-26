@@ -1,0 +1,24 @@
+= Vault Note 191: Live Full-RSI v2.2 (`meta_epoch_010`) — First `GOLDILOCKS_OK` Open-Ended Search, Zero-Error `16/16` Tier-3 Blind Lockbox (`ep1`), `171` Autonomous Families, & Root-Cause Fix for Phantom Anchor Jitter
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_v2_2: 6b7ae03aec26e3c6bcb2961e7e32809abd7955c5
+
+== Summary
+
+* **Epoch:** `meta_epoch_010` (`open-ended-meta-rsi-epoch`, Full-RSI v2.2, **`16/16` typed Lattice Nickel DAG nodes including live blind Tier-3 lockbox `open-ended-meta-ep-1`, `0` failures, `2h 11m 35s`**, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+* **Major Milestones Achieved in `meta_epoch_010`:**
+  1. **First-Ever `GOLDILOCKS_OK` Open-Ended Frontier Search:** Fixing contradictory `P_A`/`P_B` specs immediately jumped multi-domain family synthesis efficiency to **`22/30 (73.3%)`** (`13` Noble v3 + `9` Verified Python Algo -> **`171` cumulative autonomous families**, **`2,774` verified Noble Mantle CA Store `castore_roots`**, `mantle_bridge_export_blake3 = c307b2ff…`), expanded `8` coherent families (`4` Noble + `4` Python -> `24` DEV / `24` EVAL / `8` Anchor) with `alignment_mean_cos = 1.0`, `exact_assignment_agreement = 1.0`, and delivered our **first-ever `GOLDILOCKS_OK` DEV search** (`turn0 = 8/24 [33.3%]`, `repair = 11/24 [45.8%]`, `missed_but_solvable = 3` — a `3×` jump!).
+  2. **Zero-Loss `G2 → G3` Multi-Domain Sweep Triggering Clean End-to-End Tier-3 Blind Lockbox (`open-ended-meta-ep-1`):** `G_next` (`G3`, `9/24`) beat `G_parent` (`+1W:0L`), `G0_raw` (`+1W:0L`), and `frozen_G0` (`+1W:0L`) with **zero losses across all `5/5` contrasts** (`winning_domains = [graph_queue_sched]`, `0.0%` trunc, `0` think hits, `0` chat/coding losses). Node 11–12 executed end-to-end with zero errors (`replay_refused = True`, `verdict_digest_sha256 = 1c7da7bbbe7bec1f…`, `0` losses, advancing `next_lockbox_epoch: 1 -> 2`).
+  3. **First-Ever DEV-Meta-Screen Winner + 1-Stmt-Away Kernel Pareto:** On Node 1, `candidate_idx = 0` (`dddbe823…`, `smoke_has_custom_schedule = true`, `848` AST nodes) won DEV screening **`+1W:0L`** and tied `M_0` (`+2W:2L`) on the 20-task paired gate (`HOLD_META`). On `skill_router_dot`, Turn 3 passed **`16/16` CPU parity** at **`40` NSSA stmts** (literally `1` statement above the `39`-stmt baseline!).
+
+== Root-Cause Catch: Phantom Anchor Jitter Eliminated Permanently
+
+* **Root Cause:** Verifying `parent_router.route(p)` vs `r_g_next.route(p)` across all `8` `anchor_gen2_tier2` tasks in `meta_epoch_010` proved **`TOTAL ROUTING DIFFS = 0` (`8/8` identical adapters: `g1_c3`, `g2_c2`, `g2_c0`, `g1_c1`)**! Yet `cmd_eval_epoch` executed two uncached back-to-back vLLM calls for the exact same `(adapter, prompt)` without prefix-cache resets — causing a phantom `1`-item vLLM punica LoRA BF16 tie-break flip (`4 -> 3`) that wrongly triggered `ANCHOR_REGRESSION` and caused `PolicyGenome` to over-throttle `train_lr` (`1.8e-4 -> 1.23e-4`) and `kl_beta` (`0.03 -> 0.0738`).
+* **Permanent Fix (`open_ended_rsi_stage.py`):** Added `sss.reset_vllm_prefix_cache(ep)` + identical-adapter `(model_name, idx)` deduplication across both frontier EVAL and anchor EVAL (still running live whenever `r_g_next` routes to ANY different adapter!), and restored `ChampionState.policy_genome` to the proven `v58`/`v59` Stage-B sweet spot (`train_lr = 1.8e-4`, `kl_beta = 0.03`, `train_steps = 4`) for **`meta_epoch_011` (`RSI_LOCKBOX_EPOCH = 2`)**.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + back-to-back `PROMOTE` (`v59`, Caveat 1 closed) + `12/12 (100%)` Stage-A streak (`v60..v61`) + `171` autonomous families & first `GOLDILOCKS_OK` + clean T3 lockbox `ep1` (`meta_epoch_010`; `meta_epoch_011` launching) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`

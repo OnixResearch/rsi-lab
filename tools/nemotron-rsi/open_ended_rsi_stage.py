@@ -1167,10 +1167,19 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         max_loras=16,
     )
 
+    def _resolve_model(router: rsr.UnsupervisedSkillRouter | None, prompt: str, wrong: bool) -> str:
+        if router is None:
+            return base_mid
+        dec = router.route(prompt, cyclic_shift_admitted=wrong)
+        if dec.adapter_name and dec.adapter_name != "base_model":
+            return dec.adapter_name
+        return base_mid
+
     t0 = time.perf_counter()
     arm_pass: dict[str, list[bool]] = {}
     max_trunc = 0.0
     think_hits = 0
+    eval_cache: dict[tuple[str, int], tuple[bool, bool, int]] = {}
     for arm_name, router, wrong in (
         ("G0_raw", None, False),
         ("G_parent", parent_router, False),
@@ -1182,20 +1191,30 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         oks: list[bool] = []
         truncs = 0
         for idx, task in enumerate(eval_rows):
-            gen = _run_routed_or_base_generate(
-                endpoint=ep,
-                base_model_id=base_mid,
-                router=router,
-                wrong_route=wrong,
-                prompt=str(task["prompt"]),
-                temperature=0.0,
-                seed=20289700 + idx,
-                modality=str(task.get("modality", "noble_v3")),
-            )
-            if gen.finish_reason == "length":
+            prompt_str = str(task["prompt"])
+            mid = _resolve_model(router, prompt_str, wrong)
+            ckey = (mid, idx)
+            if ckey in eval_cache:
+                ok, is_tr, th = eval_cache[ckey]
+            else:
+                sss.reset_vllm_prefix_cache(ep)
+                gen = _run_routed_or_base_generate(
+                    endpoint=ep,
+                    base_model_id=base_mid,
+                    router=router,
+                    wrong_route=wrong,
+                    prompt=prompt_str,
+                    temperature=0.0,
+                    seed=20289700 + idx,
+                    modality=str(task.get("modality", "noble_v3")),
+                )
+                is_tr = gen.finish_reason == "length"
+                th = int(sss.check_raw_think_token_ids(gen.token_ids))
+                ok, _err = _eval_frontier_task_code(task, gen.text, noble_bin=noble_bin, use_hidden=True)
+                eval_cache[ckey] = (ok, is_tr, th)
+            if is_tr:
                 truncs += 1
-            think_hits += int(sss.check_raw_think_token_ids(gen.token_ids))
-            ok, _err = _eval_frontier_task_code(task, gen.text, noble_bin=noble_bin, use_hidden=True)
+            think_hits += th
             oks.append(ok)
         arm_pass[arm_name] = oks
         if eval_rows:
@@ -1206,7 +1225,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         l = sum(1 for c, b in zip(cand, base) if (not c) and b)
         return {"wins": w, "losses": l}
 
-    # Evaluate Rolling Prior-Epoch Anchor Battery (`G_parent` vs `G_next`)
+    # Evaluate Rolling Prior-Epoch Anchor Battery (`G_parent` vs `G_next`) with identical-adapter dedup
     anchor_results: list[dict[str, Any]] = []
     for anc in st.anchor_suites:
         anc_rows = _read_jsonl(Path(anc.tasks_path))
@@ -1226,16 +1245,24 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         c_oks: list[bool] = []
         for idx, task in enumerate(anc_rows):
             mod = str(task.get("modality", "noble_v3"))
+            prompt_str = str(task["prompt"])
+            p_mid = _resolve_model(parent_router, prompt_str, False)
+            c_mid = _resolve_model(r_g_next, prompt_str, False)
+            sss.reset_vllm_prefix_cache(ep)
             gp = _run_routed_or_base_generate(
                 endpoint=ep, base_model_id=base_mid, router=parent_router, wrong_route=False,
-                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx, modality=mod,
-            )
-            gc = _run_routed_or_base_generate(
-                endpoint=ep, base_model_id=base_mid, router=r_g_next, wrong_route=False,
-                prompt=str(task["prompt"]), temperature=0.0, seed=20289800 + idx, modality=mod,
+                prompt=prompt_str, temperature=0.0, seed=20289800 + idx, modality=mod,
             )
             p_ok, _ = _eval_frontier_task_code(task, gp.text, noble_bin=noble_bin, use_hidden=True)
-            c_ok, _ = _eval_frontier_task_code(task, gc.text, noble_bin=noble_bin, use_hidden=True)
+            if c_mid == p_mid:
+                c_ok = p_ok
+            else:
+                sss.reset_vllm_prefix_cache(ep)
+                gc = _run_routed_or_base_generate(
+                    endpoint=ep, base_model_id=base_mid, router=r_g_next, wrong_route=False,
+                    prompt=prompt_str, temperature=0.0, seed=20289800 + idx, modality=mod,
+                )
+                c_ok, _ = _eval_frontier_task_code(task, gc.text, noble_bin=noble_bin, use_hidden=True)
             p_oks.append(p_ok)
             c_oks.append(c_ok)
         pw = sum(1 for c, p in zip(c_oks, p_oks) if c and not p)
