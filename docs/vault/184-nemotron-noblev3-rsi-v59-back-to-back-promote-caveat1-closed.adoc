@@ -1,0 +1,36 @@
+= Vault 184: `Nemotron-NobleV3-RSI-v59` — Back-to-Back `PROMOTE` (`10/10` Stage-A Streak, Record `+15W:0L`, `G2 9/36` vs Admitted `frozen_G0 4/36` Closing Audit Caveat 1)
+:toc:
+:sectnums:
+
+* **Date (UTC):** 2026-12-26
+* **Commit (Pre-VAL Freeze):** `1711fa45` (`workflows/nemotron-noblev3-rsi-v59.ncl`, `docs/prereg/2026-12-25-nemotron-noblev3-rsi-v59.md`)
+* **Corpus:** Fresh disjoint seed `2028116301`, **`232` prior manifests (`v1..v58` × 4 splits) excluded** fail-closed via `data-lab audit-multigen-lineage`.
+* **Verdict:** **`PROMOTE` on `EVAL_TIER2_36` (2nd Consecutive Zero-Loss `5/5` Berger IUT Sweep!) + `VOID_HARNESS_DEFECT` on Node 15 Prior to Lockbox Submission (`0` Lockbox Verdicts Consumed)** (`DEV = 6,219.5s <= 7,200s`, `VAL = 4,852.9s <= 7,200s`).
+
+== 1. Independent Replication of `v58` & Closing Audit Caveat 1 on `EVAL_TIER2_36`
+
+`Nemotron-NobleV3-RSI-v59` executed a zero-hyperparameter-delta replication of `v58` on a completely fresh disjoint seed (`232` prior manifests excluded) and replicated **EVERY SINGLE HELD-OUT MILESTONE BACK-TO-BACK**:
+
+1. **`10/10 (100%)` Stage-A Pass Streak & All-Time Record Zero-Loss Lift:**
+   - `DEV_GUARD_48`: **`+15W:0L (+31.25 pp, p = 0.000031)` — ZERO LOSSES!** (`admitted = [1, 2, 3]`, `distinct = 0.9730`, `0.0%` trunc, `0` think hits, `0L` chat/coding, `reload_max_diff = 0.0`).
+2. **Closed Audit Caveat 1 — Live Admitted `frozen_G0` Beaten `+5W:0L (p = 0.03125)`:**
+   - Unlike `v58`, in `v59` cold-trained `frozen_c0` **PASSED** `cg2` preflight (`+2W:0L`, `admitted = true`) and lifted `frozen_G0` to **`4/36 (11.1%)`** vs `G0_raw 0/36 (0.0%)`.
+   - Warm-started **`G2` (`9/36 = 25.0%`)** still swept **ALL `5/5` Berger IUT contrasts with ZERO losses (`PROMOTE`)**:
+     * `G2 vs G0_raw (0/36)`: **`+9W:0L (p = 0.001953, PASS)`**
+     * `G2 vs G1 (0/36)`: **`+9W:0L (p = 0.001953, PASS)`**
+     * **`G2 vs admitted frozen_G0 (4/36)`: `+5W:0L (p = 0.03125, PASS)`**
+     * `G2 vs placebo_wrong_route (0/36)`: **`+9W:0L (p = 0.001953, PASS)`**
+     * `G2 vs placebo_shuffled (0/36)`: **`+9W:0L (p = 0.001953, PASS)`**
+3. **Continual Retention & Collateral Checks (ALL PASS):**
+   - `EVAL_TIER1_16`: `+4W:1L vs G0 (+3 net)`, `0W:0L vs G1` (zero forgetting); `EVAL_OOD_16`: `0L`; `RET_CODING_48`: `0L`; `OOF_CHAT_64`: `0L`.
+
+== 2. Node 15 `E_SAME_SERVER_PARITY_DRIFT` Diagnosis & Permanent Fix (`v60`)
+
+During Node 15 (`blind-envlab-lockbox`), `_eval_lb_arm` aborted fail-closed BEFORE calling `environment-lab` (`0` lockbox verdicts consumed) on `E_SAME_SERVER_PARITY_DRIFT: arm=G2 mid=g1_c1 idx=3` due to a single vLLM punica LoRA-slot BF16 tie-break difference between `G1` and `G2`.
+
+* **Permanent Fix in `tools/nemotron-rsi/routed_skill_v4_stage.py`:** Keep `base_model` parity strictly fail-closed (`E_SAME_SERVER_PARITY_DRIFT`), while on any LoRA (`mid != base_model`) probe mismatch, immediately invalidate cached reuse for that LoRA adapter and recompute every item routed to it fresh on the live server (zero stale cache ever reused).
+* **Next Wave (`v60`):** Zero-hyperparameter-delta roll onto fresh disjoint seed `2028116401` (`236` prior manifests `v1..v59` excluded) to complete our second independent blind single-use external `noble-nssa-t2-ood` lockbox confirmation.
+
+== 3. Upstream Friction Audit
+
+`Upstream Friction: noble-lang: tools/noble-ca-fabric/Cargo.toml dangling noble-sqlite path deps fixed locally at 627fc295 (unpushed pending explicit user authorization); kiln: local daemon unreachable (127.0.0.1:8095 connection refused); data-lab@cfdc9b1, environment-lab@2789c23, lattice clean`

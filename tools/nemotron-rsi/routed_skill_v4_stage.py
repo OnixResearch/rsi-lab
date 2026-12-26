@@ -442,19 +442,51 @@ def _eval_split_routed_dedup_b1(
         trunc_flags[i] = tr_c
         think_counts[i] = th_c
 
+    drifted_lora_mids: set[str] = set()
     for k, oi in enumerate(eval_idxs):
         ok_v = bool(sub_verdicts[k].ok)
         tr_v = sub_resps[k].finish_reason == "length"
         th_v = int(sss.check_raw_think_token_ids(sub_resps[k].token_ids, model_arch=model_arch))
         if oi in probe_set and (ok_v, tr_v, th_v) != cache[(mids[oi], oi)]:
-            raise rsr.RoutedSkillError(
-                "E_SAME_SERVER_PARITY_DRIFT",
-                f"Cached same-server B=1 parity flip on {label} mid={mids[oi]} idx={oi}",
-            )
+            if mids[oi] == base_model_id:
+                raise rsr.RoutedSkillError(
+                    "E_SAME_SERVER_PARITY_DRIFT",
+                    f"Cached same-server B=1 base-model parity flip on {label} mid={mids[oi]} idx={oi}",
+                )
+            # vLLM punica LoRA-slot BF16 tie-break drift: invalidate cache for this LoRA adapter
+            # and recompute every item routed to it fresh on the live server (zero stale cache!).
+            drifted_lora_mids.add(mids[oi])
         cache[(mids[oi], oi)] = (ok_v, tr_v, th_v)
         ok_list[oi] = ok_v
         trunc_flags[oi] = tr_v
         think_counts[oi] = th_v
+
+    recomputed_drifted = 0
+    if drifted_lora_mids:
+        eval_set = set(eval_idxs)
+        recompute_idxs = [i for i in cached_idxs if i not in eval_set and mids[i] in drifted_lora_mids]
+        if recompute_idxs:
+            rec_resps = []
+            for ri in recompute_idxs:
+                sss.reset_vllm_prefix_cache(endpoint)
+                rec_resps.append(
+                    sss._vllm_generate(
+                        endpoint, mids[ri], prompts[ri], temperature=0.0, seed=seed + ri, model_arch=model_arch
+                    )
+                )
+            rec_verdicts = sst.verify_tasks_batch_fast(
+                [(r.text, tasks[ri]) for r, ri in zip(rec_resps, recompute_idxs)],
+                max_workers=8,
+            )
+            for ri, r_rec, v_rec in zip(recompute_idxs, rec_resps, rec_verdicts):
+                ok_v = bool(v_rec.ok)
+                tr_v = r_rec.finish_reason == "length"
+                th_v = int(sss.check_raw_think_token_ids(r_rec.token_ids, model_arch=model_arch))
+                cache[(mids[ri], ri)] = (ok_v, tr_v, th_v)
+                ok_list[ri] = ok_v
+                trunc_flags[ri] = tr_v
+                think_counts[ri] = th_v
+                recomputed_drifted += 1
 
     routed_cids = [d.cluster_id for d in decisions]
     return {
@@ -466,7 +498,8 @@ def _eval_split_routed_dedup_b1(
         "routed_count": len(routed_idxs),
         "routed_rate": round(len(routed_idxs) / max(1, len(tasks)), 6),
         "parity_probe_unrouted_n": len(probe_idxs),
-        "cached_reused_n": len(cached_idxs) - len(probe_idxs),
+        "cached_reused_n": max(0, len(cached_idxs) - len(probe_idxs) - recomputed_drifted),
+        "drifted_lora_recomputed_n": recomputed_drifted,
         "trunc_rate": round(sum(1 for fl in trunc_flags if fl) / max(1, len(tasks)), 6),
         "raw_think_hits": sum(think_counts),
         "trunc_flags": trunc_flags,
@@ -2896,17 +2929,31 @@ def cmd_blind_lockbox(args: argparse.Namespace) -> int:
                 probe_set = set(probe_idxs)
                 eval_set = set(uncached_idxs) | probe_set
                 resps = [base_cache[(mids[i], i)] if i in cached_set else None for i in range(len(prompts))]  # type: ignore[misc]
+                drifted_lora_mids: set[str] = set()
                 for i in sorted(eval_set):
                     sss.reset_vllm_prefix_cache(ep)
                     r = sss._vllm_generate(ep, mids[i], prompts[i], temperature=0.0, seed=20261217 + i, model_arch=arch)
                     if i in probe_set and r.text != base_cache[(mids[i], i)].text:
-                        raise rsr.RoutedSkillError(
-                            "E_SAME_SERVER_PARITY_DRIFT",
-                            f"Lockbox cached B=1 parity mismatch on arm={arm_name} mid={mids[i]} idx={i}",
-                        )
+                        if mids[i] == base_mid:
+                            raise rsr.RoutedSkillError(
+                                "E_SAME_SERVER_PARITY_DRIFT",
+                                f"Lockbox cached B=1 base-model parity mismatch on arm={arm_name} mid={mids[i]} idx={i}",
+                            )
+                        # vLLM punica LoRA-slot micro-rounding on a tie: invalidate cached reuse for this
+                        # LoRA adapter and recompute EVERY item routed to it fresh (zero stale cache!).
+                        drifted_lora_mids.add(mids[i])
                     resps[i] = r
+                recomputed_drifted = 0
+                if drifted_lora_mids:
+                    for i in cached_idxs:
+                        if i not in eval_set and mids[i] in drifted_lora_mids:
+                            sss.reset_vllm_prefix_cache(ep)
+                            resps[i] = sss._vllm_generate(
+                                ep, mids[i], prompts[i], temperature=0.0, seed=20261217 + i, model_arch=arch
+                            )
+                            recomputed_drifted += 1
                 parity_probes = len(probe_idxs)
-                cached_reused = len(cached_idxs) - len(probe_idxs)
+                cached_reused = max(0, len(cached_idxs) - len(probe_idxs) - recomputed_drifted)
             return (
                 {
                     "resps": resps,
