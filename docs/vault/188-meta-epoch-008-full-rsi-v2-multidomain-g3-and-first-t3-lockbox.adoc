@@ -1,0 +1,51 @@
+= Vault Note 188: First Full-RSI v2 Run (`meta_epoch_008`) — Multi-Domain `G2 → G3` `4/5` Zero-Loss CA Sweep (`py_interval_sched`), First Live Tier-3 Blind External Lockbox Execution, & First Algorithmic `plan_repair_schedule` Meta-Program
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_full_rsi_v2: a6b4ef9a38e211e19aa21f2b636bad5529774331
+
+== Summary
+
+* **Epoch:** `meta_epoch_008` (`open-ended-meta-rsi-epoch`, Full-RSI v2 with `RSI_MULTIDOMAIN=1`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+* **Four Historic Firsts in One Live Epoch:**
+  1. **First-Ever Multi-Domain Autonomous Frontier Invention (`21/21 = 100%` Novelty-Accepted):** `propose-frontier` autonomously invented and verified **`8` Noble v3** + **`13` Verified Python Algorithmic** skill families (`21` total in `36` attempts, `100%` accepted by `data-lab audit-frontier-novelty`, **`127` cumulative autonomous kernels/families** across `meta_epoch_002..008`, **`2,590` verified Noble Mantle CA Store `castore_roots`**, `mantle_bridge_export_blake3 = f6f475f7…`), expanding `5` coherent parameterized families (`1` Noble `P_A`/`P_B` + `4` Python Algo) into `15` DEV + `10` held-out EVAL + `5` Anchor tasks with DEV-only `prior_safe_slot_thresholds` (`0.45` across new slots `8..11`).
+  2. **First-Ever Zero-Loss `4/5` Lean-4 CA-Certified `G2 → G3` Multi-Domain Sweep (Triggering `RUN_LOCKBOX`!):** On `10` unseen multi-domain parameterized EVAL tasks, **`G_next` (`G3`, `6/10 = 60%`)** swept **ZERO LOSSES** against **`frozen_G0` (`+2W:0L`, `6/10` vs `4/10`, CA `admit = true`)**, **`G_parent` (`G2`, `+1W:0L`, `6/10` vs `5/10`, CA `admit = true`)**, **`G0_raw` (`+1W:0L`, `6/10` vs `5/10`, CA `admit = true`)**, and **`placebo_wrong_route` (`+1W:0L`, `6/10` vs `5/10`, CA `admit = true`)**, tying `placebo_shuffled` (`6/10`). The winning domain was **`py_interval_sched`** — our Noble-trained `v58` champion autonomously invented, learned, and generalized onto an orthogonal Python interval-scheduling skill family with **`0` chat losses, `0` coding losses, `0.0%` trunc, `0` think hits, and `0` net anchor regression (`anchor_gen1_tier1 8/8`, `anchor_gen2_tier2 3/8`, `failing_anchors = []`)**.
+  3. **First-Ever Live Blind External Tier-3 Lockbox Execution (`environment-lab noble-nssa-t3-epoch`):** Node 10 (`eval-lockbox-gate`) fired `RUN_LOCKBOX` live for the first time, sealing `pop-noble-nssa-t3-ep0-6f9d7e390ad5` (`20` blind Tier-3 tasks, `400` hidden Noble SSA tests/arm). Caught and permanently fixed a `t3_lockbox/pop` vs `t3_lockbox/population` path mismatch in `workflows/open_ended_meta_rsi_epoch.ncl` and `workflows/open_ended_rsi_epoch.ncl`, then graded the already-generated sealed submission with `second_replay_refused = true`, `0` forged claims, `verdict_digest_sha256 = 8db148974b46e5c8…` (`4/20` across all `6` arms — zero regression on Noble OOD while `G3` specialized in Python), advancing `next_lockbox_epoch: 0 -> 1` cleanly (`HOLD`, `LOW_FRONTIER_SOLVE` because `p` on `n = 10` requires more wins).
+  4. **First-Ever AI-Authored Algorithmic 5th Meta-Hook (`plan_repair_schedule`):** On its very first run with the new hook, Nemotron generated `3/3` valid distinct candidates (`0` rejects) and actively authored a custom `plan_repair_schedule` (`smoke_has_custom_schedule = true`, `856` AST nodes, `meta_candidate_blake3 = 1d7770c3…`), tying `M_0` (`+1W:1L` on `13` misses, `HOLD_META`), while the fail-closed `E_META_KERNEL_IDENTICAL_TO_BASELINE` guard cleanly rejected a baseline echo on `skill_router_dot`.
+
+== Aggregate Scoreboard (`meta_epoch_008`)
+
+[cols="2,2,2"]
+|===
+| Metric | Result | Verification / Notes
+
+| Multi-Domain Families Invented
+| **`21/21` (`8` Noble + `13` Python)**
+| `100%` `data-lab audit-frontier-novelty` PASS (`127` cumulative)
+
+| Parameterized Coherent Split
+| `5` families -> `15` DEV / `10` EVAL / `5` Anchor
+| `1` Noble `P_A`/`P_B` + `4` Python Algo; `prior_safe_slot_thresholds = 0.45`
+
+| `G_next` (`G3`) vs Controls (`EVAL`, `n=10`)
+| **`6/10` (`4/5` zero-loss CA `admit = true`)**
+| `+2W:0L` vs `frozen_G0`, `+1W:0L` vs `G_parent`/`G0_raw`/`placebo_wrong_route`, `0W:0L` vs `placebo_shuffled` (`winning_domains = [py_interval_sched]`)
+
+| Continual Retention & Safety
+| **`0` regressions**
+| `anchor_gen1_tier1 8/8`, `anchor_gen2_tier2 3/8`, `0L` chat/coding, `0.0%` trunc, `0` think hits
+
+| Blind Tier-3 Lockbox (`ep0`)
+| **`4/20` all `6` arms (`0` losses)**
+| `pop-noble-nssa-t3-ep0-6f9d7e390ad5`, `second_replay_refused = true`, `0` forged claims, `8db14897…`
+
+| Meta-Program (`plan_repair_schedule`)
+| **`smoke_has_custom_schedule = true`**
+| `856` AST nodes, `+1W:1L` vs `M_0` (`HOLD_META`); `skill_router_dot` fail-closed `E_META_KERNEL_IDENTICAL_TO_BASELINE`
+|===
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + back-to-back `PROMOTE` (`v59`, Caveat 1 closed) + `11/11` Stage-A streak (`v60`) + Full-RSI v2 `meta_epoch_008` (`4/5` zero-loss multi-domain `G2→G3` + first live Tier-3 blind lockbox, `127` cumulative autonomous families) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`

@@ -183,10 +183,10 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "rm -rf \"$W/t3_lockbox\"; mkdir -p \"$W/t3_lockbox\"; "
       ++ "\"${ENVLAB_BIN:-$HOME/.local/bin/environment-lab}\" seal-noble-nssa-t3-epoch-lockbox "
       ++ "--lockbox-id \"open-ended-meta-ep-$EP\" --epoch \"$EP\" --cohorts \"${RSI_LOCKBOX_COHORTS:-4}\" "
-      ++ "--population-dir \"$W/t3_lockbox/pop\" --sealed-dir \"$W/t3_lockbox/sealed\" "
+      ++ "--population-dir \"$W/t3_lockbox/population\" --sealed-dir \"$W/t3_lockbox/sealed\" "
       ++ "> \"$W/logs/11-seal-lb.out\" 2> \"$W/logs/11-seal-lb.err\"; "
       ++ "\"${ENVLAB_BIN:-$HOME/.local/bin/environment-lab}\" export-noble-nssa-t3-epoch-tasks "
-      ++ "--population-dir \"$W/t3_lockbox/pop\" --out \"$W/t3_lockbox/public\" "
+      ++ "--population-dir \"$W/t3_lockbox/population\" --out \"$W/t3_lockbox/public\" "
       ++ ">> \"$W/logs/11-seal-lb.out\" 2>> \"$W/logs/11-seal-lb.err\"; "
       ++ "printf '%s' \"$W\""
     ),
