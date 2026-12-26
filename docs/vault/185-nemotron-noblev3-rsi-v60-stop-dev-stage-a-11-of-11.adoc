@@ -1,0 +1,56 @@
+= Vault Note 185: `Nemotron-NobleV3-RSI-v60` Clean `STOP_DEV` (`11/11 = 100%` Stage-A Pass Streak, `g2_c2 +4W:0L`, `0.0s` VAL Spent) + Meta-RSI Multi-Candidate & Kernel-Repair Upgrade
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_v60_freeze: 3cfd9935589228cce3f56e25b2887e2ad71bca74
+:commit_meta_upgrade: 946e3e12e20dd421b1d19185e4207a119c4cb2f3
+
+== Summary
+
+* **Wave:** `Nemotron-NobleV3-RSI-v60` (Sprint 77, fresh disjoint seed `2028116401`, `236` prior manifests `v1..v59` excluded, `0` cross-held-out/prior/cross-generation overlap violations audited by `data-lab`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+* **Verdict:** Clean **`STOP_DEV`** at Node 09 (`stage_b_g2_preflight_gate`, **`DEV = 4,973.29s <= 7,200s`**, **`VAL = 0.0s`**, **`0` blind lockbox verdicts consumed**, `1h 23m 06s` wall runtime, `exit 0`).
+* **Key Findings:**
+  1. **Extended the `repair-temp 1.05..1.08` Stage-A pass streak to `11/11 (100%)`:** `DEV_GUARD_48` jumped **`+14W:1L (+27.08 pp, p = 0.000488)`** (`admitted = [1, 2, 3]`, `guard_routed_rate = 100%`, `0` chat losses, `0` coding losses, `0.0%` trunc, `0` raw think hits, `reload_max_diff = 0.0`).
+  2. **Strong `g2_c2` generalization, clean preflight protection on `g2_c0`:** `g2_c2` (`init = g1_c2`, `delta_frob = 0.903245`, `final_loss = 0.260308`, `mean_kl = 0.005674`) swept **`4/4 (+4W:0L vs G0, +4W:0L vs G1)`** on `DEV_CG2`, while `g2_c0` (`init = g1_c3`, `delta_frob = 0.820678`, `final_loss = 0.464056`) drew `1W:1L (net 0)` on `DEV_CG2`. Because the preregistered preflight gate requires `>= 2` strictly upgraded Tier-2 clusters, `v60` halted cleanly on DEV without spending `VAL` or lockbox compute.
+  3. **Meta-RSI Engine Upgraded (`946e3e12`) for `meta_epoch_006`:** Added (a) 4-turn verifier-guided Noble loop kernel repair against an isolated scratch `rsi-noble-ca evolve-kernel` state directory (zero live CA mutation during search), (b) 3-candidate `MetaImproverProgram` DEV-Meta-Screen tournament on strictly disjoint seed `2028970001`, and (c) low-variance deterministic-first paired evaluation (`temp = 0.0` Turn 1, `temp = 0.35` Turn 2 across `20` tasks), verified by `14/14` unit/red-team/live CA tests.
+
+== Aggregate Metrics (`v60` — Strictly DEV-Only, `VAL = 0.0s`)
+
+[cols="2,2,2"]
+|===
+| Stage / Gate | Metric | Observed (`v60`)
+
+| `01-search-g1` (`DEV`, `n=40`)
+| Turn-0 / Recovered / Distinct
+| `16` / `19` (`35/40 = 87.5%`), `distinct = 0.9398`, `0.0%` trunc, `0` think hits
+
+| `02-train-gate-g1` (`DEV_GUARD_48`)
+| Paired lift / `p` / Retention
+| **`+14W:1L (+27.08 pp, p = 0.000488)`**, `admitted = [1, 2, 3]`, `0L` chat, `0L` coding
+
+| `05-datalab-stage-b` (`data-lab`)
+| Corpus hygiene & SHA-256
+| `243` records, `0` overlap/leak/dup/teacher violations, fingerprint `50190010dee3463f…`
+
+| `08-train-stage-b-g2` (`g2_c0`, `g2_c2`)
+| Steps / `delta_frob` / `final_loss`
+| `g2_c0`: `4` steps, `frob = 0.8207`, `loss = 0.4641` (`8b22a185…`); `g2_c2`: `4` steps, `frob = 0.9032`, `loss = 0.2603` (`d3cc1618…`)
+
+| `09-gate-stage-b-g2` (`DEV_CG2`)
+| Per-cluster upgrade & Verdict
+| `c2`: **`+4W:0L` (`upgraded = true`)**; `c0`: `+1W:1L` (`upgraded = false`) -> **`STOP_DEV`**
+
+| Cumulative GPU Budget
+| `DEV` / `VAL` / Lockbox
+| `4,973.29s <= 7,200s` / **`0.0s`** / **`0` verdicts spent**
+|===
+
+== Next Action
+
+* Re-import upgraded `workflows/open_ended_meta_rsi_epoch.ncl` (`946e3e12`) into Lattice and launch **`meta_epoch_006`** on the warm `v58` champion (`open_ended_rsi_v58`) to pursue our first live **`StrictParetoImprovement`** on `skill_router_dot` in the Noble Mantle CA Store and our first live **`PROMOTE_META` (`M_0 -> M_1`)**.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + back-to-back `PROMOTE` (`v59`, Caveat 1 closed) + clean `STOP_DEV` (`v60`, `11/11` Stage-A streak) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
