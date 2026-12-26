@@ -30,6 +30,7 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+import iroh_ca_mesh as icm  # noqa: E402
 import meta_rsi_core as mrc  # noqa: E402
 import noble_ca_bridge as nca  # noqa: E402
 import noble_v3_tasks as nv3  # noqa: E402
@@ -744,6 +745,25 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         )
         active_bao_root = str(bao["bao_root"])
 
+    # Phase 4 (Iroh CA Store Monotonic Spec-Handle Hot-Swap): publish promoted `M_{t+1}` immediately!
+    hotswap_slot: dict[str, Any] | None = None
+    if decision.promote and has_cand:
+        try:
+            hs = icm.CaMetaHotSwapRegistry(state_dir=ca_sd)
+            hotswap_slot = hs.publish_meta_promotion(
+                meta_generation=next_meta_gen,
+                program_source=active_src,
+                ca_paired_gate_receipt_blake3=(
+                    str(ca_paired_rcpt.get("receipt_blake3"))
+                    if isinstance(ca_paired_rcpt, dict) and ca_paired_rcpt.get("receipt_blake3")
+                    else None
+                ),
+                kernel_slots_blake3=next_kernel_slots_b3,
+                promoted_from_epoch=str(ws.name),
+            )
+        except Exception:  # noqa: BLE001
+            hotswap_slot = None
+
     rcpt = {
         "verdict": decision.verdict,
         "promote": decision.promote,
@@ -754,6 +774,7 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         "active_meta_program_blake3": active_b3,
         "active_meta_program_bao_root": active_bao_root,
         "meta_kernel_slots_blake3": next_kernel_slots_b3,
+        "iroh_hotswap_slot": hotswap_slot,
         "kernel_evolution": kernel_evolve_rcpt,
         "turn0_misses": turn0_misses,
         "parent_recovered": parent_recovered,

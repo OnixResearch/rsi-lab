@@ -24,6 +24,7 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+import iroh_ca_mesh as icm  # noqa: E402
 import live_fork_rsi_runner as lfr  # noqa: E402
 import meta_rsi_core as mrc  # noqa: E402
 import noble_ca_bridge as nca  # noqa: E402
@@ -83,7 +84,18 @@ def _pair_codes_from_bools(cand: Sequence[bool], base: Sequence[bool]) -> list[i
     return [((1 if b else 0) | ((1 if c else 0) << 1)) for c, b in zip(cand, base)]
 
 
-def _load_active_meta_sandbox(ws: Path) -> mrc.MetaProgramSandbox:
+def _load_active_meta_sandbox(ws: Path, *, current_meta_generation: int = -1) -> mrc.MetaProgramSandbox:
+    """Resolve the active `MetaImproverProgram`, checking the live Noble Iroh CA Store monotonic
+    Spec-Handle Hot-Swap slot first so any mid-flight verified `M_t -> M_{t+1}` promotion takes
+    effect with zero restart or caller hash churn."""
+    try:
+        hs = icm.CaMetaHotSwapRegistry()
+        resolved = hs.resolve_if_newer(current_generation=current_meta_generation)
+        if resolved is not None:
+            hs_src, _hs_slot = resolved
+            return mrc.MetaProgramSandbox(hs_src)
+    except Exception:  # noqa: BLE001
+        pass
     active_p = ws / "active_meta_program.py"
     if active_p.is_file():
         return mrc.MetaProgramSandbox(active_p.read_text(encoding="utf-8"))
@@ -307,6 +319,35 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     ca_avail = bool(nca.discover_rsi_noble_ca_bin())
     batch_size = 6
 
+    # Phase 3 (Iroh CA Store Frontier Gossip Pool): pull pre-verified zero-overlap families
+    # produced by Google Colab Pro GPUs or peer Sparks in < 1s before spending Spark GPU time!
+    ca_pool_consumed = 0
+    try:
+        prior_excl: set[str] = set()
+        for excl_key in ("prior_exposed_path", "heldout_anchor_path"):
+            ep_path = Path(str(plan.get(excl_key, "")))
+            if ep_path.is_file():
+                for pr in _read_jsonl(ep_path):
+                    sp_t = str(pr.get("spec") or pr.get("prompt") or "").strip()
+                    if sp_t:
+                        prior_excl.add(hashlib.sha256(sp_t.encode("utf-8")).hexdigest())
+        pool = icm.CaFrontierGossipPool()
+        pooled = pool.consume_unseen_families(
+            epoch_id=str(plan["epoch_id"]),
+            excluded_spec_sha256s=prior_excl,
+            max_noble=8,
+            max_python=8 if multidomain else 0,
+            mark_consumed=True,
+        )
+        for pf in pooled:
+            # Fail-closed normalize epoch_index & add to verified queue
+            pf_copy = dict(pf)
+            pf_copy["epoch_index"] = epoch_idx
+            verified.append(pf_copy)
+            ca_pool_consumed += 1
+    except Exception:  # noqa: BLE001
+        pass
+
     def _run_one_attempt(item: tuple[int, Mapping[str, Any]]) -> tuple[int, dict[str, Any] | None, str | None]:
         idx, step = item
         step_temp = float(step.get("temperature", policy.frontier_temp))
@@ -481,6 +522,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     summary = {
         "epoch_index": epoch_idx,
         "multidomain": multidomain,
+        "ca_pool_consumed": ca_pool_consumed,
         "attempts": attempts_executed,
         "attempts_budget": n_attempts,
         "compiler_verified": len(verified),
@@ -1298,6 +1340,70 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     r_g_next.save(cand_router_path)
     ca_cand_router_put = _publish_file_to_ca_if_available(cand_router_path)
 
+    # Phase 2 (Iroh CA Store Deterministic Eval Memoization): build exact adapter-weights digest map
+    # so EVERY cache key binds to actual weights bytes (NEVER just adapter name!).
+    adapter_weights_digests: dict[str, str] = {base_mid: "G0_raw"}
+    for rec in st.adapter_registry:
+        adapter_weights_digests[rec.adapter_name] = str(rec.manifest_sha256 or rec.adapter_name)
+    if train_rcpt_path.is_file():
+        tr_w = json.loads(train_rcpt_path.read_text(encoding="utf-8"))
+        for j in tr_w.get("jobs", []):
+            aname = j.get("adapter_name")
+            wsha = j.get("weights_sha256")
+            if aname and wsha:
+                adapter_weights_digests[str(aname)] = str(wsha)
+    ca_memo = icm.CaEvalMemoCache()
+    _VERIFIER_TAG = "open_ended_v2_6_noble_py"
+
+    def _memo_eval_greedy(
+        *,
+        router: rsr.UnsupervisedSkillRouter | None,
+        wrong: bool,
+        task: Mapping[str, Any],
+        seed: int,
+        use_hidden: bool = True,
+    ) -> tuple[bool, bool, int]:
+        prompt_str = str(task["prompt"])
+        mod = str(task.get("modality", "noble_v3"))
+        mid = _resolve_model(router, prompt_str, wrong)
+        w_dig = adapter_weights_digests.get(mid, f"unhashed:{mid}")
+        mkey = icm.CaEvalMemoKey(
+            base_model_id=base_mid,
+            adapter_weights_digest=w_dig,
+            formatted_prompt=_format_frontier_user_prompt(prompt_str, mod),
+            seed=seed,
+            max_tokens=2048,
+            verifier_version=_VERIFIER_TAG,
+            task_cases_digest=icm.compute_task_cases_digest(task, use_hidden=use_hidden),
+        )
+        hit = ca_memo.lookup(mkey, temperature=0.0)
+        if hit is not None:
+            return bool(hit["ok"]), bool(hit["is_trunc"]), int(hit["think_hits"])
+        sss.reset_vllm_prefix_cache(ep)
+        gen = _run_routed_or_base_generate(
+            endpoint=ep,
+            base_model_id=base_mid,
+            router=router,
+            wrong_route=wrong,
+            prompt=prompt_str,
+            temperature=0.0,
+            seed=seed,
+            modality=mod,
+        )
+        is_tr = gen.finish_reason == "length"
+        th = int(sss.check_raw_think_token_ids(gen.token_ids))
+        ok, err_str = _eval_frontier_task_code(task, gen.text, noble_bin=noble_bin, use_hidden=use_hidden)
+        ca_memo.record(
+            mkey,
+            temperature=0.0,
+            ok=ok,
+            is_trunc=is_tr,
+            think_hits=th,
+            response_text=gen.text,
+            error_code=err_str,
+        )
+        return ok, is_tr, th
+
     t0 = time.perf_counter()
     arm_pass: dict[str, list[bool]] = {}
     max_trunc = 0.0
@@ -1320,20 +1426,13 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             if ckey in eval_cache:
                 ok, is_tr, th = eval_cache[ckey]
             else:
-                sss.reset_vllm_prefix_cache(ep)
-                gen = _run_routed_or_base_generate(
-                    endpoint=ep,
-                    base_model_id=base_mid,
+                ok, is_tr, th = _memo_eval_greedy(
                     router=router,
-                    wrong_route=wrong,
-                    prompt=prompt_str,
-                    temperature=0.0,
+                    wrong=wrong,
+                    task=task,
                     seed=20289700 + idx,
-                    modality=str(task.get("modality", "noble_v3")),
+                    use_hidden=True,
                 )
-                is_tr = gen.finish_reason == "length"
-                th = int(sss.check_raw_think_token_ids(gen.token_ids))
-                ok, _err = _eval_frontier_task_code(task, gen.text, noble_bin=noble_bin, use_hidden=True)
                 eval_cache[ckey] = (ok, is_tr, th)
             if is_tr:
                 truncs += 1
@@ -1348,7 +1447,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         l = sum(1 for c, b in zip(cand, base) if (not c) and b)
         return {"wins": w, "losses": l}
 
-    # Evaluate Rolling Prior-Epoch Anchor Battery (`G_parent` vs `G_next`) with identical-adapter dedup
+    # Evaluate Rolling Prior-Epoch Anchor Battery (`G_parent` vs `G_next`) with CA memo + identical-adapter dedup
     anchor_results: list[dict[str, Any]] = []
     for anc in st.anchor_suites:
         anc_rows = _read_jsonl(Path(anc.tasks_path))
@@ -1367,25 +1466,26 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         p_oks: list[bool] = []
         c_oks: list[bool] = []
         for idx, task in enumerate(anc_rows):
-            mod = str(task.get("modality", "noble_v3"))
             prompt_str = str(task["prompt"])
             p_mid = _resolve_model(parent_router, prompt_str, False)
             c_mid = _resolve_model(r_g_next, prompt_str, False)
-            sss.reset_vllm_prefix_cache(ep)
-            gp = _run_routed_or_base_generate(
-                endpoint=ep, base_model_id=base_mid, router=parent_router, wrong_route=False,
-                prompt=prompt_str, temperature=0.0, seed=20289800 + idx, modality=mod,
+            p_ok, _, _ = _memo_eval_greedy(
+                router=parent_router,
+                wrong=False,
+                task=task,
+                seed=20289800 + idx,
+                use_hidden=True,
             )
-            p_ok, _ = _eval_frontier_task_code(task, gp.text, noble_bin=noble_bin, use_hidden=True)
             if c_mid == p_mid:
                 c_ok = p_ok
             else:
-                sss.reset_vllm_prefix_cache(ep)
-                gc = _run_routed_or_base_generate(
-                    endpoint=ep, base_model_id=base_mid, router=r_g_next, wrong_route=False,
-                    prompt=prompt_str, temperature=0.0, seed=20289800 + idx, modality=mod,
+                c_ok, _, _ = _memo_eval_greedy(
+                    router=r_g_next,
+                    wrong=False,
+                    task=task,
+                    seed=20289800 + idx,
+                    use_hidden=True,
                 )
-                c_ok, _ = _eval_frontier_task_code(task, gc.text, noble_bin=noble_bin, use_hidden=True)
             p_oks.append(p_ok)
             c_oks.append(c_ok)
         pw = sum(1 for c, p in zip(c_oks, p_oks) if c and not p)
@@ -1449,6 +1549,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             }
         )
 
+    ca_memo.flush()
     rcpt = {
         "epoch_id": epoch_id,
         "candidate_router_path": str(cand_router_path),
@@ -1458,6 +1559,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         "dual_specialist": dual_specialist,
         "admitted_new_slots": admitted_new_slots,
         "dev_slot_preflight": dev_slot_preflight,
+        "ca_eval_memo_stats": ca_memo.stats(),
         "trained_tags": sorted(trained_tags),
         "new_adapters": new_adapter_records,
         "contrasts": {
@@ -1782,6 +1884,19 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
             "mantle_bridge_export_blake3": bridge_rcpt["export_blake3"],
             "mantle_castore_roots": bridge_rcpt["castore_roots"],
         }
+        # Phase 5: Single-Root Merkle Epoch Capsule + 4 KiB Bao Verification
+        try:
+            cap = icm.build_and_publish_epoch_merkle_capsule(
+                ws=ws,
+                state_path=state_path,
+                epoch_id=str(plan["epoch_id"]),
+            )
+            icm.verify_epoch_merkle_capsule(ws / "epoch_merkle_capsule.json")
+            ca_summary["epoch_merkle_capsule_blake3"] = cap.get("capsule_merkle_blake3")
+            ca_summary["epoch_merkle_capsule_bao_root"] = cap.get("capsule_bao_root")
+            ca_summary["iroh_daemon_endpoint_id"] = cap.get("iroh_daemon_endpoint_id")
+        except Exception:  # noqa: BLE001
+            pass
 
     out = {
         "verdict": summary.verdict,

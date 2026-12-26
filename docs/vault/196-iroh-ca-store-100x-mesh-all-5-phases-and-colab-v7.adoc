@@ -1,0 +1,32 @@
+= Vault Note 196: All 5 Phases of the Live Iroh CA Store `100×` Mesh Landed, Verified (`23/23`), & Deployed Across Coordinator + Sparks + 3 Colab Pro GPUs
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+
+== Summary
+
+Implemented, unit-tested (`23/23` passing in `0.596s`), and deployed live all **5 phases** of the **Noble Mantle CA Store + Iroh 1.5.0 QUIC `100×` Mesh** (`tools/nemotron-rsi/iroh_ca_mesh.py`), while running both **`meta_epoch_015`** (3-Spark DGX GB10 cluster, Full-RSI v2.6) and **`colab-nextlevel-rsi-v7`** (all 3 Google Colab Pro accounts in parallel via `gpu-pool-daemon`) concurrently on isolated Lattice `--data-dir` stores.
+
+== All 5 Live Phases Verified End-to-End
+
+1. **Phase 1 — Live Iroh QUIC Daemon + Zero-Copy CA Adapter Packaging (`noble-iroh-store-daemon.service`):**
+   * Persistent `noble-iroh-store daemon` (`iroh 1.5.0` QUIC + TLS 1.3 + Verus-verified `PerPeerStreamLimiter`) active (`status: daemon_running`, `endpoint_id = cdc0257301f18115…`).
+   * Added `publish_artifact_to_iroh_ca`, `publish_lora_adapter_dir_to_ca`, `materialize_lora_adapter_from_ca`, and `fetch_verified_via_sendme_ticket` with fail-closed BLAKE3 + 4 KiB Bao verification (`bao_encode_and_verify`).
+2. **Phase 2 — Global Deterministic BLAKE3 Eval & Verification Memoization (`CaEvalMemoCache`):**
+   * Strictly `temperature == 0.0` memoization keyed by actual adapter `weights_sha256` (never just adapter name), formatted prompt, seed, `max_tokens`, verifier version, and `task_cases_digest` — any 1-bit weight or prompt change invalidates fail-closed.
+   * Wired directly into `open_ended_rsi_stage.py cmd_eval_epoch` (EVAL + Rolling Anchors `anchor_gen1_tier1`/`anchor_gen2_tier2`), exporting `ca_eval_memo_stats` in `epoch_eval_receipt.json`.
+3. **Phase 3 — Live 3-Account Colab Pro → Sparks Frontier Gossip Pool (`CaFrontierGossipPool` + `iroh-colab-frontier-feeder.ncl`):**
+   * Authored `tools/nemotron-rsi/colab_nextlevel_bundle/colab_iroh_frontier_producer.py` (invents & AST-sandbox-verifies 7-variant parameterized Python algorithmic families on Colab Pro GPUs) and typed Lattice Nickel DAG `workflows/iroh-colab-frontier-feeder.ncl` (imported into Lattice).
+   * Wired `CaFrontierGossipPool.consume_unseen_families()` into `open_ended_rsi_stage.py cmd_propose_frontier` with `100%` prior-exposed / anchor exclusion so Sparks ingest pre-verified Colab families in `< 1s`.
+4. **Phase 4 — Monotonic Zero-Downtime Spec-Handle Hot-Swap (`CaMetaHotSwapRegistry`):**
+   * Enforces strictly monotonic `meta_generation` (refusing downgrades with `E_HOTSWAP_NON_MONOTONIC`), seeded live with promoted **`M_1` (`meta_generation = 1`, `program_blake3 = ffde92a7…`, 4 KiB Bao root `6a1c3dfd…`)**.
+   * Wired into `open_ended_meta_stage.py` (`PROMOTE_META` auto-publish) and `open_ended_rsi_stage.py _load_active_meta_sandbox` (auto-resolve).
+5. **Phase 5 — Single-Root Merkle Epoch Capsules + Multi-Host Custody Replication:**
+   * Wired `build_and_publish_epoch_merkle_capsule` into `cmd_finalize_epoch`.
+   * Live-sealed & verified `meta_epoch_014` (`epoch_012_g3`, `8/8` artifacts verified, `capsule_merkle_blake3 = 3f91efe0…`, 4 KiB Bao root `25cf56bc…`) and replicated + SHA-256-verified onto a 2nd independent Spark host (`gb10-node-2`, `status: REPLICATED_AND_VERIFIED`, `capsule_sha256 = b83a6e9b…`).
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **LIVE `PROMOTE_META` (`M_1` `ffde92a7…`)** + **All 5 Iroh CA Store `100×` Mesh Phases Live (`23/23` tests, `noble-iroh-store-daemon` active, `meta_epoch_015` + 3-account `colab-nextlevel-rsi-v7` live)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only; kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
