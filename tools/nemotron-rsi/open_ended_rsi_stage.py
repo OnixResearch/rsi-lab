@@ -330,7 +330,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 return idx, None, f"E_VLLM:{type(exc).__name__}"
             fam_id = f"pyfam_ep{epoch_idx:03d}_{idx:03d}_{py_dom[3:10]}"
             variants, err = oem.parse_and_expand_python_family(
-                raw_text, domain=py_dom, family_id=fam_id, seed=seed + idx * 31, n_variants=6
+                raw_text, domain=py_dom, family_id=fam_id, seed=seed + idx * 31, n_variants=7
             )
             if not variants:
                 # 1-turn verifier-guided repair for Python family proposal
@@ -349,7 +349,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                         seed=seed + idx * 31 + 7,
                     )
                     variants, err = oem.parse_and_expand_python_family(
-                        gen2.text, domain=py_dom, family_id=fam_id, seed=seed + idx * 31 + 7, n_variants=6
+                        gen2.text, domain=py_dom, family_id=fam_id, seed=seed + idx * 31 + 7, n_variants=7
                     )
                 except Exception:  # noqa: BLE001
                     pass
@@ -365,9 +365,12 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
         addendum = str(step.get("addendum", "")).strip()
         param_instruction = (
-            "PARAMETERIZED SKILL FAMILY: Define two named non-trivial `u64` constants at the top of your function body: "
-            "`let P_A: u64 = <odd_const_7_to_63>u64;` and `let P_B: u64 = <const_3_to_31>u64;` that genuinely affect the "
-            "output, and include multi-step stateful arithmetic/bit-mixing so the family is genuinely challenging."
+            "MANDATORY PARAMETERIZED SKILL FAMILY TEMPLATE: Your function body MUST start with these exact two "
+            "parameter bindings (using your chosen non-trivial integer values) and genuinely use BOTH `P_A` and `P_B` "
+            "in the computation:\n"
+            "    let P_A: u64 = 19u64;\n"
+            "    let P_B: u64 = 7u64;\n"
+            "Mention `P_A` and `P_B` explicitly in `SPEC:` and build multi-step stateful arithmetic/bit-mixing."
             if multidomain
             else ""
         )
@@ -531,20 +534,20 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
 
     for row in novel:
         mod = str(row.get("modality", "noble_v3"))
-        if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= 6:
+        if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= 7:
             if py_fam_count < 4:
-                expanded_families.append([dict(v) for v in row["family_variants"][:6]])
+                expanded_families.append([dict(v) for v in row["family_variants"][:7]])
                 py_fam_count += 1
             continue
         ref_src = str(row.get("ref_code_source") or "")
         if mod == "noble_v3" and ref_src and noble_fam_count < 4:
-            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(6)]
+            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(7)]
             # Deduplicate pairs
             uniq_pairs: list[tuple[int, int]] = []
             for p in pairs:
                 if p not in uniq_pairs:
                     uniq_pairs.append(p)
-            while len(uniq_pairs) < 6:
+            while len(uniq_pairs) < 7:
                 cand_p = (rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31))
                 if cand_p not in uniq_pairs:
                     uniq_pairs.append(cand_p)
@@ -555,7 +558,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 param_pairs=uniq_pairs,
             )
             verified_n_vars: list[dict[str, Any]] = []
-            if len(n_vars) == 6:
+            if len(n_vars) == 7:
                 for vi, nv in enumerate(n_vars):
                     raw_syn = f"SPEC: {nv['spec']}\n```rust\n{nv['source']}\n```"
                     p_obj, _perr = oef.parse_noble_proposal(
@@ -574,8 +577,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                         vd["modality"] = "noble_v3"
                         vd["family_id"] = str(row.get("family_id") or row["task_id"])
                         verified_n_vars.append(vd)
-            if len(verified_n_vars) >= 6:
-                expanded_families.append(verified_n_vars[:6])
+            if len(verified_n_vars) >= 7:
+                expanded_families.append(verified_n_vars[:7])
                 noble_fam_count += 1
                 continue
         singleton_rows.append(row)
@@ -585,7 +588,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     anc_rows: list[dict[str, Any]] = []
     if expanded_families:
         f_dev, f_eval, f_anc = oem.split_family_variants_disjoint(
-            expanded_families, dev_per_family=3, eval_per_family=2, anchor_per_family=1
+            expanded_families, dev_per_family=3, eval_per_family=3, anchor_per_family=1
         )
         dev_rows.extend(f_dev)
         eval_rows.extend(f_eval)
@@ -834,12 +837,22 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     },
                 )
 
-            # Multi-turn repair (`PolicyGenome.repair_turns` + active `MetaImproverProgram` feedback!)
+            # Annealed multi-mode repair (avoids drifted high-temp noise + escapes dead-end drafts on turns 3 & 5!)
             last_err = err0
             turn0_code = _extract_task_code(task, g0.text)
             last_code = turn0_code
-            for turn in range(1, policy.repair_turns + 1):
-                if use_meta and mod == "noble_v3":
+            anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08)
+            for turn in range(1, min(6, policy.repair_turns) + 1):
+                turn_temp = anneal_temps[min(turn - 1, len(anneal_temps) - 1)]
+                if turn in (3, 5):
+                    # Clean rewrite_from_spec escape from dead-end Turn-0 architecture!
+                    rep_prompt = (
+                        f"{prompt}\n\n--- Clean Rewrite Turn {turn} ---\n"
+                        f"Discard your earlier failing draft (last error: {last_err[:240]}) and derive a clean, "
+                        f"bug-free solution directly from SPEC and the public examples.\n"
+                        f"Emit ONLY the complete ```{fence} function."
+                    )
+                elif use_meta and mod == "noble_v3":
                     fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
                     rep_prompt = f"{prompt}\n\nPrevious code:\n```{fence}\n{last_code}\n```\n\n{fb}"
                 else:
@@ -854,7 +867,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     router=router,
                     wrong_route=False,
                     prompt=rep_prompt,
-                    temperature=policy.repair_temp,
+                    temperature=turn_temp,
                     seed=seed_base + idx * 17 + turn * 97,
                     modality=mod,
                 )

@@ -1,0 +1,51 @@
+= Vault Note 189: `Nemotron-NobleV3-RSI-v61` Clean `STOP_DEV` (`12/12 = 100%` Zero-Loss Stage-A Streak `+7W:0L`, `g2_c2 +3W:0L`, `0.0s` VAL Spent) + Full-RSI v2.1 Repair-Annealing & 24-Task Multi-Domain Upgrade
+:toc:
+:sectnums:
+:date: 2026-12-26
+:scope: project:rsi-lab
+:commit_v61_freeze: 271e108f0398c3bccd30889da2f7e1a87f19a9d3
+
+== Summary
+
+* **Wave:** `Nemotron-NobleV3-RSI-v61` (Sprint 77, fresh disjoint seed `2028116501`, `240` prior manifests `v1..v60` excluded, `teacher_calls = 0`, `0.0` existing-campaign `α` spent).
+* **Verdict:** Clean **`STOP_DEV`** at Node 09 (`stage_b_g2_preflight_gate`, **`DEV = 5,216.13s <= 7,200s`**, **`VAL = 0.0s`**, **`0` blind lockbox verdicts consumed**, `1h 27m 10s` wall runtime, `exit 0`).
+* **Key Findings:**
+  1. **Extended the `repair-temp 1.05..1.08` Stage-A pass streak to `12/12 (100%)` with ZERO losses:** `DEV_GUARD_48` jumped **`+7W:0L (+14.58 pp, p = 0.007812)`** (`admitted = [1, 2]`, `guard_routed_rate = 100%`, `0` chat losses, `0` coding losses, `0.0%` trunc, `0` raw think hits, `reload_max_diff = 0.0`).
+  2. **Consistent Stage-B `c2` generalization, clean preflight gate on `c0`:** `g2_c2` (`06370755…`) swept **`3/4 (+3W:0L vs G0 & G1)`** on `DEV_CG2` (`upgraded = true`), while `g2_c0` (`905d7f68…`) drew `1W:1L (net 0)` on `DEV_CG2` (mirroring `v60`'s `+4W:0L` on `c2` / `1W:1L` on `c0`), halting cleanly on DEV with `0.0s` VAL spent.
+
+== Aggregate Metrics (`v61` — Strictly DEV-Only, `VAL = 0.0s`)
+
+[cols="2,2,2"]
+|===
+| Stage / Gate | Metric | Observed (`v61`)
+
+| `01-search-g1` (`DEV`, `n=40`)
+| Turn-0 / Recovered / Distinct
+| `16` / `19` (`35/40 = 87.5%`), `distinct = 0.9398`, `0.0%` trunc, `0` think hits
+
+| `02-train-gate-g1` (`DEV_GUARD_48`)
+| Paired lift / `p` / Retention
+| **`+7W:0L (+14.58 pp, p = 0.007812)`**, `admitted = [1, 2]`, `0L` chat, `0L` coding
+
+| `05-search-stage-b` (`DEV`)
+| `frozen_G0` Turn-0 / Recovered
+| `0` / `13` (`g2_clusters_with_ge3 = [0, 2]`, `0.0%` trunc, `0` think hits)
+
+| `09-gate-stage-b-g2` (`DEV_CG2`)
+| Per-cluster upgrade & Verdict
+| `c2`: **`+3W:0L` (`upgraded = true`)**; `c0`: `+1W:1L` (`upgraded = false`) -> **`STOP_DEV`**
+
+| Cumulative GPU Budget
+| `DEV` / `VAL` / Lockbox
+| `5,216.13s <= 7,200s` / **`0.0s`** / **`0` verdicts spent**
+|===
+
+== Next Action (Full-RSI v2.1 -> `meta_epoch_009`)
+
+* Auditing `meta_epoch_008`'s DEV search receipts (`06-search.out`) exposed why only `1/8` Turn-0 misses were recovered: `PolicyGenome.repair_temp` had drifted to `1.25` across prior `HOLD` epochs and `cmd_search_frontier` ran all `6` repair turns at `1.25` without annealing or fresh-rewrite restarts. Also only `1/8` Noble families emitted both `P_A`/`P_B`, limiting EVAL to `n = 10`.
+* Upgrading `open_ended_rsi_stage.py` (`meta_epoch_009`) with: (1) annealed multi-mode frontier repair (`0.25 -> 0.65 -> 0.95 -> 1.08` + `rewrite_from_spec` escape on turn 3), (2) explicit Noble `let P_A: u64 = ...u64; let P_B: u64 = ...u64;` skeleton + `7` variants per family (`3` DEV + `3` held-out EVAL + `1` Anchor -> up to `24` EVAL tasks for full statistical power), and launching **`meta_epoch_009`** immediately.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + back-to-back `PROMOTE` (`v59`, Caveat 1 closed) + **`12/12 (100%)` Stage-A pass streak** (`v60`, `v61` clean `STOP_DEV`, `0s` VAL) + Full-RSI v2 `meta_epoch_008` (`4/5` zero-loss multi-domain `G3` + first live T3 lockbox) | Remaining `α`: `0.0` existing-campaign `α` spent (`sleep_consolidation`) | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only (multi-domain SFT lint splits Noble subset cleanly); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
