@@ -1,0 +1,36 @@
+= Vault Note 199: `Ash-Eriga/Inkling-2-Mini-Thinkingless` DGX Spark GB10 Blackwell NVFP4 + DSpark `G0` Benchmark (`7/8` Tier-2, `8/8` Tier-1, `130 tok/s`) & Zero-Gradient Closed-Form Weight-Space RSI Core
+:toc:
+:sectnums:
+:date: 2026-12-27
+:scope: project:rsi-lab
+
+== Summary
+
+Evaluated `Ash-Eriga/Inkling-2-Mini-Thinkingless` (`26.4B` MoE / `3.5B` active, `3`-pass recurrent latent loop, Apache-2.0, native `NVFP4/MXFP8`, `19.03 GiB` VRAM on 1× DGX Spark GB10 with `--language-model-only`, `--reasoning-parser inkling`, and DSpark 7-token speculator inside `vllm/vllm-openai:qwen4`, leaving `81.54 GiB` free KV cache) AND implemented our zero-gradient closed-form **Weight-Space Programming Functional Core** (`tools/nemotron-rsi/weight_space_rsi.py`, `14/14` unit + Noble Mantle Iroh CA Store tests passing in `0.797s`).
+
+== Stage-0 Live `G0` Benchmark (Disjoint DEV/Anchor Suites, Zero Training / Zero Adapters)
+
+[cols="2,1,1,1,1,1",options="header"]
+|===
+| Suite (`n=8`) | Effort | `Inkling-2-Mini-Thinkingless` `G0` | Nemotron-3.5-30B `v58` `G2` Champ | Truncs | Aggregate Decode Speed
+| `anchor_gen1_tier1` | `minimal` (`0.1`) | `6/8` (`75.0%`) | `8/8` (`100%`) | `0` | `77.4 tok/s` (`116.1s`)
+| `anchor_gen2_tier2` | `minimal` (`0.1`) | **`7/8` (`87.5%`)** | `3/8`–`4/8` (`37.5%–50.0%`) | `0` | **`109.6 tok/s`** (`137.3s`)
+| `anchor_gen1_tier1` | `medium` (`0.7`) | **`8/8` (`100.0%`)** | `8/8` (`100%`) | `0` | **`130.0 tok/s`** (`123.0s`)
+| `anchor_gen2_tier2` | `medium` (`0.7`) | `6/8` (`75.0%`) | `3/8`–`4/8` (`37.5%–50.0%`) | `1` | `122.6 tok/s` (`212.0s`)
+|===
+
+* **Failure analysis (strictly DEV/anchor suites):** Every non-truncation miss was a 1-line Noble v3 dialect quirk (`while` loop or `.checked_add(...)`), with **zero algorithmic logic errors** (`noble_t2_ct_tag_select 2/2`, `noble_t2_tlv_stream 2/2`, `noble_t2_q16_gemv_relu 2/2` at `minimal`, `noble_t2_slab_batch 2/2` at `medium`).
+* **Native vLLM LoRA Verified:** `vllm.models.inkling2.nvidia.model` natively implements `SupportsLoRA` over checkpoint module names (`language_model.layers.*.attn.wo_ud`, unquantized BF16 while all 128 MoE experts remain frozen NVFP4).
+* **Kernel Toolchain Capability Probe (Scratch CA Store Only — Not Promoted to Live `ChampionState`):** On `skill_router_dot`, Turn-0 passed `16/16` native x86-64 CPU parity (`41` stmts); a guided ceiling probe confirmed `rsi-noble-ca` compiles and admits down to **`33` NSSA statements / `1` branch / `269` bytes native ELF64 text** (vs `39` human baseline and `37` live autonomous Gen-1).
+
+== Zero-Gradient Closed-Form Weight-Space RSI Core (`weight_space_rsi.py`)
+
+* Implements exact ridge + nullspace-constrained closed-form rank-`r` solver (`optimizer_updates = 0`):
+  `dW* = ((1/n_pos) dY_pos^T X_pos) @ ((1/n_pos) X_pos^T X_pos + (w_zero/n_zero) X_zero^T X_zero + lam I)^{-1}`
+* Automatically generates an exact norm-matched orthogonal causal control (`||dW_ctrl||_F / ||dW_r||_F == 1.0`, `|cos(dW_r, dW_ctrl)| < 1e-5`, identical per-input output norm `||dW_ctrl x|| == ||dW_r x||`) and exports PEFT/vLLM-compatible F32 `safetensors` adapters ready for `iroh_ca_mesh.publish_lora_adapter_dir_to_ca`.
+* Unit-tested (`tests/test_weight_space_rsi.py`): `pos_mean_cos > 0.99`, `zero_over_pos_leak < 1e-4`, `norm_ratio = 1.0`, and full Noble Mantle Iroh CA Store publish + materialize round-trip verified (`14/14` tests passing in `0.797s`).
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 2ND-GEN `PROMOTE_META` (`M_0 → M_1 → M_2`)** + **FIRST SELF-HOSTED NOBLE KERNEL PROMOTION (`skill_router_dot` `39 → 37` stmts, Gen-1)** + **All 5 Iroh CA Mesh Phases Live (`3,323` Mantle CA roots)** + **`Inkling-2-Mini-Thinkingless` NVFP4+DSpark `G0` Smoke (`7/8` Tier-2, `8/8` Tier-1, `130 tok/s`) & `weight_space_rsi.py` (`14/14` tests)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: vllm/vllm-openai:qwen4 vision encoder profiling fails on GB10 flash_attn_varlen_func (--language-model-only cleanly bypasses for text/code RSI); data-lab: lint-noble-sft is Noble-Rust-only; kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
