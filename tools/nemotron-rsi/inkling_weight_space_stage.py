@@ -629,16 +629,18 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
             idx, task = item
             mod = str(task.get("modality", "noble_v3"))
             spec_hash = str(task.get("prompt_sha256") or hashlib.sha256(str(task["prompt"]).encode("utf-8")).hexdigest())
-            mkey = icm.eval_memo_cache_key(
-                model_weights_blake3=weights_id,
-                task_id=str(task["task_id"]),
-                task_spec_sha256=spec_hash,
+            mkey = icm.CaEvalMemoKey(
+                base_model_id=f"{args.model_id}:effort={args.effort}",
+                adapter_weights_digest=weights_id,
+                formatted_prompt=f"{_sys_prompt_for(mod)}\n\n{task['prompt']}",
+                seed=seed_base + idx * 17,
                 max_tokens=int(args.max_tokens),
-                temperature=0.0,
+                verifier_version="noble_v3_tier3_v2",
+                task_cases_digest=icm.compute_task_cases_digest(task, use_hidden=True) + ":" + spec_hash[:16],
             )
-            cached = memo_cache.get(mkey)
-            if cached is not None and "ok" in cached and "is_truncated" in cached:
-                return idx, bool(cached["ok"]), bool(cached["is_truncated"]), True
+            cached = memo_cache.lookup(mkey, temperature=0.0)
+            if cached is not None:
+                return idx, bool(cached["ok"]), bool(cached["is_trunc"]), True
             gen = _call_chat(
                 endpoint=args.endpoint,
                 model_id=model_id,
@@ -649,13 +651,22 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
                 temperature=0.0,
                 seed=seed_base + idx * 17,
             )
-            ok, _err, _code = _eval_task(task, gen["content"], noble_bin=args.noble_bin)
+            ok, err, _code = _eval_task(task, gen["content"], noble_bin=args.noble_bin)
             is_tr = bool(gen["is_truncated"])
-            memo_cache.put(mkey, {"ok": ok, "is_truncated": is_tr})
+            memo_cache.record(
+                mkey,
+                temperature=0.0,
+                ok=ok,
+                is_trunc=is_tr,
+                think_hits=0,
+                response_text=gen["content"],
+                error_code=err,
+            )
             return idx, ok, is_tr, False
 
         with ThreadPoolExecutor(max_workers=int(args.workers)) as pool:
             res = sorted(pool.map(_one, list(enumerate(rows))), key=lambda x: x[0])
+        memo_cache.flush()
         oks = [x[1] for x in res]
         truncs = sum(1 for x in res if x[2])
         memo_hits = sum(1 for x in res if x[3])
@@ -911,16 +922,18 @@ def cmd_eval_single_arm(args: argparse.Namespace) -> int:
         idx, task = item
         mod = str(task.get("modality", "noble_v3"))
         spec_hash = str(task.get("prompt_sha256") or hashlib.sha256(str(task["prompt"]).encode("utf-8")).hexdigest())
-        mkey = icm.eval_memo_cache_key(
-            model_weights_blake3=weights_id,
-            task_id=str(task["task_id"]),
-            task_spec_sha256=spec_hash,
+        mkey = icm.CaEvalMemoKey(
+            base_model_id=f"{args.model_id}:effort={args.effort}",
+            adapter_weights_digest=weights_id,
+            formatted_prompt=f"{_sys_prompt_for(mod)}\n\n{task['prompt']}",
+            seed=seed_base + idx * 17,
             max_tokens=int(args.max_tokens),
-            temperature=0.0,
+            verifier_version="noble_v3_tier3_v2",
+            task_cases_digest=icm.compute_task_cases_digest(task, use_hidden=True) + ":" + spec_hash[:16],
         )
-        cached = memo_cache.get(mkey)
-        if cached is not None and "ok" in cached and "is_truncated" in cached:
-            return idx, bool(cached["ok"]), bool(cached["is_truncated"]), True
+        cached = memo_cache.lookup(mkey, temperature=0.0)
+        if cached is not None:
+            return idx, bool(cached["ok"]), bool(cached["is_trunc"]), True
         gen = _call_chat(
             endpoint=args.endpoint,
             model_id=model_id,
@@ -931,13 +944,22 @@ def cmd_eval_single_arm(args: argparse.Namespace) -> int:
             temperature=0.0,
             seed=seed_base + idx * 17,
         )
-        ok, _err, _code = _eval_task(task, gen["content"], noble_bin=args.noble_bin)
+        ok, err, _code = _eval_task(task, gen["content"], noble_bin=args.noble_bin)
         is_tr = bool(gen["is_truncated"])
-        memo_cache.put(mkey, {"ok": ok, "is_truncated": is_tr})
+        memo_cache.record(
+            mkey,
+            temperature=0.0,
+            ok=ok,
+            is_trunc=is_tr,
+            think_hits=0,
+            response_text=gen["content"],
+            error_code=err,
+        )
         return idx, ok, is_tr, False
 
     with ThreadPoolExecutor(max_workers=int(args.workers)) as pool:
         res = sorted(pool.map(_one, list(enumerate(rows))), key=lambda x: x[0])
+    memo_cache.flush()
     rec = {
         "arm_key": str(args.arm_key),
         "split": str(args.split),

@@ -201,6 +201,30 @@ class TestWeightSpaceRsi(unittest.TestCase):
             self.assertEqual(len(sweep), 8)
             self.assertLessEqual(sweep[0]["max_zero_leak"], sweep[-1]["max_zero_leak"])
 
+    def test_ca_eval_memo_cache_key_lookup_and_record_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ca_memo_") as td:
+            memo = icm.CaEvalMemoCache(state_dir=Path(td))
+            task = {"task_id": "t3_test_00", "modality": "noble_v3", "fn_name": "f", "hidden_cases": [{"args": [], "expected_ret": 1}]}
+            mkey = icm.CaEvalMemoKey(
+                base_model_id="inkling-2-mini-thinkingless:effort=minimal",
+                adapter_weights_digest="base:inkling-2-mini-thinkingless",
+                formatted_prompt="sys\n\nusr",
+                seed=123,
+                max_tokens=8192,
+                verifier_version="noble_v3_tier3_v2",
+                task_cases_digest=icm.compute_task_cases_digest(task, use_hidden=True),
+            )
+            self.assertIsNone(memo.lookup(mkey, temperature=0.0))
+            memo.record(mkey, temperature=0.0, ok=True, is_trunc=False, think_hits=0, response_text="```rust\n```", error_code="OK")
+            memo.flush()
+            hit = memo.lookup(mkey, temperature=0.0)
+            self.assertIsNotNone(hit)
+            assert hit is not None
+            self.assertTrue(hit["ok"])
+            self.assertFalse(hit["is_trunc"])
+            # Fail-closed: non-zero temperature NEVER hits memo cache
+            self.assertIsNone(memo.lookup(mkey, temperature=0.25))
+
 
 if __name__ == "__main__":
     unittest.main()
