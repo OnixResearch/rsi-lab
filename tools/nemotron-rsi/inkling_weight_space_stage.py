@@ -598,11 +598,18 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
     eval_rows = _read_jsonl(ws / "eval_tasks.jsonl")
     hrcpt = json.loads((ws / "harvest_out" / "harvest_receipt.json").read_text(encoding="utf-8"))
 
-    # Screen strictly on DEV (all tasks!) against fresh Node-4 `dev:G0_raw` (with incremental checkpointing)
+    # Screen strictly on DEV (all tasks!) against fresh Node-4 `dev:G0_raw` (with incremental checkpointing + Phase-2 CaEvalMemoCache)
     arm_cache_path = ws / "ws_arm_cache.json"
     arm_cache: dict[str, dict[str, Any]] = (
         json.loads(arm_cache_path.read_text(encoding="utf-8")) if arm_cache_path.is_file() else {}
     )
+    memo_cache = icm.CaEvalMemoCache()
+    ca_man_path = ws / "ca_adapters_manifest.json"
+    adapter_blake3_map: dict[str, str] = {}
+    if ca_man_path.is_file():
+        for p in json.loads(ca_man_path.read_text(encoding="utf-8")).get("published", []):
+            adapter_blake3_map[str(p["tag"])] = str(p["treatment_weights_blake3"])
+            adapter_blake3_map[f"{p['tag']}_ctrl"] = str(p["control_weights_blake3"])
 
     def _run_arm(
         arm_cache_key: str,
@@ -615,10 +622,23 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
             print(f"[ws-eval] CACHE HIT {arm_cache_key}: {sum(rec['oks'])}/{len(rows)}", file=sys.stderr, flush=True)
             return [bool(x) for x in rec["oks"]], int(rec["truncs"]), float(rec["secs"])
         t_arm = time.perf_counter()
+        weights_id = adapter_blake3_map.get(model_id, f"base:{model_id}:effort={args.effort}:maxtok={args.max_tokens}")
+        memo_hits = 0
 
-        def _one(item: tuple[int, Mapping[str, Any]]) -> tuple[int, bool, bool]:
+        def _one(item: tuple[int, Mapping[str, Any]]) -> tuple[int, bool, bool, bool]:
             idx, task = item
             mod = str(task.get("modality", "noble_v3"))
+            spec_hash = str(task.get("prompt_sha256") or hashlib.sha256(str(task["prompt"]).encode("utf-8")).hexdigest())
+            mkey = icm.eval_memo_cache_key(
+                model_weights_blake3=weights_id,
+                task_id=str(task["task_id"]),
+                task_spec_sha256=spec_hash,
+                max_tokens=int(args.max_tokens),
+                temperature=0.0,
+            )
+            cached = memo_cache.get(mkey)
+            if cached is not None and "ok" in cached and "is_truncated" in cached:
+                return idx, bool(cached["ok"]), bool(cached["is_truncated"]), True
             gen = _call_chat(
                 endpoint=args.endpoint,
                 model_id=model_id,
@@ -630,17 +650,20 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
                 seed=seed_base + idx * 17,
             )
             ok, _err, _code = _eval_task(task, gen["content"], noble_bin=args.noble_bin)
-            return idx, ok, bool(gen["is_truncated"])
+            is_tr = bool(gen["is_truncated"])
+            memo_cache.put(mkey, {"ok": ok, "is_truncated": is_tr})
+            return idx, ok, is_tr, False
 
         with ThreadPoolExecutor(max_workers=int(args.workers)) as pool:
             res = sorted(pool.map(_one, list(enumerate(rows))), key=lambda x: x[0])
         oks = [x[1] for x in res]
         truncs = sum(1 for x in res if x[2])
+        memo_hits = sum(1 for x in res if x[3])
         secs = round(time.perf_counter() - t_arm, 2)
-        arm_cache[arm_cache_key] = {"oks": oks, "truncs": truncs, "secs": secs}
+        arm_cache[arm_cache_key] = {"oks": oks, "truncs": truncs, "secs": secs, "memo_hits": memo_hits}
         _write_json(arm_cache_path, arm_cache)
         print(
-            f"[ws-eval] DONE {arm_cache_key} ({model_id}): {sum(oks)}/{len(oks)} trunc={truncs} ({secs}s)",
+            f"[ws-eval] DONE {arm_cache_key} ({model_id}): {sum(oks)}/{len(oks)} trunc={truncs} memo={memo_hits}/{len(oks)} ({secs}s)",
             file=sys.stderr,
             flush=True,
         )
@@ -844,6 +867,291 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_split_rows(ws: Path, split_name: str) -> tuple[list[dict[str, Any]], int]:
+    anc_dir = Path("data/evidence/open_ended_rsi_v58/anchors")
+    if split_name == "dev":
+        return _read_jsonl(ws / "dev_tasks.jsonl"), 202912270
+    if split_name == "eval":
+        return _read_jsonl(ws / "eval_tasks.jsonl"), 202912800
+    if split_name == "anchor1":
+        return _read_jsonl(anc_dir / "anchor_gen1_tier1.jsonl"), 202912900
+    if split_name == "anchor2":
+        return _read_jsonl(anc_dir / "anchor_gen2_tier2.jsonl"), 202912900
+    raise ValueError(f"unknown split: {split_name}")
+
+
+def _safe_arm_filename(arm_key: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", arm_key) + ".json"
+
+
+def cmd_eval_single_arm(args: argparse.Namespace) -> int:
+    """Atomic single-arm evaluator for 3-Spark parallel Lattice fan-out (`Merge("all")`).
+    Writes strictly to `<ws>/arms/<safe_arm_key>.json` with zero file-lock contention and full `CaEvalMemoCache`."""
+    ws = Path(args.ws).resolve()
+    arms_dir = ws / "arms"
+    arms_dir.mkdir(parents=True, exist_ok=True)
+    out_path = arms_dir / _safe_arm_filename(args.arm_key)
+    rows, seed_base = _load_split_rows(ws, args.split)
+    if out_path.is_file():
+        prev = json.loads(out_path.read_text(encoding="utf-8"))
+        if len(prev.get("oks", [])) == len(rows):
+            print(json.dumps(prev, sort_keys=True))
+            return 0
+    memo_cache = icm.CaEvalMemoCache()
+    ca_man_path = ws / "ca_adapters_manifest.json"
+    adapter_blake3_map: dict[str, str] = {}
+    if ca_man_path.is_file():
+        for p in json.loads(ca_man_path.read_text(encoding="utf-8")).get("published", []):
+            adapter_blake3_map[str(p["tag"])] = str(p["treatment_weights_blake3"])
+            adapter_blake3_map[f"{p['tag']}_ctrl"] = str(p["control_weights_blake3"])
+    model_id = str(args.model_id)
+    weights_id = adapter_blake3_map.get(model_id, f"base:{model_id}:effort={args.effort}:maxtok={args.max_tokens}")
+    t0 = time.perf_counter()
+
+    def _one(item: tuple[int, Mapping[str, Any]]) -> tuple[int, bool, bool, bool]:
+        idx, task = item
+        mod = str(task.get("modality", "noble_v3"))
+        spec_hash = str(task.get("prompt_sha256") or hashlib.sha256(str(task["prompt"]).encode("utf-8")).hexdigest())
+        mkey = icm.eval_memo_cache_key(
+            model_weights_blake3=weights_id,
+            task_id=str(task["task_id"]),
+            task_spec_sha256=spec_hash,
+            max_tokens=int(args.max_tokens),
+            temperature=0.0,
+        )
+        cached = memo_cache.get(mkey)
+        if cached is not None and "ok" in cached and "is_truncated" in cached:
+            return idx, bool(cached["ok"]), bool(cached["is_truncated"]), True
+        gen = _call_chat(
+            endpoint=args.endpoint,
+            model_id=model_id,
+            system_prompt=_sys_prompt_for(mod),
+            user_prompt=str(task["prompt"]),
+            effort=args.effort,
+            max_tokens=args.max_tokens,
+            temperature=0.0,
+            seed=seed_base + idx * 17,
+        )
+        ok, _err, _code = _eval_task(task, gen["content"], noble_bin=args.noble_bin)
+        is_tr = bool(gen["is_truncated"])
+        memo_cache.put(mkey, {"ok": ok, "is_truncated": is_tr})
+        return idx, ok, is_tr, False
+
+    with ThreadPoolExecutor(max_workers=int(args.workers)) as pool:
+        res = sorted(pool.map(_one, list(enumerate(rows))), key=lambda x: x[0])
+    rec = {
+        "arm_key": str(args.arm_key),
+        "split": str(args.split),
+        "model_id": model_id,
+        "oks": [x[1] for x in res],
+        "passed": sum(1 for x in res if x[1]),
+        "total": len(res),
+        "truncs": sum(1 for x in res if x[2]),
+        "memo_hits": sum(1 for x in res if x[3]),
+        "secs": round(time.perf_counter() - t0, 2),
+    }
+    _write_json(out_path, rec)
+    print(json.dumps(rec, sort_keys=True))
+    return 0
+
+
+def cmd_select_dev_scale(args: argparse.Namespace) -> int:
+    """Aggregate parallel 3-Spark DEV arm JSONs (`<ws>/arms/dev_*.json`), write `dev_selection.json`,
+    and emit `DEV_PASS` or `STOP_DEV` for native Lattice `Condition` routing."""
+    ws = Path(args.ws).resolve()
+    arms_dir = ws / "arms"
+    hrcpt = json.loads((ws / "harvest_out" / "harvest_receipt.json").read_text(encoding="utf-8"))
+    g0_rec = json.loads((arms_dir / _safe_arm_filename("dev:G0_raw")).read_text(encoding="utf-8"))
+    base_oks = [bool(x) for x in g0_rec["oks"]]
+    dev_screen: list[dict[str, Any]] = []
+    for sc in hrcpt["scales"]:
+        tag = str(sc["tag"])
+        rec = json.loads((arms_dir / _safe_arm_filename(f"dev:{tag}")).read_text(encoding="utf-8"))
+        oks = [bool(x) for x in rec["oks"]]
+        w = sum(1 for c, b in zip(oks, base_oks) if c and not b)
+        l = sum(1 for c, b in zip(oks, base_oks) if (not c) and b)
+        dev_screen.append(
+            {
+                "tag": tag,
+                "scale": sc["scale"],
+                "passed": sum(oks),
+                "base_passed": sum(base_oks),
+                "total": len(oks),
+                "wins": w,
+                "losses": l,
+                "net": w - l,
+                "truncations": int(rec["truncs"]),
+                "elapsed_secs": float(rec["secs"]),
+            }
+        )
+    trunc_ok = [r for r in dev_screen if (r["truncations"] / max(1, r["total"])) <= 0.05]
+    zero_loss = [r for r in trunc_ok if r["wins"] > 0 and r["losses"] == 0]
+    if zero_loss:
+        chosen = max(zero_loss, key=lambda r: (r["net"], -float(r["scale"])))
+    else:
+        pos = [r for r in trunc_ok if r["net"] > 0]
+        chosen = max(pos, key=lambda r: (r["net"], -r["losses"])) if pos else None
+    sel = {
+        "schema": "rsi_lab.inkling_ws_dev_selection.v2",
+        "dev_g0_passed": sum(base_oks),
+        "dev_g0_truncations": int(g0_rec["truncs"]),
+        "dev_g0_secs": float(g0_rec["secs"]),
+        "dev_screen": dev_screen,
+        "selected_adapter": str(chosen["tag"]) if chosen else None,
+        "selected_scale": float(chosen["scale"]) if chosen else None,
+        "control_adapter": f"{chosen['tag']}_ctrl" if chosen else None,
+        "gate": "DEV_PASS" if chosen else "STOP_DEV",
+    }
+    _write_json(ws / "dev_selection.json", sel)
+    if bool(args.emit_gate_token):
+        print(sel["gate"], end="")
+    else:
+        print(json.dumps(sel, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_materialize_ca(args: argparse.Namespace) -> int:
+    """Materialize all treatment & control LoRAs directly from Noble Mantle CA Store (zero rsync/chmod)."""
+    ws = Path(args.ws).resolve()
+    out_root = Path(args.out_dir).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    ca_man = json.loads((ws / "ca_adapters_manifest.json").read_text(encoding="utf-8"))
+    restored: list[dict[str, Any]] = []
+    for item in ca_man["published"]:
+        tag = str(item["tag"])
+        rt = icm.materialize_lora_adapter_from_ca(item["treatment_manifest_blake3"], out_root / tag / "treatment")
+        rc = icm.materialize_lora_adapter_from_ca(item["control_manifest_blake3"], out_root / tag / "control")
+        restored.append({"tag": tag, "treatment": rt["restored_files"], "control": rc["restored_files"]})
+    print(json.dumps({"schema": "rsi_lab.inkling_ws_materialize.v1", "restored": restored}, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_score_eval_and_seal(args: argparse.Namespace) -> int:
+    """Aggregate parallel 3-Spark EVAL + retention arm JSONs, run Lean-4 CA gate, and seal in Mantle CA Store."""
+    ws = Path(args.ws).resolve()
+    arms_dir = ws / "arms"
+    dev_search = json.loads((ws / "dev_search_summary.json").read_text(encoding="utf-8"))
+    hrcpt = json.loads((ws / "harvest_out" / "harvest_receipt.json").read_text(encoding="utf-8"))
+    sel = json.loads((ws / "dev_selection.json").read_text(encoding="utf-8"))
+    treat_tag = str(sel["selected_adapter"])
+    ctrl_tag = str(sel["control_adapter"])
+
+    def _load_arm(key: str) -> dict[str, Any]:
+        return json.loads((arms_dir / _safe_arm_filename(key)).read_text(encoding="utf-8"))
+
+    g0_r = _load_arm("eval:G0_raw")
+    ws_r = _load_arm(f"eval:{treat_tag}")
+    ct_r = _load_arm(f"eval:{ctrl_tag}")
+    g0_eval, ws_eval, ct_eval = [bool(x) for x in g0_r["oks"]], [bool(x) for x in ws_r["oks"]], [bool(x) for x in ct_r["oks"]]
+
+    def _wl(a: Sequence[bool], b: Sequence[bool]) -> dict[str, Any]:
+        w = sum(1 for x, y in zip(a, b) if x and not y)
+        l = sum(1 for x, y in zip(a, b) if (not x) and y)
+        return {"wins": w, "losses": l, "net": w - l, "p_one_sided": _exact_sign_test_p1(w, l)}
+
+    vs_g0 = _wl(ws_eval, g0_eval)
+    vs_ctrl = _wl(ws_eval, ct_eval)
+    ctrl_vs_g0 = _wl(ct_eval, g0_eval)
+
+    ca_gates: dict[str, Any] = {}
+    if nca.discover_rsi_noble_ca_bin():
+        for cname, a_seq, b_seq in (
+            ("ws_vs_g0", ws_eval, g0_eval),
+            ("ws_vs_ctrl_orth", ws_eval, ct_eval),
+            ("ctrl_orth_vs_g0", ct_eval, g0_eval),
+        ):
+            pcodes = [((1 if b else 0) | ((1 if a else 0) << 1)) for a, b in zip(a_seq, b_seq)]
+            try:
+                ca_gates[cname] = nca.paired_gate_ca(pcodes, ceiling_pct=100)
+            except Exception as exc:  # noqa: BLE001
+                ca_gates[cname] = {"error": str(exc)[:200]}
+
+    anchor_results: list[dict[str, Any]] = []
+    anc_secs = 0.0
+    for split_k, sid, role in (
+        ("anchor1", "anchor_gen1_tier1", "in_sample_nullspace"),
+        ("anchor2", "anchor_gen2_tier2", "held_out_unseen_retention"),
+    ):
+        a_g0_r = _load_arm(f"anc:{split_k}:G0_raw")
+        a_ws_r = _load_arm(f"anc:{split_k}:{treat_tag}")
+        anc_secs += float(a_g0_r["secs"]) + float(a_ws_r["secs"])
+        awl = _wl(a_ws_r["oks"], a_g0_r["oks"])
+        anchor_results.append(
+            {
+                "suite_id": sid,
+                "retention_role": role,
+                "g0_passed": int(a_g0_r["passed"]),
+                "ws_passed": int(a_ws_r["passed"]),
+                "g0_truncs": int(a_g0_r["truncs"]),
+                "ws_truncs": int(a_ws_r["truncs"]),
+                "total": int(a_g0_r["total"]),
+                "wins": awl["wins"],
+                "losses": awl["losses"],
+            }
+        )
+
+    eval_trunc_rate = max(int(g0_r["truncs"]), int(ws_r["truncs"]), int(ct_r["truncs"])) / max(1, len(g0_eval))
+    anc_trunc_rate = max([max(a["g0_truncs"], a["ws_truncs"]) / max(1, a["total"]) for a in anchor_results] or [0.0])
+    max_trunc_rate = round(max(eval_trunc_rate, anc_trunc_rate), 4)
+    anc_losses = sum(a["losses"] for a in anchor_results)
+    ca_g0_ok = bool(ca_gates.get("ws_vs_g0", {}).get("admit")) and ("error" not in ca_gates.get("ws_vs_g0", {}))
+    ca_ctrl_ok = bool(ca_gates.get("ws_vs_ctrl_orth", {}).get("admit")) and (
+        "error" not in ca_gates.get("ws_vs_ctrl_orth", {})
+    )
+    promote = (
+        max_trunc_rate <= 0.05
+        and anc_losses == 0
+        and vs_g0["net"] > 0
+        and vs_g0["losses"] <= 1
+        and vs_g0["p_one_sided"] <= 0.05
+        and vs_ctrl["net"] > 0
+        and vs_ctrl["p_one_sided"] <= 0.05
+        and ca_g0_ok
+        and ca_ctrl_ok
+    )
+    directional_signal = (not promote) and max_trunc_rate <= 0.05 and anc_losses == 0 and vs_g0["net"] > 0 and vs_ctrl["net"] > 0
+    dev_gpu_secs = round(
+        float(dev_search.get("elapsed_secs", 0.0))
+        + float(hrcpt.get("elapsed_secs", 0.0))
+        + float(sel["dev_g0_secs"])
+        + sum(float(r["elapsed_secs"]) for r in sel["dev_screen"]),
+        2,
+    )
+    out = {
+        "schema": "rsi_lab.inkling_ws_eval_verdict.v2",
+        "verdict": "WS_G1_PROMOTE" if promote else ("SIGNAL_UNDERPOWERED" if directional_signal else "HOLD"),
+        "ca_gates_verified": bool(ca_g0_ok and ca_ctrl_ok),
+        "optimizer_updates": 0,
+        "teacher_calls": 0,
+        "selected_adapter": treat_tag,
+        "selected_scale": sel["selected_scale"],
+        "control_adapter": ctrl_tag,
+        "pairs_used": int(hrcpt.get("pairs_used", 0)),
+        "min_r_eff": float(hrcpt.get("min_r_eff", 0.0)),
+        "dev_g0_passed": sel["dev_g0_passed"],
+        "dev_g0_truncations": sel["dev_g0_truncations"],
+        "dev_g0_secs": sel["dev_g0_secs"],
+        "dev_screen": sel["dev_screen"],
+        "dev_gpu_secs": dev_gpu_secs,
+        "eval_total": len(g0_eval),
+        "arm_pass_counts": {"G0_raw": sum(g0_eval), "WS_G1": sum(ws_eval), "WS_CTRL_ORTH": sum(ct_eval)},
+        "arm_truncations": {"G0_raw": int(g0_r["truncs"]), "WS_G1": int(ws_r["truncs"]), "WS_CTRL_ORTH": int(ct_r["truncs"])},
+        "contrasts": {"ws_vs_g0": vs_g0, "ws_vs_ctrl_orth": vs_ctrl, "ctrl_orth_vs_g0": ctrl_vs_g0},
+        "ca_paired_gate_receipts": ca_gates,
+        "anchor_results": anchor_results,
+        "max_trunc_rate": max_trunc_rate,
+        "val_gpu_secs": round(float(g0_r["secs"]) + float(ws_r["secs"]) + float(ct_r["secs"]) + anc_secs, 2),
+    }
+    rcpt_path = ws / "ws_eval_receipt.json"
+    _write_json(rcpt_path, out)
+    if nca.discover_rsi_noble_ca_bin():
+        ca_put = nca.put_file(rcpt_path)
+        out["ca_receipt_blake3"] = ca_put["full_blob_blake3"]
+        _write_json(rcpt_path, out)
+    print(json.dumps(out, indent=2, sort_keys=True))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Inkling-2-Mini Zero-Gradient Weight-Space RSI Stage CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -882,6 +1190,28 @@ def main() -> int:
     p3.add_argument("--workers", type=int, default=4)
     p3.add_argument("--force-eval-best", action="store_true")
 
+    p4 = sub.add_parser("eval-single-arm")
+    p4.add_argument("--ws", required=True)
+    p4.add_argument("--arm-key", required=True)
+    p4.add_argument("--split", choices=("dev", "eval", "anchor1", "anchor2"), required=True)
+    p4.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
+    p4.add_argument("--model-id", default=DEFAULT_MODEL_ID)
+    p4.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+    p4.add_argument("--effort", default="minimal")
+    p4.add_argument("--max-tokens", type=int, default=6144)
+    p4.add_argument("--workers", type=int, default=16)
+
+    p5 = sub.add_parser("select-dev-scale")
+    p5.add_argument("--ws", required=True)
+    p5.add_argument("--emit-gate-token", action="store_true")
+
+    p6 = sub.add_parser("materialize-ca")
+    p6.add_argument("--ws", required=True)
+    p6.add_argument("--out-dir", required=True)
+
+    p7 = sub.add_parser("score-eval-and-seal")
+    p7.add_argument("--ws", required=True)
+
     args = ap.parse_args()
     if args.cmd == "prep-split":
         return cmd_prep_split(args)
@@ -891,6 +1221,14 @@ def main() -> int:
         return cmd_publish_ca(args)
     if args.cmd == "dev-preflight-and-eval":
         return cmd_dev_preflight_and_eval(args)
+    if args.cmd == "eval-single-arm":
+        return cmd_eval_single_arm(args)
+    if args.cmd == "select-dev-scale":
+        return cmd_select_dev_scale(args)
+    if args.cmd == "materialize-ca":
+        return cmd_materialize_ca(args)
+    if args.cmd == "score-eval-and-seal":
+        return cmd_score_eval_and_seal(args)
     return 1
 
 

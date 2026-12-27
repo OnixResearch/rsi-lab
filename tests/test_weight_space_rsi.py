@@ -14,6 +14,7 @@ TOOLS_DIR = REPO_ROOT / "tools" / "nemotron-rsi"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import ca_activation_bank as cab  # noqa: E402
 import inkling_weight_space_stage as iws  # noqa: E402
 import iroh_ca_mesh as icm  # noqa: E402
 import noble_v3_tier3_tasks as nv3_t3  # noqa: E402
@@ -161,6 +162,44 @@ class TestWeightSpaceRsi(unittest.TestCase):
             for row in dev:
                 ok, err, _ = iws._eval_task(row, f"```rust\n{row['ref_code']}\n```", noble_bin=str(noble_bin))
                 self.assertTrue(ok, f"Tier-3 positive control failed on {row['task_id']}: {err}")
+
+    def test_ca_activation_feature_bank_and_cpu_sweep(self) -> None:
+        rng = np.random.default_rng(999)
+        with tempfile.TemporaryDirectory(prefix="ca_act_bank_") as td:
+            td_p = Path(td)
+            bank = cab.CaActivationFeatureBank(index_path=td_p / "idx.json", state_dir=td_p / "ca_state")
+            k = cab.feature_cache_key(
+                model_id="inkling-2-mini",
+                layer_id=11,
+                pass_idx=1,
+                spec_sha256="abc123",
+                comp_sha256="def456",
+                max_comp_tokens=192,
+            )
+            self.assertIsNone(bank.get(k))
+            x = rng.standard_normal((32, 48)).astype(np.float32)
+            y = rng.standard_normal((32, 32)).astype(np.float32)
+            h = bank.put(k, x, y, meta={"task_id": "t_test"})
+            self.assertTrue(h)
+            got = bank.get(k)
+            self.assertIsNotNone(got)
+            x2, y2 = got  # type: ignore[misc]
+            np.testing.assert_allclose(x2, x, atol=2e-2, rtol=2e-2)
+            np.testing.assert_allclose(y2, y, atol=2e-2, rtol=2e-2)
+            self.assertEqual(bank.stats()["hits"], 1)
+
+            # Verify zero-GPU CPU sweep over multiple (rank, lam, zero_weight, scale) configs
+            sweep = cab.sweep_closed_form_configs_cpu(
+                x_pos_by_layer={11: x},
+                dy_pos_by_layer={11: y},
+                x_zero_by_layer={11: rng.standard_normal((32, 48)).astype(np.float32)},
+                ranks=(2, 4),
+                lams=(0.05,),
+                zero_weights=(1.0, 2.0),
+                scales=(0.25, 0.5),
+            )
+            self.assertEqual(len(sweep), 8)
+            self.assertLessEqual(sweep[0]["max_zero_leak"], sweep[-1]["max_zero_leak"])
 
 
 if __name__ == "__main__":
