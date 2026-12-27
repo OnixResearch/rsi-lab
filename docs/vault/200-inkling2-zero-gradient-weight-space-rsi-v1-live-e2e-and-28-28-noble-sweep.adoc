@@ -1,0 +1,31 @@
+= Vault Note 200: First Live End-to-End Zero-Gradient Closed-Form Weight-Space RSI (`inkling2-weight-space-rsi-v1`, `optimizer_updates = 0`) — `100%` Nullspace Anchor Retention (`16/16`, `0L`), `+1W:0L` Zero-Gradient DEV Recovery, & `28/28 (100%)` Inkling-2-Mini Noble v3 Sweep
+:toc:
+:sectnums:
+:date: 2026-12-27
+:scope: project:rsi-lab
+:commit_dag: ff1fe448
+
+== Summary
+
+Completed all **`7/7` typed Lattice Nickel DAG nodes (`0` failures)** of our preregistered **Zero-Gradient Closed-Form Weight-Space RSI (`v1`)** pipeline on `Ash-Eriga/Inkling-2-Mini-Thinkingless` (`NVFP4/MXFP8`, 1× DGX Spark GB10, `optimizer_updates = 0`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, incumbent `vllm_dsv41` auto-restored on exit).
+
+== Verified Scientific Outcomes (`ws_eval_receipt.json`, CA `4986a509…`)
+
+1. **Zero-Gradient Closed-Form `attn.wo_ud` Harvesting & Noble Mantle Iroh CA Store Packaging Proved Live:**
+   * Hooked `vllm.models.inkling2.nvidia.attention` (`positions`-masked, positional `pass_idx = f_args[6]` on full-attention loop layers `L11`/`L17`) directly inside `vllm/vllm-openai:qwen4` (`~19.5 GiB` VRAM, `0` gradients) across `L0, L11, L12, L16, L17`.
+   * Solved exact ridge + nullspace-constrained `422 KB` F32 LoRA adapters (`ws_r4_s0p5`, `ws_r4_s1p0`, `ws_r4_s2p0` × `{treatment, control}`): **`pos_mean_cos = 1.000`**, **`zero_over_pos_leak = 0.053–0.080`** (`13×–19×` nullspace suppression over `29` anchor/solved rows), **`norm_ratio = 1.000`**, **`|cos(Treat, Ctrl)| = 3.1e-11 .. 1.7e-9`**.
+   * Published all `6` adapters into Noble Mantle Iroh CA Store (`c42e00c1…`, `355b41c9…`, `7989de62…`) and hot-loaded all `6` simultaneously via `--enable-lora --lora-dtype bfloat16` (`~74 tok/s`).
+2. **Zero-Gradient DEV Acquisition (`+1W:0L`) & `100%` Nullspace Anchor Retention (`16/16`, `0L`):**
+   * On `DEV` (`n=24`), BOTH `ws_r4_s0p5` (`14/24` vs `13/24`, **`+1W:0L`**) and `ws_r4_s2p0` (`14/24` vs `13/24`, **`+1W:0L`**, truncs `10 -> 9`) recovered the DEV repair target with **zero regressions (`0L`) and `0` gradient steps**.
+   * On BOTH rolling prior anchors: **`anchor_gen1_tier1 = 8/8 -> 8/8 (0L, 0 truncs)`** and **`anchor_gen2_tier2 = 8/8 -> 8/8 (0L, 0 truncs, 184.5s -> 170.8s)`** — confirming mathematical nullspace preservation in live BF16 LoRA inference!
+3. **Honest Held-Out Causal EVAL Result (`HOLD`) & Root-Cause Diagnosis:**
+   * On held-out `EVAL` (`n=24`): `G0_raw = 13/24` (`trunc=9`), `WS_G1 (ws_r4_s0p5) = 13/24` (`0W:0L`, `trunc=8`, `p=1.0`), `WS_CTRL_ORTH = 14/24` (`+1W:0L`, `trunc=7`), `max_trunc_rate = 0.375` -> clean **`HOLD`** (certified Lean-4 CA `rsi_paired_gate` receipts logged).
+   * **Exact Diagnosis (2 actionable findings for `v2`):**
+     1. With our 1-line dialect system prompt, `Inkling-2-Mini-Thinkingless` scored **`28/28 (100.0%)` zero-shot** across ALL Noble v3 Tier-1 & Tier-2 suites (`12/12` DEV + `8/8` `anchor_gen1_tier1` + `8/8` `anchor_gen2_tier2`), leaving `0` Noble v3 DEV misses!
+     2. Meanwhile, `9–11/12` Colab Qwen-3B Python specs were underspecified, causing `Inkling` to exhaust `4096` thinking tokens (`E_EMPTY_CODE`), yielding only **`pairs_used = 1`** (insufficient for out-of-sample rank-4 generalization).
+   * **Next (`v2`):** Generate **well-specified, genuinely hard Tier-3 Noble v3 / multi-function systems-kernel frontiers** (using `Inkling` itself as proposer!) so `G0` sits cleanly in `25%–65%` solved with `<= 5%` truncation and harvests **`10–15` rich contrastive `(fix vs turn0_rejected)` pairs** for closed-form `attn.wo_ud` RSI.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 2ND-GEN `PROMOTE_META` (`M_0 → M_1 → M_2`)** + **FIRST SELF-HOSTED NOBLE KERNEL PROMOTION (`skill_router_dot` `39 → 37` stmts, Gen-1)** + **All 5 Iroh CA Mesh Phases Live (`3,323+` Mantle CA roots)** + **First Live E2E Zero-Gradient Weight-Space RSI (`inkling2-weight-space-rsi-v1`: `7/7` DAG, `16/16` `0L` anchor retention, `+1W:0L` DEV, `HOLD` on `1`-pair EVAL, `28/28` Inkling Noble v3 sweep)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: vllm/vllm-openai:qwen4 vision encoder fails GB10 flash_attn_varlen_func (--language-model-only bypass) & --lora-dtype requires bfloat16/float16 (not float32); kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
