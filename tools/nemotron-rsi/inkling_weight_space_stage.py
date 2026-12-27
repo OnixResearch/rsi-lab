@@ -129,7 +129,11 @@ def _eval_task(task: Mapping[str, Any], content: str, *, noble_bin: str) -> tupl
         code = m.group(1).strip() if m else ""
         if not code:
             return False, "E_EMPTY_CODE", ""
-        res = oem.eval_python_candidate_sandbox(code, list(task.get("hidden_cases") or []))
+        cases = list(task.get("hidden_cases") or [])
+        c0 = cases[0] if cases else {}
+        pa = int(task["param_a"]) if "param_a" in task else int(c0.get("param_a", 0))
+        pb = int(task["param_b"]) if "param_b" in task else int(c0.get("param_b", 0))
+        res = oem.run_python_algo_in_sandbox(source=code, cases=cases, param_a=pa, param_b=pb)
         ok = bool(res.get("ok", False))
         err = "OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or '')[:120]}"
         return ok, err, code

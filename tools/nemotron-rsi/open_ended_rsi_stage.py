@@ -745,11 +745,14 @@ def _eval_frontier_task_code(
         if not code:
             return False, "E_EMPTY_CODE"
         cases = list(task.get("hidden_cases" if use_hidden else "public_cases") or task.get("cases_json") or [])
+        c0 = cases[0] if cases else {}
+        pa = int(task["param_a"]) if "param_a" in task else int(c0.get("param_a", 0))
+        pb = int(task["param_b"]) if "param_b" in task else int(c0.get("param_b", 0))
         res = oem.run_python_algo_in_sandbox(
             source=code,
             cases=cases,
-            param_a=int(task.get("param_a", 0)),
-            param_b=int(task.get("param_b", 0)),
+            param_a=pa,
+            param_b=pb,
         )
         ok = bool(res.get("ok", False))
         return ok, ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or '')[:140]}")

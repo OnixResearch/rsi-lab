@@ -185,8 +185,10 @@ outputs = []
 passed = 0
 first_fail = None
 for idx, c in enumerate(cases):
-    inp = c["input"]
-    got = fn(inp, param_a, param_b)
+    inp = c["input"] if "input" in c else c["data"]
+    pa_c = int(c["param_a"]) if "param_a" in c else param_a
+    pb_c = int(c["param_b"]) if "param_b" in c else param_b
+    got = fn(inp, pa_c, pb_c)
     if not isinstance(got, (int, bool, str, list)):
         print(json.dumps({"ok": False, "error_code": "E_PY_BAD_RETURN_TYPE", "outputs": []}))
         raise SystemExit(0)
