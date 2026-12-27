@@ -7,7 +7,7 @@
 #       * Spark 1 (18101): `eval:G0_raw` + `anchor1:G0_raw` + `anchor2:G0_raw` (with Phase-2 `CaEvalMemoCache`!)
 #       * Spark 2 (18102): `eval:WS_G1`  + `anchor1:WS_G1`  + `anchor2:WS_G1`
 #       * Spark 3 (18103): `eval:WS_CTRL_ORTH` (exact norm-matched orthogonal causal control)
-#   - Restores incumbent `vllm_dsv41` across ALL 3 Sparks cleanly via `Merge("first")` -> `restore-fleet-3spark`!
+#   - Restores incumbent `vllm_dsv41` across ALL 3 Sparks cleanly via `Merge("settled")` (upstream `OnixResearch/lattice` @ `202b72c9`) -> `restore-fleet-3spark` even if ANY upstream node fails!
 
 let L = import "./lib/rsi_lattice.ncl" in
 (
@@ -245,7 +245,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" score-eval-and-seal --ws \"$W\" > \"$W/logs/08-seal.out\" 2> \"$W/logs/08-seal.err\"; "
       ++ "printf 'SEAL_DONE'"
     ),
-    L.merge 17 "first" [ "done", "stop_gold", "stop_dev" ],
+    L.merge 17 "settled" [ "done", "stop_gold", "stop_dev" ],
     L.shell 18 180 (
       L.prologue
       ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; "
