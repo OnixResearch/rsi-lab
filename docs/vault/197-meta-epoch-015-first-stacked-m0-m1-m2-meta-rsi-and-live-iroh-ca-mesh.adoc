@@ -1,0 +1,26 @@
+= Vault Note 197: HISTORIC First Stacked 2nd-Generation Code-Level Meta-RSI (`M_0 → M_1 → M_2`) + Live Iroh CA Store 5-Phase Execution (`meta_epoch_015` + Colab v7 `30.50×`)
+:toc:
+:sectnums:
+:date: 2026-12-27
+:scope: project:rsi-lab
+:commit_v2_6: 7d547900
+:commit_iroh_mesh: 7e4f54ba
+
+== Summary
+
+* **Epoch:** `meta_epoch_015` (`open-ended-meta-rsi-ep15.service`, `16/16` typed Lattice Nickel DAG nodes, **`0` failures**, `2h 11m 55s` wall-clock, `teacher_calls = 0`, `0` blind Tier-3 lockbox calls wasted, `0.0` existing-campaign `α` spent).
+* **HISTORIC MILESTONE — First Stacked 2nd-Generation Code-Level Meta-RSI Promotion (`M_0 → M_1 → M_2`):**
+  * AI-authored **`M_2`** (`program_blake3 = 80f45dfd7c5ab0e6ba10a5abce4c22f034ba37920c762712efdd49e97ffb9550`, 4 KiB Bao root `75c401f7f8269aca2f3b8820ccd77bf86b9d1668141162e75ec3ab41f7ad64a7`, `mantle/castore/8fa1d02c…`) recursively rewrote AI-authored **`M_1`** (`ffde92a7…`) — removing inline markdown backticks inside repair-feedback guidance to eliminate code-fence confusion — and **beat `M_1` `+2W:0L` (`5/14` vs `3/14` recoveries, `g0_pass = 9 → g1_pass = 11`, ZERO LOSSES, Lean-4 CA `rsi_paired_gate: admit = true`)** under strict matched `budget_calls = 3` (`verdict = PROMOTE_META`, `reason = CAUSAL_META_GAIN_CONFIRMED`, **`meta_generation: 1 → 2`**).
+  * **Live Phase 4 Iroh CA Store Monotonic Spec-Handle Hot-Swap fired mid-run:** `M_2` was automatically published into `rsi_lab.meta_improver_program.active` under live Iroh 1.5.0 QUIC daemon `cdc0257301f18115…` and immediately drove `03-propose-frontier` to **`21/30 (70.0%)` verified multi-domain families in `514s`** (`11` Noble + `10` Python, `11/11` ELF64 `.so` published -> **`278` cumulative autonomous families**, **`3,195` verified Noble Mantle CA Store `castore_roots`**).
+
+== Live Verification of Full-RSI v2.6 + Iroh CA Store Mesh Phases
+
+1. **DEV Per-Slot Zero-Loss Preflight Gate (`dev_slot_preflight`):** Automatically caught overfitting on Slot `9` (`g3_epoch_013_g3_noble`, `0W:2L` on DEV -> `admitted = false`) while admitting `[8, 10, 11]` (`0L` each), yielding **ZERO losses across all `5/5` EVAL contrasts** (`+1W:0L` vs `placebo_shuffled`, `0W:0L` vs `G_parent`/`G0_raw`/`frozen_G0`/`placebo_wrong_route`) and **ZERO anchor regressions (`anchor_gen1_tier1 8/8 [0L]`, `anchor_gen2_tier2 4/8 [0L]`)**.
+2. **Phase 2 Deterministic BLAKE3 Eval Memoization (`CaEvalMemoCache`):** Live-indexed **`112` verified `temperature == 0.0` weights-hashed entries** (`total_indexed = 112`), ready to deliver `0ms` verified cache hits on rolling anchors and baseline arms across `meta_epoch_016+`.
+3. **Phase 5 Single-Root Merkle Epoch Capsule + 2nd-Host Replication:** Sealed & verified all `7/7` epoch artifacts (`capsule_merkle_blake3 = fe9a673a…`, 4 KiB Bao root `cdd6817f…`) and replicated + SHA-256-verified onto Spark 1 (`gb10-node-2`, `status = REPLICATED_AND_VERIFIED`).
+4. **Parallel 3-Account Google Colab Pro (`colab-nextlevel-rsi-v7`):** Pillar 3 (`colab-account-3`, `Tesla T4`, `250s`) set a **new all-time record `30.50×` geomean speedup** (`7.51× → 30.50×`, `+2W:1L`, `meta_guard_topk_skills = 289.19×`, `meta_guard_ledger_prefix = 98.49×`). Phase 3 **`iroh-colab-frontier-feeder`** fixed (`__RSI_DEV_RESULT__` marker, `a84b35e3`) and relaunched across all 3 Colab Pro GPUs to populate the live Iroh CA Frontier Pool for `meta_epoch_016`.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 2ND-GEN `PROMOTE_META` (`M_0 → M_1 → M_2`, `80f45dfd…`, `+2W:0L` over `M_1`, live Iroh CA Hot-Swap)** + `meta_epoch_015` (`3,195` Mantle CA roots, `278` autonomous families, `112` memoized eval keys, Merkle capsule replicated to Spark 1) + Colab v7 **`30.50×`** Meta-RSI record + Phase 3 `iroh-colab-frontier-feeder` active | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only; kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
