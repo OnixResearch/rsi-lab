@@ -106,6 +106,8 @@ def main() -> int:
         "slice_start": 0,
         "slice_end": 0,
         "current_pass": 0,
+        "current_positions": None,
+        "hook_calls": 0,
         "by_layer": {},  # layer_id -> list of (x_np, y_np, pass_idx)
     }
 
@@ -117,6 +119,9 @@ def main() -> int:
         if p_idx is None and len(f_args) >= 6:
             p_idx = f_args[5]
         capture_state["current_pass"] = int(p_idx or 0)
+        if capture_state["enabled"]:
+            pos_t = f_args[0] if len(f_args) >= 1 else f_kwargs.get("positions")
+            capture_state["current_positions"] = pos_t
         return orig_attn_fwd(self, *f_args, **f_kwargs)
 
     def _wrapped_add_lora(
@@ -132,17 +137,26 @@ def main() -> int:
         lid = getattr(layer_mod, "_ws_layer_id", None)
         if lid is None:
             return
+        capture_state["hook_calls"] += 1
         p_idx = int(capture_state["current_pass"])
         # Prelude layers (L < 6) run only pass 0; loop core layers (6..17) run passes 0, 1, 2
         if lid >= 6 and p_idx not in DEFAULT_TARGET_PASSES:
             return
         s0 = int(capture_state["slice_start"])
         s1 = int(capture_state["slice_end"])
+        pos_t = capture_state.get("current_positions")
         n_tok = int(inp.shape[0])
-        if n_tok < s1:
-            return
-        x_slice = inp[s0:s1].detach().to(torch.float32).cpu().numpy()
-        y_slice = out[s0:s1].detach().to(torch.float32).cpu().numpy()
+        if pos_t is not None and int(pos_t.shape[0]) == n_tok:
+            mask = (pos_t >= s0) & (pos_t < s1)
+            if not bool(mask.any().item()):
+                return
+            x_slice = inp[mask].detach().to(torch.float32).cpu().numpy()
+            y_slice = out[mask].detach().to(torch.float32).cpu().numpy()
+        else:
+            if n_tok < s1:
+                return
+            x_slice = inp[s0:s1].detach().to(torch.float32).cpu().numpy()
+            y_slice = out[s0:s1].detach().to(torch.float32).cpu().numpy()
         capture_state["by_layer"].setdefault(lid, []).append((x_slice, y_slice, p_idx))
 
     ink_attn.Inkling2Attention.forward = _wrapped_attn_fwd
@@ -153,6 +167,7 @@ def main() -> int:
         model=args.model_dir,
         tensor_parallel_size=1,
         max_model_len=args.max_model_len,
+        max_num_batched_tokens=args.max_model_len,
         gpu_memory_utilization=0.75,
         enforce_eager=True,
         language_model_only=True,
@@ -239,7 +254,10 @@ def main() -> int:
         null_used += 1
 
     if pairs_used == 0:
-        raise RuntimeError("E_WS_ZERO_HARVESTED_PAIRS: no valid contrastive pairs harvested")
+        raise RuntimeError(
+            f"E_WS_ZERO_HARVESTED_PAIRS: no valid contrastive pairs harvested "
+            f"(hook_calls={capture_state['hook_calls']}, tagged={tagged_layers}, pairs_in={len(pair_rows)})"
+        )
 
     # 3. Solve exact closed-form ridge + nullspace rank-r edits (`optimizer_updates = 0`) for each scale
     scale_receipts: list[dict[str, Any]] = []
