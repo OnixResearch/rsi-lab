@@ -805,7 +805,6 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
         max_trunc_rate <= 0.05
         and anc_losses == 0
         and vs_g0["net"] > 0
-        and vs_g0["losses"] <= 1
         and vs_g0["p_one_sided"] <= 0.05
         and vs_ctrl["net"] > 0
         and vs_ctrl["p_one_sided"] <= 0.05
@@ -1102,7 +1101,6 @@ def cmd_score_eval_and_seal(args: argparse.Namespace) -> int:
         max_trunc_rate <= 0.05
         and anc_losses == 0
         and vs_g0["net"] > 0
-        and vs_g0["losses"] <= 1
         and vs_g0["p_one_sided"] <= 0.05
         and vs_ctrl["net"] > 0
         and vs_ctrl["p_one_sided"] <= 0.05

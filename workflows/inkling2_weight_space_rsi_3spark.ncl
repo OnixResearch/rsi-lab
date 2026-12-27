@@ -70,13 +70,15 @@ let L = import "./lib/rsi_lattice.ncl" in
     { source = 69, target = 70 }, # merge -> restore-fleet-3spark
   ],
   configs = [
-    L.shell 0 180 (
+    L.shell 0 240 (
       L.prologue
       ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; "
       ++ "SEED=\"${RSI_WS_SEED:-2026122704}\"; "
+      ++ "DEV_PF=\"${RSI_WS_DEV_PER_FAMILY:-4}\"; "
+      ++ "EVAL_PF=\"${RSI_WS_EVAL_PER_FAMILY:-8}\"; "
       ++ "mkdir -p \"$W/logs\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" prep-split --ws \"$W\" "
-      ++ "--suite tier3 --seed \"$SEED\" --dev-per-family 4 --eval-per-family 4 "
+      ++ "--suite tier3 --seed \"$SEED\" --dev-per-family \"$DEV_PF\" --eval-per-family \"$EVAL_PF\" "
       ++ "> \"$W/logs/00-prep.out\" 2> \"$W/logs/00-prep.err\"; "
       ++ "printf '%s' \"$W\""
     ),
@@ -99,9 +101,10 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "systemctl --user stop rsi-spark-tunnel-18101.service 2>/dev/null || true; "
       ++ "systemctl --user reset-failed rsi-spark-tunnel-18101.service 2>/dev/null || true; "
       ++ "systemd-run --user --unit=rsi-spark-tunnel-18101 --property=Restart=always --property=RestartSec=3s "
-      ++ "-- /run/current-system/sw/bin/ssh -N -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes "
+      ++ "-- ssh -N -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes "
       ++ "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 $JOPT -L 127.0.0.1:18101:127.0.0.1:8101 \"$H\"; "
-      ++ "sleep 2; curl -sf http://127.0.0.1:18101/v1/models >> \"$W/logs/01-boot.out\"; "
+      ++ "for i in $(seq 1 15); do if curl -sf http://127.0.0.1:18101/v1/models >> \"$W/logs/01-boot.out\"; then break; fi; sleep 1; done; "
+      ++ "curl -sf http://127.0.0.1:18101/v1/models >/dev/null; "
       ++ "printf '%s' \"$W\""
     ),
     L.shell 2 2400 (
@@ -135,7 +138,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "rsync -az -e \"ssh -o BatchMode=yes $JOPT\" \"$RSI/weight_space_rsi.py\" \"$RSI/inkling_weight_space_harvester.py\" \"$H:$REM/code/\"; "
       ++ "rsync -az -e \"ssh -o BatchMode=yes $JOPT\" \"$W/dev_pairs.jsonl\" \"$W/dev_nullspace.jsonl\" \"$H:$REM/data/\"; "
       ++ "ssh -o BatchMode=yes $JOPT \"$H\" \""
-      ++ "docker run --rm --device nvidia.com/gpu=all --privileged --ipc=host --network host "
+      ++ "docker run --rm --device nvidia.com/gpu=all --privileged --ipc=host --network none "
       ++ "-v $RH/models:/models -v $REM:/work "
       ++ "--entrypoint python3 vllm/vllm-openai:qwen4 /work/code/inkling_weight_space_harvester.py "
       ++ "--model-dir /models/inkling-2-mini-thinkingless "
@@ -176,8 +179,10 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "  systemctl --user stop \"rsi-spark-tunnel-$LPORT.service\" 2>/dev/null || true; "
       ++ "  systemctl --user reset-failed \"rsi-spark-tunnel-$LPORT.service\" 2>/dev/null || true; "
       ++ "  systemd-run --user --unit=\"rsi-spark-tunnel-$LPORT\" --property=Restart=always --property=RestartSec=3s "
-      ++ "  -- /run/current-system/sw/bin/ssh -N -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes "
+      ++ "  -- ssh -N -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes "
       ++ "  -o ServerAliveInterval=15 -o ServerAliveCountMax=3 $JOPT -L \"127.0.0.1:$LPORT:127.0.0.1:8101\" \"$H\"; "
+      ++ "  for i in $(seq 1 15); do if curl -sf \"http://127.0.0.1:$LPORT/v1/models\" >/dev/null 2>&1; then break; fi; sleep 1; done; "
+      ++ "  curl -sf \"http://127.0.0.1:$LPORT/v1/models\" >/dev/null; "
       ++ "}; "
       ++ "boot_one \"$RSI_SPARK1_HOST\" 18101 & P1=$!; "
       ++ "boot_one \"$RSI_SPARK2_HOST\" 18102 & P2=$!; "
@@ -214,26 +219,26 @@ let L = import "./lib/rsi_lattice.ncl" in
       { label = "pass", predicate = "eq:DEV_PASS" },
       { label = "stop", predicate = "ne:DEV_PASS" },
     ],
-    L.shell 12 1800 (
+    L.shell 12 2400 (
       L.prologue
-      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-6144}\"; "
+      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-8192}\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key eval:G0_raw --split eval --endpoint http://127.0.0.1:18101/v1 --model-id inkling-2-mini-thinkingless --max-tokens \"$MAXTOK\" --workers 16 > \"$W/logs/07-eval-s1.out\" 2> \"$W/logs/07-eval-s1.err\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key anc:anchor1:G0_raw --split anchor1 --endpoint http://127.0.0.1:18101/v1 --model-id inkling-2-mini-thinkingless --max-tokens \"$MAXTOK\" --workers 8 >> \"$W/logs/07-eval-s1.out\" 2>> \"$W/logs/07-eval-s1.err\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key anc:anchor2:G0_raw --split anchor2 --endpoint http://127.0.0.1:18101/v1 --model-id inkling-2-mini-thinkingless --max-tokens \"$MAXTOK\" --workers 8 >> \"$W/logs/07-eval-s1.out\" 2>> \"$W/logs/07-eval-s1.err\"; "
       ++ "printf 'eval_g0_ok'"
     ),
-    L.shell 13 1800 (
+    L.shell 13 2400 (
       L.prologue
-      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-6144}\"; "
+      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-8192}\"; "
       ++ "TAG=$(python3 -c \"import json,sys; print(json.load(open(sys.argv[1]))['selected_adapter'])\" \"$W/dev_selection.json\"); "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key \"eval:$TAG\" --split eval --endpoint http://127.0.0.1:18102/v1 --model-id \"$TAG\" --max-tokens \"$MAXTOK\" --workers 16 > \"$W/logs/07-eval-s2.out\" 2> \"$W/logs/07-eval-s2.err\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key \"anc:anchor1:$TAG\" --split anchor1 --endpoint http://127.0.0.1:18102/v1 --model-id \"$TAG\" --max-tokens \"$MAXTOK\" --workers 8 >> \"$W/logs/07-eval-s2.out\" 2>> \"$W/logs/07-eval-s2.err\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key \"anc:anchor2:$TAG\" --split anchor2 --endpoint http://127.0.0.1:18102/v1 --model-id \"$TAG\" --max-tokens \"$MAXTOK\" --workers 8 >> \"$W/logs/07-eval-s2.out\" 2>> \"$W/logs/07-eval-s2.err\"; "
       ++ "printf 'eval_ws_ok'"
     ),
-    L.shell 14 1800 (
+    L.shell 14 2400 (
       L.prologue
-      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-6144}\"; "
+      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-8192}\"; "
       ++ "CTRL=$(python3 -c \"import json,sys; print(json.load(open(sys.argv[1]))['control_adapter'])\" \"$W/dev_selection.json\"); "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key \"eval:$CTRL\" --split eval --endpoint http://127.0.0.1:18103/v1 --model-id \"$CTRL\" --max-tokens \"$MAXTOK\" --workers 16 > \"$W/logs/07-eval-s3.out\" 2> \"$W/logs/07-eval-s3.err\"; "
       ++ "printf 'eval_ctrl_ok'"
@@ -252,8 +257,8 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
       ++ "for P in 18101 18102 18103; do systemctl --user stop \"rsi-spark-tunnel-$P.service\" 2>/dev/null || true; done; "
       ++ "for H in \"$RSI_SPARK1_HOST\" \"$RSI_SPARK2_HOST\" \"$RSI_SPARK3_HOST\"; do "
-      ++ "  ssh -o BatchMode=yes $JOPT \"$H\" 'docker rm -f inkling-parent 2>/dev/null || true; docker start vllm_dsv41 2>/dev/null || true' & "
-      ++ "done; wait; printf 'inkling2-ws-3spark-done'"
+      ++ "  ssh -o BatchMode=yes $JOPT \"$H\" 'docker rm -f inkling-parent 2>/dev/null || true; docker start vllm_dsv41 2>/dev/null || true; docker ps --filter name=vllm_dsv41 --format \"\\{{.Names\\}} \\{{.Status\\}}\"' & "
+      ++ "done; wait > \"$W/logs/09-restore.out\" 2> \"$W/logs/09-restore.err\"; printf 'inkling2-ws-3spark-done'"
     ),
   ],
 }
