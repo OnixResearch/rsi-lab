@@ -1,0 +1,50 @@
+= Vault Note 202: Powered 3-Spark `n = 48` Zero-Gradient Weight-Space RSI `v3` (`HOLD`) — Exact Orthogonal Causal Control Falsifies Linear Multi-Family Activation Averaging (`WS_G1 29/48` vs `WS_CTRL_ORTH 35/48`), Confirms 2-for-2 Out-of-Sample Zero-Forgetting (`8/8` Held-Out), & Exposes NVFP4/LoRA Greedy Variance
+:toc:
+:sectnums:
+:date: 2026-12-27
+:scope: project:rsi-lab
+:commit_prereg: 5a8b7e00
+:commit_3spark: 9b03d433
+
+== Summary
+
+Executed our preregistered **`n = 48` powered confirmation (`inkling2-weight-space-rsi-v3`)** across all **3 DGX Spark GB10 nodes** (`19/19` typed Lattice nodes `0/SUCCESS`, `cassette.json` recorded, `Merge("settled")` + 3-Spark `vllm_dsv41` restore verified, `optimizer_updates = 0`, `teacher_calls = 0`, `0.0` existing-campaign `α` spent, `max_tokens = 8192`).
+
+Our **exact norm-matched orthogonal causal control (`WS_CTRL_ORTH`)** and **`n = 48` statistical power** worked exactly as designed: they **falsified** the premature directional lift from `v2.1` (`n = 24`) and cleanly produced an honest, 4-angle-audited **`HOLD`** (`0` audit blockers, `0` arithmetic/cryptographic mismatches).
+
+== Verified `v3` Outcomes (`ws_eval_receipt.json`, CA `29fbcf01…`, 4-Angle Audit: `0` Blockers)
+
+1. **Split, Goldilocks & Full-Rank Pass-Aligned Harvesting (`optimizer_updates = 0`):**
+   * `base_seed = 2026122704`: `24` DEV + `48` held-out EVAL (`72/72` positive control, `0/72` stub kill control, `0` overlap across `37,714` prior specs).
+   * DEV search: `14/24 (58.3%)` Turn-0, `0/24` truncations, `23/24 (95.8%)` autonomous self-repair, **`9` clean non-empty pairs** (`0` dropped), `22` balanced nullspace rows (`8/8` verified `anchor_gen1_tier1`; `anchor_gen2_tier2` strictly excluded `0%`).
+   * Offline `--network none` pass-aligned harvester: **`min_r_eff = 4.0`** across `15/15` layers, `max |norm_ratio - 1| = 1.697e-9`, `max |cos_ec| = 8.692e-10`, `18/18` CA-materialized files byte-identical to `harvest_out/`, `12/12` CA blobs + `ca_receipt_blake3` (`29fbcf01…`) `blob_verified`.
+   * Same-server DEV screen (`dev:G0_raw = 11/24, 0 truncs`): **`ws_r4_s0p15 = 18/24 (+7 net, 9W:2L, 0 truncs)` [selected]**, `ws_r4_s0p75 = 17/24 (+6 net, 0 truncs)`, `ws_r4_s0p35 = 14/24 (+3 net, 1 trunc)`.
+2. **Held-Out Powered Tier-3 `EVAL` (`n = 48`, `max_trunc_rate = 0.0208 <= 0.05`):**
+   * `G0_raw`: **`28/48 (58.3%)`**, `1` truncation (`797.7s`).
+   * `WS_G1` (`ws_r4_s0p15`, `422 KB` closed-form LoRA): **`29/48 (60.4%)`**, `0` truncations (`813.0s`) — **`+1` net (`10W:9L`, `p = 0.500`, Lean-4 CA `admit = true`)**.
+   * **`WS_CTRL_ORTH` (`ws_r4_s0p15_ctrl`, exact norm-matched orthogonal control sharing `lora_A`):** **`35/48 (72.9%)`**, `0` truncations — **`+7` net vs `G0_raw` (`14W:7L`, `p = 0.0946`, Lean-4 CA `admit = true`)**.
+   * **Primary Causal Contrast (`WS_G1` vs `WS_CTRL_ORTH`):** **`29` vs `35` (`-6` net, `3W:9L`, `p = 0.9807`, Lean-4 CA `admit = false`) → clean fail-closed `HOLD`!**
+   * **Per-Family Aggregate Breakdown (`n = 8` each):**
+     - `noble_t3_atomic_ledger_escrow`: `G0 8/8`, `WS 8/8`, `CTRL 7/8`
+     - `noble_t3_ct_feistel_cbc`: `G0 8/8`, `WS 8/8`, `CTRL 8/8`
+     - `noble_t3_ct_gf256_mac`: `G0 5/8`, `WS 3/8 (-2)`, `CTRL 5/8`
+     - `noble_t3_ct_sort4_median`: `G0 3/8`, `WS 5/8 (+2)`, `CTRL 7/8 (+4)`
+     - `noble_t3_fixed_isqrt_affine`: `G0 3/8`, `WS 4/8 (+1)`, `CTRL 6/8 (+3)`
+     - `noble_t3_rle_decode_crc`: `G0 1/8`, `WS 1/8`, `CTRL 2/8 (+1)`
+3. **2-for-2 Out-of-Sample Zero-Forgetting Confirmed:**
+   * `anchor_gen1_tier1` (`in_sample_nullspace`): **`8/8 → 8/8` (`0L`, `0` truncs)**
+   * `anchor_gen2_tier2` (`held_out_unseen_retention`, `0%` in `X_zero`): **`8/8 → 8/8` (`0L`, `0` truncs)**
+   * Compute caps respected: `dev_gpu_secs = 3,931.1s <= 5,400s`, `val_gpu_secs = 2,998.6s <= 5,400s` (and `<= 3,600s` legacy cap).
+
+== Root-Cause Diagnosis & Strategic Implications
+
+1. **NVFP4/LoRA Greedy Decode Variance:** On `DEV`, `G0_raw` itself shifted **`14/24 → 11/24` (`9/24` flips)** merely from enabling `--enable-lora` in vLLM on NVFP4 weights (with zero adapter active), proving greedy `temp = 0.0` trajectories on `Inkling-2-Mini` sit on sharp failure attractors (`sort4_median`, `isqrt_affine`) that small BF16 residual nudges can randomly escape.
+2. **Why Linear Multi-Family Activation Averaging Failed Against `WS_CTRL_ORTH`:** Averaging `(y_fix - y_rej)` across `9` multi-family `1,600`-char algorithms into a single rank-4 matrix caused cross-family interference (`ct_gf256_mac` dropped `5/8 → 3/8`), whereas `WS_CTRL_ORTH` kept the failing-state trigger `lora_A` without imposing a conflicting linear target direction.
+3. **Actionable Scientific Pivot:**
+   * Keep zero-gradient closed-form `attn.wo_ud` editing for **single-behavior local switches** (where linear associative updates excel) — do NOT claim it as a general multi-step algorithmic RSI mechanism.
+   * For true **algorithmic weight RSI on `Inkling-2-Mini`**, use **gradient `sleep_consolidation` on BF16 `attn.wo_ud` LoRA** (with multi-seed `pass@1` evaluation to control NVFP4 greedy variance) OR promote `Inkling-2-Mini` into our **Open-Ended Code-Level Meta-RSI loop (`meta_epoch_017`: `M_2 → M_3` + `skill_router_dot` Gen-2 `< 37` stmts)**!
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **Stacked 2nd-Gen `PROMOTE_META` (`M_0 → M_1 → M_2`)** + **1st Self-Hosted Noble Kernel Promotion (`skill_router_dot` `39 → 37` stmts, Gen-1)** + **All 5 Iroh CA Mesh Phases Live (`3,323+` Mantle CA roots)** + **Zero-Gradient Weight-Space RSI `v3` (`n=48` powered causal test honestly falsified linear multi-family steering: `WS_G1 29/48` vs `WS_CTRL_ORTH 35/48`, `HOLD`, 2-for-2 `8/8` held-out zero-forgetting, 4-angle audit `0` blockers)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: branch-aware/settled executor ran ready sibling Merge("all") nodes sequentially (6->7->8, 12->13->14) instead of concurrently -> active Rising-Tide worker fixing upstream in OnixResearch/lattice; MergePolicy::Settled already fixed in 202b72c9 and proved live on 3-Spark restore; vllm/vllm-openai:qwen4 vision encoder fails GB10 flash_attn_varlen_func (--language-model-only bypass) & --lora-dtype requires bfloat16/float16; kiln: kiln-fleet CLI EACCES on iroh-secret.key (MCP kiln_claims works); OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`

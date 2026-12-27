@@ -225,6 +225,13 @@ class TestWeightSpaceRsi(unittest.TestCase):
             # Fail-closed: non-zero temperature NEVER hits memo cache
             self.assertIsNone(memo.lookup(mkey, temperature=0.25))
 
+    def test_3spark_dag_unified_decode_cap(self) -> None:
+        import re
+
+        ncl = (REPO_ROOT / "workflows" / "inkling2_weight_space_rsi_3spark.ncl").read_text(encoding="utf-8")
+        defaults = set(re.findall(r"RSI_WS_MAX_TOKENS:-(\d+)", ncl))
+        self.assertEqual(defaults, {"8192"}, f"Expected single unified decode cap default, got {defaults}")
+
 
 if __name__ == "__main__":
     unittest.main()

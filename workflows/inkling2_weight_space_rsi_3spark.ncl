@@ -110,7 +110,7 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell 2 2400 (
       L.prologue
       ++ "W=$(cat); "
-      ++ "MAXTOK=\"${RSI_WS_MAX_TOKENS:-6144}\"; "
+      ++ "MAXTOK=\"${RSI_WS_MAX_TOKENS:-8192}\"; "
       ++ "if [ -f \"$W/dev_search_summary.json\" ]; then "
       ++ "  python3 -c \"import json,sys; d=json.load(open(sys.argv[1])); print('GOLDILOCKS_PASS' if d.get('goldilocks_ok') else 'STOP_DEV_GOLDILOCKS', end='')\" \"$W/dev_search_summary.json\"; "
       ++ "  exit 0; "
@@ -256,9 +256,13 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; "
       ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
       ++ "for P in 18101 18102 18103; do systemctl --user stop \"rsi-spark-tunnel-$P.service\" 2>/dev/null || true; done; "
-      ++ "for H in \"$RSI_SPARK1_HOST\" \"$RSI_SPARK2_HOST\" \"$RSI_SPARK3_HOST\"; do "
-      ++ "  ssh -o BatchMode=yes $JOPT \"$H\" 'docker rm -f inkling-parent 2>/dev/null || true; docker start vllm_dsv41 2>/dev/null || true; docker ps --filter name=vllm_dsv41 --format \"\\{{.Names\\}} \\{{.Status\\}}\"' & "
-      ++ "done; wait > \"$W/logs/09-restore.out\" 2> \"$W/logs/09-restore.err\"; printf 'inkling2-ws-3spark-done'"
+      ++ "{ "
+      ++ "  ssh -o BatchMode=yes $JOPT \"$RSI_SPARK1_HOST\" 'docker rm -f inkling-parent 2>/dev/null || true; docker start vllm_dsv41 2>/dev/null || true; docker ps --filter name=vllm_dsv41 --format \"\\{{.Names\\}} \\{{.Status\\}}\"' & P1=$!; "
+      ++ "  ssh -o BatchMode=yes $JOPT \"$RSI_SPARK2_HOST\" 'docker rm -f inkling-parent 2>/dev/null || true; docker start vllm_dsv41 2>/dev/null || true; docker ps --filter name=vllm_dsv41 --format \"\\{{.Names\\}} \\{{.Status\\}}\"' & P2=$!; "
+      ++ "  ssh -o BatchMode=yes $JOPT \"$RSI_SPARK3_HOST\" 'docker rm -f inkling-parent 2>/dev/null || true; docker start vllm_dsv41 2>/dev/null || true; docker ps --filter name=vllm_dsv41 --format \"\\{{.Names\\}} \\{{.Status\\}}\"' & P3=$!; "
+      ++ "  wait \"$P1\"; wait \"$P2\"; wait \"$P3\"; "
+      ++ "} > \"$W/logs/09-restore.out\" 2> \"$W/logs/09-restore.err\"; "
+      ++ "printf 'inkling2-ws-3spark-done'"
     ),
   ],
 }
