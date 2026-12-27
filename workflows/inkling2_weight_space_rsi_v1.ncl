@@ -51,6 +51,7 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell 1 900 (
       L.prologue
       ++ "W=$(cat); "
+      ++ "if [ -f \"$W/dev_search_summary.json\" ]; then printf '%s' \"$W\"; exit 0; fi; "
       ++ "H=\"${RSI_PARENT_HOST:?set RSI_PARENT_HOST}\"; "
       ++ "RH=\"${RSI_REMOTE_HOME:-/workspace}\"; "
       ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
@@ -79,6 +80,7 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell 2 1800 (
       L.prologue
       ++ "W=$(cat); "
+      ++ "if [ -f \"$W/dev_search_summary.json\" ]; then printf '%s' \"$W\"; exit 0; fi; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" dev-search --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" --model-id inkling-2-mini-thinkingless "
       ++ "--effort minimal --max-tokens 4096 --repair-turns 3 --workers 6 "
@@ -88,6 +90,7 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell 3 900 (
       L.prologue
       ++ "W=$(cat); "
+      ++ "if [ -f \"$W/harvest_out/harvest_receipt.json\" ] && [ -f \"$W/harvest_out/ws_r4_s1p0/treatment/adapter_model.safetensors\" ]; then printf '%s' \"$W\"; exit 0; fi; "
       ++ "H=\"${RSI_PARENT_HOST:?set RSI_PARENT_HOST}\"; "
       ++ "RH=\"${RSI_REMOTE_HOME:-/workspace}\"; "
       ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
@@ -107,7 +110,8 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "--pairs-jsonl /work/data/dev_pairs.jsonl "
       ++ "--nullspace-jsonl /work/data/dev_nullspace.jsonl "
       ++ "--out-dir /work/out --layers 0,11,12,16,17 --rank 4 --lam 0.05 --zero-weight 2.0 "
-      ++ "--scales 0.5,1.0,2.0 --max-comp-tokens 96 --effort minimal --max-model-len 8192\" "
+      ++ "--scales 0.5,1.0,2.0 --max-comp-tokens 96 --effort minimal --max-model-len 8192 && "
+      ++ "docker run --rm -v $REM/out:/out --entrypoint chmod vllm/vllm-openai:qwen4 -R a+rX /out\" "
       ++ "> \"$W/logs/03-harvest.out\" 2> \"$W/logs/03-harvest.err\"; "
       ++ "mkdir -p \"$W/harvest_out\"; "
       ++ "rsync -az -e \"ssh -o BatchMode=yes $JOPT\" "
@@ -124,6 +128,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" publish-ca --ws \"$W\" "
       ++ "> \"$W/logs/04-publish-ca.out\" 2> \"$W/logs/04-publish-ca.err\"; "
       ++ "ssh -o BatchMode=yes $JOPT \"$H\" \""
+      ++ "docker stop vllm_dsv41 2>/dev/null || true; "
       ++ "docker rm -f inkling-parent 2>/dev/null || true; "
       ++ "docker run -d --name inkling-parent --device nvidia.com/gpu=all --privileged --ipc=host --network host "
       ++ "-v $RH/models:/models -v $REM/out:/adapters "
@@ -144,7 +149,12 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "  if ! docker ps --format '\\{{.Names\\}}' | grep -q '^inkling-parent\\$'; then docker logs --tail 45 inkling-parent >&2; exit 1; fi; "
       ++ "  sleep 3; "
       ++ "done; exit 1\" >> \"$W/logs/04-publish-ca.out\" 2>> \"$W/logs/04-publish-ca.err\"; "
-      ++ "curl -sf http://127.0.0.1:18101/v1/models >> \"$W/logs/04-publish-ca.out\"; "
+      ++ "systemctl --user stop rsi-spark-tunnel-18101.service 2>/dev/null || true; "
+      ++ "systemctl --user reset-failed rsi-spark-tunnel-18101.service 2>/dev/null || true; "
+      ++ "systemd-run --user --unit=rsi-spark-tunnel-18101 --property=Restart=always --property=RestartSec=3s "
+      ++ "-- /run/current-system/sw/bin/ssh -N -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes "
+      ++ "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 $JOPT -L 127.0.0.1:18101:127.0.0.1:8101 \"$H\"; "
+      ++ "sleep 2; curl -sf http://127.0.0.1:18101/v1/models >> \"$W/logs/04-publish-ca.out\"; "
       ++ "printf '%s' \"$W\""
     ),
     L.shell 5 2400 (
@@ -152,7 +162,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "W=$(cat); "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" dev-preflight-and-eval --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" --model-id inkling-2-mini-thinkingless "
-      ++ "--effort minimal --max-tokens 4096 --workers 6 "
+      ++ "--effort minimal --max-tokens 4096 --workers 6 --force-eval-best "
       ++ "> \"$W/logs/05-eval.out\" 2> \"$W/logs/05-eval.err\"; "
       ++ "printf '%s' \"$W\""
     ),
