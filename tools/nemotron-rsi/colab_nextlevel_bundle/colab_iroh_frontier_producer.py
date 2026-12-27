@@ -318,7 +318,7 @@ def main() -> int:
         "elapsed_secs": round(time.perf_counter() - t0, 2),
         "families": verified_families,
     }
-    print(f"__GPU_POOL_RESULT__:{json.dumps(summary, sort_keys=True, ensure_ascii=True)}")
+    print(f"__RSI_DEV_RESULT__:{json.dumps(summary, sort_keys=True, ensure_ascii=True)}")
     return 0
 
 
