@@ -115,9 +115,12 @@ def main() -> int:
     orig_add_lora = ink_attn.add_linear_lora
 
     def _wrapped_attn_fwd(self: Any, *f_args: Any, **f_kwargs: Any) -> Any:
-        p_idx = f_kwargs.get("pass_idx", 0)
-        if p_idx is None and len(f_args) >= 6:
-            p_idx = f_args[5]
+        if "pass_idx" in f_kwargs:
+            p_idx = f_kwargs["pass_idx"]
+        elif len(f_args) >= 7:
+            p_idx = f_args[6]
+        else:
+            p_idx = 0
         capture_state["current_pass"] = int(p_idx or 0)
         if capture_state["enabled"]:
             pos_t = f_args[0] if len(f_args) >= 1 else f_kwargs.get("positions")
