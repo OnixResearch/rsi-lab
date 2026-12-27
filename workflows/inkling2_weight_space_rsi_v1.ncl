@@ -121,6 +121,7 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell 4 900 (
       L.prologue
       ++ "W=$(cat); "
+      ++ "if [ -f \"$W/ca_adapters_manifest.json\" ] && curl -sf http://127.0.0.1:18101/v1/models 2>/dev/null | grep -q 'ws_r4_s2p0_ctrl'; then printf '%s' \"$W\"; exit 0; fi; "
       ++ "H=\"${RSI_PARENT_HOST:?set RSI_PARENT_HOST}\"; "
       ++ "RH=\"${RSI_REMOTE_HOME:-/workspace}\"; "
       ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
@@ -157,12 +158,12 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "sleep 2; curl -sf http://127.0.0.1:18101/v1/models >> \"$W/logs/04-publish-ca.out\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 5 2400 (
+    L.shell 5 5400 (
       L.prologue
       ++ "W=$(cat); "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" dev-preflight-and-eval --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" --model-id inkling-2-mini-thinkingless "
-      ++ "--effort minimal --max-tokens 4096 --workers 6 --force-eval-best "
+      ++ "--effort minimal --max-tokens 4096 --workers 8 --force-eval-best "
       ++ "> \"$W/logs/05-eval.out\" 2> \"$W/logs/05-eval.err\"; "
       ++ "printf '%s' \"$W\""
     ),

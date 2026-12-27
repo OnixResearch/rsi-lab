@@ -419,10 +419,23 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
     eval_rows = _read_jsonl(ws / "eval_tasks.jsonl")
     hrcpt = json.loads((ws / "harvest_out" / "harvest_receipt.json").read_text(encoding="utf-8"))
 
-    # Screen strictly on DEV (all tasks!) against base G0_raw
+    # Screen strictly on DEV (all tasks!) against base G0_raw (with per-arm incremental checkpointing)
     t0_map = {r["task_id"]: bool(r["t0_ok"]) for r in dev_search["per_task"]}
+    arm_cache_path = ws / "ws_arm_cache.json"
+    arm_cache: dict[str, dict[str, Any]] = (
+        json.loads(arm_cache_path.read_text(encoding="utf-8")) if arm_cache_path.is_file() else {}
+    )
 
-    def _run_arm(model_id: str, rows: Sequence[Mapping[str, Any]], seed_base: int) -> tuple[list[bool], int, float]:
+    def _run_arm(
+        arm_cache_key: str,
+        model_id: str,
+        rows: Sequence[Mapping[str, Any]],
+        seed_base: int,
+    ) -> tuple[list[bool], int, float]:
+        if arm_cache_key in arm_cache and len(arm_cache[arm_cache_key].get("oks", [])) == len(rows):
+            rec = arm_cache[arm_cache_key]
+            print(f"[ws-eval] CACHE HIT {arm_cache_key}: {sum(rec['oks'])}/{len(rows)}", file=sys.stderr, flush=True)
+            return [bool(x) for x in rec["oks"]], int(rec["truncs"]), float(rec["secs"])
         t_arm = time.perf_counter()
 
         def _one(item: tuple[int, Mapping[str, Any]]) -> tuple[int, bool, bool]:
@@ -445,13 +458,21 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
             res = sorted(pool.map(_one, list(enumerate(rows))), key=lambda x: x[0])
         oks = [x[1] for x in res]
         truncs = sum(1 for x in res if x[2])
-        return oks, truncs, round(time.perf_counter() - t_arm, 2)
+        secs = round(time.perf_counter() - t_arm, 2)
+        arm_cache[arm_cache_key] = {"oks": oks, "truncs": truncs, "secs": secs}
+        _write_json(arm_cache_path, arm_cache)
+        print(
+            f"[ws-eval] DONE {arm_cache_key} ({model_id}): {sum(oks)}/{len(oks)} trunc={truncs} ({secs}s)",
+            file=sys.stderr,
+            flush=True,
+        )
+        return oks, truncs, secs
 
     dev_screen: list[dict[str, Any]] = []
     base_dev_oks = [t0_map[str(r["task_id"])] for r in dev_rows]
     for sc in hrcpt["scales"]:
         tag = str(sc["tag"])
-        oks, truncs, secs = _run_arm(tag, dev_rows, 202912270)
+        oks, truncs, secs = _run_arm(f"dev:{tag}", tag, dev_rows, 202912270)
         wins = sum(1 for c, b in zip(oks, base_dev_oks) if c and not b)
         losses = sum(1 for c, b in zip(oks, base_dev_oks) if (not c) and b)
         dev_screen.append(
@@ -495,9 +516,9 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
     ctrl_tag = f"{treat_tag}_ctrl"
 
     # Held-out EVAL (`G0_raw`, `WS_G1`, `WS_CTRL_ORTH`)
-    g0_eval, g0_tr, g0_s = _run_arm(args.model_id, eval_rows, 202912800)
-    ws_eval, ws_tr, ws_s = _run_arm(treat_tag, eval_rows, 202912800)
-    ct_eval, ct_tr, ct_s = _run_arm(ctrl_tag, eval_rows, 202912800)
+    g0_eval, g0_tr, g0_s = _run_arm("eval:G0_raw", args.model_id, eval_rows, 202912800)
+    ws_eval, ws_tr, ws_s = _run_arm(f"eval:{treat_tag}", treat_tag, eval_rows, 202912800)
+    ct_eval, ct_tr, ct_s = _run_arm(f"eval:{ctrl_tag}", ctrl_tag, eval_rows, 202912800)
 
     def _wl(a: Sequence[bool], b: Sequence[bool]) -> dict[str, Any]:
         w = sum(1 for x, y in zip(a, b) if x and not y)
@@ -529,8 +550,8 @@ def cmd_dev_preflight_and_eval(args: argparse.Namespace) -> int:
     anc_secs = 0.0
     for fn in ("anchor_gen1_tier1.jsonl", "anchor_gen2_tier2.jsonl"):
         arows = _read_jsonl(anc_dir / fn)
-        a_g0, _, s1 = _run_arm(args.model_id, arows, 202912900)
-        a_ws, _, s2 = _run_arm(treat_tag, arows, 202912900)
+        a_g0, _, s1 = _run_arm(f"anc:{fn}:G0_raw", args.model_id, arows, 202912900)
+        a_ws, _, s2 = _run_arm(f"anc:{fn}:{treat_tag}", treat_tag, arows, 202912900)
         anc_secs += s1 + s2
         awl = _wl(a_ws, a_g0)
         anchor_results.append(
