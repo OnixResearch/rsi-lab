@@ -136,7 +136,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "/models/inkling-2-mini-thinkingless --served-model-name inkling-2-mini-thinkingless "
       ++ "--host 127.0.0.1 --port 8101 --tensor-parallel-size 1 --max-model-len 16384 "
       ++ "--gpu-memory-utilization 0.85 --language-model-only --reasoning-parser inkling "
-      ++ "--enable-lora --max-lora-rank 8 --max-loras 8 --lora-dtype float32 "
+      ++ "--enable-lora --max-lora-rank 8 --max-loras 8 --lora-dtype bfloat16 "
       ++ "--lora-modules "
       ++ "ws_r4_s0p5=/adapters/ws_r4_s0p5/treatment "
       ++ "ws_r4_s0p5_ctrl=/adapters/ws_r4_s0p5/control "
