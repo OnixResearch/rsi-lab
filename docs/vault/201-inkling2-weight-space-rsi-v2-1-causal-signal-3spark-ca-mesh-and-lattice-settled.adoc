@@ -1,0 +1,43 @@
+= Vault Note 201: Zero-Gradient Closed-Form Weight-Space RSI `v2.1` (`optimizer_updates = 0`, `min_r_eff = 4.0`) — `+16.7pp` Held-Out Lift (`14/24 → 18/24`, `0` Cutoffs) & `+20.8pp` vs Orthogonal Control (`6W:1L`, `p = 0.0625`), `8/8` Strictly Held-Out Non-Forgetting, Plus 3-Spark Parallel Lattice `Merge("settled")` (`202b72c9`) & CA Feature Bank
+:toc:
+:sectnums:
+:date: 2026-12-27
+:scope: project:rsi-lab
+:commit_prereg: f24ee80e
+:commit_3spark: 00dcfc51
+:commit_lattice_upstream: 202b72c9
+
+== Summary
+
+Following our independent audit of `v1` (6 instrument fixes) and Stage-0 Adversarial Review (6 pre-GPU blockers resolved), we ran **`inkling2-weight-space-rsi-v2`** (clean `STOP_DEV_GOLDILOCKS` calibration at `max_tokens = 4096`, `12/24` Turn-0, `23/24` repair, `0.0s` EVAL) and **`inkling2-weight-space-rsi-v2-1`** (unified `max_tokens = 6144`, fresh `base_seed = 2026122703`, `0` overlap across `37,666` prior specs, `48/48` positive control, `0/48` stub kill control) on our new 6-family **Tier-3 Noble v3 Hard Systems-Kernel Benchmark** (`noble_v3_tier3_tasks.py`).
+
+In parallel while `v2.1` ran on Spark 1, we shipped all four infrastructure multipliers:
+1. Replicated `Ash-Eriga/Inkling-2-Mini-Thinkingless` (`19 GB` NVFP4) across all **3 DGX Sparks**.
+2. Landed native **`MergePolicy::Settled` (`"settled"`)** upstream in `OnixResearch/lattice` (`202b72c9`, `161/161` tests passed, `0` new `#[allow(...)]`) and adopted it end-to-end in our canonical 19-node 3-Spark parallel Lattice DAG `workflows/inkling2_weight_space_rsi_3spark.ncl` (`00dcfc51`, `lint: PASS (fatal=0, warnings=0)`).
+3. Built the **Noble Mantle CA Activation Feature Bank** (`ca_activation_bank.py`), wired Phase-2 **`CaEvalMemoCache`** + direct CA adapter materialization into `inkling_weight_space_stage.py` (`4ca50ab0`, `5/5` tests passing).
+4. Built and executed our **Antigravity `run_workflow` 4-Angle Parallel Specialist Auditor** (`agy_parallel_audit_workflow.py`) directly on `v2.1`.
+
+== Verified `v2.1` Outcomes (`ws_eval_receipt.json`, CA `dc7a3cf9…`, `4`-Angle Parallel Audit: `0` Blockers)
+
+1. **DEV Goldilocks & Pass-Aligned Full-Rank Closed-Form Edit (`optimizer_updates = 0`, `teacher_calls = 0`):**
+   * `DEV` search (`n = 24`): `15/24 (62.5%)` Turn-0, **`0/24 (0.0%)` truncations**, **`24/24 (100.0%)` autonomous self-repair**, **`9` clean non-empty contrastive pairs** (`0` dropped), **`23` balanced nullspace rows** (`15` solved DEV + `8/8` verified `anchor_gen1_tier1`; `anchor_gen2_tier2` strictly excluded `0%` from `X_zero`).
+   * Pass-aligned `(layer_id, pass_idx)` harvesting (`L0, L11, L12, L16, L17`, `max_comp_tokens = 192`): **`min_r_eff = 4.0`** across `15/15` treatment & control layers (`min s[3] = 3.639e-2`, zero rank collapse), `max |norm_ratio - 1| = 1.61e-9`, `max |cos_ec| = 4.69e-10`, trigger-norm preservation `<= 3.20e-9`.
+   * Unconfounded same-server `DEV` screen (`dev:G0_raw = 14/24, trunc=1`): `ws_r4_s0p15 = 11/24`, **`ws_r4_s0p35 = 17/24 (+3 net, 7W:4L, 0 truncs)` [selected]**, `ws_r4_s0p75 = 16/24 (+2 net, 6W:4L, 0 truncs)`.
+2. **Held-Out Unseen Tier-3 `EVAL` (`n = 24`) & Strictly Held-Out Retention:**
+   * `G0_raw`: **`14/24 (58.3%)`**, `0` truncations (`563.2s`)
+   * **`WS_G1` (`ws_r4_s0p35`, `422 KB` F32 rank-4 LoRA):** **`18/24 (75.0%)`**, **`0` truncations** (`592.1s`) — **`+4` net (`+16.7pp`, `7W:3L`, `p = 0.171875`, Lean-4 CA `rsi_paired_gate` `admit = true`)**
+   * `WS_CTRL_ORTH` (`ws_r4_s0p35_ctrl`, exact norm-matched orthogonal control): **`13/24 (54.2%)`**, `2` truncations (`681.1s`) — **`-1` net vs `G0_raw` (`3W:4L`, `p = 0.773438`, Lean-4 CA `admit = false`)**
+   * **Primary Causal Contrast (`WS_G1` vs `WS_CTRL_ORTH`):** **`+5` net (`+20.8pp`, `6W:1L`, `p = 0.0625`, Lean-4 CA `admit = true`)**
+   * **Retention Suites (`0` Regressions, `0` Truncations):**
+     - `anchor_gen1_tier1` (`in_sample_nullspace`): **`8/8 → 8/8` (`0L`, `0` truncs)**
+     - `anchor_gen2_tier2` (`held_out_unseen_retention`, `0%` in `X_zero`): **`8/8 → 8/8` (`0L`, `0` truncs)** — first verified **out-of-sample zero-forgetting** under live BF16 zero-gradient weight editing!
+3. **4-Angle Parallel `run_workflow` Audit & Honest Fail-Closed Verdict (`HOLD`):**
+   * `Math & SVD Integrity`: **`PASS`** (`0` mismatches, `14/14` CA blobs `blob_verified`, `4/4` certified Lean-4 kernels verified).
+   * `Split Hygiene & Leakage`: **`PASS`** (`0` blockers, `0` overlap across `37,666` prior specs, Pre-VAL Freeze verified, zero EVAL text inspected).
+   * `DAG & Custody` + `Stats & Governance`: **`WARN` (`0` blockers)** — compute caps satisfied (`dev_gpu_secs = 4,619.3s <= 5,400s`, `val_gpu_secs = 2,316.5s <= 3,600s`, all 3 Sparks restored to `vllm_dsv41`).
+   * **Why `HOLD` (Not Yet `WS_G1_PROMOTE`):** Properly held fail-closed because (a) `n = 24` left `WS_G1 vs WS_CTRL_ORTH` 1 win short of `p <= 0.05` (`p = 0.0625`) and `WS_G1 vs G0_raw` at `p = 0.172` (`3L > 1`), and (b) `WS_CTRL_ORTH` alone hit `2/24 (8.33% > 5%)` cutoffs. Scaling to **`n = 48–72` EVAL** across our new **3-Spark parallel DAG (`inkling2_weight_space_rsi_3spark.ncl`)** directly solves the `n = 24` power bottleneck in `~25 min` wall-clock!
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **Stacked 2nd-Gen `PROMOTE_META` (`M_0 → M_1 → M_2`)** + **1st Self-Hosted Noble Kernel Promotion (`skill_router_dot` `39 → 37` stmts, Gen-1)** + **All 5 Iroh CA Mesh Phases Live (`3,323+` Mantle CA roots)** + **Zero-Gradient Weight-Space RSI `v2.1` (`14/24 → 18/24` vs `13/24` orth control `6W:1L p=0.0625`, `8/8` strictly held-out non-forgetting, `0` audit blockers, `HOLD` on `n=24` power) + 3-Spark Parallel `Merge("settled")` Infrastructure Live** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: missing finally/settled cleanup merge policy -> FIXED upstream in 202b72c9 (MergePolicy::Settled, 161/161 tests) & adopted in 00dcfc51; vllm/vllm-openai:qwen4 vision encoder fails GB10 flash_attn_varlen_func (--language-model-only bypass) & --lora-dtype requires bfloat16/float16; kiln: kiln-fleet CLI EACCES on iroh-secret.key (MCP kiln_claims works); OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
