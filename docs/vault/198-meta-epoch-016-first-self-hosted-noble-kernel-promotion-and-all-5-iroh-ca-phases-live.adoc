@@ -1,0 +1,32 @@
+= Vault Note 198: FIRST Live Self-Hosted Noble Loop Kernel Pareto Promotion (`skill_router_dot`: `39 → 37` NSSA Stmts, Native ELF64 `.so` Admitted) + All 5 Iroh CA Store Mesh Phases Verified Live (`meta_epoch_016`)
+:toc:
+:sectnums:
+:date: 2026-12-27
+:scope: project:rsi-lab
+:commit_iroh_mesh: 7e4f54ba
+:commit_feeder_fix: a84b35e3
+
+== Summary
+
+* **Epoch:** `meta_epoch_016` (`open-ended-meta-rsi-ep16.service`, `16/16` typed Lattice Nickel DAG nodes, **`0` failures**, `2h 3m 55s` wall-clock, `teacher_calls = 0`, `0` blind Tier-3 lockbox calls wasted, `0.0` existing-campaign `α` spent).
+* **HISTORIC MILESTONE — First Live Self-Hosted Noble Loop Kernel Pareto Promotion (`skill_router_dot` Gen-0 `39` → Gen-1 `37` NSSA Statements):**
+  * Guided by our 8-turn `RejectComplexityRegression` Pareto loop, Nemotron-3.5 (`teacher_calls = 0`) autonomously evolved `crates/rsi-noble-core/kernels/rsi_skill_router_dot.noble.rs` strictly below the `39`-statement human baseline: **`nssa_stmt_count: 39 → 37` (`-2` statements)**, `nssa_branch_count = 3`, `regalloc_text_len = 300` bytes, `static_stack_bound_bytes = 96` bytes, **`16/16` native x86-64 CPU behavioral parity**, `@post ret >= -1`, **`status = evolved_and_hotswapped`**, **`admitted = true`**, **`generation = 1`**.
+  * **Cryptographically sealed in Noble Mantle CA Store & persisted in `ChampionState.meta_kernel_slots_blake3`:**
+    * `.rs`: `3b52940c688f6e2677f9cf25bff6dad440ef41f8ed7d69ca52445ba489694161`
+    * `.nssa`: `53c95ef0d0816ee0d2d879e1c1d575aaa54c92d86cac98b4a546893de2622fee`
+    * **ELF64 `.so`**: `53a5fdbc0fd31ea49fad04cbf4b31bb13d658d26d2c16083945345bed9ddd007`
+    * Manifest (`meta_kernel_slots_blake3`): `ce4e20b65e4ef5b99e967b2024c0c15b37e3b2d6ebda93c7bd1d35a9b0f3fb11`
+
+== All 5 Live Iroh CA Store `100×` Mesh Phases Verified End-to-End Together
+
+1. **Phase 1 (Live Iroh 1.5.0 QUIC Daemon):** `noble-iroh-store-daemon.service` (`status: daemon_running`, `endpoint_id = cdc0257301f18115…`), **`3,323` verified Noble Mantle CA Store `castore_roots`** (`mantle_bridge_export_blake3 = b5b7b768…`), **`302` cumulative autonomous families**.
+2. **Phase 2 (Global Deterministic BLAKE3 Eval Memoization):** Hit **`16/16 (100%)`** on rolling anchors (`hits = 16`, `misses = 105`, `total_indexed = 217`, `hit_rate = 13.22%`), cutting `val_gpu_secs` by **`-24.5%` (`2,070.9s → 1,564.7s`, `-8.4 min` saved)** with exact weights-hashed BLAKE3 keys.
+3. **Phase 3 (Live 3-Account Colab Pro → Sparks Frontier Gossip Pool):** `meta_epoch_016` pulled **`ca_pool_consumed = 8`** pre-verified Colab Pro families directly from `aspen3`'s Noble Mantle CA Store Frontier Pool in `< 1s` (`24` verified families total: `6` Noble + `18` Python), while Wave 2 of `iroh-colab-frontier-feeder` (`0/SUCCESS`, `41m 53s`) added **`+12` more verified families (`84` variants -> `16` fresh Colab families queued in the CA Pool for `ep17+`)**.
+4. **Phase 4 (Live Monotonic Meta Hot-Swap — Out-of-Sample `M_2` Defense):** Promoted stacked 2nd-gen **`M_2` (`80f45dfd…`, `meta_generation = 2`)** crushed its challenger **`5` vs `1` (`+4W:0L`, `12/20` vs `8/20`)** — back-to-back `5`-recovery epochs (`~3.6×` human-written `M_0`'s `1.38/epoch`).
+5. **Phase 5 (Single-Root Merkle Epoch Capsule + 2nd-Host Replica):** Sealed & verified `7/7` epoch artifacts (`779aa7da…`, 4 KiB Bao `9749e122…`) and replicated + SHA-256-verified onto Spark 1 (`gb10-node-2`, `REPLICATED_AND_VERIFIED`, `ee84c8c4…`).
+6. **DEV Per-Slot Preflight Gate & Diagnostic Catch:** Automatically pruned regressing Slot `9` (`1W:3L` on DEV -> `admitted = false`), yielding **`0` losses across all `5/5` EVAL contrasts** (`+1W:0L` vs `frozen_G0`, `+1W:0L` vs `placebo_shuffled`) and **`0` anchor losses (`8/8` + `4/8`)**. Fail-closed instrument gate caught `max_trunc_rate = 0.125` (`3/24` hitting `2048` tokens under `SS_SYSTEM_PROMPT`) -> clean `HOLD` (`0` lockbox wasted); next epoch (`meta_epoch_017`) can raise decode cap or tighten concise-code system prompt.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 2ND-GEN `PROMOTE_META` (`M_0 → M_1 → M_2`, `80f45dfd…`, defended `5` vs `1` OOS)** + **FIRST SELF-HOSTED NOBLE KERNEL PROMOTION (`skill_router_dot` `39 → 37` stmts, ELF `53a5fdbc…`, `generation = 1`)** + **All 5 Iroh CA Mesh Phases Verified Live (`3,323` Mantle CA roots, `302` families, `16` memo hits, `8` Colab pool consumed, `16` queued, Merkle capsule replicated to Spark 1)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: data-lab: lint-noble-sft is Noble-Rust-only; kiln: local daemon 127.0.0.1:8095 connection refused & swarm-news iroh connect timeout; OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
