@@ -165,6 +165,9 @@ def cmd_prep_split(args: argparse.Namespace) -> int:
     and unconsumed Colab Pro Python families in the live Noble Mantle Iroh CA Frontier Pool."""
     ws = Path(args.ws).resolve()
     ws.mkdir(parents=True, exist_ok=True)
+    if (ws / "dev_tasks.jsonl").is_file() and (ws / "eval_tasks.jsonl").is_file() and (ws / "split_summary.json").is_file():
+        print((ws / "split_summary.json").read_text(encoding="utf-8"))
+        return 0
 
     # 1. Fresh-seed Noble v3 Tier-2 (12 DEV + 12 EVAL, completely disjoint from v58/v59/anchors)
     corpus = t4.build_routed_skill_v4_corpus(
@@ -294,7 +297,7 @@ def cmd_dev_search(args: argparse.Namespace) -> int:
                 model_id=args.model_id,
                 system_prompt=sys_p,
                 user_prompt=rep_usr,
-                effort="medium" if turn >= 2 else args.effort,
+                effort=args.effort,
                 max_tokens=args.max_tokens,
                 temperature=temps[min(turn - 1, len(temps) - 1)],
                 seed=202912270 + idx * 17 + turn * 97,

@@ -48,7 +48,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/00-prep.out\" 2> \"$W/logs/00-prep.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 1 600 (
+    L.shell 1 900 (
       L.prologue
       ++ "W=$(cat); "
       ++ "H=\"${RSI_PARENT_HOST:?set RSI_PARENT_HOST}\"; "
@@ -61,8 +61,9 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "-v $RH/models:/models vllm/vllm-openai:qwen4 "
       ++ "/models/inkling-2-mini-thinkingless --served-model-name inkling-2-mini-thinkingless "
       ++ "--host 127.0.0.1 --port 8101 --tensor-parallel-size 1 --max-model-len 16384 "
-      ++ "--gpu-memory-utilization 0.85 --language-model-only --enforce-eager --reasoning-parser inkling; "
-      ++ "for i in \\$(seq 1 120); do "
+      ++ "--gpu-memory-utilization 0.85 --language-model-only --reasoning-parser inkling "
+      ++ "--speculative-config '{\\\"method\\\":\\\"dspark\\\",\\\"num_speculative_tokens\\\":7,\\\"draft_sample_method\\\":\\\"probabilistic\\\"}'; "
+      ++ "for i in \\$(seq 1 240); do "
       ++ "  if curl -sf http://127.0.0.1:8101/v1/models >/dev/null 2>&1; then exit 0; fi; "
       ++ "  if ! docker ps --format '\\{{.Names\\}}' | grep -q '^inkling-parent\\$'; then docker logs --tail 40 inkling-parent >&2; exit 1; fi; "
       ++ "  sleep 3; "
@@ -80,7 +81,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "W=$(cat); "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" dev-search --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" --model-id inkling-2-mini-thinkingless "
-      ++ "--effort minimal --max-tokens 4096 --repair-turns 4 --workers 4 "
+      ++ "--effort minimal --max-tokens 4096 --repair-turns 3 --workers 6 "
       ++ "> \"$W/logs/02-dev-search.out\" 2> \"$W/logs/02-dev-search.err\"; "
       ++ "printf '%s' \"$W\""
     ),
@@ -113,7 +114,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "\"$H:$REM/out/\" \"$W/harvest_out/\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 4 600 (
+    L.shell 4 900 (
       L.prologue
       ++ "W=$(cat); "
       ++ "H=\"${RSI_PARENT_HOST:?set RSI_PARENT_HOST}\"; "
@@ -129,7 +130,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "vllm/vllm-openai:qwen4 "
       ++ "/models/inkling-2-mini-thinkingless --served-model-name inkling-2-mini-thinkingless "
       ++ "--host 127.0.0.1 --port 8101 --tensor-parallel-size 1 --max-model-len 16384 "
-      ++ "--gpu-memory-utilization 0.85 --language-model-only --enforce-eager --reasoning-parser inkling "
+      ++ "--gpu-memory-utilization 0.85 --language-model-only --reasoning-parser inkling "
       ++ "--enable-lora --max-lora-rank 8 --max-loras 8 --lora-dtype float32 "
       ++ "--lora-modules "
       ++ "ws_r4_s0p5=/adapters/ws_r4_s0p5/treatment "
@@ -138,7 +139,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "ws_r4_s1p0_ctrl=/adapters/ws_r4_s1p0/control "
       ++ "ws_r4_s2p0=/adapters/ws_r4_s2p0/treatment "
       ++ "ws_r4_s2p0_ctrl=/adapters/ws_r4_s2p0/control; "
-      ++ "for i in \\$(seq 1 120); do "
+      ++ "for i in \\$(seq 1 240); do "
       ++ "  if curl -sf http://127.0.0.1:8101/v1/models >/dev/null 2>&1; then exit 0; fi; "
       ++ "  if ! docker ps --format '\\{{.Names\\}}' | grep -q '^inkling-parent\\$'; then docker logs --tail 45 inkling-parent >&2; exit 1; fi; "
       ++ "  sleep 3; "
@@ -151,7 +152,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "W=$(cat); "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" dev-preflight-and-eval --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" --model-id inkling-2-mini-thinkingless "
-      ++ "--effort minimal --max-tokens 4096 --workers 4 "
+      ++ "--effort minimal --max-tokens 4096 --workers 6 "
       ++ "> \"$W/logs/05-eval.out\" 2> \"$W/logs/05-eval.err\"; "
       ++ "printf '%s' \"$W\""
     ),
