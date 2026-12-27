@@ -119,8 +119,14 @@ def main() -> int:
         capture_state["current_pass"] = int(p_idx or 0)
         return orig_attn_fwd(self, *f_args, **f_kwargs)
 
-    def _wrapped_add_lora(layer_mod: Any, out: torch.Tensor, inp: torch.Tensor) -> None:
-        orig_add_lora(layer_mod, out, inp)
+    def _wrapped_add_lora(
+        layer_mod: Any,
+        out: torch.Tensor,
+        inp: torch.Tensor,
+        *extra_args: Any,
+        **extra_kwargs: Any,
+    ) -> None:
+        orig_add_lora(layer_mod, out, inp, *extra_args, **extra_kwargs)
         if not capture_state["enabled"]:
             return
         lid = getattr(layer_mod, "_ws_layer_id", None)
