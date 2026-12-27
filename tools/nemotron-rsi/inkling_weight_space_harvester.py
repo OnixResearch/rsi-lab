@@ -10,8 +10,9 @@ during single-token prefill passes (`SamplingParams(max_tokens=1)`):
   - Positive pairs: DEV tasks where `G0` failed Turn-0 (`turn0_rejected`) and recovered via verifier
     repair (`verified_fix`). Steering target `dY_pos = mu(Y_fix) - Y_rej` on `X_rej` completion tokens
     (and decision boundary tokens) pushes `attn.wo_ud` away from the failing trajectory toward the fix.
-  - Nullspace states `X_zero`: Turn-0-solved DEV tasks + rolling anchor tasks (`anchor_gen1_tier1`,
-    `anchor_gen2_tier2`), projected into the ridge nullspace so already-mastered skills suffer minimal drift.
+  - Nullspace states `X_zero`: Turn-0-solved DEV tasks + in-sample rolling anchor suite (`anchor_gen1_tier1`
+    with verified completions; `anchor_gen2_tier2` is strictly held out from `X_zero`), projected into the
+    ridge nullspace so already-mastered skills suffer minimal drift.
 
 Solves exact closed-form ridge + nullspace rank-`r` updates via `weight_space_rsi.py` for each requested
 scale (e.g. `0.5, 1.0, 2.0`), exporting PEFT/vLLM-compatible `treatment/` and exact norm-matched
@@ -75,7 +76,8 @@ def main() -> int:
     ap.add_argument("--rank", type=int, default=4)
     ap.add_argument("--lam", type=float, default=0.05)
     ap.add_argument("--zero-weight", type=float, default=2.0)
-    ap.add_argument("--scales", default="0.5,1.0,2.0")
+    ap.add_argument("--scales", default="0.15,0.35,0.75")
+    ap.add_argument("--min-pairs", type=int, default=4)
     ap.add_argument("--max-comp-tokens", type=int, default=96)
     ap.add_argument("--effort", default="minimal")
     ap.add_argument("--max-model-len", type=int, default=8192)
@@ -189,7 +191,8 @@ def main() -> int:
 
     sp_one = SamplingParams(max_tokens=1, temperature=0.0)
 
-    def _prefill_and_capture(prompt_text: str, completion_text: str) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    def _prefill_and_capture(prompt_text: str, completion_text: str) -> dict[int, dict[int, tuple[np.ndarray, np.ndarray]]]:
+        """Return `{layer_id: {pass_idx: (x_np, y_np)}}` strictly grouped by recurrent pass index."""
         p_ids = tokenizer.encode(prompt_text, add_special_tokens=False)
         full_text = prompt_text + completion_text
         f_ids = tokenizer.encode(full_text, add_special_tokens=False)
@@ -204,14 +207,20 @@ def main() -> int:
             llm.generate([{"prompt_token_ids": f_ids}], sp_one, use_tqdm=False)
         finally:
             capture_state["enabled"] = False
-        out_map: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        out_map: dict[int, dict[int, tuple[np.ndarray, np.ndarray]]] = {}
         for lid, chunks in capture_state["by_layer"].items():
-            xs = np.concatenate([c[0] for c in chunks], axis=0)
-            ys = np.concatenate([c[1] for c in chunks], axis=0)
-            out_map[lid] = (xs, ys)
+            by_pass: dict[int, tuple[list[np.ndarray], list[np.ndarray]]] = {}
+            for x_arr, y_arr, p_idx in chunks:
+                xs_l, ys_l = by_pass.setdefault(int(p_idx), ([], []))
+                xs_l.append(x_arr)
+                ys_l.append(y_arr)
+            out_map[lid] = {
+                p_idx: (np.concatenate(xs_l, axis=0), np.concatenate(ys_l, axis=0))
+                for p_idx, (xs_l, ys_l) in sorted(by_pass.items())
+            }
         return out_map
 
-    # 1. Harvest paired positive contrastive states `(X_rej -> dY = mu(Y_fix) - Y_rej)`
+    # 1. Harvest paired positive contrastive states strictly aligned per `(layer, pass_idx)`
     x_pos_by_layer: dict[int, list[np.ndarray]] = {lid: [] for lid in target_layers}
     dy_pos_by_layer: dict[int, list[np.ndarray]] = {lid: [] for lid in target_layers}
     pairs_used = 0
@@ -228,20 +237,23 @@ def main() -> int:
         if not all(lid in fix_caps and lid in rej_caps for lid in target_layers):
             continue
         for lid in target_layers:
-            x_f, y_f = fix_caps[lid]
-            x_r, y_r = rej_caps[lid]
-            # Position-invariant contrastive target: steer every failing-trajectory token state
-            # toward the verified fix's layer output centroid (`mu(Y_fix) - mu(Y_rej)`), PLUS
-            # exact aligned boundary difference at the first diverging tokens!
-            mu_fix = np.mean(y_f, axis=0, keepdims=True)
-            mu_rej = np.mean(y_r, axis=0, keepdims=True)
-            shift = mu_fix - mu_rej  # [1, d_out]
-            dy_r = np.repeat(shift, x_r.shape[0], axis=0)
-            x_pos_by_layer[lid].append(x_r)
-            dy_pos_by_layer[lid].append(dy_r)
+            common_passes = sorted(set(fix_caps[lid].keys()) & set(rej_caps[lid].keys()))
+            for p_idx in common_passes:
+                _x_f, y_f = fix_caps[lid][p_idx]
+                x_r, y_r = rej_caps[lid][p_idx]
+                # Stage-0 Blocker #3 Fix: Align tokens strictly within the SAME pass_idx (zero Pass-1/Pass-2 mixing!)
+                mu_fix = np.mean(y_f, axis=0, keepdims=True)
+                mu_rej = np.mean(y_r, axis=0, keepdims=True)
+                shift = mu_fix - mu_rej  # [1, d_out]
+                dy_r = np.repeat(shift, x_r.shape[0], axis=0)
+                m_align = min(int(y_f.shape[0]), int(y_r.shape[0]))
+                if m_align > 0:
+                    dy_r[:m_align] = 0.5 * (y_f[:m_align] - y_r[:m_align]) + 0.5 * shift
+                x_pos_by_layer[lid].append(x_r)
+                dy_pos_by_layer[lid].append(dy_r)
         pairs_used += 1
 
-    # 2. Harvest nullspace states `X_zero` from already-solved DEV tasks + rolling anchors
+    # 2. Harvest nullspace states `X_zero` from already-solved DEV tasks + in-sample anchor (`anchor_gen1_tier1`)
     x_zero_by_layer: dict[int, list[np.ndarray]] = {lid: [] for lid in target_layers}
     null_used = 0
     for row in null_rows:
@@ -253,17 +265,19 @@ def main() -> int:
         if not all(lid in caps for lid in target_layers):
             continue
         for lid in target_layers:
-            x_zero_by_layer[lid].append(caps[lid][0])
+            for p_idx in sorted(caps[lid].keys()):
+                x_zero_by_layer[lid].append(caps[lid][p_idx][0])
         null_used += 1
 
-    if pairs_used == 0:
+    if pairs_used < int(args.min_pairs):
         raise RuntimeError(
-            f"E_WS_ZERO_HARVESTED_PAIRS: no valid contrastive pairs harvested "
+            f"E_WS_INSUFFICIENT_PAIRS: harvested {pairs_used} pairs < min_pairs={args.min_pairs} "
             f"(hook_calls={capture_state['hook_calls']}, tagged={tagged_layers}, pairs_in={len(pair_rows)})"
         )
 
     # 3. Solve exact closed-form ridge + nullspace rank-r edits (`optimizer_updates = 0`) for each scale
     scale_receipts: list[dict[str, Any]] = []
+    min_r_eff_seen = float(args.rank)
     for sc in scales:
         edits: list[wsr.LayerWeightEdit] = []
         for lid in target_layers:
@@ -282,6 +296,7 @@ def main() -> int:
                 scale=sc,
                 control_seed=20261227 + lid * 97,
             )
+            min_r_eff_seen = min(min_r_eff_seen, float(ed.metrics.get("r_eff", 0.0)))
             edits.append(ed)
         tag = f"ws_r{args.rank}_s{str(sc).replace('.', 'p')}"
         rcpt = wsr.export_weight_space_lora_pair(
@@ -303,11 +318,19 @@ def main() -> int:
         rcpt["tag"] = tag
         scale_receipts.append(rcpt)
 
+    req_rank = min(int(args.rank), pairs_used)
+    if min_r_eff_seen < float(req_rank):
+        raise RuntimeError(
+            f"E_WS_RANK_COLLAPSE: min_r_eff={min_r_eff_seen} < required {req_rank} "
+            f"(pairs_used={pairs_used}, rank={args.rank})"
+        )
+
     summary = {
-        "schema": "rsi_lab.inkling_weight_space_harvest.v1",
+        "schema": "rsi_lab.inkling_weight_space_harvest.v2",
         "optimizer_updates": 0,
         "pairs_used": pairs_used,
         "null_used": null_used,
+        "min_r_eff": round(min_r_eff_seen, 4),
         "target_layers": target_layers,
         "rank": args.rank,
         "lam": args.lam,

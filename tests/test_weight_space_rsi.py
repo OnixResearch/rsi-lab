@@ -14,7 +14,9 @@ TOOLS_DIR = REPO_ROOT / "tools" / "nemotron-rsi"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import inkling_weight_space_stage as iws  # noqa: E402
 import iroh_ca_mesh as icm  # noqa: E402
+import noble_v3_tier3_tasks as nv3_t3  # noqa: E402
 import weight_space_rsi as wsr  # noqa: E402
 
 
@@ -109,6 +111,56 @@ class TestWeightSpaceRsi(unittest.TestCase):
             )
             self.assertIn("adapter_model.safetensors", rest["restored_files"])
             self.assertIn("adapter_config.json", rest["restored_files"])
+
+    def test_v2_audit_fix_non_empty_pair_filter_and_multirank_steering(self) -> None:
+        # Audit Fix #1: Reject empty/truncated/identical Turn-0 pairs
+        ok1, r1 = iws._is_valid_contrastive_pair(
+            g0_truncated=True, gr_truncated=False, code0="pub fn foo() -> i64 { return 0i64; }", coder="pub fn foo() -> i64 { return 1i64; }"
+        )
+        self.assertFalse(ok1)
+        self.assertEqual(r1, "dropped_turn0_truncated")
+
+        ok2, r2 = iws._is_valid_contrastive_pair(
+            g0_truncated=False, gr_truncated=False, code0="", coder="pub fn foo() -> i64 { return 1i64; }"
+        )
+        self.assertFalse(ok2)
+        self.assertEqual(r2, "dropped_turn0_empty_code")
+
+        ok3, r3 = iws._is_valid_contrastive_pair(
+            g0_truncated=False, gr_truncated=False, code0="pub fn foo() -> i64 { return 0i64; }", coder="pub fn foo() -> i64 { return 1i64; }"
+        )
+        self.assertTrue(ok3)
+        self.assertEqual(r3, "ok")
+
+        # Audit Fix #2: Multi-pair aligned deltas produce full rank (r_eff == 4, NOT rank-1 collapse)
+        rng = np.random.default_rng(12345)
+        x_pos = rng.standard_normal((64, 48))
+        y_fix = rng.standard_normal((64, 32))
+        y_rej = rng.standard_normal((64, 32))
+        shift = np.mean(y_fix, axis=0, keepdims=True) - np.mean(y_rej, axis=0, keepdims=True)
+        dy_pos = 0.5 * (y_fix - y_rej) + 0.5 * shift
+        ed = wsr.solve_closed_form_weight_edit(
+            layer_key="model.llm.layers.11.attn.wo_ud",
+            x_pos=x_pos,
+            dy_pos=dy_pos,
+            rank=4,
+            lam=0.05,
+        )
+        self.assertEqual(ed.metrics["r_eff"], 4.0)
+        sv = np.linalg.svd(ed.delta_w(), compute_uv=False)[:4]
+        self.assertGreater(sv[3] / sv[0], 0.1)
+
+    def test_v2_tier3_split_disjoint_and_positive_control(self) -> None:
+        dev, ev = nv3_t3.build_tier3_split(base_seed=2026122799, dev_per_family=1, eval_per_family=1)
+        self.assertEqual(len(dev), 6)
+        self.assertEqual(len(ev), 6)
+        self.assertEqual(len({r["prompt_sha256"] for r in dev} & {r["prompt_sha256"] for r in ev}), 0)
+        self.assertEqual(len({r["task_id"] for r in dev} & {r["task_id"] for r in ev}), 0)
+        noble_bin = Path.home() / ".local" / "bin" / "noble-rust-to-nssa"
+        if noble_bin.is_file():
+            for row in dev:
+                ok, err, _ = iws._eval_task(row, f"```rust\n{row['ref_code']}\n```", noble_bin=str(noble_bin))
+                self.assertTrue(ok, f"Tier-3 positive control failed on {row['task_id']}: {err}")
 
 
 if __name__ == "__main__":
