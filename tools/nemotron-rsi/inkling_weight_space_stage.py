@@ -107,7 +107,7 @@ def _call_chat(
         method="POST",
     )
     t0 = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=300.0) as resp:
+    with urllib.request.urlopen(req, timeout=900.0) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     dt = time.perf_counter() - t0
     choice = data["choices"][0]
