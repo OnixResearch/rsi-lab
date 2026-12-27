@@ -181,7 +181,7 @@ def cmd_prep_split(args: argparse.Namespace) -> int:
     )
     dev_rows: list[dict[str, Any]] = []
     eval_rows: list[dict[str, Any]] = []
-    for split_out, src_tasks in ((dev_rows, corpus.g2_train_48), (eval_rows, corpus.eval_tier2_48)):
+    for split_out, src_tasks in ((dev_rows, corpus.dev_search_g2_40), (eval_rows, corpus.eval_tier2_48)):
         for t in src_tasks:
             split_out.append(
                 {
