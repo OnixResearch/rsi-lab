@@ -134,7 +134,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "RH=\"${RSI_REMOTE_HOME:-/workspace}\"; "
       ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
       ++ "REM=\"$RH/nemotron-rsi-work/inkling_ws_3spark\"; "
-      ++ "ssh -o BatchMode=yes $JOPT \"$H\" \"docker rm -f inkling-parent 2>/dev/null || true; mkdir -p $REM/code $REM/data $REM/out\"; "
+      ++ "ssh -o BatchMode=yes $JOPT \"$H\" \"docker rm -f inkling-parent >/dev/null 2>&1 || true; mkdir -p $REM/code $REM/data $REM/out\"; "
       ++ "rsync -az -e \"ssh -o BatchMode=yes $JOPT\" \"$RSI/weight_space_rsi.py\" \"$RSI/inkling_weight_space_harvester.py\" \"$H:$REM/code/\"; "
       ++ "rsync -az -e \"ssh -o BatchMode=yes $JOPT\" \"$W/dev_pairs.jsonl\" \"$W/dev_nullspace.jsonl\" \"$H:$REM/data/\"; "
       ++ "ssh -o BatchMode=yes $JOPT \"$H\" \""
@@ -153,7 +153,7 @@ let L = import "./lib/rsi_lattice.ncl" in
     ),
     L.shell 5 900 (
       L.prologue
-      ++ "W=$(cat); "
+      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; "
       ++ "RH=\"${RSI_REMOTE_HOME:-/workspace}\"; "
       ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
       ++ "REM=\"$RH/nemotron-rsi-work/inkling_ws_3spark\"; "
@@ -192,20 +192,20 @@ let L = import "./lib/rsi_lattice.ncl" in
     ),
     L.shell 6 1800 (
       L.prologue
-      ++ "W=$(cat); MAXTOK=\"${RSI_WS_MAX_TOKENS:-6144}\"; "
+      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-8192}\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key dev:G0_raw --split dev --endpoint http://127.0.0.1:18101/v1 --model-id inkling-2-mini-thinkingless --max-tokens \"$MAXTOK\" --workers 16 > \"$W/logs/05-dev-s1.out\" 2> \"$W/logs/05-dev-s1.err\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key dev:ws_r4_s0p15 --split dev --endpoint http://127.0.0.1:18101/v1 --model-id ws_r4_s0p15 --max-tokens \"$MAXTOK\" --workers 16 >> \"$W/logs/05-dev-s1.out\" 2>> \"$W/logs/05-dev-s1.err\"; "
       ++ "printf 's1_ok'"
     ),
     L.shell 7 1800 (
       L.prologue
-      ++ "W=$(cat); MAXTOK=\"${RSI_WS_MAX_TOKENS:-6144}\"; "
+      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-8192}\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key dev:ws_r4_s0p35 --split dev --endpoint http://127.0.0.1:18102/v1 --model-id ws_r4_s0p35 --max-tokens \"$MAXTOK\" --workers 16 > \"$W/logs/05-dev-s2.out\" 2> \"$W/logs/05-dev-s2.err\"; "
       ++ "printf 's2_ok'"
     ),
     L.shell 8 1800 (
       L.prologue
-      ++ "W=$(cat); MAXTOK=\"${RSI_WS_MAX_TOKENS:-6144}\"; "
+      ++ "W=\"${RSI_INKLING_WS_DIR:?set RSI_INKLING_WS_DIR}\"; MAXTOK=\"${RSI_WS_MAX_TOKENS:-8192}\"; "
       ++ "python3 \"$RSI/inkling_weight_space_stage.py\" eval-single-arm --ws \"$W\" --arm-key dev:ws_r4_s0p75 --split dev --endpoint http://127.0.0.1:18103/v1 --model-id ws_r4_s0p75 --max-tokens \"$MAXTOK\" --workers 16 > \"$W/logs/05-dev-s3.out\" 2> \"$W/logs/05-dev-s3.err\"; "
       ++ "printf 's3_ok'"
     ),
