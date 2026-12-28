@@ -525,6 +525,36 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
                         checked_shells += 1
             self.assertGreaterEqual(checked_shells, 18, msg="expected >= 18 shell nodes syntax-checked")
 
+    def test_verify_peer_b1_parity_helper_calls_multi_spark_eval_correctly(self) -> None:
+        from types import SimpleNamespace
+
+        def _matching_gen(ep: str, mid: str, prompt: str, seed: int) -> Any:
+            return SimpleNamespace(token_ids=[1, 2, 3, seed % 10], finish_reason="stop")
+
+        def _drifting_gen(ep: str, mid: str, prompt: str, seed: int) -> Any:
+            tok = 99 if "18103" in ep else 1
+            return SimpleNamespace(token_ids=[tok, 2, 3], finish_reason="stop")
+
+        ok_peer = oems._verify_peer_b1_parity_or_none(
+            primary_endpoint="http://127.0.0.1:18101/v1",
+            peer_endpoint="http://127.0.0.1:18103/v1",
+            base_model_id="nemotron-3.5-lightning-30b-a3b-bf16",
+            probe_prompts=["p0", "p1"],
+            seed_base=100,
+            generate_fn=_matching_gen,
+        )
+        self.assertEqual(ok_peer, "http://127.0.0.1:18103/v1")
+
+        drift_peer = oems._verify_peer_b1_parity_or_none(
+            primary_endpoint="http://127.0.0.1:18101/v1",
+            peer_endpoint="http://127.0.0.1:18103/v1",
+            base_model_id="nemotron-3.5-lightning-30b-a3b-bf16",
+            probe_prompts=["p0", "p1"],
+            seed_base=100,
+            generate_fn=_drifting_gen,
+        )
+        self.assertIsNone(drift_peer)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -825,6 +825,37 @@ def cmd_commit_evolved_kernels(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_peer_b1_parity_or_none(
+    *,
+    primary_endpoint: str,
+    peer_endpoint: str,
+    base_model_id: str,
+    probe_prompts: Sequence[str],
+    seed_base: int,
+    generate_fn: Any = None,
+) -> str | None:
+    """Return `peer_endpoint` ONLY if it passes fail-closed B=1 token-ID parity with `primary_endpoint`."""
+    peer = str(peer_endpoint or "").strip()
+    if not peer or peer == str(primary_endpoint):
+        return None
+    if generate_fn is None:
+        def _gen(e: str, m: str, p: str, s: int) -> Any:
+            sss.reset_vllm_prefix_cache(e)
+            return sss._vllm_generate(e, m, p, temperature=0.0, max_tokens=resolve_meta_max_tokens(), seed=s)
+        generate_fn = _gen
+    try:
+        mse.verify_fleet_b1_parity(
+            endpoints=[str(primary_endpoint), peer],
+            base_model_id=base_model_id,
+            probe_prompts=list(probe_prompts),
+            generate_fn=generate_fn,
+            seed_base=seed_base,
+        )
+        return peer
+    except mse.MultiSparkError:
+        return None
+
+
 def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     """Causally evaluate `M_cand` vs `M_parent` on disjoint DEV-Meta Noble v3 repair tasks
     + commit any evolved Noble loop kernels through `rsi-noble-ca evolve-kernel`."""
@@ -907,24 +938,15 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
 
         endpoints = [str(args.endpoint)]
         peer_ep = str(getattr(args, "peer_endpoint", "") or "").strip()
-        if peer_ep and peer_ep != str(args.endpoint):
-            # Fail-closed cross-host B=1 parity check before dispatching causal meta-gate to peer!
-            probe_prompts = [t.format_prompt() for t in meta_tasks[:2]]
-            try:
-                mse.verify_fleet_b1_parity(
-                    endpoints=[str(args.endpoint), peer_ep],
-                    model_id=st.base_model_id,
-                    prompts=probe_prompts,
-                    gen_fn=lambda e, m, p, s: sss._vllm_generate(
-                        e, m, p, temperature=0.0, max_tokens=resolve_meta_max_tokens(), seed=s
-                    ),
-                    reset_cache_fn=sss.reset_vllm_prefix_cache,
-                    seed_base=epoch_seed + 777,
-                )
-                endpoints.append(peer_ep)
-            except mse.MultiSparkError:
-                # Peer image/hardware drifted on B=1 parity -> stay strictly same-server on Spark 1!
-                pass
+        verified_peer = _verify_peer_b1_parity_or_none(
+            primary_endpoint=str(args.endpoint),
+            peer_endpoint=peer_ep,
+            base_model_id=st.base_model_id,
+            probe_prompts=[t.format_prompt() for t in meta_tasks[:2]],
+            seed_base=epoch_seed + 777,
+        )
+        if verified_peer:
+            endpoints.append(verified_peer)
 
         # Run 1 worker per endpoint (`B=1`) with explicit prefix-cache reset & alternating arm order
         # to eliminate both FP16 Mamba batch variance and warm-cache advantage for `M_cand`.
