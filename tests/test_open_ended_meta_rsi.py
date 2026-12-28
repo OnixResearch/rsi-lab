@@ -807,6 +807,7 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
         self.assertIn("ready_for_lockbox", dag_txt)
         self.assertIn("sft_n >= 2", dag_txt)
         self.assertIn("--eval-per-family", dag_txt)
+        self.assertIn("export RSI_TRAINER_DAEMON_DIR=", dag_txt)
 
 
 if __name__ == "__main__":
