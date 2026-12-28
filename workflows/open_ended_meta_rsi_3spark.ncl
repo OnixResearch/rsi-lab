@@ -46,20 +46,23 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell_node 10 "audit-frontier-novelty" 42 6 0,
     L.shell_node 11 "expand-router-and-split" 46 7 0,
     L.shell_node 12 "search-frontier" 50 8 0,
-    L.shell_node 13 "lint-noble-sft" 54 9 0,
-    L.shell_node 14 "train-epoch" 58 10 0,
-    L.shell_node 15 "eval-epoch" 62 11 0,
-    L.condition_node 16 "eval-lockbox-gate" 66 ["run_lockbox", "skip_lockbox"] 12 0,
-    L.shell_node 17 "seal-and-eval-t3-lockbox" 69 13 0,
-    L.shell_node 18 "skip-lockbox-noop" 73 13 1,
-    L.merge_node 19 "join-lockbox" 77 ["lockbox_branch", "skip_branch"] 14 0,
-    L.shell_node 20 "finalize-epoch" 80 15 0,
-    L.merge_node 21 "merge-settled-restore" 84 ["boot_done", "epoch_done"] 16 0,
-    L.shell_node 22 "restore-3spark-vllm-dsv41" 87 17 0,
+    L.condition_node 13 "search-repair-gate" 54 ["run_train", "stop_dev"] 9 0,
+    L.shell_node 14 "lint-noble-sft" 57 10 0,
+    L.shell_node 15 "train-epoch" 61 11 0,
+    L.shell_node 16 "eval-epoch" 65 12 0,
+    L.condition_node 17 "eval-lockbox-gate" 69 ["run_lockbox", "skip_lockbox"] 13 0,
+    L.shell_node 18 "seal-and-eval-t3-lockbox" 72 14 0,
+    L.shell_node 19 "skip-lockbox-noop" 76 14 1,
+    L.merge_node 20 "join-lockbox" 80 ["lockbox_branch", "skip_branch"] 15 0,
+    L.shell_node 21 "skip-train-no-repair-gain" 83 12 1,
+    L.merge_node 22 "join-train-or-stop" 87 ["train_branch", "stop_dev_branch"] 16 0,
+    L.shell_node 23 "finalize-epoch" 90 17 0,
+    L.merge_node 24 "merge-settled-restore" 94 ["boot_done", "epoch_done"] 18 0,
+    L.shell_node 25 "restore-3spark-vllm-dsv41" 97 19 0,
   ],
   edges = [
     { source = 1, target = 4 },
-    { source = 1, target = 84 }, # boot_done -> merge-settled-restore
+    { source = 1, target = 94 }, # boot_done -> merge-settled-restore
     # Fan out plan-epoch -> 5 parallel self-hosted meta/kernel branches!
     { source = 5, target = 8 },
     { source = 5, target = 12 },
@@ -78,17 +81,22 @@ let L = import "./lib/rsi_lattice.ncl" in
     { source = 39, target = 42 },
     { source = 43, target = 46 },
     { source = 47, target = 50 },
+    # Condition gate after search-frontier: skip train/eval when DEV search yields 0 new repair fixes!
     { source = 51, target = 54 },
-    { source = 55, target = 58 },
-    { source = 59, target = 62 },
-    { source = 63, target = 66 },
-    { source = 67, target = 69 },
-    { source = 68, target = 73 },
-    { source = 70, target = 77 },
-    { source = 74, target = 78 },
-    { source = 79, target = 80 },
-    { source = 81, target = 85 }, # epoch_done -> merge-settled-restore
-    { source = 86, target = 87 },
+    { source = 55, target = 57 }, # run_train -> lint-noble-sft
+    { source = 56, target = 83 }, # stop_dev -> skip-train-no-repair-gain
+    { source = 58, target = 61 },
+    { source = 62, target = 65 },
+    { source = 66, target = 69 },
+    { source = 70, target = 72 },
+    { source = 71, target = 76 },
+    { source = 73, target = 80 },
+    { source = 77, target = 81 },
+    { source = 82, target = 87 }, # train_branch -> join-train-or-stop
+    { source = 84, target = 88 }, # stop_dev_branch -> join-train-or-stop
+    { source = 89, target = 90 }, # join-train-or-stop -> finalize-epoch
+    { source = 91, target = 95 }, # epoch_done -> merge-settled-restore
+    { source = 96, target = 97 },
   ],
   configs = [
     # Node 0: Boot Sparks 1 & 3 (hot-LoRA Nemotron-3.5 vLLM) + Spark 2 (offline trainer daemon) in parallel!
@@ -315,6 +323,7 @@ let L = import "./lib/rsi_lattice.ncl" in
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" expand-router-and-split --ws \"$W\" "
+      ++ "--eval-per-family \"${RSI_EVAL_PER_FAMILY:-3}\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "> \"$W/logs/11-expand.out\" 2> \"$W/logs/11-expand.err\"; "
       ++ "printf '%s' \"$W\""
@@ -330,9 +339,13 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "--endpoint \"$RSI_PARENT_ENDPOINT\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "> \"$W/logs/12-search.out\" 2> \"$W/logs/12-search.err\"; "
-      ++ "printf '%s' \"$W\""
+      ++ "python3 -c 'import json,os,sys; d=json.load(open(sys.argv[1])); fixes=int(d.get(\"g_next_fix_rows\", (d.get(\"goldilocks\") or {}).get(\"missed_but_solvable\", 0))); sft_n=int(d.get(\"g_next_sft_rows\", 0)); allow=os.environ.get(\"RSI_ALLOW_ZERO_REPAIR_TRAIN\", \"0\") == \"1\"; print(\"RUN_TRAIN\" if ((fixes >= 1 and sft_n >= 2) or allow) else \"STOP_DEV_NO_REPAIR_GAIN\", end=\"\")' \"$W/search_frontier_summary.json\""
     ),
-    L.shell 13 120 (
+    L.condition 13 [
+      { label = "run_train", predicate = "eq:RUN_TRAIN" },
+      { label = "stop_dev", predicate = "ne:RUN_TRAIN" },
+    ],
+    L.shell 14 120 (
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "EP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"lockbox_epoch\"])' \"$W/epoch_plan.json\"); "
@@ -341,11 +354,11 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "\"${DATA_LAB_BIN:-$HOME/.local/bin/data-lab}\" lint-noble-sft "
       ++ "--input \"$W/sft_g_next_noble.jsonl\" --corpus-id \"open-ended-meta-ep-$EP\" "
       ++ "--out \"$W/sft_lint\" "
-      ++ "> \"$W/logs/13-sft-lint.out\" 2> \"$W/logs/13-sft-lint.err\"; "
-      ++ "else mkdir -p \"$W/sft_lint\"; echo '{\"verdict\":\"PASS_NO_NOBLE_ROWS\"}' > \"$W/logs/13-sft-lint.out\"; fi; "
+      ++ "> \"$W/logs/14-sft-lint.out\" 2> \"$W/logs/14-sft-lint.err\"; "
+      ++ "else mkdir -p \"$W/sft_lint\"; echo '{\"verdict\":\"PASS_NO_NOBLE_ROWS\"}' > \"$W/logs/14-sft-lint.out\"; fi; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 14 3600 (
+    L.shell 15 3600 (
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:?set RSI_CHAMPION_STATE_PATH}\"; "
@@ -354,10 +367,10 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" train-epoch --state-path \"$ST\" --ws \"$W\" "
       ++ "--remote-adapters-base \"${RSI_REMOTE_ADAPTERS_BASE:-$RSI_REMOTE_HOME/nemotron-rsi-work/open_ended_adapters}\" "
       ++ "--base-model-dir \"$RSI_BASE_MODEL_DIR\" "
-      ++ "> \"$W/logs/14-train.out\" 2> \"$W/logs/14-train.err\"; "
+      ++ "> \"$W/logs/15-train.out\" 2> \"$W/logs/15-train.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 15 4200 (
+    L.shell 16 5400 (
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:?set RSI_CHAMPION_STATE_PATH}\"; "
@@ -368,14 +381,14 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "--endpoint \"$RSI_PARENT_ENDPOINT\" "
       ++ "--remote-adapters-base \"${RSI_REMOTE_ADAPTERS_BASE:-$RSI_REMOTE_HOME/nemotron-rsi-work/open_ended_adapters}\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
-      ++ "> \"$W/logs/15-eval.out\" 2> \"$W/logs/15-eval.err\"; "
-      ++ "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); c=d.get(\"contrasts\",{}); anc_ok=all(int(a.get(\"paired_losses\",0))==0 for a in d.get(\"anchor_results\",[])); ok=bool(d.get(\"new_adapters\")) and anc_ok and int(d.get(\"think_hits\",0))==0 and float(d.get(\"max_trunc_rate\",1.0))<=0.05 and c.get(\"vs_parent\",{}).get(\"wins\",0)>c.get(\"vs_parent\",{}).get(\"losses\",0) and c.get(\"vs_frozen\",{}).get(\"wins\",0)>c.get(\"vs_frozen\",{}).get(\"losses\",0); print(\"RUN_LOCKBOX\" if ok else \"SKIP_LOCKBOX\", end=\"\")' \"$W/epoch_eval_receipt.json\""
+      ++ "> \"$W/logs/16-eval.out\" 2> \"$W/logs/16-eval.err\"; "
+      ++ "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(\"RUN_LOCKBOX\" if bool(d.get(\"ready_for_lockbox\", False)) else \"SKIP_LOCKBOX\", end=\"\")' \"$W/epoch_eval_receipt.json\""
     ),
-    L.condition 16 [
+    L.condition 17 [
       { label = "run_lockbox", predicate = "eq:RUN_LOCKBOX" },
       { label = "skip_lockbox", predicate = "ne:RUN_LOCKBOX" },
     ],
-    L.shell 17 3600 (
+    L.shell 18 3600 (
       L.prologue
       ++ "DEC=$(cat); test \"$DEC\" = \"RUN_LOCKBOX\"; "
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
@@ -384,32 +397,40 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "\"${ENVLAB_BIN:-$HOME/.local/bin/environment-lab}\" seal-noble-nssa-t3-epoch-lockbox "
       ++ "--lockbox-id \"open-ended-meta-ep-$EP\" --epoch \"$EP\" --cohorts \"${RSI_LOCKBOX_COHORTS:-4}\" "
       ++ "--population-dir \"$W/t3_lockbox/population\" --sealed-dir \"$W/t3_lockbox/sealed\" "
-      ++ "> \"$W/logs/17-lockbox.out\" 2> \"$W/logs/17-lockbox.err\"; "
+      ++ "> \"$W/logs/18-lockbox.out\" 2> \"$W/logs/18-lockbox.err\"; "
       ++ "\"${ENVLAB_BIN:-$HOME/.local/bin/environment-lab}\" export-noble-nssa-t3-epoch-tasks "
       ++ "--population-dir \"$W/t3_lockbox/population\" --out \"$W/t3_lockbox/public\" "
-      ++ ">> \"$W/logs/17-lockbox.out\" 2>> \"$W/logs/17-lockbox.err\"; "
+      ++ ">> \"$W/logs/18-lockbox.out\" 2>> \"$W/logs/18-lockbox.err\"; "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" eval-t3-lockbox --ws \"$W\" "
       ++ "--endpoint \"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\" "
       ++ "--envlab-bin \"${ENVLAB_BIN:-$HOME/.local/bin/environment-lab}\" "
-      ++ ">> \"$W/logs/17-lockbox.out\" 2>> \"$W/logs/17-lockbox.err\"; "
+      ++ ">> \"$W/logs/18-lockbox.out\" 2>> \"$W/logs/18-lockbox.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 18 30 (
+    L.shell 19 30 (
       L.prologue
       ++ "printf '%s' \"${RSI_OPEN_ENDED_WS_DIR:-}\""
     ),
-    L.merge 19 "first" ["lockbox_branch", "skip_branch"],
-    L.shell 20 120 (
+    L.merge 20 "first" ["lockbox_branch", "skip_branch"],
+    L.shell 21 60 (
+      L.prologue
+      ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
+      ++ "python3 \"$RSI/open_ended_rsi_stage.py\" skip-train-no-repair-gain --ws \"$W\" "
+      ++ "> \"$W/logs/21-skip-no-repair.out\" 2> \"$W/logs/21-skip-no-repair.err\"; "
+      ++ "printf '%s' \"$W\""
+    ),
+    L.merge 22 "first" ["train_branch", "stop_dev_branch"],
+    L.shell 23 120 (
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:?set RSI_CHAMPION_STATE_PATH}\"; "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" finalize-epoch --state-path \"$ST\" --ws \"$W\" "
-      ++ "> \"$W/logs/20-finalize.out\" 2> \"$W/logs/20-finalize.err\"; "
+      ++ "> \"$W/logs/23-finalize.out\" 2> \"$W/logs/23-finalize.err\"; "
       ++ "printf 'meta-epoch-done'"
     ),
-    L.merge 21 "settled" ["boot_done", "epoch_done"],
-    # Node 22: Unconditionally restore incumbent vllm_dsv41 on all 3 Sparks (unless RSI_KEEP_FLEET_WARM=1 AND epoch succeeded!)
-    L.shell 22 300 (
+    L.merge 24 "settled" ["boot_done", "epoch_done"],
+    # Node 25: Unconditionally restore incumbent vllm_dsv41 on all 3 Sparks (unless RSI_KEEP_FLEET_WARM=1 AND epoch succeeded!)
+    L.shell 25 300 (
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:-}\"; "
       ++ "if [ \"${RSI_KEEP_FLEET_WARM:-0}\" = \"1\" ] && [ -n \"$W\" ] && [ -f \"$W/epoch_final_verdict.json\" ]; then "

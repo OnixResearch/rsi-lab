@@ -190,8 +190,13 @@ def evolve_policy_genome(
             rep = _clamp_int(rep + 1, 1, 4)
         elif reason == "LOW_FRONTIER_SOLVE":
             rt = _clamp_int(rt + 1, 2, 6)
-            rtemp = _clamp(rtemp + 0.05, 0.75, 1.25)
+            # Keep repair temperature in the proven 1.05..1.10 sweet spot (avoid noisy 1.25 drift)
+            rtemp = _clamp(rtemp + 0.03, 0.75, 1.10)
             ftemp = _clamp(ftemp - 0.05, 0.75, 1.20)
+        elif reason == "STOP_DEV_NO_REPAIR_GAIN":
+            rt = _clamp_int(max(rt, 5), 2, 6)
+            rtemp = _clamp(0.5 * rtemp + 0.5 * 1.08, 0.90, 1.10)
+            ftemp = _clamp(ftemp + 0.03, 0.75, 1.15)
         elif reason == "FROZEN_TIE":
             steps = _clamp_int(steps + 1, 3, 7)
             lr = _clamp(lr * 1.10, 8.0e-5, 3.0e-4)

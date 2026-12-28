@@ -677,6 +677,137 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
         self.assertIn("dev_preflight_gpu_secs", src)
         self.assertIn('f"{rec.adapter_name}:{rec.manifest_sha256 or \'unhashed\'}"', src)
 
+    def test_ep23_stop_dev_no_repair_gain_eval_per_family_and_strict_lockbox_gate(self) -> None:
+        import os
+        from unittest import mock
+        import open_ended_rsi_stage as oers
+
+        # 1. PolicyGenome clamps repair_temp <= 1.10 on LOW_FRONTIER_SOLVE and STOP_DEV_NO_REPAIR_GAIN
+        pg = oel.PolicyGenome(repair_turns=6, repair_temp=1.25)
+        pg_low = oel.evolve_policy_genome(pg, outcome="HOLD", hold_reason="LOW_FRONTIER_SOLVE")
+        self.assertLessEqual(pg_low.repair_temp, 1.10)
+        pg_stop = oel.evolve_policy_genome(pg, outcome="HOLD", hold_reason="STOP_DEV_NO_REPAIR_GAIN")
+        self.assertLessEqual(pg_stop.repair_temp, 1.10)
+        self.assertGreaterEqual(pg_stop.repair_turns, 5)
+
+        # 2. skip-train-no-repair-gain + finalize-epoch isolated from live CA store,
+        # ignores/unlinks stale lockbox & train receipts, tracks DEV seconds & exposed manifests
+        with tempfile.TemporaryDirectory(prefix="oe_ep23_stop_") as td:
+            tdir = Path(td)
+            ws = tdir / "ws"
+            ws.mkdir()
+            ca_sd = tdir / "ca_store"
+            rpath = tdir / "router.json"
+            rpath.write_text('{"k": 2}\n', encoding="utf-8")
+            st_path = tdir / "state.json"
+            st = oel.ChampionState(
+                generation=2,
+                epoch_id="test_g2",
+                parent_state_sha256=None,
+                base_model_id="nemotron-3.5-lightning-30b-a3b-bf16",
+                router_path=str(rpath),
+                router_sha256=oel.sha256_file(rpath),
+                router_k=2,
+                adapter_registry=(),
+                anchor_suites=(),
+                exposed_spec_manifests=(),
+                lockbox_epoch_next=5,
+                policy_genome=oel.PolicyGenome(repair_turns=6, repair_temp=1.25),
+                history=(),
+                meta_generation=3,
+                meta_program_blake3="a" * 64,
+            ).save(st_path)
+            (ws / "epoch_plan.json").write_text(
+                json.dumps(
+                    {
+                        "epoch_index": 21,
+                        "epoch_id": "epoch_021_g3",
+                        "candidate_generation": 3,
+                        "lockbox_epoch": 5,
+                        "policy_genome": st.policy_genome.to_dict(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (ws / "frontier_dev.jsonl").write_text('{"task_id":"d0","spec":"s0"}\n', encoding="utf-8")
+            (ws / "frontier_eval.jsonl").write_text('{"task_id":"e0","spec":"s1"}\n', encoding="utf-8")
+            (ws / "search_frontier_summary.json").write_text('{"elapsed_secs": 123.5}\n', encoding="utf-8")
+            # Plant stale receipts that MUST be cleared/ignored on STOP_DEV_NO_REPAIR_GAIN!
+            (ws / "blind_t3_lockbox_receipt.json").write_text('{"replay_refused": true, "elapsed_secs": 999.0}\n', encoding="utf-8")
+            (ws / "train_epoch_receipt.json").write_text('{"elapsed_secs": 777.0}\n', encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"RSI_NOBLE_CA_STATE_DIR": str(ca_sd)}):
+                rc_skip = oers.main(["skip-train-no-repair-gain", "--ws", str(ws)])
+                self.assertEqual(rc_skip, 0)
+                self.assertFalse((ws / "blind_t3_lockbox_receipt.json").exists())
+                self.assertFalse((ws / "train_epoch_receipt.json").exists())
+                ev = json.loads((ws / "epoch_eval_receipt.json").read_text(encoding="utf-8"))
+                self.assertEqual(ev["early_stop_reason"], "STOP_DEV_NO_REPAIR_GAIN")
+                self.assertFalse(ev["ready_for_lockbox"])
+                self.assertEqual(ev["val_gpu_secs"], 0.0)
+
+                rc_fin = oers.main(["finalize-epoch", "--state-path", str(st_path), "--ws", str(ws)])
+                self.assertEqual(rc_fin, 0)
+                fv = json.loads((ws / "epoch_final_verdict.json").read_text(encoding="utf-8"))
+                self.assertEqual(fv["verdict"], "HOLD")
+                self.assertEqual(fv["hold_reason"], "STOP_DEV_NO_REPAIR_GAIN")
+                self.assertEqual(fv["next_lockbox_epoch"], 5)
+                self.assertTrue(fv["details"]["eval_skipped"])
+                self.assertEqual(fv["details"]["anchors_evaluated"], 0)
+                reloaded = oel.ChampionState.load(st_path, verify_files=True)
+                self.assertEqual(reloaded.meta_generation, 3)
+                self.assertLessEqual(reloaded.policy_genome.repair_temp, 1.10)
+                self.assertEqual(reloaded.history[-1].dev_gpu_secs, 123.5)
+                self.assertEqual(reloaded.history[-1].val_gpu_secs, 0.0)
+                self.assertIsNone(reloaded.history[-1].lockbox_epoch_used)
+                self.assertIn(str((ws / "frontier_dev.jsonl").resolve()), reloaded.exposed_spec_manifests)
+                self.assertIn(str((ws / "frontier_eval.jsonl").resolve()), reloaded.exposed_spec_manifests)
+                if nca.discover_rsi_noble_ca_bin():
+                    self.assertTrue(ca_sd.is_dir(), msg="isolated CA store should receive test blobs")
+
+        # 3. Verify strict pre-lockbox PROMOTE gate (`+2W:0L` -> HOLD/False, `5/5` `+5W:0L` -> PROMOTE/True)
+        g_under = oel.evaluate_cross_run_promotion_gate(
+            frontier_vs_parent=(2, 0),
+            frontier_vs_g0=(2, 0),
+            frontier_vs_frozen=(2, 0),
+            frontier_vs_pl_shuf=(4, 0),
+            frontier_vs_pl_wrong=(4, 0),
+            anchor_results=[],
+            ret_coding_losses=0,
+            oof_chat_losses=0,
+            ood_net_vs_g0=0,
+            max_trunc_rate=0.0,
+            think_hits=0,
+            lockbox_replay_refused=None,
+        )
+        self.assertEqual(g_under.verdict, "HOLD")
+        g_pass = oel.evaluate_cross_run_promotion_gate(
+            frontier_vs_parent=(5, 0),
+            frontier_vs_g0=(5, 0),
+            frontier_vs_frozen=(5, 0),
+            frontier_vs_pl_shuf=(5, 0),
+            frontier_vs_pl_wrong=(5, 0),
+            anchor_results=[],
+            ret_coding_losses=0,
+            oof_chat_losses=0,
+            ood_net_vs_g0=0,
+            max_trunc_rate=0.0,
+            think_hits=0,
+            lockbox_replay_refused=None,
+        )
+        self.assertEqual(g_pass.verdict, "PROMOTE")
+
+        # 4. Verify --eval-per-family & ready_for_lockbox & post-curation sft_n>=2 wired in CLI + 3-Spark DAG
+        parser = oers.build_parser()
+        ns = parser.parse_args(["expand-router-and-split", "--ws", "/tmp/ws", "--eval-per-family", "5"])
+        self.assertEqual(ns.eval_per_family, 5)
+        dag_txt = (REPO_ROOT / "workflows" / "open_ended_meta_rsi_3spark.ncl").read_text(encoding="utf-8")
+        self.assertIn("search-repair-gate", dag_txt)
+        self.assertIn("skip-train-no-repair-gain", dag_txt)
+        self.assertIn("ready_for_lockbox", dag_txt)
+        self.assertIn("sft_n >= 2", dag_txt)
+        self.assertIn("--eval-per-family", dag_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

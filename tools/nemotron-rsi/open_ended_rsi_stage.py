@@ -589,9 +589,13 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     if len(novel) < 8:
         raise oel.OpenEndedRsiError("E_TOO_FEW_NOVEL_TASKS", f"Only {len(novel)} novel frontier tasks (need >= 8)")
 
-    # Expand coherent parameterized skill families (Noble P_A/P_B + Python algo) into 3 DEV / 2 EVAL / 1 ANCHOR!
+    # Expand coherent parameterized skill families (Noble P_A/P_B + Python algo) into disjoint DEV / EVAL / ANCHOR splits!
     noble_bin = str(getattr(args, "noble_bin", DEFAULT_NOBLE_BIN))
     epoch_idx = int(plan["epoch_index"])
+    dev_per_family = 3
+    eval_per_family = max(2, min(6, int(getattr(args, "eval_per_family", 3))))
+    anchor_per_family = 1
+    total_variants_needed = dev_per_family + eval_per_family + anchor_per_family
     rng_fam = random.Random(20286000 + epoch_idx * 131)
     expanded_families: list[list[dict[str, Any]]] = []
     singleton_rows: list[dict[str, Any]] = []
@@ -602,20 +606,20 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     max_noble_fams = 4 if has_py_candidates else 8
     for row in novel:
         mod = str(row.get("modality", "noble_v3"))
-        if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= 7:
+        if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= total_variants_needed:
             if py_fam_count < 4:
-                expanded_families.append([dict(v) for v in row["family_variants"][:7]])
+                expanded_families.append([dict(v) for v in row["family_variants"][:total_variants_needed]])
                 py_fam_count += 1
             continue
         ref_src = str(row.get("ref_code_source") or "")
         if mod == "noble_v3" and ref_src and noble_fam_count < max_noble_fams:
-            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(7)]
+            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(total_variants_needed)]
             # Deduplicate pairs
             uniq_pairs: list[tuple[int, int]] = []
             for p in pairs:
                 if p not in uniq_pairs:
                     uniq_pairs.append(p)
-            while len(uniq_pairs) < 7:
+            while len(uniq_pairs) < total_variants_needed:
                 cand_p = (rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31))
                 if cand_p not in uniq_pairs:
                     uniq_pairs.append(cand_p)
@@ -626,7 +630,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 param_pairs=uniq_pairs,
             )
             verified_n_vars: list[dict[str, Any]] = []
-            if len(n_vars) == 7:
+            if len(n_vars) == total_variants_needed:
                 for vi, nv in enumerate(n_vars):
                     raw_syn = f"SPEC: {nv['spec']}\n```rust\n{nv['source']}\n```"
                     p_obj, _perr = oef.parse_noble_proposal(
@@ -645,8 +649,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                         vd["modality"] = "noble_v3"
                         vd["family_id"] = str(row.get("family_id") or row["task_id"])
                         verified_n_vars.append(vd)
-            if len(verified_n_vars) >= 7:
-                expanded_families.append(verified_n_vars[:7])
+            if len(verified_n_vars) >= total_variants_needed:
+                expanded_families.append(verified_n_vars[:total_variants_needed])
                 noble_fam_count += 1
                 continue
         singleton_rows.append(row)
@@ -656,7 +660,10 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     anc_rows: list[dict[str, Any]] = []
     if expanded_families:
         f_dev, f_eval, f_anc = oem.split_family_variants_disjoint(
-            expanded_families, dev_per_family=3, eval_per_family=3, anchor_per_family=1
+            expanded_families,
+            dev_per_family=dev_per_family,
+            eval_per_family=eval_per_family,
+            anchor_per_family=anchor_per_family,
         )
         dev_rows.extend(f_dev)
         eval_rows.extend(f_eval)
@@ -1078,7 +1085,9 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
         "elapsed_secs": round(time.perf_counter() - t0, 2),
         "goldilocks": band,
         "g_next_sft_rows": len(g_sft),
+        "g_next_fix_rows": sum(1 for r in g_sft if r.get("is_fix")),
         "frozen_sft_rows": len(f_sft),
+        "frozen_fix_rows": sum(1 for r in f_sft if r.get("is_fix")),
         "placebo_sft_rows": len(pl_sft),
         "frozen_turn0_hits": sum(1 for v in f_t0.values() if v),
         "frozen_repair_hits": sum(1 for v in f_rep.values() if v),
@@ -1166,13 +1175,13 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     )
 
     # Per-cluster specialist mode (mirrors v58/v59 G1/G2 winning architecture) when exp_router has >= 2
-    # qualified new slots with >= 2 DEV SFT rows each (capped at 3 specialists so total adapters <= 12 <= 16!).
+    # qualified new slots with >= 2 DEV SFT rows each (capped at 2 specialists -> max 5 jobs <= 7,200s DEV cap!).
     exp_router_path = ws / "router_expanded_prelim.json"
     dev_rows = _read_jsonl(ws / "frontier_dev.jsonl")
     raw_prompt_by_tid = {str(r.get("task_id", "")): str(r.get("prompt", "")) for r in dev_rows if r.get("task_id")}
     g_slot_buckets: dict[int, list[dict[str, Any]]] = {}
     f_slot_buckets: dict[int, list[dict[str, Any]]] = {}
-    max_sp = max(1, min(3, (16 - len(st.adapter_registry) - 1) // 2))
+    max_sp = max(1, min(2, (16 - len(st.adapter_registry) - 1) // 2))
     if exp_router_path.is_file() and dev_rows:
         exp_rtr = rsr.UnsupervisedSkillRouter.load(exp_router_path)
         new_slots = tuple(range(int(plan.get("router_k", st.router_k)), exp_rtr.k))
@@ -1808,6 +1817,39 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             }
         )
 
+    contrasts_dict = {
+        "vs_parent": _pair_wl(arm_pass["G_next"], arm_pass["G_parent"]),
+        "vs_g0": _pair_wl(arm_pass["G_next"], arm_pass["G0_raw"]),
+        "vs_frozen": _pair_wl(arm_pass["G_next"], arm_pass["frozen_G0"]),
+        "vs_pl_shuf": _pair_wl(arm_pass["G_next"], arm_pass["placebo_shuffled"]),
+        "vs_pl_wrong": _pair_wl(arm_pass["G_next"], arm_pass["placebo_wrong_route"]),
+    }
+    pre_lockbox_gate = oel.evaluate_cross_run_promotion_gate(
+        frontier_vs_parent=(int(contrasts_dict["vs_parent"]["wins"]), int(contrasts_dict["vs_parent"]["losses"])),
+        frontier_vs_g0=(int(contrasts_dict["vs_g0"]["wins"]), int(contrasts_dict["vs_g0"]["losses"])),
+        frontier_vs_frozen=(int(contrasts_dict["vs_frozen"]["wins"]), int(contrasts_dict["vs_frozen"]["losses"])),
+        frontier_vs_pl_shuf=(int(contrasts_dict["vs_pl_shuf"]["wins"]), int(contrasts_dict["vs_pl_shuf"]["losses"])),
+        frontier_vs_pl_wrong=(int(contrasts_dict["vs_pl_wrong"]["wins"]), int(contrasts_dict["vs_pl_wrong"]["losses"])),
+        anchor_results=[
+            oel.AnchorEvalResult(
+                suite_id=str(a["suite_id"]),
+                parent_passes=int(a["parent_passes"]),
+                candidate_passes=int(a["candidate_passes"]),
+                paired_wins=int(a["paired_wins"]),
+                paired_losses=int(a["paired_losses"]),
+                total_tasks=int(a["total_tasks"]),
+            )
+            for a in anchor_results
+        ],
+        ret_coding_losses=0,
+        oof_chat_losses=0,
+        ood_net_vs_g0=0,
+        max_trunc_rate=round(max_trunc, 4),
+        think_hits=think_hits,
+        lockbox_replay_refused=None,
+    )
+    ready_for_lockbox = bool(new_adapter_records and pre_lockbox_gate.verdict == "PROMOTE")
+
     ca_memo.flush()
     rcpt = {
         "epoch_id": epoch_id,
@@ -1825,13 +1867,10 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         "ca_eval_memo_stats": ca_memo.stats(),
         "trained_tags": sorted(trained_tags),
         "new_adapters": new_adapter_records,
-        "contrasts": {
-            "vs_parent": _pair_wl(arm_pass["G_next"], arm_pass["G_parent"]),
-            "vs_g0": _pair_wl(arm_pass["G_next"], arm_pass["G0_raw"]),
-            "vs_frozen": _pair_wl(arm_pass["G_next"], arm_pass["frozen_G0"]),
-            "vs_pl_shuf": _pair_wl(arm_pass["G_next"], arm_pass["placebo_shuffled"]),
-            "vs_pl_wrong": _pair_wl(arm_pass["G_next"], arm_pass["placebo_wrong_route"]),
-        },
+        "ready_for_lockbox": ready_for_lockbox,
+        "pre_lockbox_verdict": pre_lockbox_gate.verdict,
+        "pre_lockbox_hold_reason": pre_lockbox_gate.hold_reason,
+        "contrasts": contrasts_dict,
         "ca_paired_gate_receipts": ca_paired_gate_receipts,
         "arm_pass_counts": {k: sum(1 for x in v if x) for k, v in arm_pass.items()},
         "eval_total": len(eval_rows),
@@ -1874,6 +1913,7 @@ def cmd_eval_t3_lockbox(args: argparse.Namespace) -> int:
     cand_router = rsr.UnsupervisedSkillRouter.load(cand_rpath)
     lb_id = str(pub_data["lockbox_id"])
 
+    t0_lb = time.perf_counter()
     arm_codes: dict[str, dict[str, str]] = {}
     for arm_name, router, wrong in (
         ("G0_raw", None, False),
@@ -1922,10 +1962,58 @@ def cmd_eval_t3_lockbox(args: argparse.Namespace) -> int:
         "verdict_digest_sha256": agg.get("verdict_digest_sha256"),
         "in_family_net_vs_parent": int(c_in.get("net_gains", 0)),
         "ood_net_vs_g0": int(c_ood.get("net_gains", 0)),
+        "elapsed_secs": round(time.perf_counter() - t0_lb, 2),
         "raw_receipt": rcpt,
     }
     _write_json(ws / "blind_t3_lockbox_receipt.json", out)
     print(json.dumps({k: v for k, v in out.items() if k != "raw_receipt"}))
+    return 0
+
+
+def cmd_skip_train_no_repair_gain(args: argparse.Namespace) -> int:
+    """Emit a clean fail-closed zero-VAL receipt when DEV search yields zero new repaired solutions."""
+    ws = Path(args.ws).resolve()
+    plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
+    # Clear any stale receipts from an aborted prior attempt in this workspace
+    for stale in (ws / "blind_t3_lockbox_receipt.json", ws / "train_epoch_receipt.json"):
+        if stale.is_file():
+            stale.unlink()
+    zero_wl = {"wins": 0, "losses": 0}
+    rcpt = {
+        "epoch_id": str(plan["epoch_id"]),
+        "early_stop_reason": "STOP_DEV_NO_REPAIR_GAIN",
+        "ready_for_lockbox": False,
+        "pre_lockbox_verdict": "HOLD",
+        "pre_lockbox_hold_reason": "STOP_DEV_NO_REPAIR_GAIN",
+        "cluster_specialist": False,
+        "dual_specialist": False,
+        "admitted_new_slots": [],
+        "admitted_frozen_slots": [],
+        "dev_slot_preflight": {},
+        "frozen_dev_slot_preflight": {},
+        "dev_preflight_gpu_secs": 0.0,
+        "trained_tags": [],
+        "new_adapters": [],
+        "contrasts": {
+            "vs_parent": dict(zero_wl),
+            "vs_g0": dict(zero_wl),
+            "vs_frozen": dict(zero_wl),
+            "vs_pl_shuf": dict(zero_wl),
+            "vs_pl_wrong": dict(zero_wl),
+        },
+        "arm_pass_counts": {},
+        "eval_total": 0,
+        "anchor_results": [],
+        "ret_coding_losses": 0,
+        "oof_chat_losses": 0,
+        "ood_net_vs_g0": 0,
+        "max_trunc_rate": 0.0,
+        "think_hits": 0,
+        "winning_domains": [],
+        "val_gpu_secs": 0.0,
+    }
+    _write_json(ws / "epoch_eval_receipt.json", rcpt)
+    print(json.dumps(rcpt))
     return 0
 
 
@@ -1936,8 +2024,13 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     st = oel.ChampionState.load(state_path, verify_files=True)
     plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
     eval_rcpt = json.loads((ws / "epoch_eval_receipt.json").read_text(encoding="utf-8"))
+    early_stop = str(eval_rcpt.get("early_stop_reason") or "") == "STOP_DEV_NO_REPAIR_GAIN"
     lb_path = ws / "blind_t3_lockbox_receipt.json"
-    lb_rcpt = json.loads(lb_path.read_text(encoding="utf-8")) if lb_path.is_file() else None
+    lb_rcpt = (
+        None
+        if early_stop
+        else (json.loads(lb_path.read_text(encoding="utf-8")) if lb_path.is_file() else None)
+    )
 
     anchors = [
         oel.AnchorEvalResult(
@@ -1951,22 +2044,41 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
         for a in eval_rcpt.get("anchor_results", [])
     ]
     c = eval_rcpt["contrasts"]
-    summary = oel.evaluate_cross_run_promotion_gate(
-        frontier_vs_parent=(int(c["vs_parent"]["wins"]), int(c["vs_parent"]["losses"])),
-        frontier_vs_g0=(int(c["vs_g0"]["wins"]), int(c["vs_g0"]["losses"])),
-        frontier_vs_frozen=(int(c["vs_frozen"]["wins"]), int(c["vs_frozen"]["losses"])),
-        frontier_vs_pl_shuf=(int(c["vs_pl_shuf"]["wins"]), int(c["vs_pl_shuf"]["losses"])),
-        frontier_vs_pl_wrong=(int(c["vs_pl_wrong"]["wins"]), int(c["vs_pl_wrong"]["losses"])),
-        anchor_results=anchors,
-        ret_coding_losses=int(eval_rcpt.get("ret_coding_losses", 0)),
-        oof_chat_losses=int(eval_rcpt.get("oof_chat_losses", 0)),
-        ood_net_vs_g0=int(eval_rcpt.get("ood_net_vs_g0", 0)),
-        max_trunc_rate=float(eval_rcpt.get("max_trunc_rate", 0.0)),
-        think_hits=int(eval_rcpt.get("think_hits", 0)),
-        lockbox_replay_refused=(bool(lb_rcpt["replay_refused"]) if lb_rcpt else None),
-        lockbox_ood_net_vs_g0=(int(lb_rcpt["ood_net_vs_g0"]) if lb_rcpt else None),
-        lockbox_in_family_net_vs_parent=(int(lb_rcpt["in_family_net_vs_parent"]) if lb_rcpt else None),
-    )
+    if early_stop:
+        summary = oel.CrossRunPromotionSummary(
+            verdict="HOLD",
+            hold_reason="STOP_DEV_NO_REPAIR_GAIN",
+            frontier_all_5_pass=False,
+            anchor_all_pass=True,
+            retention_all_pass=True,
+            lockbox_ok=True,
+            details={
+                "p_values": {k: 1.0 for k in ("vs_parent", "vs_g0", "vs_frozen", "vs_pl_shuf", "vs_pl_wrong")},
+                "contrast_pass": {k: False for k in ("vs_parent", "vs_g0", "vs_frozen", "vs_pl_shuf", "vs_pl_wrong")},
+                "failing_anchors": [],
+                "instrument_ok": True,
+                "early_stop_reason": "STOP_DEV_NO_REPAIR_GAIN",
+                "eval_skipped": True,
+                "anchors_evaluated": 0,
+            },
+        )
+    else:
+        summary = oel.evaluate_cross_run_promotion_gate(
+            frontier_vs_parent=(int(c["vs_parent"]["wins"]), int(c["vs_parent"]["losses"])),
+            frontier_vs_g0=(int(c["vs_g0"]["wins"]), int(c["vs_g0"]["losses"])),
+            frontier_vs_frozen=(int(c["vs_frozen"]["wins"]), int(c["vs_frozen"]["losses"])),
+            frontier_vs_pl_shuf=(int(c["vs_pl_shuf"]["wins"]), int(c["vs_pl_shuf"]["losses"])),
+            frontier_vs_pl_wrong=(int(c["vs_pl_wrong"]["wins"]), int(c["vs_pl_wrong"]["losses"])),
+            anchor_results=anchors,
+            ret_coding_losses=int(eval_rcpt.get("ret_coding_losses", 0)),
+            oof_chat_losses=int(eval_rcpt.get("oof_chat_losses", 0)),
+            ood_net_vs_g0=int(eval_rcpt.get("ood_net_vs_g0", 0)),
+            max_trunc_rate=float(eval_rcpt.get("max_trunc_rate", 0.0)),
+            think_hits=int(eval_rcpt.get("think_hits", 0)),
+            lockbox_replay_refused=(bool(lb_rcpt["replay_refused"]) if lb_rcpt else None),
+            lockbox_ood_net_vs_g0=(int(lb_rcpt["ood_net_vs_g0"]) if lb_rcpt else None),
+            lockbox_in_family_net_vs_parent=(int(lb_rcpt["in_family_net_vs_parent"]) if lb_rcpt else None),
+        )
 
     next_policy = oel.evolve_policy_genome(
         st.policy_genome,
@@ -1979,13 +2091,15 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     dev_gpu_secs_total = float(eval_rcpt.get("dev_gpu_secs", 0.0))
     if dev_gpu_secs_total <= 0.0:
         dev_gpu_secs_total += float(eval_rcpt.get("dev_preflight_gpu_secs", 0.0))
-        for df in (
+        dev_stage_files = [
             ws / "meta_mutation_proposal.json",
             ws / "meta_eval_receipt.json",
             ws / "propose_frontier_summary.json",
             ws / "search_frontier_summary.json",
-            ws / "train_epoch_receipt.json",
-        ):
+        ]
+        if not early_stop:
+            dev_stage_files.append(ws / "train_epoch_receipt.json")
+        for df in dev_stage_files:
             if df.is_file():
                 try:
                     dev_gpu_secs_total += float(json.loads(df.read_text(encoding="utf-8")).get("elapsed_secs", 0.0))
@@ -1999,6 +2113,12 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                 except Exception:  # noqa: BLE001
                     pass
         dev_gpu_secs_total = round(dev_gpu_secs_total, 2)
+
+    val_gpu_secs_total = round(
+        float(eval_rcpt.get("val_gpu_secs", 0.0))
+        + (float(lb_rcpt.get("elapsed_secs", 0.0)) if lb_rcpt else 0.0),
+        2,
+    )
 
     entry = oel.EpochLedgerEntry(
         epoch_index=int(plan["epoch_index"]),
@@ -2019,7 +2139,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
         lockbox_in_family_net_vs_parent=(int(lb_rcpt["in_family_net_vs_parent"]) if lb_rcpt else None),
         lockbox_ood_net_vs_g0=(int(lb_rcpt["ood_net_vs_g0"]) if lb_rcpt else None),
         dev_gpu_secs=dev_gpu_secs_total,
-        val_gpu_secs=float(eval_rcpt.get("val_gpu_secs", 0.0)),
+        val_gpu_secs=val_gpu_secs_total,
         timestamp_utc=_utc_now(),
     )
 
@@ -2235,12 +2355,16 @@ def build_parser() -> argparse.ArgumentParser:
     ex = sub.add_parser("expand-router-and-split", help="Apply novelty audit, expand families & router K_t -> K_t+K_new with prior-safe margins")
     ex.add_argument("--ws", required=True)
     ex.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+    ex.add_argument("--eval-per-family", type=int, default=3)
 
     sf = sub.add_parser("search-frontier", help="Live multi-turn search for G_t and frozen_G0 on novel DEV frontier")
     sf.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
     sf.add_argument("--ws", required=True)
     sf.add_argument("--endpoint", required=True)
     sf.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+
+    sk = sub.add_parser("skip-train-no-repair-gain", help="Emit zero-VAL STOP_DEV_NO_REPAIR_GAIN receipt when DEV search yields 0 new fixes")
+    sk.add_argument("--ws", required=True)
 
     tr = sub.add_parser("train-epoch", help="Consolidate G_{t+1}, frozen_G0, and placebo_shuffled on trainer daemon")
     tr.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
@@ -2279,6 +2403,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_expand_router_and_split(args)
     if args.cmd == "search-frontier":
         return cmd_search_frontier(args)
+    if args.cmd == "skip-train-no-repair-gain":
+        return cmd_skip_train_no_repair_gain(args)
     if args.cmd == "train-epoch":
         return cmd_train_epoch(args)
     if args.cmd == "eval-epoch":
