@@ -1,0 +1,42 @@
+= Vault Note 203: Unattended 2-Epoch Zero-Human-Edit 3-Spark Parallel Self-Hosted Meta-RSI (`meta_epoch_017 → meta_epoch_018`) — First Stacked 3rd-Gen `PROMOTE_META` (`M_0 → M_1 → M_2 → M_3`, `+3W:0L`, `p = 0.125`), Live Self-Hosted `plan_training_recipe`, & `0%` Truncation in `ep18`
+:toc:
+:sectnums:
+:date: 2026-12-28
+:scope: project:rsi-lab
+:commit_prereg: f08cab5b
+:commit_launch: 7806072b
+
+== Summary
+
+Completed our first **unattended 2-epoch zero-human-edit 3-Spark parallel self-hosted Meta-RSI run (`meta_epoch_017 → meta_epoch_018`)** via our new 23-node typed Lattice Nickel DAG (`workflows/open_ended_meta_rsi_3spark.ncl`, powered by upstream `OnixResearch/lattice@5decafba` true parallel sibling execution + `202b72c9` `Merge("settled")` unconditional 3-Spark `vllm_dsv41` restoration).
+
+* **Total Execution:** **`46/46` (`23/23 + 23/23`) Lattice nodes `0/SUCCESS`** in **`3h 49m 28s`** (`teacher_calls = 0`, `0` blind Tier-3 lockbox verdicts wasted, `0.0` existing-campaign `α` spent, `cassette.json` recorded for both epochs, `vllm_dsv41` automatically restored across all 3 Sparks in `12.0s` at exit).
+* **Zero-Human Cross-Epoch Chaining:** `meta_epoch_017` promoted **`M_3`** (`de1d5625…`), sealed `ChampionState` (`58de5a2b…`) + Noble Mantle Iroh CA Store, kept the 3-Spark Nemotron fleet warm (`RSI_KEEP_FLEET_WARM=1`), and **`meta_epoch_018` immediately booted in `2.8s` (`0s` cold boot), inherited `M_3` automatically, ran all 4 parallel Noble kernels + `M_4` challenger, and finished `23/23` nodes with zero human edits.**
+
+== Verified Outcomes (`ChampionState.load(verify_files=True) == OK`)
+
+1. **HISTORIC MILESTONE — First Stacked 3rd-Generation Self-Hosted Meta-Code Promotion (`M_0 → M_1 → M_2 → M_3`) + OOS Defense:**
+   * **`meta_epoch_017` (`PROMOTE_META`):** AI-authored **`M_3`** (`de1d56252e0412fc…`, Bao `b3de285f…`, `1,095` AST nodes) crushed `M_2` (`80f45dfd…`) **`5/15` vs `2/15` recoveries (`+3W:0L`, `10/20` vs `7/20`, `p = 0.125`, `0` losses, Lean-4 CA `rsi_paired_gate: admit = true`)** under strict same-server `B = 1` alternating-order prefix-cache-reset evaluation (`dev_gpu_secs = 6,331.64s <= 7,200s`, `val_gpu_secs = 1,998.48s <= 7,200s`).
+   * **Live Iroh CA Monotonic Hot-Swap:** Promoted immediately to `meta_generation = 3` (`mantle/castore/3960a1c9…`, daemon `cdc02573…`).
+   * **`meta_epoch_018` (Out-of-Sample Defense — `HOLD_META`):** Inherited **`M_3`** defended its title out-of-sample against `M_4` challenger (`4236a632…`), winning **`5/17` vs `4/17` (`8/20` vs `7/20`, challenger `1W:2L`, `p = 0.875`, Lean-4 CA `admit = false`)** — back-to-back `5`-recovery epochs (`~3.6×` human-written `M_0`'s `1.38/epoch`).
+2. **First Live Self-Hosted Training-Recipe Execution (`plan_training_recipe`) Across 2 Epochs:**
+   * `M_3` autonomously authored and executed our new 6th fail-closed AST-sandboxed hook `plan_training_recipe(train_ctx)` live on Spark 2 (`--network none` warm trainer):
+     * `meta_epoch_017`: `lr = 1.01e-4`, `kl_beta = 0.018`, `grad_accum = 1`, `max_steps = 4`, `max_epochs = 1.01`, `lora_rank = 16` (`3` executed steps, `final_loss = 1.204`, `delta_frob = 0.898`).
+     * `meta_epoch_018`: `lr = 1.02e-4`, `kl_beta = 0.024`, `grad_accum = 1`, `max_steps = 4`, `max_epochs = 1.01`, `lora_rank = 16` (`4` executed steps, `final_loss = 1.021`, `delta_frob = 0.914`).
+3. **5-Way True Parallel Meta + 4-Kernel Noble Runtime Frontier (`OnixResearch/lattice@5decafba`):**
+   * All 4 Noble runtime kernels (`skill_router_dot` loaded from live Gen-1 `37`-stmt CA source for `K_1 → K_2`, plus `paired_gate`, `q16_gemv_relu`, `evidence_tlv_crc`) ran concurrently alongside `propose-meta-program` across Sparks 1 & 3 in `2.2–4.3 min` (`0` extra wall-clock seconds!). `skill_router_dot` remained at Gen-1 (`37` stmts, `ce4e20b6…`); `paired_gate` (`75` vs `73` stmts `@ct`) and `evidence_tlv_crc` (`78` vs `75` stmts) reached `16/16` CPU parity within `2–3` statements of Pareto admission.
+4. **Object-Level Weight RSI (`G_2 → G_3`) & Iroh CA Store Growth (`3,691` Roots):**
+   * **`meta_epoch_017` (`HOLD`, `INSTRUMENT_DEFECT`):** `ca_pool_consumed = 8`, `G_next 2/24` vs `G_parent 3/24` (`0W:1L`), beating `placebo_shuffled` (`1/24`, `+1W:0L`), **`0` anchor losses** (`8/8` Tier-1, `4/8` Tier-2), `max_trunc_rate = 0.0833`, `think_hits = 0`, `3,606` Mantle CA roots, Merkle capsule `5c6842ed6e0a…`.
+   * **`meta_epoch_018` (`HOLD`, `LOW_FRONTIER_SOLVE`):** `ca_pool_consumed = 4`, unified `4096` cap hit **`max_trunc_rate = 0.0` (`0/24` truncations!)**, **`think_hits = 0`**, **`0` anchor losses (`8/8` + `4/8`)**, **`16/16 (100%)` Phase-2 CA eval memo hits on anchors** (`733` indexed entries, `val_gpu_secs = 975.77s`, `dev_gpu_secs = 5,012.04s <= 7,200s`), `dev_slot_preflight` cleanly pruned regressing Slot 9 (`0W:1L` on DEV), yielding `6/24` across all arms (`0` losses on all `5/5` contrasts), **`3,691` verified Mantle CA roots**, Merkle capsule `e4a62ac0e98f…`.
+
+== Root-Cause Diagnosis for `G_2 → G_3` Unlock (`ep19+`)
+
+Two crisp, directly actionable root causes explain why `G_2 → G_3` held despite `M_3` winning `+3W:0L`:
+
+1. **Train/Eval System-Prompt Mismatch in `open_ended_rsi_stage.py`:** `train_epoch_manifest.json` passed Python-only `sst.SS_SYSTEM_PROMPT` (`"Emit ONLY a single clean... Python 3 function"`) even when consolidating 100% Noble v3 Rust-subset rows (`sft_g_next_noble.jsonl`), whereas `eval-epoch` prompts with `"You are an expert Noble v3 systems-kernel engineer..."`. Matching the Noble system prompt at train time aligns `open_ended_rsi_stage.py` with `v58`/`v59`.
+2. **Self-Authored `plan_training_recipe` Undertraining (`final_loss > 1.0`):** `M_3` chose conservative `max_steps = 4, lr = 1.01e-4, grad_accum = 1, max_epochs = 1.01` (`3–4` steps, `final_loss = 1.02–1.20` vs `ep16`'s `6` steps / `0.42` loss and `v58`'s `7` steps / `0.15` loss) because `M_3` was only causally gated on DEV-Meta repair recovery, not yet on DEV consolidation loss/recovery. Tightening `plan_training_recipe` lower bounds (`max_steps >= 6`, `max_epochs >= 2.0`) or gating `plan_training_recipe` on DEV consolidation loss fixes this cleanly.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_0 → M_1 → M_2 → M_3`, `de1d5625…`, `+3W:0L`, `p = 0.125`, defended `5 vs 4` OOS in `ep18`, live self-hosted `plan_training_recipe`)** + **1st Self-Hosted Noble Kernel Promotion (`skill_router_dot` Gen-1 `37` stmts)** + **Unattended 2-Epoch Zero-Human-Edit 3-Spark Parallel Lattice Run (`46/46` nodes `0/SUCCESS`, `3,691` Mantle CA roots, `0%` trunc in `ep18`, `vllm_dsv41` auto-restored)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: MergePolicy::Settled (202b72c9) and true parallel branch-frontier/sibling shell execution (5decafba) verified live across 46/46 nodes in ep17->ep18; kiln: aspen3 503 fleet_cluster_not_leader due to expired britton-desktop Tailscale node key (using spark-e442 jump host); OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
