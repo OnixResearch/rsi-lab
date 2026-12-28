@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -44,6 +45,17 @@ REPO_ROOT = _THIS_DIR.parents[1]
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
 DEFAULT_ENVLAB_BIN = str(Path.home() / ".local" / "bin" / "environment-lab")
 DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champion_state.json"
+DEFAULT_OPEN_ENDED_MAX_TOKENS = 4096
+
+
+def resolve_open_ended_max_tokens(override: int | None = None) -> int:
+    """Single source of truth for unified decode/eval cap across propose, search, eval, memo, and lockbox."""
+    if override is not None and int(override) > 0:
+        return int(override)
+    env_val = os.environ.get("RSI_OPEN_ENDED_MAX_TOKENS", "").strip()
+    if env_val.isdigit() and int(env_val) > 0:
+        return int(env_val)
+    return DEFAULT_OPEN_ENDED_MAX_TOKENS
 
 
 def _utc_now() -> str:
@@ -85,9 +97,12 @@ def _pair_codes_from_bools(cand: Sequence[bool], base: Sequence[bool]) -> list[i
 
 
 def _load_active_meta_sandbox(ws: Path, *, current_meta_generation: int = -1) -> mrc.MetaProgramSandbox:
-    """Resolve the active `MetaImproverProgram`, checking the live Noble Iroh CA Store monotonic
-    Spec-Handle Hot-Swap slot first so any mid-flight verified `M_t -> M_{t+1}` promotion takes
-    effect with zero restart or caller hash churn."""
+    """Resolve the active `MetaImproverProgram`, preferring this epoch's validated `ws/active_meta_program.py`
+    first so aborted retries never pick up an orphaned global slot, then falling back to the Noble Iroh CA Store
+    monotonic Spec-Handle Hot-Swap slot and finally `DEFAULT_META_PROGRAM_SOURCE`."""
+    active_p = ws / "active_meta_program.py"
+    if active_p.is_file():
+        return mrc.MetaProgramSandbox(active_p.read_text(encoding="utf-8"))
     try:
         hs = icm.CaMetaHotSwapRegistry()
         resolved = hs.resolve_if_newer(current_generation=current_meta_generation)
@@ -96,9 +111,6 @@ def _load_active_meta_sandbox(ws: Path, *, current_meta_generation: int = -1) ->
             return mrc.MetaProgramSandbox(hs_src)
     except Exception:  # noqa: BLE001
         pass
-    active_p = ws / "active_meta_program.py"
-    if active_p.is_file():
-        return mrc.MetaProgramSandbox(active_p.read_text(encoding="utf-8"))
     return mrc.MetaProgramSandbox(mrc.DEFAULT_META_PROGRAM_SOURCE)
 
 
@@ -259,16 +271,22 @@ def cmd_plan_epoch(args: argparse.Namespace) -> int:
         "planned_at_utc": _utc_now(),
     }
     _write_json(ws / "epoch_plan.json", plan)
-    _write_json(
-        ws / "run_config.json",
-        {
-            "remote_tag": f"open_ended_{epoch_id}",
-            "base_model_id": st.base_model_id,
-            "base_model_dir": str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
-            "model_arch": "nemotron_moe_surgical",
-            "hot_lora_parent": True,
-        },
-    )
+    rem_home = os.environ.get("RSI_REMOTE_HOME", str(Path.home())).rstrip("/")
+    bdir = os.environ.get("RSI_BASE_MODEL_DIR", f"{rem_home}/models/nemotron-3.5-lightning-30b-a3b-bf16")
+    run_cfg: dict[str, Any] = {
+        "remote_tag": f"open_ended_{epoch_id}",
+        "base_model_id": st.base_model_id,
+        "base_model_dir": bdir,
+        "model_arch": "nemotron_moe_surgical",
+        "hot_lora_parent": True,
+        "max_tokens": resolve_open_ended_max_tokens(),
+    }
+    peer_ep = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
+    peer_host = os.environ.get("RSI_PEER_HOST", "").strip()
+    if peer_ep and peer_host:
+        run_cfg["peer_endpoint"] = peer_ep
+        run_cfg["peer_host"] = peer_host
+    _write_json(ws / "run_config.json", run_cfg)
     print(json.dumps(plan))
     return 0
 
@@ -348,8 +366,15 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     except Exception:  # noqa: BLE001
         pass
 
+    propose_max_tok = resolve_open_ended_max_tokens()
+    propose_endpoints = [str(args.endpoint)]
+    peer_ep_env = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
+    if peer_ep_env and peer_ep_env != str(args.endpoint):
+        propose_endpoints.append(peer_ep_env)
+
     def _run_one_attempt(item: tuple[int, Mapping[str, Any]]) -> tuple[int, dict[str, Any] | None, str | None]:
         idx, step = item
+        ep_cur = propose_endpoints[idx % len(propose_endpoints)]
         step_temp = float(step.get("temperature", policy.frontier_temp))
 
         # Domain 2 (Verified Algorithmic Python Parameterized Skill Families) on 40% of attempts when `--multidomain`
@@ -360,11 +385,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             )
             try:
                 gen = sss._vllm_generate(
-                    str(args.endpoint),
+                    ep_cur,
                     str(plan["base_model_id"]),
                     py_prompt,
                     temperature=step_temp,
-                    max_tokens=2048,
+                    max_tokens=propose_max_tok,
                     seed=seed + idx * 31,
                 )
                 raw_text = gen.text
@@ -383,11 +408,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 )
                 try:
                     gen2 = sss._vllm_generate(
-                        str(args.endpoint),
+                        ep_cur,
                         str(plan["base_model_id"]),
                         fix_py,
                         temperature=min(1.15, step_temp + 0.05),
-                        max_tokens=2048,
+                        max_tokens=propose_max_tok,
                         seed=seed + idx * 31 + 7,
                     )
                     variants, err = oem.parse_and_expand_python_family(
@@ -426,11 +451,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         full_prompt = f"{oef.PROPOSER_SYSTEM_PROMPT}\n\n{user_msg}"
         try:
             gen = sss._vllm_generate(
-                str(args.endpoint),
+                ep_cur,
                 str(plan["base_model_id"]),
                 full_prompt,
                 temperature=step_temp,
-                max_tokens=2048,
+                max_tokens=propose_max_tok,
                 seed=seed + idx * 31,
             )
             raw_text = gen.text
@@ -460,11 +485,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             )
             try:
                 gen2 = sss._vllm_generate(
-                    str(args.endpoint),
+                    ep_cur,
                     str(plan["base_model_id"]),
                     fix_prompt,
                     temperature=min(1.15, step_temp + 0.05),
-                    max_tokens=2048,
+                    max_tokens=propose_max_tok,
                     seed=seed + idx * 31 + 7,
                 )
                 prop2, p2_err = oef.parse_noble_proposal(gen2.text, domain=dom, seed=seed + idx * 31 + 7)
@@ -811,6 +836,7 @@ def _run_routed_or_base_generate(
     temperature: float,
     seed: int,
     modality: str = "noble_v3",
+    max_tokens: int | None = None,
 ) -> sss.GenResponse:
     model_name = base_model_id
     if router is not None:
@@ -822,7 +848,7 @@ def _run_routed_or_base_generate(
         model_name,
         _format_frontier_user_prompt(prompt, modality),
         temperature=temperature,
-        max_tokens=2048,
+        max_tokens=resolve_open_ended_max_tokens(max_tokens),
         seed=seed,
     )
 
@@ -841,6 +867,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     seed_base = 20289500 + int(plan["epoch_index"]) * 1009
 
     # Serve parent `ChampionState_t` adapters so `G_t` searches with its actual inherited weights!
+    rem_home_s = os.environ.get("RSI_REMOTE_HOME", str(Path.home())).rstrip("/")
+    bdir_s = os.environ.get("RSI_BASE_MODEL_DIR", f"{rem_home_s}/models/nemotron-3.5-lightning-30b-a3b-bf16")
     state_path_arg = getattr(args, "state_path", None)
     if state_path_arg and Path(state_path_arg).is_file():
         st = oel.ChampionState.load(Path(state_path_arg).resolve(), verify_files=True)
@@ -849,11 +877,16 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             v4._serve_adapters(
                 ws,
                 parent_map,
-                base_model_dir=str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
+                base_model_dir=bdir_s,
                 max_loras=16,
             )
 
     meta_sb = _load_active_meta_sandbox(ws)
+    search_endpoints = [ep]
+    rcfg_s = json.loads((ws / "run_config.json").read_text(encoding="utf-8")) if (ws / "run_config.json").is_file() else {}
+    peer_ep_s = str(rcfg_s.get("peer_endpoint") or "").strip() if rcfg_s.get("peer_host") else ""
+    if peer_ep_s and peer_ep_s != ep:
+        search_endpoints.append(peer_ep_s)
     t0 = time.perf_counter()
 
     def _search_arm(
@@ -864,13 +897,14 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     ) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]]]:
         def _solve_one(idx_task: tuple[int, Mapping[str, Any]]) -> tuple[int, str, bool, bool, dict[str, Any] | None]:
             idx, task = idx_task
+            ep_task = search_endpoints[idx % len(search_endpoints)]
             tid = str(task["task_id"])
             prompt = str(task["prompt"])
             mod = str(task.get("modality", "noble_v3"))
             fence = "python" if mod == "python_algo_verified" else "rust"
             # Turn 0 (greedy)
             g0 = _run_routed_or_base_generate(
-                endpoint=ep,
+                endpoint=ep_task,
                 base_model_id=base_mid,
                 router=router,
                 wrong_route=False,
@@ -901,32 +935,51 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     },
                 )
 
-            # Annealed multi-mode repair (avoids drifted high-temp noise + escapes dead-end drafts on turns 3 & 5!)
+            # Execute live self-hosted `meta_sb.plan_repair_schedule` for `use_meta` Noble tasks!
             last_err = err0
             turn0_code = _extract_task_code(task, g0.text)
             last_code = turn0_code
             anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08)
-            for turn in range(1, min(6, policy.repair_turns) + 1):
-                turn_temp = anneal_temps[min(turn - 1, len(anneal_temps) - 1)]
-                if turn in (3, 5):
-                    # Clean rewrite_from_spec escape from dead-end Turn-0 architecture!
-                    rep_prompt = (
-                        f"{prompt}\n\n--- Clean Rewrite Turn {turn} ---\n"
-                        f"Discard your earlier failing draft (last error: {last_err[:240]}) and derive a clean, "
-                        f"bug-free solution directly from SPEC and the public examples.\n"
-                        f"Emit ONLY the complete ```{fence} function."
-                    )
-                elif use_meta and mod == "noble_v3":
-                    fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
-                    rep_prompt = f"{prompt}\n\nPrevious code:\n```{fence}\n{last_code}\n```\n\n{fb}"
+            n_turns = min(6, policy.repair_turns)
+            meta_sched = (
+                meta_sb.plan_repair_schedule(prompt, last_code, last_err, n_turns, default_temps=anneal_temps)
+                if (use_meta and mod == "noble_v3")
+                else None
+            )
+            for turn in range(1, n_turns + 1):
+                if meta_sched is not None and (turn - 1) < len(meta_sched):
+                    step_m = meta_sched[turn - 1]
+                    mode_m = str(step_m.get("mode", "patch"))
+                    turn_temp = float(step_m.get("temperature", anneal_temps[min(turn - 1, len(anneal_temps) - 1)]))
+                    fb_m = str(step_m.get("feedback", ""))
+                    if turn > 1:
+                        live_fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
+                        fb_m = f"{fb_m}\nLatest verifier error (turn {turn - 1}): {last_err[:240]}\n{live_fb}"
+                    if mode_m == "rewrite_from_spec":
+                        rep_prompt = (
+                            f"{prompt}\n\n--- Meta Rewrite Turn {turn} ---\n"
+                            f"Discard your earlier failing draft (last error: {last_err[:240]}) and derive a clean, "
+                            f"bug-free solution directly from SPEC and the public examples.\n{fb_m}"
+                        )
+                    else:
+                        rep_prompt = f"{prompt}\n\nPrevious code:\n```{fence}\n{last_code}\n```\n\n{fb_m}"
                 else:
-                    rep_prompt = (
-                        f"{prompt}\n\n--- Repair Turn {turn} ---\n"
-                        f"Previous attempt failed verification: {last_err}\n"
-                        f"Fix the exact contract or logic bug and emit ONLY the complete ```{fence} function."
-                    )
+                    turn_temp = anneal_temps[min(turn - 1, len(anneal_temps) - 1)]
+                    if turn in (3, 5):
+                        rep_prompt = (
+                            f"{prompt}\n\n--- Clean Rewrite Turn {turn} ---\n"
+                            f"Discard your earlier failing draft (last error: {last_err[:240]}) and derive a clean, "
+                            f"bug-free solution directly from SPEC and the public examples.\n"
+                            f"Emit ONLY the complete ```{fence} function."
+                        )
+                    else:
+                        rep_prompt = (
+                            f"{prompt}\n\n--- Repair Turn {turn} ---\n"
+                            f"Previous attempt failed verification: {last_err}\n"
+                            f"Fix the exact contract or logic bug and emit ONLY the complete ```{fence} function."
+                        )
                 gr = _run_routed_or_base_generate(
-                    endpoint=ep,
+                    endpoint=ep_task,
                     base_model_id=base_mid,
                     router=router,
                     wrong_route=False,
@@ -1100,6 +1153,23 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     job_specs.append((f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False))
     job_specs.append((f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True))
 
+    # Apply self-hosted `MetaImproverProgram.plan_training_recipe` (bounded fail-closed!)
+    meta_recipe = meta_sb.plan_training_recipe(
+        {
+            "default_lr": float(policy.train_lr),
+            "default_steps": int(policy.train_steps),
+            "default_kl_beta": float(policy.kl_beta),
+            "default_lora_rank": 16,
+            "default_grad_accum": 2,
+            "default_max_epochs": 3.0,
+            "n_sft_rows": len(all_g_rows),
+            "n_noble_rows": len(noble_g_rows),
+            "n_python_rows": len(py_g_rows),
+            "candidate_generation": next_gen,
+            "history_len": len(st.history),
+        }
+    )
+
     for j_idx, (tag, sft_file, init_from, shuf) in enumerate(job_specs):
         rows = _read_jsonl(sft_file)
         if len(rows) < 2:
@@ -1110,8 +1180,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             {
                 "adapter_name": tag,
                 "init_adapter_dir": init_from,
-                "learning_rate": float(policy.train_lr),
-                "max_steps": int(policy.train_steps),
+                "learning_rate": float(meta_recipe["learning_rate"]),
+                "max_steps": int(meta_recipe["max_steps"]),
                 "out_adapter_dir": out_dir,
                 "placebo_shuffled": bool(shuf),
                 "preserve_replay_order": True,
@@ -1124,15 +1194,16 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     manifest = {
         "base_model_dir": str(args.base_model_dir),
         "fail_on_truncate": True,
-        "grad_accum": 2,
+        "grad_accum": int(meta_recipe["grad_accum"]),
         "jobs": jobs,
         "kl_anchor_init_adapter": True,
-        "kl_beta": float(policy.kl_beta),
-        "learning_rate": float(policy.train_lr),
-        "lora_alpha": 32.0,
-        "lora_rank": 16,
-        "max_epochs": 3.0,
+        "kl_beta": float(meta_recipe["kl_beta"]),
+        "learning_rate": float(meta_recipe["learning_rate"]),
+        "lora_alpha": float(meta_recipe["lora_alpha"]),
+        "lora_rank": int(meta_recipe["lora_rank"]),
+        "max_epochs": float(meta_recipe["max_epochs"]),
         "max_seq_len": 6144,
+        "meta_training_recipe": meta_recipe,
         "model_arch": "nemotron_moe_surgical",
         "out_receipt": f"{rem_base}/{epoch_id}/train_receipt.json",
         "repair_diff_weight": float(policy.repair_diff_weight),
@@ -1222,10 +1293,12 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     dual_specialist = (g_noble_tag in trained_tags) and (g_py_tag in trained_tags)
 
     # Sync & hot-load parent + newly trained LoRA adapters via `v4._serve_adapters` (SHA-256 verified!)
+    rem_home_e = os.environ.get("RSI_REMOTE_HOME", str(Path.home())).rstrip("/")
+    bdir_e = os.environ.get("RSI_BASE_MODEL_DIR", f"{rem_home_e}/models/nemotron-3.5-lightning-30b-a3b-bf16")
     v4._serve_adapters(
         ws,
         adapter_map,
-        base_model_dir=str(Path.home() / "models" / "nemotron-3.5-lightning-30b-a3b-bf16"),
+        base_model_dir=bdir_e,
         max_loras=16,
     )
 
@@ -1357,6 +1430,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
                 adapter_weights_digests[str(aname)] = str(wsha)
     ca_memo = icm.CaEvalMemoCache()
     _VERIFIER_TAG = "open_ended_v2_6_noble_py"
+    eval_max_tok = resolve_open_ended_max_tokens()
 
     def _memo_eval_greedy(
         *,
@@ -1375,7 +1449,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             adapter_weights_digest=w_dig,
             formatted_prompt=_format_frontier_user_prompt(prompt_str, mod),
             seed=seed,
-            max_tokens=2048,
+            max_tokens=eval_max_tok,
             verifier_version=_VERIFIER_TAG,
             task_cases_digest=icm.compute_task_cases_digest(task, use_hidden=use_hidden),
         )
@@ -1392,6 +1466,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             temperature=0.0,
             seed=seed,
             modality=mod,
+            max_tokens=eval_max_tok,
         )
         is_tr = gen.finish_reason == "length"
         th = int(sss.check_raw_think_token_ids(gen.token_ids))
@@ -1715,6 +1790,30 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
         winning_domains=eval_rcpt.get("winning_domains", ()),
     )
 
+    # Sum honest cumulative DEV worker-seconds across all DEV stage receipts (`AGENTS.md §1`)
+    dev_gpu_secs_total = float(eval_rcpt.get("dev_gpu_secs", 0.0))
+    if dev_gpu_secs_total <= 0.0:
+        for df in (
+            ws / "meta_mutation_proposal.json",
+            ws / "meta_eval_receipt.json",
+            ws / "propose_frontier_summary.json",
+            ws / "search_frontier_summary.json",
+            ws / "train_epoch_receipt.json",
+        ):
+            if df.is_file():
+                try:
+                    dev_gpu_secs_total += float(json.loads(df.read_text(encoding="utf-8")).get("elapsed_secs", 0.0))
+                except Exception:  # noqa: BLE001
+                    pass
+        kdir_f = ws / "kernel_proposals"
+        if kdir_f.is_dir():
+            for kp in sorted(kdir_f.glob("*_proposal.json")):
+                try:
+                    dev_gpu_secs_total += float(json.loads(kp.read_text(encoding="utf-8")).get("elapsed_secs", 0.0))
+                except Exception:  # noqa: BLE001
+                    pass
+        dev_gpu_secs_total = round(dev_gpu_secs_total, 2)
+
     entry = oel.EpochLedgerEntry(
         epoch_index=int(plan["epoch_index"]),
         epoch_id=str(plan["epoch_id"]),
@@ -1733,7 +1832,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
         lockbox_verdict_digest=(str(lb_rcpt.get("verdict_digest_sha256")) if lb_rcpt else None),
         lockbox_in_family_net_vs_parent=(int(lb_rcpt["in_family_net_vs_parent"]) if lb_rcpt else None),
         lockbox_ood_net_vs_g0=(int(lb_rcpt["ood_net_vs_g0"]) if lb_rcpt else None),
-        dev_gpu_secs=float(eval_rcpt.get("dev_gpu_secs", 0.0)),
+        dev_gpu_secs=dev_gpu_secs_total,
         val_gpu_secs=float(eval_rcpt.get("val_gpu_secs", 0.0)),
         timestamp_utc=_utc_now(),
     )
@@ -1851,25 +1950,27 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
             lb_put = _publish_file_to_ca_if_available(lb_path)
             if lb_put:
                 ca_blobs[f"lockbox:{plan['epoch_id']}"] = str(lb_put["full_blob_blake3"])
-        next_state = oel.ChampionState(
-            generation=next_state.generation,
-            epoch_id=next_state.epoch_id,
-            parent_state_sha256=next_state.parent_state_sha256,
-            base_model_id=next_state.base_model_id,
-            router_path=next_state.router_path,
-            router_sha256=next_state.router_sha256,
-            router_k=next_state.router_k,
-            adapter_registry=next_state.adapter_registry,
-            anchor_suites=next_state.anchor_suites,
-            exposed_spec_manifests=next_state.exposed_spec_manifests,
-            lockbox_epoch_next=next_state.lockbox_epoch_next,
-            policy_genome=next_state.policy_genome,
-            history=next_state.history,
-            ca_store_blobs=tuple(sorted(ca_blobs.items())),
-            meta_generation=next_meta_gen,
-            meta_program_blake3=next_meta_prog_b3,
-            meta_kernel_slots_blake3=next_meta_kernel_b3,
-        )
+
+    # Unconditionally persist meta-lineage & CA pins on ChampionState (never wiped if CA bin is absent!)
+    next_state = oel.ChampionState(
+        generation=next_state.generation,
+        epoch_id=next_state.epoch_id,
+        parent_state_sha256=next_state.parent_state_sha256,
+        base_model_id=next_state.base_model_id,
+        router_path=next_state.router_path,
+        router_sha256=next_state.router_sha256,
+        router_k=next_state.router_k,
+        adapter_registry=next_state.adapter_registry,
+        anchor_suites=next_state.anchor_suites,
+        exposed_spec_manifests=next_state.exposed_spec_manifests,
+        lockbox_epoch_next=next_state.lockbox_epoch_next,
+        policy_genome=next_state.policy_genome,
+        history=next_state.history,
+        ca_store_blobs=tuple(sorted(ca_blobs.items())),
+        meta_generation=next_meta_gen,
+        meta_program_blake3=next_meta_prog_b3,
+        meta_kernel_slots_blake3=next_meta_kernel_b3,
+    )
 
     saved = next_state.save(state_path)
     ca_summary: dict[str, Any] = {}

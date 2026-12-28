@@ -381,6 +381,150 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
             sb_bad.plan_repair_schedule("Spec", "code", "err", 2)
         self.assertEqual(ctx.exception.code, "E_META_CONTRACT")
 
+    def test_plan_training_recipe_self_hosted_hook_and_fail_closed_bounds(self) -> None:
+        # 1. Default M_0 falls back cleanly to safe bounded defaults
+        sb0 = mrc.MetaProgramSandbox(mrc.DEFAULT_META_PROGRAM_SOURCE)
+        r0 = sb0.plan_training_recipe({"default_lr": 1.8e-4, "default_steps": 6, "default_kl_beta": 0.03})
+        self.assertFalse(r0["custom_recipe"])
+        self.assertEqual(r0["lora_rank"], 16)
+        self.assertEqual(r0["lora_alpha"], 32.0)
+
+        # 2. Custom M_3 defining self-hosted plan_training_recipe adapts safely to SFT count
+        m3_src = (
+            mrc.DEFAULT_META_PROGRAM_SOURCE
+            + "\ndef plan_training_recipe(train_ctx):\n"
+            + "    n = int(train_ctx.get('n_sft_rows', 6))\n"
+            + "    return {\n"
+            + "        'learning_rate': 1.5e-4 if n >= 8 else 2.0e-4,\n"
+            + "        'max_steps': 8 if n >= 8 else 6,\n"
+            + "        'kl_beta': 0.04,\n"
+            + "        'lora_rank': 16,\n"
+            + "        'grad_accum': 2,\n"
+            + "        'max_epochs': 2.5,\n"
+            + "    }\n"
+        )
+        sb3 = mrc.MetaProgramSandbox(m3_src)
+        smoke3 = sb3.run_self_test_battery()
+        self.assertTrue(smoke3["smoke_has_custom_training_recipe"])
+        r3 = sb3.plan_training_recipe({"n_sft_rows": 10})
+        self.assertTrue(r3["custom_recipe"])
+        self.assertEqual(r3["max_steps"], 8)
+        self.assertAlmostEqual(r3["learning_rate"], 1.5e-4)
+
+        # 3. Out-of-bounds LR, bool coercion, or non-16 lora_rank rejected fail-closed!
+        bad_cases_tr = [
+            "{'learning_rate': 0.5, 'max_steps': 6, 'kl_beta': 0.03, 'lora_rank': 16, 'grad_accum': 2, 'max_epochs': 3.0}",
+            "{'learning_rate': 1.8e-4, 'max_steps': 6, 'kl_beta': 0.03, 'lora_rank': 32, 'grad_accum': 2, 'max_epochs': 3.0}",
+            "{'learning_rate': 1.8e-4, 'max_steps': 6, 'kl_beta': 0.03, 'lora_rank': 16, 'grad_accum': True, 'max_epochs': 3.0}",
+        ]
+        for body in bad_cases_tr:
+            bad_src = mrc.DEFAULT_META_PROGRAM_SOURCE + f"\ndef plan_training_recipe(train_ctx):\n    return {body}\n"
+            with self.assertRaises(mrc.MetaRsiError) as ctx_lr:
+                mrc.MetaProgramSandbox(bad_src).plan_training_recipe({})
+            self.assertEqual(ctx_lr.exception.code, "E_META_CONTRACT")
+
+    def test_all_four_canonical_kernels_and_live_incumbent_ca_lineage(self) -> None:
+        self.assertEqual(
+            set(oems.ALL_KERNEL_IDS),
+            {"skill_router_dot", "paired_gate", "q16_gemv_relu", "evidence_tlv_crc"},
+        )
+        for kid in oems.ALL_KERNEL_IDS:
+            src = oems.load_canonical_kernel_source(kid)
+            self.assertIsNotNone(src, msg=f"missing canonical source for {kid}")
+            self.assertIn("pub fn rsi_", src or "")
+
+        if not nca.discover_rsi_noble_ca_bin():
+            self.skipTest("rsi-noble-ca missing")
+
+        # Verify stacked Gen-1 -> Gen-2 lineage loader reads live CA incumbent source
+        with tempfile.TemporaryDirectory(prefix="oe_meta_k4_") as td:
+            tdir = Path(td)
+            ca_sd = tdir / "ca_store"
+            ws = tdir / "ws"
+            kdir = ws / "kernel_proposals"
+            kdir.mkdir(parents=True)
+            (kdir / "skill_router_dot.rs").write_text(
+                """/// @pre readable_const 0 16
+/// @pre readable_const 1 64
+/// @pre arg_bounds 2 1 4
+/// @pre arg_bounds 3 0 1048576
+/// @post ret >= -1
+pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, threshold: u64) -> i64 {
+    let mut best_cluster: i64 = -1i64;
+    let mut best_score: u64 = 0u64;
+    for c in 0..n_clusters {
+        let mut dot: u64 = 0u64;
+        for d in 0..16u64 {
+            dot = dot.wrapping_add((query[d & 15u64] as u64).wrapping_mul(centroids[(((c & 3u64) << 4u64).wrapping_add(d)) & 63u64] as u64));
+        }
+        if dot >= threshold {
+            if best_cluster < 0i64 {
+                best_cluster = c as i64;
+                best_score = dot;
+            } else if dot > best_score {
+                best_cluster = c as i64;
+                best_score = dot;
+            }
+        }
+    }
+    return best_cluster;
+}
+""",
+                encoding="utf-8",
+            )
+            rcpt = oems.commit_workspace_kernel_proposals(ws, ca_state_dir=ca_sd)
+            self.assertEqual(rcpt["promoted_kernels"], ["skill_router_dot"], msg=rcpt)
+            self.assertTrue(rcpt["meta_kernel_slots_blake3"])
+            inc_src, inc_meta = oems.load_incumbent_kernel_source("skill_router_dot", ca_state_dir=ca_sd)
+            self.assertEqual(inc_meta.get("generation"), 1, msg=inc_meta)
+            self.assertIsNotNone(inc_src)
+            self.assertNotIn("let qv", inc_src or "")
+
+    def test_open_ended_unified_decode_cap_single_source_of_truth(self) -> None:
+        import open_ended_rsi_stage as oers
+
+        self.assertEqual(oers.DEFAULT_OPEN_ENDED_MAX_TOKENS, 4096)
+        self.assertEqual(oers.resolve_open_ended_max_tokens(), 4096)
+        self.assertEqual(oers.resolve_open_ended_max_tokens(6144), 6144)
+        self.assertEqual(oems.resolve_meta_max_tokens(), 4096)
+        for fname in ("open_ended_rsi_stage.py", "open_ended_meta_stage.py"):
+            src = (TOOLS_DIR / fname).read_text(encoding="utf-8")
+            self.assertNotIn("max_tokens=2048", src, msg=f"hardcoded max_tokens=2048 found in {fname}")
+
+    def test_3spark_parallel_meta_rsi_lattice_dag_lints_imports_and_bash_checks_clean(self) -> None:
+        if not Path(LATTICE_BIN).is_file():
+            self.skipTest("lattice binary missing")
+        dag = REPO_ROOT / "workflows" / "open_ended_meta_rsi_3spark.ncl"
+        self.assertTrue(dag.is_file(), msg=f"missing {dag}")
+        cp = subprocess.run([LATTICE_BIN, "lint", str(dag)], capture_output=True, text=True, check=False)
+        self.assertEqual(cp.returncode, 0, msg=f"lattice lint failed:\n{cp.stdout}\n{cp.stderr}")
+        with tempfile.TemporaryDirectory(prefix="lat_imp_meta_") as td:
+            cp_imp = subprocess.run(
+                [LATTICE_BIN, "import", "--data-dir", td, str(dag)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cp_imp.returncode, 0, msg=f"lattice import failed:\n{cp_imp.stdout}\n{cp_imp.stderr}")
+            # Verify BOTH `sh -n` and `bash -n` syntax on EVERY exported shell node via `nickel export`!
+            cp_exp = subprocess.run(["nickel", "export", str(dag)], capture_output=True, text=True, check=False)
+            self.assertEqual(cp_exp.returncode, 0, msg=f"nickel export failed:\n{cp_exp.stderr}")
+            data = json.loads(cp_exp.stdout)
+            checked_shells = 0
+            for cfg in data.get("configs", []):
+                if isinstance(cfg, dict) and cfg.get("kind") == "shell":
+                    cmd = cfg.get("command")
+                    if isinstance(cmd, str) and cmd.strip():
+                        for sh_bin in ("sh", "bash"):
+                            chk = subprocess.run([sh_bin, "-n", "-c", cmd], capture_output=True, text=True, check=False)
+                            self.assertEqual(
+                                chk.returncode,
+                                0,
+                                msg=f"{sh_bin} -n failed on node {cfg.get('node_id')}:\n{chk.stderr}\nCMD:\n{cmd[:400]}",
+                            )
+                        checked_shells += 1
+            self.assertGreaterEqual(checked_shells, 18, msg="expected >= 18 shell nodes syntax-checked")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -32,6 +33,7 @@ if str(_THIS_DIR) not in sys.path:
 
 import iroh_ca_mesh as icm  # noqa: E402
 import meta_rsi_core as mrc  # noqa: E402
+import multi_spark_eval as mse  # noqa: E402
 import noble_ca_bridge as nca  # noqa: E402
 import noble_v3_tasks as nv3  # noqa: E402
 import open_ended_lineage as oel  # noqa: E402
@@ -42,11 +44,37 @@ import sleep_scale_stage as sss  # noqa: E402
 REPO_ROOT = _THIS_DIR.parents[1]
 DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champion_state.json"
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
+DEFAULT_META_MAX_TOKENS = 4096
 _RUST_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
+
+
+def resolve_meta_max_tokens(override: int | None = None) -> int:
+    """Single source of truth matching `open_ended_rsi_stage.resolve_open_ended_max_tokens()`."""
+    if override is not None and int(override) > 0:
+        return int(override)
+    env_val = os.environ.get("RSI_OPEN_ENDED_MAX_TOKENS", "").strip()
+    if env_val.isdigit() and int(env_val) > 0:
+        return int(env_val)
+    return DEFAULT_META_MAX_TOKENS
+
+
+def _resolve_ca_state_dir(ca_state_dir: Path | str | None) -> Path:
+    if ca_state_dir:
+        return Path(ca_state_dir)
+    if hasattr(nca, "default_ca_state_dir"):
+        return Path(nca.default_ca_state_dir())
+    env_dir = os.environ.get("RSI_NOBLE_CA_STATE_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    return Path.home() / ".local" / "share" / "rsi-lab" / "noble-ca-store"
 
 CANONICAL_KERNEL_PATHS: dict[str, Path] = {
     "skill_router_dot": REPO_ROOT / "crates" / "rsi-noble-core" / "kernels" / "rsi_skill_router_dot.noble.rs",
+    "paired_gate": REPO_ROOT / "crates" / "rsi-noble-core" / "kernels" / "rsi_paired_gate.noble.rs",
+    "q16_gemv_relu": REPO_ROOT / "crates" / "rsi-noble-core" / "kernels" / "rsi_q16_gemv_relu.noble.rs",
+    "evidence_tlv_crc": REPO_ROOT / "crates" / "rsi-noble-core" / "kernels" / "rsi_evidence_tlv_crc.noble.rs",
 }
+ALL_KERNEL_IDS: tuple[str, ...] = tuple(CANONICAL_KERNEL_PATHS.keys())
 
 
 def load_canonical_kernel_source(kernel_id: str | None) -> str | None:
@@ -57,6 +85,49 @@ def load_canonical_kernel_source(kernel_id: str | None) -> str | None:
     if p is None or not p.is_file():
         return None
     return p.read_text(encoding="utf-8").strip()
+
+
+def load_incumbent_kernel_source(
+    kernel_id: str | None,
+    *,
+    ca_state_dir: Path | str | None = None,
+) -> tuple[str | None, dict[str, Any]]:
+    """Load the live promoted Gen-k Noble kernel source from Noble Mantle CA Store (true K_t -> K_{t+1}
+    self-hosted lineage!), failing closed if a manifest-pinned incumbent blob cannot be fetched,
+    and falling back to the canonical Gen-0 crate source only when no incumbent exists."""
+    if not kernel_id:
+        return None, {}
+    live_ca = _resolve_ca_state_dir(ca_state_dir)
+    mpath = live_ca / "rsi_noble_meta_kernels.json"
+    if mpath.is_file():
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        for rec in manifest.get("kernels", []):
+            if str(rec.get("kernel_id", "")) == str(kernel_id) and rec.get("rs_blob_blake3"):
+                if not nca.discover_rsi_noble_ca_bin():
+                    raise mrc.MetaRsiError(
+                        "E_META_INCUMBENT_LOAD_FAIL",
+                        f"Manifest pins Gen-{rec.get('generation', 1)} `{kernel_id}` ({rec['rs_blob_blake3']}) but `rsi-noble-ca` is unavailable",
+                    )
+                try:
+                    with tempfile.TemporaryDirectory(prefix="rsi_inc_k_") as td:
+                        dst = Path(td) / f"{kernel_id}.rs"
+                        nca.get_file(str(rec["rs_blob_blake3"]), dst, state_dir=live_ca)
+                        src = dst.read_text(encoding="utf-8").strip()
+                except Exception as exc:  # noqa: BLE001
+                    raise mrc.MetaRsiError(
+                        "E_META_INCUMBENT_LOAD_FAIL",
+                        f"Failed to load incumbent `{kernel_id}` blob `{rec['rs_blob_blake3']}` from CA store: {exc}",
+                    ) from exc
+                slot = rec.get("slot") or {}
+                return src, {
+                    "generation": int(rec.get("generation", 1)),
+                    "nssa_stmt_count": rec.get("nssa_stmt_count"),
+                    "nssa_branch_count": rec.get("nssa_branch_count"),
+                    "regalloc_text_len": slot.get("regalloc_text_len"),
+                    "rs_blob_blake3": rec.get("rs_blob_blake3"),
+                }
+    base = load_canonical_kernel_source(kernel_id)
+    return base, {"generation": 0}
 
 
 def _normalize_kernel_source_sha256(src: str) -> str:
@@ -122,7 +193,7 @@ def _dry_check_kernel_evolution(
         scratch_ca = tdir / "ca_store"
         scratch_ca.mkdir(parents=True, exist_ok=True)
         # Preserve any live incumbent kernel manifest so Pareto checks match production!
-        live_ca = Path(ca_state_dir) if ca_state_dir else (Path.home() / ".local" / "share" / "rsi-lab" / "noble-ca-store")
+        live_ca = _resolve_ca_state_dir(ca_state_dir)
         live_manifest = live_ca / "rsi_noble_meta_kernels.json"
         if live_manifest.is_file():
             shutil.copy2(live_manifest, scratch_ca / "rsi_noble_meta_kernels.json")
@@ -183,6 +254,7 @@ def _run_scheduled_repair(
             model_id,
             rep_prompt,
             temperature=temp,
+            max_tokens=resolve_meta_max_tokens(),
             seed=base_seed + step_idx * 7,
         )
         ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=noble_bin)
@@ -234,6 +306,7 @@ def _screen_meta_candidates_on_dev(
             st.base_model_id,
             prompt,
             temperature=0.0,
+            max_tokens=resolve_meta_max_tokens(),
             seed=screen_seed + idx * 13,
         )
         ok0, err0 = _eval_noble_task_code(task, g0.text, noble_bin=noble_bin)
@@ -336,14 +409,15 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         dev_diag["last_frontier_parent_wl"] = f"{last.frontier_parent_wins}W:{last.frontier_parent_losses}L"
         dev_diag["last_frontier_frozen_wl"] = f"{last.frontier_frozen_wins}W:{last.frontier_frozen_losses}L"
 
-    target_k = str(args.target_kernel) if args.target_kernel else None
-    target_k_src = load_canonical_kernel_source(target_k)
+    target_k = str(args.target_kernel).strip() if args.target_kernel else None
+    target_k_src, target_k_meta = load_incumbent_kernel_source(target_k, ca_state_dir=ca_sd) if target_k else (None, {})
     target_k_base_sha = _normalize_kernel_source_sha256(target_k_src) if target_k_src else None
     prompt = mrc.build_meta_mutation_prompt(
         parent_source=parent_src,
         dev_diagnostics=dev_diag,
         target_kernel_name=target_k,
         target_kernel_source=target_k_src,
+        target_kernel_meta=target_k_meta,
     )
 
     valid_cands: list[tuple[str, dict[str, Any]]] = []
@@ -366,7 +440,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                     st.base_model_id,
                     prompt,
                     temperature=min(1.15, 0.72 + 0.08 * idx),
-                    max_tokens=4096,
+                    max_tokens=resolve_meta_max_tokens(),
                     seed=20289900 + st.meta_generation * 100 + len(st.history) * 31 + idx * 17,
                 )
                 py_src, rs_src = mrc.parse_meta_mutation_proposal(gen.text)
@@ -468,6 +542,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                     prev_candidate_source=prompt_prev_rs,
                     evolve_verdict=last_verdict,
                     turn_idx=k_turn + 1,
+                    incumbent_meta=target_k_meta,
                 )
                 try:
                     k_gen = sss._vllm_generate(
@@ -475,7 +550,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                         st.base_model_id,
                         k_prompt,
                         temperature=0.25 if k_turn == 0 else min(0.85, 0.35 + 0.15 * k_turn),
-                        max_tokens=2048,
+                        max_tokens=resolve_meta_max_tokens(),
                         seed=20289950 + len(st.history) * 37 + k_turn * 19,
                     )
                     _, next_rs = mrc.parse_meta_mutation_proposal(k_gen.text)
@@ -580,9 +655,179 @@ def _eval_noble_task_code(task: Any, raw_text: str, *, noble_bin: str) -> tuple[
     return False, f"{res.get('error_code', 'E_FAIL')}: {str(res.get('first_failure') or res.get('error_message') or '')[:180]}"
 
 
+def cmd_evolve_single_kernel(args: argparse.Namespace) -> int:
+    """Atomic parallel-safe self-hosted Noble loop kernel evolution worker for ONE kernel_id.
+
+    Runs strictly against an isolated scratch CA store (ZERO live manifest writes, 100% safe for
+    concurrent Lattice `Merge("all")` execution across all 4 kernels and multiple Sparks!) and
+    writes `ws/kernel_proposals/<kernel_id>.rs` + `<kernel_id>_proposal.json`.
+    """
+    ws = Path(args.ws).resolve()
+    kdir = ws / "kernel_proposals"
+    kdir.mkdir(parents=True, exist_ok=True)
+    state_path = Path(args.state_path).resolve()
+    st = oel.ChampionState.load(state_path, verify_files=True)
+    ca_sd = args.ca_state_dir
+    target_k = str(args.target_kernel).strip()
+    if target_k not in CANONICAL_KERNEL_PATHS:
+        raise mrc.MetaRsiError("E_META_UNKNOWN_KERNEL", f"Unknown target kernel `{target_k}`")
+
+    inc_src, inc_meta = load_incumbent_kernel_source(target_k, ca_state_dir=ca_sd)
+    if not inc_src:
+        raise mrc.MetaRsiError("E_META_MISSING_KERNEL", f"Missing canonical source for `{target_k}`")
+    inc_sha = _normalize_kernel_source_sha256(inc_src)
+
+    t0 = time.perf_counter()
+    trace: list[dict[str, Any]] = []
+    best_rs: str | None = None
+    dry_admitted = False
+    dry_rcpt_best: dict[str, Any] | None = None
+
+    if not args.dry_run and nca.discover_rsi_noble_ca_bin():
+        k_turns = max(1, int(args.kernel_repair_turns))
+        cur_rs: str | None = None
+        prev_verdict_sig: str | None = None
+        last_verdict = (
+            f"Initial optimization pass for `{target_k}` (current incumbent gen={inc_meta.get('generation', 0)}, "
+            f"stmts={inc_meta.get('nssa_stmt_count', 'baseline')}, text={inc_meta.get('regalloc_text_len', 'baseline')}). "
+            "Produce a genuinely simpler, strictly Pareto-better Noble Rust implementation."
+        )
+        for k_turn in range(k_turns):
+            prompt_prev = None if (prev_verdict_sig and prev_verdict_sig == last_verdict[:120]) else cur_rs
+            prev_verdict_sig = last_verdict[:120]
+            k_prompt = mrc.build_kernel_repair_prompt(
+                target_kernel_name=target_k,
+                baseline_source=inc_src,
+                prev_candidate_source=prompt_prev,
+                evolve_verdict=last_verdict,
+                turn_idx=k_turn + 1,
+                incumbent_meta=inc_meta,
+            )
+            try:
+                k_gen = sss._vllm_generate(
+                    str(args.endpoint),
+                    st.base_model_id,
+                    k_prompt,
+                    temperature=0.25 if k_turn == 0 else min(0.95, 0.35 + 0.10 * k_turn),
+                    max_tokens=resolve_meta_max_tokens(),
+                    seed=20291000 + ALL_KERNEL_IDS.index(target_k) * 500 + len(st.history) * 37 + k_turn * 19,
+                )
+                _, next_rs = mrc.parse_meta_mutation_proposal(k_gen.text)
+                if not next_rs:
+                    next_rs = _extract_rust_code(k_gen.text)
+            except Exception as exc:  # noqa: BLE001
+                trace.append({"turn": k_turn + 1, "admitted": False, "error": f"E_VLLM:{type(exc).__name__}"})
+                continue
+            if not next_rs or not next_rs.strip():
+                last_verdict = "No ```rust code block was emitted. Emit the complete Noble Rust function."
+                trace.append({"turn": k_turn + 1, "admitted": False, "verdict": last_verdict})
+                continue
+            if re.search(r"\b(while\s+|loop\s*\{)", next_rs):
+                last_verdict = "E_R2N_UNBOUNDED_LOOP_FORBIDDEN: remove while/loop; use bounded `for` loops only."
+                trace.append({"turn": k_turn + 1, "admitted": False, "verdict": last_verdict})
+                cur_rs = next_rs
+                continue
+            if _normalize_kernel_source_sha256(next_rs) == inc_sha:
+                last_verdict = (
+                    "E_META_KERNEL_IDENTICAL_TO_BASELINE: candidate echoed the incumbent verbatim. "
+                    "You MUST inline single-use `let` temporaries or simplify expressions to reduce NSSA statements or ELF text bytes!"
+                )
+                trace.append({"turn": k_turn + 1, "admitted": False, "verdict": last_verdict[:180]})
+                cur_rs = None
+                continue
+            cur_rs = next_rs
+            dry_rcpt = _dry_check_kernel_evolution(target_k, cur_rs, ca_state_dir=ca_sd)
+            v_str = str(dry_rcpt.get("verdict") or dry_rcpt.get("status") or "REJECTED")
+            trace.append(
+                {
+                    "turn": k_turn + 1,
+                    "admitted": bool(dry_rcpt.get("admitted")),
+                    "status": dry_rcpt.get("status"),
+                    "verdict": v_str[:240],
+                }
+            )
+            if dry_rcpt.get("admitted"):
+                best_rs = cur_rs
+                dry_admitted = True
+                dry_rcpt_best = dry_rcpt
+                break
+            if "RejectComplexityRegression" in v_str or dry_rcpt.get("status") == "retained_incumbent":
+                last_verdict = (
+                    f"{v_str[:240]} (stmts={dry_rcpt.get('candidate_stmts')}, text={dry_rcpt.get('candidate_text_len')}) — "
+                    "GREAT NEWS: your candidate PASSED full 100% CPU differential parity and contracts! "
+                    "Keep your exact working logic and inline MORE single-use `let` temporaries so `nssa_stmt_count` or `regalloc_text_len` strictly drops!"
+                )
+            else:
+                last_verdict = v_str
+
+    rs_path = kdir / f"{target_k}.rs"
+    if best_rs:
+        rs_path.write_text(best_rs.strip() + "\n", encoding="utf-8")
+    elif rs_path.exists():
+        rs_path.unlink()
+    out = {
+        "kernel_id": target_k,
+        "incumbent_meta": inc_meta,
+        "dry_admitted": dry_admitted,
+        "candidate_rs_path": str(rs_path) if best_rs else None,
+        "dry_receipt": dry_rcpt_best,
+        "repair_trace": trace,
+        "elapsed_secs": round(time.perf_counter() - t0, 2),
+    }
+    _write_json(kdir / f"{target_k}_proposal.json", out)
+    print(json.dumps(out))
+    return 0
+
+
+def commit_workspace_kernel_proposals(
+    ws: Path,
+    *,
+    ca_state_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Sequentially commit all dry-admitted `ws/kernel_proposals/<id>.rs` into the live Noble Mantle CA Store
+    (zero manifest write races) and return the aggregate commit receipt."""
+    kdir = ws / "kernel_proposals"
+    results: dict[str, Any] = {}
+    latest_manifest_b3: str | None = None
+    promoted_ids: list[str] = []
+    if kdir.is_dir() and nca.discover_rsi_noble_ca_bin():
+        for kid in ALL_KERNEL_IDS:
+            cand_rs = kdir / f"{kid}.rs"
+            if not cand_rs.is_file():
+                continue
+            try:
+                rcpt = nca.evolve_kernel(
+                    kernel_id=kid,
+                    candidate_rs_path=cand_rs,
+                    state_dir=ca_state_dir,
+                )
+            except nca.NobleCaBridgeError as exc:
+                rcpt = {"admitted": False, "kernel_id": kid, "error": exc.message[:240]}
+            results[kid] = rcpt
+            if rcpt.get("admitted"):
+                promoted_ids.append(kid)
+                if rcpt.get("manifest_blob_blake3"):
+                    latest_manifest_b3 = str(rcpt["manifest_blob_blake3"])
+    receipt = {
+        "promoted_kernels": promoted_ids,
+        "promoted_count": len(promoted_ids),
+        "meta_kernel_slots_blake3": latest_manifest_b3,
+        "results": results,
+    }
+    _write_json(ws / "kernel_commit_receipt.json", receipt)
+    return receipt
+
+
+def cmd_commit_evolved_kernels(args: argparse.Namespace) -> int:
+    ws = Path(args.ws).resolve()
+    rcpt = commit_workspace_kernel_proposals(ws, ca_state_dir=args.ca_state_dir)
+    print(json.dumps(rcpt))
+    return 0
+
+
 def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     """Causally evaluate `M_cand` vs `M_parent` on disjoint DEV-Meta Noble v3 repair tasks
-    + evolve any candidate Noble loop kernel through `rsi-noble-ca evolve-kernel`."""
+    + commit any evolved Noble loop kernels through `rsi-noble-ca evolve-kernel`."""
     ws = Path(args.ws).resolve()
     state_path = Path(args.state_path).resolve()
     st = oel.ChampionState.load(state_path, verify_files=True)
@@ -592,32 +837,40 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     parent_src = (ws / "meta_parent.py").read_text(encoding="utf-8")
     parent_sb = mrc.MetaProgramSandbox(parent_src)
 
-    # 1. Optional self-hosted Noble loop kernel evolution via `rsi-noble-ca evolve-kernel`
+    # 1. Self-hosted Noble loop kernel evolution: commit parallel `kernel_proposals/` (4 kernels)
+    #    AND/OR legacy single `meta_candidate_kernel.rs` into the live Noble Mantle CA Store.
     kernel_evolve_rcpt: dict[str, Any] | None = None
     next_kernel_slots_b3 = st.meta_kernel_slots_blake3
-    k_path = ws / "meta_candidate_kernel.rs"
-    if k_path.is_file() and prop.get("target_kernel") and nca.discover_rsi_noble_ca_bin():
-        tk_name = str(prop["target_kernel"])
-        base_rs = load_canonical_kernel_source(tk_name)
-        cand_rs_text = k_path.read_text(encoding="utf-8")
-        if base_rs and _normalize_kernel_source_sha256(cand_rs_text) == _normalize_kernel_source_sha256(base_rs):
-            kernel_evolve_rcpt = {
-                "admitted": False,
-                "kernel_id": tk_name,
-                "status": "rejected",
-                "verdict": "E_META_KERNEL_IDENTICAL_TO_BASELINE",
-            }
-        else:
-            try:
-                kernel_evolve_rcpt = nca.evolve_kernel(
-                    kernel_id=tk_name,
-                    candidate_rs_path=k_path,
-                    state_dir=ca_sd,
-                )
-                if kernel_evolve_rcpt.get("admitted") and kernel_evolve_rcpt.get("manifest_blob_blake3"):
-                    next_kernel_slots_b3 = str(kernel_evolve_rcpt["manifest_blob_blake3"])
-            except nca.NobleCaBridgeError as exc:
-                kernel_evolve_rcpt = {"admitted": False, "error": exc.message[:200]}
+    multi_kernel_rcpt: dict[str, Any] | None = None
+    if (ws / "kernel_proposals").is_dir() and any((ws / "kernel_proposals").glob("*.rs")):
+        multi_kernel_rcpt = commit_workspace_kernel_proposals(ws, ca_state_dir=ca_sd)
+        if multi_kernel_rcpt.get("meta_kernel_slots_blake3"):
+            next_kernel_slots_b3 = str(multi_kernel_rcpt["meta_kernel_slots_blake3"])
+        kernel_evolve_rcpt = multi_kernel_rcpt
+    else:
+        k_path = ws / "meta_candidate_kernel.rs"
+        if k_path.is_file() and prop.get("target_kernel") and nca.discover_rsi_noble_ca_bin():
+            tk_name = str(prop["target_kernel"])
+            base_rs, _ = load_incumbent_kernel_source(tk_name, ca_state_dir=ca_sd)
+            cand_rs_text = k_path.read_text(encoding="utf-8")
+            if base_rs and _normalize_kernel_source_sha256(cand_rs_text) == _normalize_kernel_source_sha256(base_rs):
+                kernel_evolve_rcpt = {
+                    "admitted": False,
+                    "kernel_id": tk_name,
+                    "status": "rejected",
+                    "verdict": "E_META_KERNEL_IDENTICAL_TO_BASELINE",
+                }
+            else:
+                try:
+                    kernel_evolve_rcpt = nca.evolve_kernel(
+                        kernel_id=tk_name,
+                        candidate_rs_path=k_path,
+                        state_dir=ca_sd,
+                    )
+                    if kernel_evolve_rcpt.get("admitted") and kernel_evolve_rcpt.get("manifest_blob_blake3"):
+                        next_kernel_slots_b3 = str(kernel_evolve_rcpt["manifest_blob_blake3"])
+                except nca.NobleCaBridgeError as exc:
+                    kernel_evolve_rcpt = {"admitted": False, "error": exc.message[:200]}
 
     # 2. Causal paired evaluation of `M_cand` vs `M_parent` on disjoint DEV-Meta repair benchmark
     t0 = time.perf_counter()
@@ -652,47 +905,86 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         meta_tasks = meta_tasks[: max(2, int(args.meta_val_tasks))]
         pair_codes: list[int] = []
 
+        endpoints = [str(args.endpoint)]
+        peer_ep = str(getattr(args, "peer_endpoint", "") or "").strip()
+        if peer_ep and peer_ep != str(args.endpoint):
+            # Fail-closed cross-host B=1 parity check before dispatching causal meta-gate to peer!
+            probe_prompts = [t.format_prompt() for t in meta_tasks[:2]]
+            try:
+                mse.verify_fleet_b1_parity(
+                    endpoints=[str(args.endpoint), peer_ep],
+                    model_id=st.base_model_id,
+                    prompts=probe_prompts,
+                    gen_fn=lambda e, m, p, s: sss._vllm_generate(
+                        e, m, p, temperature=0.0, max_tokens=resolve_meta_max_tokens(), seed=s
+                    ),
+                    reset_cache_fn=sss.reset_vllm_prefix_cache,
+                    seed_base=epoch_seed + 777,
+                )
+                endpoints.append(peer_ep)
+            except mse.MultiSparkError:
+                # Peer image/hardware drifted on B=1 parity -> stay strictly same-server on Spark 1!
+                pass
+
+        # Run 1 worker per endpoint (`B=1`) with explicit prefix-cache reset & alternating arm order
+        # to eliminate both FP16 Mamba batch variance and warm-cache advantage for `M_cand`.
+        ep_locks: dict[str, Any] = {}
+        import threading
+
+        for e_url in endpoints:
+            ep_locks[e_url] = threading.Lock()
+
         def _eval_one_meta_task(idx_task: tuple[int, Any]) -> tuple[int, bool, bool, bool, int]:
             idx, task = idx_task
+            ep_task = endpoints[idx % len(endpoints)]
             prompt = task.format_prompt()
-            g0 = sss._vllm_generate(
-                str(args.endpoint),
-                st.base_model_id,
-                prompt,
-                temperature=0.0,
-                seed=epoch_seed + idx * 13,
-            )
-            ok0, err0 = _eval_noble_task_code(task, g0.text, noble_bin=str(args.noble_bin))
-            if ok0:
-                return idx, False, False, False, 3
-
-            # Matched-budget algorithmic repair race: M_parent vs M_cand from the EXACT same Turn-0 failure!
-            arm_solved: dict[str, bool] = {}
-            t1_temp = float(args.turn1_temp)
-            t2_temp = float(args.turn2_temp)
-            b_calls = max(1, int(args.budget_calls))
-            for arm_name, sb in (("parent", parent_sb), ("cand", cand_sb)):
-                arm_solved[arm_name] = _run_scheduled_repair(
-                    sb=sb,
-                    task=task,
-                    prompt=prompt,
-                    g0_text=g0.text,
-                    err0=err0,
-                    endpoint=str(args.endpoint),
-                    model_id=st.base_model_id,
-                    noble_bin=str(args.noble_bin),
-                    base_seed=epoch_seed + idx * 100,
-                    budget_calls=b_calls,
-                    turn1_temp=t1_temp,
-                    turn2_temp=t2_temp,
+            with ep_locks[ep_task]:
+                sss.reset_vllm_prefix_cache(ep_task)
+                g0 = sss._vllm_generate(
+                    ep_task,
+                    st.base_model_id,
+                    prompt,
+                    temperature=0.0,
+                    max_tokens=resolve_meta_max_tokens(),
+                    seed=epoch_seed + idx * 13,
                 )
+                ok0, err0 = _eval_noble_task_code(task, g0.text, noble_bin=str(args.noble_bin))
+                if ok0:
+                    return idx, False, False, False, 3
+
+                # Matched-budget algorithmic repair race: alternate arm order + reset prefix cache!
+                arm_solved: dict[str, bool] = {}
+                t1_temp = float(args.turn1_temp)
+                t2_temp = float(args.turn2_temp)
+                b_calls = max(1, int(args.budget_calls))
+                arms_order = (
+                    (("parent", parent_sb), ("cand", cand_sb))
+                    if (idx % 2 == 0)
+                    else (("cand", cand_sb), ("parent", parent_sb))
+                )
+                for arm_name, sb in arms_order:
+                    sss.reset_vllm_prefix_cache(ep_task)
+                    arm_solved[arm_name] = _run_scheduled_repair(
+                        sb=sb,
+                        task=task,
+                        prompt=prompt,
+                        g0_text=g0.text,
+                        err0=err0,
+                        endpoint=ep_task,
+                        model_id=st.base_model_id,
+                        noble_bin=str(args.noble_bin),
+                        base_seed=epoch_seed + idx * 100,
+                        budget_calls=b_calls,
+                        turn1_temp=t1_temp,
+                        turn2_temp=t2_temp,
+                    )
 
             p_ok = arm_solved["parent"]
             c_ok = arm_solved["cand"]
             pcode = (1 if p_ok else 0) | ((1 if c_ok else 0) << 1)
             return idx, True, p_ok, c_ok, pcode
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=len(endpoints)) as pool:
             task_results = sorted(
                 pool.map(_eval_one_meta_task, list(enumerate(meta_tasks))),
                 key=lambda r: r[0],
@@ -815,10 +1107,24 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("--ca-state-dir", default=None)
     pm.add_argument("--dry-run", action="store_true")
 
+    ek = sub.add_parser("evolve-single-kernel", help="Parallel-safe scratch-CA Pareto repair loop for one Noble kernel")
+    ek.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
+    ek.add_argument("--ws", required=True)
+    ek.add_argument("--endpoint", required=True)
+    ek.add_argument("--target-kernel", required=True)
+    ek.add_argument("--kernel-repair-turns", type=int, default=8)
+    ek.add_argument("--ca-state-dir", default=None)
+    ek.add_argument("--dry-run", action="store_true")
+
+    ck = sub.add_parser("commit-evolved-kernels", help="Sequentially commit ws/kernel_proposals/*.rs into live Mantle CA Store")
+    ck.add_argument("--ws", required=True)
+    ck.add_argument("--ca-state-dir", default=None)
+
     em = sub.add_parser("eval-and-gate-meta", help="Causally evaluate M_cand vs M_parent and hot-swap CA store")
     em.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
     em.add_argument("--ws", required=True)
     em.add_argument("--endpoint", required=True)
+    em.add_argument("--peer-endpoint", default="")
     em.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
     em.add_argument("--meta-val-tasks", type=int, default=8)
     em.add_argument("--min-net-gain", type=int, default=2)
@@ -834,6 +1140,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd == "propose-meta-mutation":
         return cmd_propose_meta_mutation(args)
+    if args.cmd == "evolve-single-kernel":
+        return cmd_evolve_single_kernel(args)
+    if args.cmd == "commit-evolved-kernels":
+        return cmd_commit_evolved_kernels(args)
     if args.cmd == "eval-and-gate-meta":
         return cmd_eval_and_gate_meta(args)
     raise mrc.MetaRsiError("E_META_UNKNOWN_CMD", f"Unknown cmd `{args.cmd}`")

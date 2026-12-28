@@ -546,6 +546,86 @@ class MetaProgramSandbox:
             out_def.append({"mode": "patch", "temperature": round(t, 4), "feedback": fb})
         return out_def
 
+    def plan_training_recipe(
+        self,
+        train_ctx: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Self-hosted gradient consolidation hyperparameter hook strictly bounded fail-closed.
+
+        If `MetaImproverProgram` defines optional 6th hook `plan_training_recipe(train_ctx)`,
+        execute and validate it fail-closed:
+          - `learning_rate` in `[5e-5, 3e-4]`
+          - `max_steps` in `[4, 16]`
+          - `kl_beta` in `[0.01, 0.15]`
+          - `lora_rank` pinned to `16` (`lora_alpha = 32.0`, matching rank-16 parent warm-start & daemon)
+          - `grad_accum` in `{1, 2, 4}`
+          - `max_epochs` in `[1.0, 4.0]`
+        Otherwise fall back deterministically to the validated `train_ctx` defaults.
+        """
+        def _checked_int(val: Any, name: str) -> int:
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise MetaRsiError("E_META_CONTRACT", f"{name} must be an int (not bool/float), got {val!r}")
+            return val
+
+        def _checked_num(val: Any, name: str) -> float:
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise MetaRsiError("E_META_CONTRACT", f"{name} must be numeric (not bool), got {val!r}")
+            out = float(val)
+            if not math.isfinite(out):
+                raise MetaRsiError("E_META_CONTRACT", f"{name} must be finite, got {val!r}")
+            return out
+
+        def_lr = float(train_ctx.get("default_lr", 1.8e-4))
+        def_steps = int(train_ctx.get("default_steps", 6))
+        def_kl = float(train_ctx.get("default_kl_beta", 0.03))
+        def_ga = int(train_ctx.get("default_grad_accum", 2))
+        def_ep = float(train_ctx.get("default_max_epochs", 3.0))
+
+        fn = self._ns.get("plan_training_recipe")
+        if callable(fn):
+            raw = fn(copy.deepcopy(dict(train_ctx)))
+            if not isinstance(raw, Mapping):
+                raise MetaRsiError("E_META_CONTRACT", "plan_training_recipe must return a dict")
+            lr = _checked_num(raw.get("learning_rate", def_lr), "learning_rate")
+            steps = _checked_int(raw.get("max_steps", def_steps), "max_steps")
+            kl = _checked_num(raw.get("kl_beta", def_kl), "kl_beta")
+            rank = _checked_int(raw.get("lora_rank", 16), "lora_rank")
+            ga = _checked_int(raw.get("grad_accum", def_ga), "grad_accum")
+            ep = _checked_num(raw.get("max_epochs", def_ep), "max_epochs")
+            if not (5e-5 <= lr <= 3.0e-4):
+                raise MetaRsiError("E_META_CONTRACT", f"learning_rate {lr} out of [5e-5, 3e-4]")
+            if not (4 <= steps <= 16):
+                raise MetaRsiError("E_META_CONTRACT", f"max_steps {steps} out of [4, 16]")
+            if not (0.01 <= kl <= 0.15):
+                raise MetaRsiError("E_META_CONTRACT", f"kl_beta {kl} out of [0.01, 0.15]")
+            if rank != 16:
+                raise MetaRsiError("E_META_CONTRACT", f"lora_rank {rank} must be pinned to 16 for rank-16 warm-start parity")
+            if ga not in (1, 2, 4):
+                raise MetaRsiError("E_META_CONTRACT", f"grad_accum {ga} not in {{1, 2, 4}}")
+            if not (1.0 <= ep <= 4.0):
+                raise MetaRsiError("E_META_CONTRACT", f"max_epochs {ep} out of [1.0, 4.0]")
+            return {
+                "learning_rate": round(lr, 8),
+                "max_steps": steps,
+                "kl_beta": round(kl, 6),
+                "lora_rank": 16,
+                "lora_alpha": 32.0,
+                "grad_accum": ga,
+                "max_epochs": round(ep, 4),
+                "custom_recipe": True,
+            }
+
+        return {
+            "learning_rate": round(max(5e-5, min(3.0e-4, def_lr)), 8),
+            "max_steps": max(4, min(16, def_steps)),
+            "kl_beta": round(max(0.01, min(0.15, def_kl)), 6),
+            "lora_rank": 16,
+            "lora_alpha": 32.0,
+            "grad_accum": def_ga if def_ga in (1, 2, 4) else 2,
+            "max_epochs": round(max(1.0, min(4.0, def_ep)), 4),
+            "custom_recipe": False,
+        }
+
     def run_self_test_battery(self) -> dict[str, Any]:
         """Verify determinism + output contracts on synthetic DEV smoke fixtures."""
         ctx = {
@@ -568,6 +648,26 @@ class MetaProgramSandbox:
         sched2 = self.plan_repair_schedule("Spec", "pub fn f() -> i64 { buf.len() as i64 }", "E_NOBLE_LEN", 3)
         if sched1 != sched2:
             raise MetaRsiError("E_META_NONDETERMINISTIC", "plan_repair_schedule is non-deterministic")
+
+        train_ctx_smoke = {
+            "default_lr": 1.8e-4,
+            "default_steps": 6,
+            "default_kl_beta": 0.03,
+            "default_lora_rank": 16,
+            "default_grad_accum": 2,
+            "default_max_epochs": 3.0,
+            "n_sft_rows": 8,
+            "n_noble_rows": 4,
+            "n_python_rows": 4,
+            "candidate_generation": 3,
+            "history_len": 14,
+        }
+        tr1 = self.plan_training_recipe(train_ctx_smoke)
+        tr2 = self.plan_training_recipe(train_ctx_smoke)
+        if tr1 != tr2:
+            raise MetaRsiError("E_META_NONDETERMINISTIC", "plan_training_recipe is non-deterministic")
+        # Also verify low-count edge case (0 SFT rows) cannot divide by zero or fail bounds
+        self.plan_training_recipe({**train_ctx_smoke, "n_sft_rows": 0, "n_noble_rows": 0, "n_python_rows": 0})
 
         sft = self.select_and_weight_sft(
             [{"task_id": "t_rep_1", "repair_turns_used": 2}],
@@ -593,6 +693,8 @@ class MetaProgramSandbox:
             "smoke_feedback_len": len(fb1),
             "smoke_schedule_len": len(sched1),
             "smoke_has_custom_schedule": callable(self._ns.get("plan_repair_schedule")),
+            "smoke_has_custom_training_recipe": callable(self._ns.get("plan_training_recipe")),
+            "smoke_training_recipe": tr1,
             "smoke_sft_len": len(sft),
             "smoke_warmstart": ws,
         }
@@ -648,37 +750,82 @@ def strip_thinking_trace(raw_text: str) -> str:
     return text
 
 
+KERNEL_OPTIMIZATION_HINTS: Mapping[str, str] = {
+    "skill_router_dot": (
+        "Preserve `@post ret >= -1`, exact tie-breaking (`first best cluster` when `dot >= threshold`, "
+        "strictly `dot > best_score` thereafter), and bounded `for` loops. Inline redundant temporaries "
+        "(e.g., `base`) or fuse inner-loop/branch expressions to strictly reduce NSSA statements or ELF text bytes."
+    ),
+    "paired_gate": (
+        "CRITICAL: `rsi_paired_gate` enforces `@ct public(out, n, ceiling_pct) secret(pairs)` (ZERO secret-dependent branches allowed!). "
+        "Preserve all 4 `write_u64_le(out, ...)` outputs (`wins`, `losses`, `g0_pass`, `g1_pass`) and exact return value. "
+        "Inline single-use `let` temporaries (`byte_v`, `lhs`, `rhs`, `strict_gain`, `non_neg`, `at_ceiling`, `admit`) while keeping 0 branches!"
+    ),
+    "q16_gemv_relu": (
+        "Preserve `@post ret >= 0`, exact signed 8-bit/4-bit unpacking (`ab >= 128`, `nib >= 8`), Q16 arithmetic right shift, "
+        "ReLU clamping (`if res < 0i64`), and `write_u64_le(out, (r & 3u64) << 3u64, res as u64)`. "
+        "Eliminate redundant temporaries (`scale_i`, `row_byte_base`, `scaled`, `lsr`, `pbyte`) and simplify branchless/folded expressions to strictly reduce NSSA statements and branches!"
+    ),
+    "evidence_tlv_crc": (
+        "Preserve exact TLV stream parsing over `0..32u64` steps, tag==255 terminator, bounds checks (`off + 2 > len`, `off + rlen > len`), "
+        "`acc = acc.wrapping_mul(mul).wrapping_add(b)`, `acc & 2147483647u64`, and `-1i64` on failure. "
+        "Eliminate redundant temporaries (`rlen_b`, `b`, `out_val`) or flatten redundant nested branches without introducing `while`/`loop` or `&&`/`||`!"
+    ),
+}
+
+
 def build_meta_mutation_prompt(
     *,
     parent_source: str,
     dev_diagnostics: Mapping[str, Any],
     target_kernel_name: str | None = None,
     target_kernel_source: str | None = None,
+    target_kernel_meta: Mapping[str, Any] | None = None,
 ) -> str:
     """Build a strictly DEV-only prompt asking `G_t` (`teacher_calls = 0`) to improve its own
     executable `MetaImproverProgram` (`M_t -> M_{t+1}`) and optionally optimize a Noble loop kernel."""
     diag_lines = [f"  - {k}: {v}" for k, v in sorted(dev_diagnostics.items())]
     kernel_part = ""
     if target_kernel_name and target_kernel_source:
+        k_hint = KERNEL_OPTIMIZATION_HINTS.get(
+            str(target_kernel_name),
+            "Eliminate redundant single-use `let` bindings and simplify expressions without using `while`/`loop` or `&&`/`||`.",
+        )
+        inc_line = ""
+        if target_kernel_meta:
+            inc_line = (
+                f"Current live incumbent generation={target_kernel_meta.get('generation', 0)}, "
+                f"nssa_stmt_count={target_kernel_meta.get('nssa_stmt_count', '?')}, "
+                f"nssa_branch_count={target_kernel_meta.get('nssa_branch_count', '?')}, "
+                f"regalloc_text_len={target_kernel_meta.get('regalloc_text_len', '?')} bytes. "
+                "You MUST strictly beat `nssa_stmt_count` OR `regalloc_text_len` with ZERO branch/stack regression!\n"
+            )
         kernel_part = (
             f"\n\nPART 2 — Self-Hosted Noble Loop Kernel Optimization (`{target_kernel_name}`):\n"
-            "ALSO emit one ```rust block with a genuinely DIFFERENT, strictly fewer-NSSA-statement equivalent "
+            "ALSO emit one ```rust block with a genuinely DIFFERENT, strictly fewer-NSSA-statement (or smaller native ELF text) equivalent "
             "implementation preserving ALL `/// @pre`/`/// @post`/`/// @ct` contracts and 100% differential parity.\n"
-            "CRITICAL: Identical copies of the baseline are rejected fail-closed (`E_META_KERNEL_IDENTICAL_TO_BASELINE`). "
-            "Measured Noble NSSA lowering rules (from prior DEV kernel evolution receipts): "
-            "1. NEVER use `while` or `loop` (rejected fail-closed with `E_R2N_UNBOUNDED_LOOP_FORBIDDEN`) — keep bounded `for c in 0..n_clusters` and `for d in 0..16u64` loops ONLY! "
-            "2. Do NOT use `&&`/`||` (short-circuit operators expand to MORE NSSA statements: 39 -> 49). "
-            "3. Preserve `@post ret >= -1` and exact tie-breaking (`first best cluster` when `dot >= threshold`, strictly `dot > best_score` thereafter). "
-            "4. Eliminate redundant single-use temporary `let` bindings (`qv`, `cv`, `base`) or simplify inner expressions so NSSA statement count drops strictly below baseline (`< 39`):\n"
+            "CRITICAL: Identical copies of the incumbent are rejected fail-closed (`E_META_KERNEL_IDENTICAL_TO_BASELINE`). "
+            + inc_line
+            + "Measured Noble NSSA lowering rules:\n"
+            "1. NEVER use `while` or `loop` (rejected fail-closed with `E_R2N_UNBOUNDED_LOOP_FORBIDDEN`) — bounded `for` loops ONLY!\n"
+            "2. Do NOT use `&&`/`||` (short-circuit operators expand to MORE NSSA statements).\n"
+            f"3. Kernel-specific contract & optimization notes: {k_hint}\n"
             f"```rust\n{target_kernel_source.strip()}\n```\n"
         )
+    emit_tail = (
+        "\n\nEmit your SUBSTANTIVELY IMPROVED `M_{t+1}` inside ONE ```python block (complete file with all 4 required functions "
+        "plus optional `plan_repair_schedule` and `plan_training_recipe`), followed by your optimized Noble loop kernel inside ONE ```rust block."
+        if kernel_part
+        else "\n\nEmit your SUBSTANTIVELY IMPROVED `M_{t+1}` inside ONE ```python block (complete file with all 4 required functions "
+        "plus optional `plan_repair_schedule` and `plan_training_recipe`)."
+    )
     return (
         "You are performing REAL CODE-LEVEL META-RSI: improving the executable Python code of your own "
         "learning loop (`MetaImproverProgram`) based strictly on DEV-only failure diagnostics.\n\n"
         "CRITICAL REQUIREMENT: Do NOT return `M_t` unchanged — identical programs are rejected fail-closed "
         "(`E_META_IDENTICAL_TO_PARENT`). You MUST make substantive, concrete algorithmic improvements to "
-        "`build_repair_feedback` (and optionally `propose_frontier_strategy`, `select_and_weight_sft`, "
-        "`select_warmstart_parent`) targeting real Noble v3 compiler/verifier traps:\n"
+        "`build_repair_feedback` and `plan_repair_schedule` (and optionally `propose_frontier_strategy`, `select_and_weight_sft`, "
+        "`select_warmstart_parent`, `plan_training_recipe`) targeting real Noble v3 compiler/verifier traps:\n"
         "  - `E_TYPE_MISMATCH` / `i64` vs `u64` mixing -> explicit `as u64` / `as i64`, suffixed literals (`0u64`, `1i64`)\n"
         "  - Signed shift `i64 >> k` forbidden -> cast to `u64` first + sign-extend mask (`0xFFFF_0000_0000_0000u64`)\n"
         "  - Hallucinated `.wrapping_xor`/`.wrapping_and`/`.wrapping_or` -> use `^`, `&`, `|`\n"
@@ -690,23 +837,23 @@ def build_meta_mutation_prompt(
         "- Pure Python ONLY: ZERO `import` statements, ZERO `while` loops (bounded `for` loops only), "
         "ZERO `try`/`except`, ZERO `class`, ZERO dunder attributes (`__*`), ZERO I/O/eval/exec.\n"
         "- Available safe helpers: `clamp(x, lo, hi)`, `floor`, `ceil`, `sqrt`, `log`, `exp`, plus basic builtins.\n"
-        "- MUST define all 4 top-level functions with exact arities (and MAY define optional 5th algorithmic hook `plan_repair_schedule`):\n"
+        "- MUST define all 4 top-level functions with exact arities (and MAY define optional 5th & 6th algorithmic hooks):\n"
         "  1. `propose_frontier_strategy(epoch_ctx)` -> list of `{domain, addendum, temperature}`\n"
         "  2. `build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)` -> non-empty str\n"
         "  3. `select_and_weight_sft(solved_rows, turn0_rows, policy_ctx)` -> list of `{task_id, sample_weight, priority}` (strict subset of input task_ids, weight in [0.25, 4.0])\n"
         "  4. `select_warmstart_parent(cluster_id, lineage_ctx)` -> adapter_name in `available_adapters` or None\n"
         "  5. OPTIONAL ALGORITHMIC LEVER: `plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls)` -> "
-        "list of up to `budget_calls` dicts `{mode: 'patch' | 'rewrite_from_spec', temperature: float in [0.0, 1.15], feedback: str}`. "
-        "Use `'rewrite_from_spec'` when a fatal structural error occurs (e.g., `while`/`loop`, `E_R2N_MIXED_SIGNEDNESS`, wrong algorithm) "
-        "to discard broken Turn-0 code and re-derive cleanly from SPEC, and `'patch'` with low temp for minor syntax/cast fixes!\n\n"
+        "list of up to `budget_calls` dicts `{mode: 'patch' | 'rewrite_from_spec', temperature: float in [0.0, 1.15], feedback: str}`.\n"
+        "  6. OPTIONAL TRAINING-RECIPE LEVER: `plan_training_recipe(train_ctx)` -> dict `{learning_rate in [5e-5, 3e-4], "
+        "max_steps in [4, 16], kl_beta in [0.01, 0.15], lora_rank: 16, grad_accum in {1, 2, 4}, max_epochs in [1.0, 4.0]}` "
+        "adapting consolidation hyperparameters to `n_sft_rows`, `n_noble_rows`, `n_python_rows`, and `candidate_generation`!\n\n"
         "Prior Epoch DEV-Only Failure Diagnostics:\n"
         + "\n".join(diag_lines)
         + "\n\nCurrent Parent `MetaImproverProgram` (`M_t`):\n```python\n"
         + parent_source.strip()
         + "\n```"
         + kernel_part
-        + "\n\nEmit your SUBSTANTIVELY IMPROVED `M_{t+1}` inside ONE ```python block (complete file with all 4 functions), "
-        "followed by your optimized Noble loop kernel inside ONE ```rust block."
+        + emit_tail
     )
 
 
@@ -717,6 +864,7 @@ def build_kernel_repair_prompt(
     prev_candidate_source: str | None,
     evolve_verdict: str,
     turn_idx: int,
+    incumbent_meta: Mapping[str, Any] | None = None,
 ) -> str:
     """Build a verifier-guided Noble v3 loop kernel repair prompt from a live `rsi-noble-ca evolve-kernel` rejection."""
     prev_block = ""
@@ -725,18 +873,34 @@ def build_kernel_repair_prompt(
             f"\nYour previous candidate (turn {int(turn_idx) - 1}):\n```rust\n"
             f"{prev_candidate_source.strip()}\n```\n"
         )
+    k_hint = KERNEL_OPTIMIZATION_HINTS.get(
+        str(target_kernel_name),
+        "Inline redundant single-use `let` temporaries without introducing `while`/`loop` or `&&`/`||`.",
+    )
+    inc_line = ""
+    if incumbent_meta and int(incumbent_meta.get("generation", 0)) > 0:
+        inc_line = (
+            f"Live incumbent is ALREADY Gen-{incumbent_meta['generation']} "
+            f"(nssa_stmt_count={incumbent_meta.get('nssa_stmt_count')}, "
+            f"nssa_branch_count={incumbent_meta.get('nssa_branch_count')}, "
+            f"regalloc_text_len={incumbent_meta.get('regalloc_text_len')} bytes). "
+            "You MUST strictly beat this incumbent (`nssa_stmt_count` OR `regalloc_text_len`) with zero branch/stack regression!\n"
+        )
     return (
         f"You are performing REAL SELF-HOSTED NOBLE LOOP KERNEL EVOLUTION on `{target_kernel_name}` "
         f"(repair turn {int(turn_idx)}).\n"
         "Your candidate MUST be admitted by `rsi-noble-ca evolve-kernel`: 100% bit-exact differential "
-        "CPU parity on native x86-64 ELF64, all `/// @pre`/`/// @post` contracts formally verified, "
-        "ZERO `while`/`loop` constructs, and STRICTLY FEWER NSSA statements (and <= branches) than baseline.\n\n"
+        "CPU parity on native x86-64 ELF64, all `/// @pre`/`/// @post`/`/// @ct` contracts formally verified, "
+        "ZERO `while`/`loop` constructs, ZERO `&&`/`||`, and STRICTLY FEWER NSSA statements (or smaller ELF text) "
+        "with <= branches and <= static stack than incumbent.\n"
+        + inc_line
+        + f"Kernel optimization guidance: {k_hint}\n\n"
         f"Live verifier rejection from `rsi-noble-ca evolve-kernel`:\n{evolve_verdict[:600]}\n"
         + prev_block
-        + "\nReference baseline kernel to strictly dominate:\n```rust\n"
+        + "\nCurrent incumbent kernel to strictly dominate:\n```rust\n"
         + baseline_source.strip()
         + "\n```\n\n"
-        "Fix the exact rejection cause above without changing the function signature or `/// @pre`/`/// @post` contracts. "
+        "Fix the exact rejection cause above without changing the function signature or `/// @pre`/`/// @post`/`/// @ct` contracts. "
         "Emit ONLY the complete corrected Noble Rust-subset function inside ONE ```rust block."
     )
 
