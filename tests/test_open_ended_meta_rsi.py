@@ -629,6 +629,54 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
             self.assertGreaterEqual(m["grad_accum"], 2)
             self.assertGreaterEqual(m["jobs"][0]["max_steps"], 7)
 
+    def test_ep21_per_cluster_specialist_partition_and_symmetric_manifest(self) -> None:
+        import open_ended_rsi_stage as oers
+        import routed_skill_router as rsr
+
+        # Build a 4-slot expanded router (2 prior + 2 new slots) and verify deterministic partitioning
+        dev_rows = [
+            {"task_id": "t0", "prompt": "alpha bitmask gf256 xor mac polynomial key"},
+            {"task_id": "t1", "prompt": "alpha bitmask gf256 xor mac table key"},
+            {"task_id": "t2", "prompt": "omega wal escrow ledger atomic balance commit"},
+            {"task_id": "t3", "prompt": "omega wal escrow ledger atomic debit commit"},
+        ]
+        prior_prompts = ["foo sort median network", "bar rle decode crc"]
+        base_r = rsr.UnsupervisedSkillRouter.fit(
+            dev_prompts=prior_prompts * 4,
+            ood_cal_prompts=["unrelated prompt zzz"] * 8,
+            k=2,
+            seed=42,
+        )
+        exp_r, _ = rsr.UnsupervisedSkillRouter.fit_expanded(
+            prior_router=base_r,
+            dev_prompts_g1=prior_prompts * 4,
+            dev_prompts_g2=[r["prompt"] for r in dev_rows] * 2,
+            ood_cal_prompts=["unrelated prompt zzz"] * 8,
+            k_g2=2,
+            seed=42,
+        )
+        raw_by_tid = {r["task_id"]: r["prompt"] for r in dev_rows}
+        sft_rows = [
+            {"task_id": r["task_id"], "prompt": f"PREFIX\n{r['prompt']}", "modality": "noble_v3"}
+            for r in dev_rows
+        ]
+        buckets = oers._partition_sft_rows_by_new_slots(
+            sft_rows,
+            exp_router=exp_r,
+            new_slots=(2, 3),
+            raw_prompt_by_tid=raw_by_tid,
+            min_rows_per_slot=2,
+            max_specialists=3,
+        )
+        self.assertEqual(len(buckets), 2, msg=f"expected 2 qualified cluster buckets, got {buckets}")
+        self.assertEqual(sum(len(v) for v in buckets.values()), 4)
+        # Verify frozen_dev_slot_preflight, dev_preflight_gpu_secs & non-aliasing parent digests exist in cmd_eval_epoch
+        src = (TOOLS_DIR / "open_ended_rsi_stage.py").read_text(encoding="utf-8")
+        self.assertIn("frozen_dev_slot_preflight", src)
+        self.assertIn("admitted_frozen_slots", src)
+        self.assertIn("dev_preflight_gpu_secs", src)
+        self.assertIn('f"{rec.adapter_name}:{rec.manifest_sha256 or \'unhashed\'}"', src)
+
 
 if __name__ == "__main__":
     unittest.main()

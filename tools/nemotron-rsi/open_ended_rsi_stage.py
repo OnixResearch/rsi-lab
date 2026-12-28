@@ -1088,9 +1088,35 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     return 0
 
 
+def _partition_sft_rows_by_new_slots(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    exp_router: rsr.UnsupervisedSkillRouter,
+    new_slots: Sequence[int],
+    raw_prompt_by_tid: Mapping[str, str],
+    min_rows_per_slot: int = 2,
+    max_specialists: int = 3,
+) -> dict[int, list[dict[str, Any]]]:
+    """Deterministically partition DEV SFT rows across `exp_router`'s newly added slots using
+    exact raw DEV prompts (`raw_prompt_by_tid`) so train-time and eval-time routing match 100%."""
+    new_set = set(int(s) for s in new_slots)
+    buckets: dict[int, list[dict[str, Any]]] = {int(s): [] for s in new_slots}
+    for row in rows:
+        tid = str(row.get("task_id", ""))
+        raw_p = raw_prompt_by_tid.get(tid) or str(row.get("prompt", ""))
+        dec = exp_router.route(raw_p, ignore_admitted_filter=True)
+        if dec.cluster_id in new_set:
+            buckets[int(dec.cluster_id)].append(dict(row))
+    qualified = [
+        (s, b) for s, b in buckets.items() if len(b) >= int(min_rows_per_slot)
+    ]
+    qualified.sort(key=lambda item: (-len(item[1]), item[0]))
+    return {s: b for s, b in qualified[: max(1, int(max_specialists))]}
+
+
 def cmd_train_epoch(args: argparse.Namespace) -> int:
-    """Train `G_{t+1}` (warm-started from `ChampionState_t`), matched-budget cold-start `frozen_G0`,
-    and `placebo_shuffled` on the warm `nemotron-trainer-daemon` using `PolicyGenome_t`."""
+    """Train `G_{t+1}` (warm-started per-cluster specialists from `ChampionState_t`), matched-budget
+    cold-start `frozen_G0` specialists, and `placebo_shuffled` on the warm `nemotron-trainer-daemon`."""
     ws = Path(args.ws).resolve()
     state_path = Path(args.state_path).resolve()
     st = oel.ChampionState.load(state_path, verify_files=True)
@@ -1109,16 +1135,14 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         for rec in st.adapter_registry
         for s in rec.slot_ids
     }
-    chosen_parent_name = meta_sb.select_warmstart_parent(
-        f"gen{next_gen}_frontier",
-        {
-            "available_adapters": sorted(avail_map.keys()),
-            "slot_to_adapter": slot_to_ad,
-            "adapter_dev_gains": {
-                rec.adapter_name: float(rec.origin_generation) for rec in st.adapter_registry
-            },
+    lineage_ctx = {
+        "available_adapters": sorted(avail_map.keys()),
+        "slot_to_adapter": slot_to_ad,
+        "adapter_dev_gains": {
+            rec.adapter_name: float(rec.origin_generation) for rec in st.adapter_registry
         },
-    )
+    }
+    chosen_parent_name = meta_sb.select_warmstart_parent(f"gen{next_gen}_frontier", lineage_ctx)
     parent_init = (
         avail_map.get(chosen_parent_name)
         if chosen_parent_name
@@ -1131,8 +1155,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     jobs: list[dict[str, Any]] = []
     local_sync_files: list[Path] = [empty_rep]
 
-    # Dual-specialist per-modality training when BOTH Noble v3 and Python Algo have >= 2 DEV SFT rows!
     all_g_rows = _read_jsonl(ws / "sft_g_next.jsonl")
+    all_f_rows = _read_jsonl(ws / "sft_frozen.jsonl")
     noble_g_rows = [r for r in all_g_rows if str(r.get("modality", "noble_v3")) == "noble_v3"]
     py_g_rows = [r for r in all_g_rows if str(r.get("modality", "noble_v3")) == "python_algo_verified"]
 
@@ -1140,18 +1164,56 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         (rec.remote_path for rec in reversed(st.adapter_registry) if "_py" in rec.adapter_name),
         None,
     )
-    job_specs: list[tuple[str, Path, str | None, bool]] = []
-    if len(noble_g_rows) >= 2 and len(py_g_rows) >= 2:
+
+    # Per-cluster specialist mode (mirrors v58/v59 G1/G2 winning architecture) when exp_router has >= 2
+    # qualified new slots with >= 2 DEV SFT rows each (capped at 3 specialists so total adapters <= 12 <= 16!).
+    exp_router_path = ws / "router_expanded_prelim.json"
+    dev_rows = _read_jsonl(ws / "frontier_dev.jsonl")
+    raw_prompt_by_tid = {str(r.get("task_id", "")): str(r.get("prompt", "")) for r in dev_rows if r.get("task_id")}
+    g_slot_buckets: dict[int, list[dict[str, Any]]] = {}
+    f_slot_buckets: dict[int, list[dict[str, Any]]] = {}
+    max_sp = max(1, min(3, (16 - len(st.adapter_registry) - 1) // 2))
+    if exp_router_path.is_file() and dev_rows:
+        exp_rtr = rsr.UnsupervisedSkillRouter.load(exp_router_path)
+        new_slots = tuple(range(int(plan.get("router_k", st.router_k)), exp_rtr.k))
+        g_slot_buckets = _partition_sft_rows_by_new_slots(
+            all_g_rows, exp_router=exp_rtr, new_slots=new_slots, raw_prompt_by_tid=raw_prompt_by_tid, max_specialists=max_sp
+        )
+        f_slot_buckets = _partition_sft_rows_by_new_slots(
+            all_f_rows, exp_router=exp_rtr, new_slots=new_slots, raw_prompt_by_tid=raw_prompt_by_tid, max_specialists=max_sp
+        )
+
+    fallback_parent_name = chosen_parent_name or (st.adapter_registry[-1].adapter_name if st.adapter_registry else None)
+    job_specs: list[tuple[str, Path, str | None, bool, str | None]] = []
+    cluster_specialist_mode = len(g_slot_buckets) >= 2
+    if cluster_specialist_mode:
+        for slot_id in sorted(g_slot_buckets.keys()):
+            sp_path = ws / f"sft_g_next_s{slot_id}.jsonl"
+            _write_jsonl(sp_path, g_slot_buckets[slot_id])
+            sp_parent_name = meta_sb.select_warmstart_parent(str(slot_id), lineage_ctx)
+            sp_parent_path = avail_map.get(sp_parent_name) if sp_parent_name else parent_init
+            eff_parent_name = sp_parent_name if (sp_parent_name and sp_parent_name in avail_map) else fallback_parent_name
+            job_specs.append((f"g{next_gen}_{epoch_id}_s{slot_id}", sp_path, sp_parent_path, False, eff_parent_name))
+    elif len(noble_g_rows) >= 2 and len(py_g_rows) >= 2:
         noble_sft_path = ws / "sft_g_next_noble.jsonl"
         py_sft_path = ws / "sft_g_next_python.jsonl"
         _write_jsonl(noble_sft_path, noble_g_rows)
         _write_jsonl(py_sft_path, py_g_rows)
-        job_specs.append((f"g{next_gen}_{epoch_id}_noble", noble_sft_path, parent_init, False))
-        job_specs.append((f"g{next_gen}_{epoch_id}_py", py_sft_path, py_parent_init, False))
+        job_specs.append((f"g{next_gen}_{epoch_id}_noble", noble_sft_path, parent_init, False, chosen_parent_name))
+        job_specs.append((f"g{next_gen}_{epoch_id}_py", py_sft_path, py_parent_init, False, None))
     else:
-        job_specs.append((f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False))
-    job_specs.append((f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False))
-    job_specs.append((f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True))
+        job_specs.append((f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False, chosen_parent_name))
+
+    # Matched-budget symmetric per-cluster specialists for `frozen_G0` whenever >= 2 frozen slots qualify!
+    if len(f_slot_buckets) >= 2:
+        for slot_id in sorted(f_slot_buckets.keys()):
+            fp_path = ws / f"sft_frozen_s{slot_id}.jsonl"
+            _write_jsonl(fp_path, f_slot_buckets[slot_id])
+            job_specs.append((f"frozen_{epoch_id}_s{slot_id}", fp_path, None, False, None))
+    else:
+        job_specs.append((f"frozen_{epoch_id}", ws / "sft_frozen.jsonl", None, False, None))
+
+    job_specs.append((f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True, chosen_parent_name))
 
     # Apply self-hosted `MetaImproverProgram.plan_training_recipe` (bounded fail-closed!)
     # Enforce proven consolidation convergence floors (`v58`/`v59`: lr >= 1.8e-4, steps >= 7,
@@ -1186,7 +1248,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
 
     manifest_sys_prompt = _system_prompt_for_rows(all_g_rows)
 
-    for j_idx, (tag, sft_file, init_from, shuf) in enumerate(job_specs):
+    for j_idx, (tag, sft_file, init_from, shuf, parent_name_meta) in enumerate(job_specs):
         rows = _read_jsonl(sft_file)
         if len(rows) < 2:
             continue
@@ -1196,6 +1258,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             {
                 "adapter_name": tag,
                 "init_adapter_dir": init_from,
+                "init_adapter_name": parent_name_meta,
                 "learning_rate": eff_lr,
                 "max_steps": eff_steps,
                 "out_adapter_dir": out_dir,
@@ -1319,28 +1382,52 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     # Sync & hot-load parent + newly trained LoRA adapters via `v4._serve_adapters` (SHA-256 verified!)
     rem_home_e = os.environ.get("RSI_REMOTE_HOME", str(Path.home())).rstrip("/")
     bdir_e = os.environ.get("RSI_BASE_MODEL_DIR", f"{rem_home_e}/models/nemotron-3.5-lightning-30b-a3b-bf16")
-    v4._serve_adapters(
+    serve_rcpt = v4._serve_adapters(
         ws,
         adapter_map,
         base_model_dir=bdir_e,
         max_loras=16,
     )
 
-    # Mount candidate epoch adapters onto `exp_router` slots >= parent_router.k, then gate
-    # strictly on DEV (`frontier_dev.jsonl`, ZERO EVAL peeking!) so noisy/regressing slots are
-    # pruned before EVAL (mirroring `v58`/`v59` zero-loss per-slot admission).
+    # Mount candidate epoch adapters onto `exp_router` slots >= parent_router.k, supporting
+    # per-cluster specialist LoRAs (`g{next_gen}_{epoch_id}_s{slot}` and `frozen_{epoch_id}_s{slot}`),
+    # dual-modality specialists, or shared fallback — then gate BOTH `G_next` and `frozen_G0`
+    # symmetrically on DEV (`frontier_dev.jsonl`, ZERO EVAL peeking!).
     prelim_g_next_names = dict(parent_router.adapter_names)
     prelim_pl_wrong_names = dict(parent_router.adapter_names)
-    fr_names: dict[int, str] = {}
+    prelim_fr_names: dict[int, str] = {}
     pl_names = dict(parent_router.adapter_names)
     prior_fallback_adapters = sorted(
         {a for a in parent_router.adapter_names.values() if a and a != "base_model"}
     )
     cand_new_slot_adapters: dict[int, str] = {}
+    frozen_new_slot_adapters: dict[int, str] = {}
+    trained_g_cluster_tags = {
+        slot: f"g{next_gen}_{epoch_id}_s{slot}"
+        for slot in new_slots
+        if f"g{next_gen}_{epoch_id}_s{slot}" in trained_tags
+    }
+    trained_f_cluster_tags = {
+        slot: f"frozen_{epoch_id}_s{slot}"
+        for slot in new_slots
+        if f"frozen_{epoch_id}_s{slot}" in trained_tags
+    }
+    cluster_specialist = bool(trained_g_cluster_tags)
+    distinct_g_cluster_list = [trained_g_cluster_tags[s] for s in sorted(trained_g_cluster_tags.keys())]
+
     for s_idx, slot in enumerate(new_slots):
         mc = slot_mod_counts.get(slot, {})
         is_py_slot = mc.get("python_algo_verified", 0) > mc.get("noble_v3", 0)
-        if dual_specialist:
+        if slot in trained_g_cluster_tags:
+            chosen_tag = trained_g_cluster_tags[slot]
+            prelim_g_next_names[slot] = chosen_tag
+            cand_new_slot_adapters[slot] = chosen_tag
+            other_c = [t for t in distinct_g_cluster_list if t != chosen_tag]
+            if other_c:
+                prelim_pl_wrong_names[slot] = other_c[s_idx % len(other_c)]
+            elif prior_fallback_adapters:
+                prelim_pl_wrong_names[slot] = prior_fallback_adapters[s_idx % len(prior_fallback_adapters)]
+        elif dual_specialist:
             chosen_tag = g_py_tag if is_py_slot else g_noble_tag
             wrong_tag = g_noble_tag if is_py_slot else g_py_tag
             prelim_g_next_names[slot] = chosen_tag
@@ -1349,11 +1436,14 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         elif g_next_tag in trained_tags:
             prelim_g_next_names[slot] = g_next_tag
             cand_new_slot_adapters[slot] = g_next_tag
-            # Strictly distinct wrong-route adapter (`0%` self-routing to `g_next_tag`!)
             if prior_fallback_adapters:
                 prelim_pl_wrong_names[slot] = prior_fallback_adapters[s_idx % len(prior_fallback_adapters)]
-        if fr_tag in trained_tags:
-            fr_names[slot] = fr_tag
+        if slot in trained_f_cluster_tags:
+            prelim_fr_names[slot] = trained_f_cluster_tags[slot]
+            frozen_new_slot_adapters[slot] = trained_f_cluster_tags[slot]
+        elif fr_tag in trained_tags:
+            prelim_fr_names[slot] = fr_tag
+            frozen_new_slot_adapters[slot] = fr_tag
         if pl_tag in trained_tags:
             pl_names[slot] = pl_tag
 
@@ -1365,28 +1455,35 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             return dec.adapter_name
         return base_mid
 
-    # Strictly DEV-only per-slot preflight gate (`frontier_dev.jsonl`, ZERO EVAL peeking!)
-    dev_slot_preflight: dict[str, dict[str, Any]] = {}
-    admitted_new_slots: list[int] = list(cand_new_slot_adapters.keys())
-    if dev_rows and cand_new_slot_adapters:
-        prelim_r_g_next = exp_router.with_admitted(
-            admitted_clusters=sorted(prelim_g_next_names.keys()),
-            adapter_names=prelim_g_next_names,
+    # Strictly DEV-only symmetric per-slot preflight gate (`frontier_dev.jsonl`, ZERO EVAL peeking!)
+    # Applied identically to BOTH `G_next` (vs `G_parent`) AND `frozen_G0` (vs `G0_raw`)!
+    dev_cache: dict[tuple[str, int], bool] = {}
+
+    def _run_dev_slot_preflight(
+        *,
+        prelim_names: Mapping[int, str],
+        slot_adapters: Mapping[int, str],
+        base_router: rsr.UnsupervisedSkillRouter | None,
+    ) -> tuple[list[int], dict[str, dict[str, Any]]]:
+        if not dev_rows or not slot_adapters:
+            return list(slot_adapters.keys()), {}
+        prelim_rtr = exp_router.with_admitted(
+            admitted_clusters=sorted(prelim_names.keys()),
+            adapter_names=dict(prelim_names),
         )
-        dev_cache: dict[tuple[str, int], bool] = {}
         slot_stats: dict[int, dict[str, int]] = {
             s: {"n": 0, "wins": 0, "losses": 0, "parent_pass": 0, "cand_pass": 0}
-            for s in cand_new_slot_adapters
+            for s in slot_adapters
         }
         for d_idx, dtask in enumerate(dev_rows):
             dprompt = str(dtask["prompt"])
-            ddec = prelim_r_g_next.route(dprompt)
+            ddec = prelim_rtr.route(dprompt)
             if ddec.cluster_id not in slot_stats:
                 continue
             dmod = str(dtask.get("modality", "noble_v3"))
-            par_mid = _resolve_model(parent_router, dprompt, False)
-            cand_mid = _resolve_model(prelim_r_g_next, dprompt, False)
-            for mid, rtr in ((par_mid, parent_router), (cand_mid, prelim_r_g_next)):
+            par_mid = _resolve_model(base_router, dprompt, False)
+            cand_mid = _resolve_model(prelim_rtr, dprompt, False)
+            for mid, rtr in ((par_mid, base_router), (cand_mid, prelim_rtr)):
                 dkey = (mid, d_idx)
                 if dkey not in dev_cache:
                     sss.reset_vllm_prefix_cache(ep)
@@ -1414,21 +1511,41 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
                 st_s["wins"] += 1
             elif par_ok and not cand_ok:
                 st_s["losses"] += 1
-        admitted_new_slots = oem.select_admitted_slots_from_dev_preflight(slot_stats)
-        for s in sorted(slot_stats.keys()):
-            dev_slot_preflight[str(s)] = {
+        admitted = oem.select_admitted_slots_from_dev_preflight(slot_stats)
+        report = {
+            str(s): {
                 **slot_stats[s],
-                "adapter": cand_new_slot_adapters[s],
-                "admitted": s in admitted_new_slots,
+                "adapter": slot_adapters[s],
+                "admitted": s in admitted,
             }
+            for s in sorted(slot_stats.keys())
+        }
+        return admitted, report
+
+    t_preflight0 = time.perf_counter()
+    admitted_new_slots, dev_slot_preflight = _run_dev_slot_preflight(
+        prelim_names=prelim_g_next_names,
+        slot_adapters=cand_new_slot_adapters,
+        base_router=parent_router,
+    )
+    admitted_frozen_slots, frozen_dev_slot_preflight = _run_dev_slot_preflight(
+        prelim_names=prelim_fr_names,
+        slot_adapters=frozen_new_slot_adapters,
+        base_router=None,
+    )
+    dev_preflight_gpu_secs = round(time.perf_counter() - t_preflight0, 2)
 
     g_next_names = dict(parent_router.adapter_names)
     pl_wrong_names = dict(parent_router.adapter_names)
+    fr_names: dict[int, str] = {}
     for slot in admitted_new_slots:
         if slot in prelim_g_next_names:
             g_next_names[slot] = prelim_g_next_names[slot]
         if slot in prelim_pl_wrong_names:
             pl_wrong_names[slot] = prelim_pl_wrong_names[slot]
+    for slot in admitted_frozen_slots:
+        if slot in prelim_fr_names:
+            fr_names[slot] = prelim_fr_names[slot]
 
     r_g_next = exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
     r_frozen = exp_router.with_admitted(admitted_clusters=sorted(fr_names.keys()), adapter_names=fr_names)
@@ -1440,11 +1557,22 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     r_g_next.save(cand_router_path)
     ca_cand_router_put = _publish_file_to_ca_if_available(cand_router_path)
 
-    # Phase 2 (Iroh CA Store Deterministic Eval Memoization): build exact adapter-weights digest map
-    # so EVERY cache key binds to actual weights bytes (NEVER just adapter name!).
+    # Phase 2 (Iroh CA Store Deterministic Eval Memoization): bind EVERY adapter to its unique
+    # weights SHA-256 (preferring verified safetensors SHA-256 from `serve_rcpt` and `train_epoch_receipt.json`,
+    # and strictly namespacing parent fallbacks by `adapter_name` so distinct parent adapters NEVER alias!).
     adapter_weights_digests: dict[str, str] = {base_mid: "G0_raw"}
     for rec in st.adapter_registry:
-        adapter_weights_digests[rec.adapter_name] = str(rec.manifest_sha256 or rec.adapter_name)
+        adapter_weights_digests[rec.adapter_name] = f"{rec.adapter_name}:{rec.manifest_sha256 or 'unhashed'}"
+    if isinstance(serve_rcpt, Mapping):
+        for ep_info in (serve_rcpt.get("per_endpoint") or {}).values():
+            if not isinstance(ep_info, Mapping):
+                continue
+            sync_info = ep_info.get("sync") if isinstance(ep_info.get("sync"), Mapping) else ep_info
+            vshas = sync_info.get("verified_sha256s") if isinstance(sync_info, Mapping) else None
+            if isinstance(vshas, Mapping):
+                for aname, fdict in vshas.items():
+                    if isinstance(fdict, Mapping) and fdict.get("adapter_model.safetensors"):
+                        adapter_weights_digests[str(aname)] = str(fdict["adapter_model.safetensors"])
     if train_rcpt_path.is_file():
         tr_w = json.loads(train_rcpt_path.read_text(encoding="utf-8"))
         for j in tr_w.get("jobs", []):
@@ -1625,8 +1753,33 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             except nca.NobleCaBridgeError as exc:
                 ca_paired_gate_receipts[cname] = {"error": exc.message[:200]}
 
+    manifest_parent_by_tag: dict[str, str | None] = {}
+    tman_path = ws / "train_epoch_manifest.json"
+    if tman_path.is_file():
+        try:
+            for mj in json.loads(tman_path.read_text(encoding="utf-8")).get("jobs", []):
+                if mj.get("adapter_name"):
+                    manifest_parent_by_tag[str(mj["adapter_name"])] = mj.get("init_adapter_name")
+        except Exception:  # noqa: BLE001
+            pass
+
     new_adapter_records: list[dict[str, Any]] = []
-    if dual_specialist:
+    if cluster_specialist:
+        for slot in sorted(admitted_new_slots):
+            sp_tag = g_next_names.get(slot)
+            if sp_tag and sp_tag in trained_tags:
+                new_adapter_records.append(
+                    {
+                        "adapter_name": sp_tag,
+                        "remote_path": adapter_map.get(sp_tag, f"{rem_base}/{epoch_id}/{sp_tag}"),
+                        "parent_adapter": manifest_parent_by_tag.get(
+                            sp_tag, st.adapter_registry[-1].adapter_name if st.adapter_registry else None
+                        ),
+                        "slot_ids": [int(slot)],
+                        "weights_sha256": adapter_weights_digests.get(sp_tag),
+                    }
+                )
+    elif dual_specialist:
         for sp_tag, par_name in (
             (g_noble_tag, st.adapter_registry[-1].adapter_name if st.adapter_registry else None),
             (g_py_tag, next((r.adapter_name for r in reversed(st.adapter_registry) if "_py" in r.adapter_name), None)),
@@ -1639,6 +1792,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
                         "remote_path": f"{rem_base}/{epoch_id}/{sp_tag}",
                         "parent_adapter": par_name,
                         "slot_ids": sp_slots,
+                        "weights_sha256": adapter_weights_digests.get(sp_tag),
                     }
                 )
     elif g_next_tag in trained_tags and admitted_new_slots:
@@ -1646,8 +1800,11 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             {
                 "adapter_name": g_next_tag,
                 "remote_path": f"{rem_base}/{epoch_id}/{g_next_tag}",
-                "parent_adapter": st.adapter_registry[-1].adapter_name if st.adapter_registry else None,
+                "parent_adapter": manifest_parent_by_tag.get(
+                    g_next_tag, st.adapter_registry[-1].adapter_name if st.adapter_registry else None
+                ),
                 "slot_ids": list(admitted_new_slots),
+                "weights_sha256": adapter_weights_digests.get(g_next_tag),
             }
         )
 
@@ -1658,9 +1815,13 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         "ca_candidate_router_blake3": (
             ca_cand_router_put["full_blob_blake3"] if ca_cand_router_put else None
         ),
+        "cluster_specialist": cluster_specialist,
         "dual_specialist": dual_specialist,
         "admitted_new_slots": admitted_new_slots,
+        "admitted_frozen_slots": admitted_frozen_slots,
         "dev_slot_preflight": dev_slot_preflight,
+        "frozen_dev_slot_preflight": frozen_dev_slot_preflight,
+        "dev_preflight_gpu_secs": dev_preflight_gpu_secs,
         "ca_eval_memo_stats": ca_memo.stats(),
         "trained_tags": sorted(trained_tags),
         "new_adapters": new_adapter_records,
@@ -1817,6 +1978,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     # Sum honest cumulative DEV worker-seconds across all DEV stage receipts (`AGENTS.md §1`)
     dev_gpu_secs_total = float(eval_rcpt.get("dev_gpu_secs", 0.0))
     if dev_gpu_secs_total <= 0.0:
+        dev_gpu_secs_total += float(eval_rcpt.get("dev_preflight_gpu_secs", 0.0))
         for df in (
             ws / "meta_mutation_proposal.json",
             ws / "meta_eval_receipt.json",
@@ -1898,7 +2060,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                     origin_generation=st.generation + 1,
                     parent_adapter=ad.get("parent_adapter"),
                     slot_ids=tuple(int(s) for s in ad["slot_ids"]),
-                    manifest_sha256=cand_router_sha,
+                    manifest_sha256=str(ad.get("weights_sha256") or cand_router_sha),
                 )
             )
         next_state = oel.ChampionState(
