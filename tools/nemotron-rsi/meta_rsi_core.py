@@ -28,7 +28,7 @@ from typing import Any, Mapping, Sequence
 
 META_PROGRAM_SCHEMA = "rsi-lab.meta-improver-program.v1"
 MAX_META_SOURCE_BYTES = 16_384
-MAX_META_AST_NODES = 1_200
+MAX_META_AST_NODES = 1_600
 MAX_FEEDBACK_CHARS = 4_000
 REQUIRED_META_HOOKS: Mapping[str, int] = {
     "propose_frontier_strategy": 1,
@@ -753,23 +753,28 @@ def strip_thinking_trace(raw_text: str) -> str:
 KERNEL_OPTIMIZATION_HINTS: Mapping[str, str] = {
     "skill_router_dot": (
         "Preserve `@post ret >= -1`, exact tie-breaking (`first best cluster` when `dot >= threshold`, "
-        "strictly `dot > best_score` thereafter), and bounded `for` loops. Inline redundant temporaries "
-        "(e.g., `base`) or fuse inner-loop/branch expressions to strictly reduce NSSA statements or ELF text bytes."
+        "strictly `dot > best_score` thereafter), and bounded `for` loops. Every single-use `let` binding "
+        "emits an extra NSSA statement; inline genuinely single-use intermediate bindings (without duplicating "
+        "multi-use buffer loads) or simplify branch structure to strictly beat the live incumbent."
     ),
     "paired_gate": (
-        "CRITICAL: `rsi_paired_gate` enforces `@ct public(out, n, ceiling_pct) secret(pairs)` (ZERO secret-dependent branches allowed!). "
-        "Preserve all 4 `write_u64_le(out, ...)` outputs (`wins`, `losses`, `g0_pass`, `g1_pass`) and exact return value. "
-        "Inline single-use `let` temporaries (`byte_v`, `lhs`, `rhs`, `strict_gain`, `non_neg`, `at_ceiling`, `admit`) while keeping 0 branches!"
+        "CRITICAL: `rsi_paired_gate` enforces `@ct public(out, n, ceiling_pct) secret(pairs)` (ZERO secret-dependent branches!). "
+        "Gen-0 baseline is 73 NSSA statements (0 branches). Preserve all 4 `write_u64_le(out, ...)` outputs "
+        "(`wins`, `losses`, `g0_pass`, `g1_pass`) and exact return value. Every single-use `let` binding emits "
+        "an extra NSSA statement; inline genuinely single-use intermediate bindings (without duplicating multi-use "
+        "buffer loads) while keeping 0 branches so `nssa_stmt_count` strictly drops below the incumbent."
     ),
     "q16_gemv_relu": (
         "Preserve `@post ret >= 0`, exact signed 8-bit/4-bit unpacking (`ab >= 128`, `nib >= 8`), Q16 arithmetic right shift, "
         "ReLU clamping (`if res < 0i64`), and `write_u64_le(out, (r & 3u64) << 3u64, res as u64)`. "
-        "Eliminate redundant temporaries (`scale_i`, `row_byte_base`, `scaled`, `lsr`, `pbyte`) and simplify branchless/folded expressions to strictly reduce NSSA statements and branches!"
+        "Inline genuinely single-use intermediate bindings (without duplicating multi-use buffer loads, mixing `i64`/`u64`, "
+        "or using `while`/`loop`) to strictly reduce NSSA statements and branches."
     ),
     "evidence_tlv_crc": (
-        "Preserve exact TLV stream parsing over `0..32u64` steps, tag==255 terminator, bounds checks (`off + 2 > len`, `off + rlen > len`), "
-        "`acc = acc.wrapping_mul(mul).wrapping_add(b)`, `acc & 2147483647u64`, and `-1i64` on failure. "
-        "Eliminate redundant temporaries (`rlen_b`, `b`, `out_val`) or flatten redundant nested branches without introducing `while`/`loop` or `&&`/`||`!"
+        "Gen-0 baseline is 75 NSSA statements (6 branches). Preserve exact TLV parsing over `0..32u64` steps, "
+        "tag==255 terminator, bounds checks (`off + 2 > len`, `off + rlen > len`), `acc = acc.wrapping_mul(mul).wrapping_add(b)`, "
+        "`acc & 2147483647u64`, and `-1i64` on failure. Inline genuinely single-use intermediate bindings "
+        "(zero `while`/`loop`, zero `&&`/`||`, no duplicated buffer loads) so `nssa_stmt_count` strictly drops below the incumbent."
     ),
 }
 
@@ -846,7 +851,8 @@ def build_meta_mutation_prompt(
         "list of up to `budget_calls` dicts `{mode: 'patch' | 'rewrite_from_spec', temperature: float in [0.0, 1.15], feedback: str}`.\n"
         "  6. OPTIONAL TRAINING-RECIPE LEVER: `plan_training_recipe(train_ctx)` -> dict `{learning_rate in [5e-5, 3e-4], "
         "max_steps in [4, 16], kl_beta in [0.01, 0.15], lora_rank: 16, grad_accum in {1, 2, 4}, max_epochs in [1.0, 4.0]}` "
-        "adapting consolidation hyperparameters to `n_sft_rows`, `n_noble_rows`, `n_python_rows`, and `candidate_generation`!\n\n"
+        "adapting consolidation hyperparameters to `n_sft_rows` (typically 6–24 rows per epoch!), `n_noble_rows`, `n_python_rows`, "
+        "and `candidate_generation` (note: proven convergence on 6–24 rows uses lr ~ 1.8e-4..2.4e-4, max_steps 7–10, max_epochs 3.0, grad_accum 2, kl_beta 0.03–0.05)!\n\n"
         "Prior Epoch DEV-Only Failure Diagnostics:\n"
         + "\n".join(diag_lines)
         + "\n\nCurrent Parent `MetaImproverProgram` (`M_t`):\n```python\n"

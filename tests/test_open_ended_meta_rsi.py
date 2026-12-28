@@ -555,6 +555,80 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
         )
         self.assertIsNone(drift_peer)
 
+    def test_ep19_noble_train_eval_system_prompt_parity_and_convergence_floor(self) -> None:
+        import noble_v3_tasks as nv3
+        import open_ended_rsi_stage as oers
+
+        self.assertGreaterEqual(mrc.MAX_META_AST_NODES, 1600)
+        # Verify M_3-style conservative plan_training_recipe stays AST-valid while cmd_train_epoch
+        # enforces v58/v59 convergence floors and exact NOBLE_V3_SYSTEM_PROMPT on Noble SFT rows!
+        with tempfile.TemporaryDirectory(prefix="oe_ep19_parity_") as td:
+            tdir = Path(td)
+            ws = tdir / "ws"
+            ws.mkdir()
+            rpath = tdir / "router.json"
+            rpath.write_text('{"k": 2}\n', encoding="utf-8")
+            st_path = tdir / "state.json"
+            st = oel.ChampionState(
+                generation=2,
+                epoch_id="test_g2",
+                parent_state_sha256=None,
+                base_model_id="nemotron-3.5-lightning-30b-a3b-bf16",
+                router_path=str(rpath),
+                router_sha256=oel.sha256_file(rpath),
+                router_k=2,
+                adapter_registry=(),
+                anchor_suites=(),
+                exposed_spec_manifests=(),
+                lockbox_epoch_next=4,
+                policy_genome=oel.PolicyGenome(),
+                history=(),
+            )
+            st.save(st_path)
+            (ws / "epoch_plan.json").write_text(
+                json.dumps(
+                    {
+                        "epoch_index": 17,
+                        "epoch_id": "epoch_017_g3",
+                        "candidate_generation": 3,
+                        "policy_genome": st.policy_genome.to_dict(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Conservative M_3-like plan_training_recipe (lr=1.01e-4, steps=4, ep=1.01, ga=1)
+            m3_like = (
+                mrc.DEFAULT_META_PROGRAM_SOURCE
+                + "\ndef plan_training_recipe(train_ctx):\n"
+                + "    return {'learning_rate': 1.01e-4, 'max_steps': 4, 'kl_beta': 0.02, 'lora_rank': 16, 'grad_accum': 1, 'max_epochs': 1.01}\n"
+            )
+            (ws / "active_meta_program.py").write_text(m3_like, encoding="utf-8")
+            noble_rows = [
+                {"task_id": f"nb_{i}", "modality": "noble_v3", "prompt": "p", "completion": "```rust\nfn f(){}\n```"}
+                for i in range(4)
+            ]
+            for fn in ("sft_g_next.jsonl", "sft_frozen.jsonl", "sft_placebo_shuf.jsonl"):
+                (ws / fn).write_text("\n".join(json.dumps(r) for r in noble_rows) + "\n", encoding="utf-8")
+            rc = oers.main(
+                [
+                    "train-epoch",
+                    "--state-path",
+                    str(st_path),
+                    "--ws",
+                    str(ws),
+                    "--remote-adapters-base",
+                    "/workspace/nemotron-rsi-work/open_ended_adapters",
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            m = json.loads((ws / "train_epoch_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(m["system_prompt"], nv3.NOBLE_V3_SYSTEM_PROMPT)
+            self.assertGreaterEqual(m["learning_rate"], 1.8e-4)
+            self.assertGreaterEqual(m["max_epochs"], 3.0)
+            self.assertGreaterEqual(m["grad_accum"], 2)
+            self.assertGreaterEqual(m["jobs"][0]["max_steps"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()

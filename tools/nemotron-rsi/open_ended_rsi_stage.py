@@ -427,7 +427,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             rep["family_variants"] = var_rows
             return idx, rep, None
 
-        # Domain 1 (Noble v3 Rust-Subset Parameterized Skill Families)
+        # Domain 1 (Noble v3 Rust-Subset Parameterized Skill Families — ALWAYS parameterized!)
         dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
         addendum = str(step.get("addendum", "")).strip()
@@ -438,8 +438,6 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             "    let P_A: u64 = 19u64;\n"
             "    let P_B: u64 = 7u64;\n"
             "Mention `P_A` and `P_B` explicitly in `SPEC:` and build multi-step stateful arithmetic/bit-mixing."
-            if multidomain
-            else ""
         )
         user_msg = (
             f"Epoch {epoch_idx} Frontier Proposal #{idx + 1} (domain: {dom}).\n"
@@ -600,6 +598,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     noble_fam_count = 0
     py_fam_count = 0
 
+    has_py_candidates = any(str(r.get("modality", "noble_v3")) == "python_algo_verified" for r in novel)
+    max_noble_fams = 4 if has_py_candidates else 8
     for row in novel:
         mod = str(row.get("modality", "noble_v3"))
         if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= 7:
@@ -608,7 +608,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 py_fam_count += 1
             continue
         ref_src = str(row.get("ref_code_source") or "")
-        if mod == "noble_v3" and ref_src and noble_fam_count < 4:
+        if mod == "noble_v3" and ref_src and noble_fam_count < max_noble_fams:
             pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(7)]
             # Deduplicate pairs
             uniq_pairs: list[tuple[int, int]] = []
@@ -1154,6 +1154,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     job_specs.append((f"placebo_{epoch_id}", ws / "sft_placebo_shuf.jsonl", parent_init, True))
 
     # Apply self-hosted `MetaImproverProgram.plan_training_recipe` (bounded fail-closed!)
+    # Enforce proven consolidation convergence floors (`v58`/`v59`: lr >= 1.8e-4, steps >= 7,
+    # epochs >= 3.0, grad_accum >= 2) so conservative meta-programs never undertrain (`loss > 1.0`).
     meta_recipe = meta_sb.plan_training_recipe(
         {
             "default_lr": float(policy.train_lr),
@@ -1169,6 +1171,20 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             "history_len": len(st.history),
         }
     )
+    eff_lr = max(float(meta_recipe["learning_rate"]), float(policy.train_lr), 1.8e-4)
+    eff_steps = max(int(meta_recipe["max_steps"]), int(policy.train_steps), 7)
+    eff_epochs = max(float(meta_recipe["max_epochs"]), 3.0)
+    eff_ga = max(int(meta_recipe["grad_accum"]), 2)
+    eff_kl = float(meta_recipe["kl_beta"])
+
+    # Exact train/eval system-prompt parity (`v58`/`v59` NOBLE_V3_SYSTEM_PROMPT for Noble rows,
+    # SS_SYSTEM_PROMPT for Python rows — fixes the ep17/ep18 Python-prompt-on-Noble-rows bug!).
+    def _system_prompt_for_rows(rows: Sequence[Mapping[str, Any]]) -> str:
+        n_py = sum(1 for r in rows if str(r.get("modality", "noble_v3")) == "python_algo_verified")
+        n_nb = len(rows) - n_py
+        return sst.SS_SYSTEM_PROMPT if n_py > n_nb else nv3.NOBLE_V3_SYSTEM_PROMPT
+
+    manifest_sys_prompt = _system_prompt_for_rows(all_g_rows)
 
     for j_idx, (tag, sft_file, init_from, shuf) in enumerate(job_specs):
         rows = _read_jsonl(sft_file)
@@ -1180,37 +1196,45 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             {
                 "adapter_name": tag,
                 "init_adapter_dir": init_from,
-                "learning_rate": float(meta_recipe["learning_rate"]),
-                "max_steps": int(meta_recipe["max_steps"]),
+                "learning_rate": eff_lr,
+                "max_steps": eff_steps,
                 "out_adapter_dir": out_dir,
                 "placebo_shuffled": bool(shuf),
                 "preserve_replay_order": True,
                 "replay_jsonl": f"{rem_data}/{empty_rep.name}",
                 "seed": 20289000 + int(plan["epoch_index"]) * 100 + j_idx * 17,
                 "sft_jsonl": f"{rem_data}/{sft_file.name}",
+                "system_prompt": _system_prompt_for_rows(rows),
             }
         )
 
     manifest = {
         "base_model_dir": str(args.base_model_dir),
         "fail_on_truncate": True,
-        "grad_accum": int(meta_recipe["grad_accum"]),
+        "grad_accum": eff_ga,
         "jobs": jobs,
         "kl_anchor_init_adapter": True,
-        "kl_beta": float(meta_recipe["kl_beta"]),
-        "learning_rate": float(meta_recipe["learning_rate"]),
+        "kl_beta": eff_kl,
+        "learning_rate": eff_lr,
         "lora_alpha": float(meta_recipe["lora_alpha"]),
         "lora_rank": int(meta_recipe["lora_rank"]),
-        "max_epochs": float(meta_recipe["max_epochs"]),
+        "max_epochs": eff_epochs,
         "max_seq_len": 6144,
         "meta_training_recipe": meta_recipe,
+        "effective_training_recipe": {
+            "learning_rate": eff_lr,
+            "max_steps": eff_steps,
+            "kl_beta": eff_kl,
+            "grad_accum": eff_ga,
+            "max_epochs": eff_epochs,
+        },
         "model_arch": "nemotron_moe_surgical",
         "out_receipt": f"{rem_base}/{epoch_id}/train_receipt.json",
         "repair_diff_weight": float(policy.repair_diff_weight),
         "surprise_weight_alpha": float(policy.surprise_weight_alpha),
         "surprise_weight_cap": 4.0,
         "surprise_weight_floor": 0.25,
-        "system_prompt": sst.SS_SYSTEM_PROMPT,
+        "system_prompt": manifest_sys_prompt,
         "use_chat_template": True,
     }
     _write_json(ws / "train_epoch_manifest.json", manifest)
