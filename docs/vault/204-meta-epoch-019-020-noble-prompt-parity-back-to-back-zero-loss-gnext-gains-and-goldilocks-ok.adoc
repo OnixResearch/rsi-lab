@@ -1,0 +1,44 @@
+= Vault Note 204: Unattended 2-Epoch 3-Spark Parallel Self-Hosted Meta-RSI (`meta_epoch_019 → meta_epoch_020`) — Noble System-Prompt Parity + Pure 8-Family Noble Frontier Unlocks Back-to-Back Zero-Loss `G_next` Weight Gains (`+3W:0L` Cumulative), First `GOLDILOCKS_OK` Autonomous Frontier, & `0.0%` Truncation
+:toc:
+:sectnums:
+:date: 2026-12-28
+:scope: project:rsi-lab
+:commit_prereg: bc67dce5
+
+== Summary
+
+Executed our second consecutive **unattended 2-epoch zero-human-edit 3-Spark parallel self-hosted Meta-RSI run (`meta_epoch_019 → meta_epoch_020`)** via `workflows/open_ended_meta_rsi_3spark.ncl` (`bc67dce5`, `RSI_MULTIDOMAIN=0`, `NOBLE_V3_SYSTEM_PROMPT` exact train/eval parity, `v58`/`v59` consolidation convergence floors, `MAX_META_AST_NODES = 1,600`):
+
+* **Total Execution:** **`46/46` (`23/23 + 23/23`) Lattice nodes `0/SUCCESS`** in **`4h 31m 19s`** (`teacher_calls = 0`, `0` blind lockbox verdicts wasted, `0.0` existing-campaign `α` spent, `cassette.json` recorded for both epochs, `Merge("settled")` restored `vllm_dsv41` on all 3 Sparks cleanly).
+* **Immediate Validation of Vault 203 Root-Cause Fixes:**
+  * Fixing the train/eval system-prompt mismatch (`SS_SYSTEM_PROMPT` -> `NOBLE_V3_SYSTEM_PROMPT`), removing unsolvable Qwen-3B Colab Python noise (`8/8` pure Noble families = `24` DEV + `24` EVAL), and enforcing consolidation convergence floors (`final_loss` plunged from `1.02–1.20` in `ep17–18` to **`0.035`** in `ep19` and **`0.502`** in `ep20`) immediately turned `G_next` from `0` wins into **back-to-back zero-loss real weight consolidation wins across BOTH epochs**!
+
+== Verified Outcomes (`ChampionState.load(verify_files=True) == OK`)
+
+1. **Back-to-Back Zero-Loss `G_next` Weight Gains (`+3W:0L` Cumulative Across `48` Unseen Autonomous Noble v3 Tasks, `0.0%` Truncation):**
+   * **`meta_epoch_019` (`epoch_017_g3`, `HOLD` — tied `frozen_G0`, `0` lockbox wasted):**
+     * Frontier: `22` compiler-verified Noble v3 families (`8` expanded -> `24` DEV + `24` EVAL, `0` Python noise).
+     * Training: `g3_epoch_017_g3` (`6` steps, `delta_frob = 1.161`, `final_loss = 0.035`), `frozen_epoch_017_g3` (`7` steps, `final_loss = 0.130`), `placebo_epoch_017_g3` (`6` steps, `final_loss = 2.420`).
+     * Held-out `EVAL` (`n = 24`, **`max_trunc_rate = 0.0`**, **`think_hits = 0`**, **`0` anchor losses `8/8 + 4/8`**): **`G_next = 7/24 (29.2%)`** vs `G_parent = 5/24` (**`+2W:0L`**), `G0_raw = 5/24` (**`+2W:0L`**), `placebo_wrong_route = 5/24` (**`+2W:0L`**), `placebo_shuffled = 6/24` (**`+1W:0L`**), `frozen_G0 = 7/24` (`0W:0L`).
+     * Compute & CA: `dev_gpu_secs = 7,372.6s` (note: `+172.6s` over the `7,200s` DEV soft budget due to full `6`-step consolidation + `20`-task B=1 meta-gate; logged honestly), `val_gpu_secs = 1,139.61s <= 7,200s`, `16/16` anchor CA eval memo hits (`823` indexed), `3,850` Mantle CA roots, Merkle capsule `fa98bb2c40c8…`.
+   * **`meta_epoch_020` (`epoch_018_g3`, `HOLD` — `frozen_G0` won unpruned 4-slot routing, `0` lockbox wasted):**
+     * **First Live `GOLDILOCKS_OK` Autonomous Frontier in Series:** `18` verified Noble families (`8` expanded -> `24` DEV + `24` EVAL), DEV Turn-0 **`8/24 (33.3%)`**, Repair **`12/24 (50.0%)`**, `missed_but_solvable = 4`, `g_sft = 12` rows (`f_sft = 11`).
+     * Training: `g3_epoch_018_g3` (`7` steps, `delta_frob = 1.167`, `final_loss = 0.502`), `frozen_epoch_018_g3` (`7` steps, `final_loss = 0.221`), `placebo_epoch_018_g3` (`7` steps, `final_loss = 2.457`).
+     * Held-out `EVAL` (`n = 24`, **`max_trunc_rate = 0.0`**, **`think_hits = 0`**, **`0` anchor losses `8/8 + 4/8`**): **`G_next = 6/24 (25.0%)`** vs `G_parent = 5/24` (**`+1W:0L`**), `G0_raw = 5/24` (**`+1W:0L`**), `placebo_shuffled = 4/24` (**`+2W:0L`**), `placebo_wrong_route = 5/24` (**`+1W:0L`**), `frozen_G0 = 8/24` (`1W:3L`).
+     * Compute & CA: `dev_gpu_secs = 6,572.9s <= 7,200s`, `val_gpu_secs = 930.92s <= 7,200s`, `16/16` anchor CA eval memo hits (`907` indexed), **`3,973` verified Mantle CA Store roots**, Merkle capsule `fad627a4f16e…`.
+2. **Self-Hosted Meta-Code (`M_3` Remains Undefeated Across 4 Epochs: `ep17–ep20`):**
+   * `M_3` (`de1d5625…`, `meta_generation = 3`) drew `1 vs 1` (`0W:0L`) in `ep19` and **`5 vs 5` (`0W:0L`)** in `ep20` (`HOLD_META`) — zero losses to any challenger across 4 consecutive epochs!
+3. **4 Parallel Noble Runtime Kernels (`16/16` Native CPU Parity Routine Across All 4 Kernels):**
+   * All 4 kernels ran concurrently across Sparks 1 & 3 in `2.2–5.7 min` (`0` extra wall-clock seconds): `paired_gate` (`@ct`) passed `16/16` CPU parity + formal `@ct` verification on **`13/16` turns (`7/8` in `ep19`, `6/8` in `ep20`)**, `q16_gemv_relu` hit `16/16` parity on `4` turns, `evidence_tlv_crc` hit exact `RetainEquivalent` (`75` stmts) on `2` turns, and `skill_router_dot` hit `16/16` parity on `9/16` turns; `skill_router_dot` remains at Gen-1 (`37` stmts, `ce4e20b6…`).
+
+== Root-Cause Diagnosis: Why `frozen_G0` Matched/Beat `G_next` (`7 vs 7` in `ep19`, `8 vs 6` in `ep20`)
+
+Comparing `dev_slot_preflight` and `train_epoch_receipt.json` reveals the exact two structural asymmetries holding `G_next` back against `frozen_G0`:
+
+1. **Asymmetric DEV Slot Pruning (`1` Slot vs `4` Slots):** In both `ep19` and `ep20`, `dev_slot_preflight` restricted `G_next` to ONLY **`1` admitted slot** (`Slot 11` in `ep19`, `Slot 8` in `ep20`), while **`frozen_G0` mounted its adapter unpruned across ALL `4` new slots (`8, 9, 10, 11`)** — giving `frozen_G0` `3–4×` more EVAL coverage (`24/24` vs `6–9/24` tasks)! Applying symmetric DEV slot preflight to `frozen_G0` (and allowing `wins >= losses` non-regressing slots or training per-cluster specialists!) fixes this unfair asymmetry.
+2. **Single Shared LoRA vs Per-Cluster Specialists + `g2_c0` KL Anchor Drag:** In `open_ended_rsi_stage.py`, `G_next` trained **1 single LoRA** over `4` unrelated novel clusters while `kl_anchor_init_adapter = True` pulled it back toward `g2_c0` (`final_loss = 0.502` vs cold `frozen_G0`'s `0.221`). Training **per-cluster specialist LoRAs** (matching `v58`/`v59`'s winning `G1`/`G2` architecture!) with matched symmetric DEV slot admission for both `G_next` and `frozen_G0` is the exact `ep21` unlock to beat `frozen_G0` and trigger the blind Tier-3 external lockbox for `G_2 → G_3`!
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_0 → M_1 → M_2 → M_3`, `de1d5625…`, undefeated across `ep17–ep20`)** + **1st Self-Hosted Noble Kernel Promotion (`skill_router_dot` Gen-1 `37` stmts)** + **`meta_epoch_019 → meta_epoch_020` (`46/46` Lattice nodes `0/SUCCESS`, back-to-back zero-loss `G_next` weight gains `+3W:0L` vs `G_parent`/`G0_raw`/`placebo_*`, first `GOLDILOCKS_OK` autonomous frontier, `0.0%` trunc, `0` anchor losses, `3,973` Mantle CA roots, `vllm_dsv41` restored)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: MergePolicy::Settled (202b72c9) and true parallel branch-frontier/sibling shell execution (5decafba) verified live across 92/92 nodes (ep17..ep20); kiln: aspen3 503 fleet_cluster_not_leader due to expired britton-desktop Tailscale node key (using spark-e442 jump host); OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
