@@ -314,7 +314,7 @@ fn install_guard(
             }
             None => rusqlite::hooks::Authorization::Allow,
         }
-    }));
+    }))?;
     // Issue #109: a statement past its call's deadline is interrupted (SQLITE_INTERRUPT), so a
     // runaway `WITH RECURSIVE` or cartesian join cannot keep the connection after its caller
     // timed out. Checked every few thousand VM steps.
@@ -322,7 +322,7 @@ fn install_guard(
     conn.progress_handler(
         PROGRESS_OPS,
         Some(move || lock(&who).deadline.is_some_and(|d| Instant::now() >= d)),
-    );
+    )?;
     Ok(())
 }
 
@@ -1502,7 +1502,7 @@ mod tests {
         );
         {
             let conn = db.conn.lock().unwrap();
-            conn.progress_handler(0, None::<fn() -> bool>);
+            conn.progress_handler(0, None::<fn() -> bool>).unwrap();
         }
         let err = run(&db, "a1", RUNAWAY).await.unwrap_err();
         assert!(matches!(err, DbError::Timeout), "{err}");

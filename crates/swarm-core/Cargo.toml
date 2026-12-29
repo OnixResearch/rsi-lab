@@ -15,7 +15,6 @@ blake3.workspace = true
 hdrhistogram.workspace = true
 iroh.workspace = true
 irpc.workspace = true
-irpc-iroh.workspace = true
 parking_lot.workspace = true
 postcard.workspace = true
 serde.workspace = true

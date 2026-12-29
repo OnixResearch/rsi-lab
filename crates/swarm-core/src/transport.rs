@@ -13,7 +13,7 @@ use anyhow::Context;
 use iroh::endpoint::{Connection, NetReportConfig, PortmapperConfig, QuicTransportConfig, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMode, SecretKey, TransportAddr};
-use irpc_iroh::IrohLazyRemoteConnection;
+use irpc::iroh::IrohLazyRemoteConnection;
 use tracing::{debug, warn};
 
 use crate::metrics::Counter;
@@ -150,7 +150,7 @@ pub fn peer_client_alpn(
 
 /// Protocol handler that authenticates the remote endpoint id before dispatching any
 /// request, then passes the id to the node for per-request role and sender-binding checks.
-/// (irpc-iroh's `IrohProtocol` hides the remote id, hence this handler.) Requests are read
+/// (irpc's `IrohProtocol` hides the remote id, hence this handler.) Requests are read
 /// with [`crate::wire::read_request`]: bounded by the node's limits for the endpoint's role
 /// before any payload byte is read or allocated; an oversize frame closes the connection
 /// with [`FRAME_TOO_LARGE_CLOSE`] (`rejected_oversize_frame`).

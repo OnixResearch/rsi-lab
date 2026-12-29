@@ -1,6 +1,6 @@
 //! Bounded framing for irpc over Iroh at our trust boundary.
 //!
-//! irpc 0.17 frames every remote message as `varint length | postcard`. It checks the
+//! irpc 1.0 frames every remote message as `varint length | postcard`. It checks the
 //! length against its own `MAX_MESSAGE_SIZE` (16 MiB) and then allocates the full claimed
 //! length before any payload byte has arrived (`vec![0; size]` in `read_request` and in
 //! streamed-item receivers). A peer could therefore make us allocate 16 MiB per stream
@@ -8,8 +8,7 @@
 //! side) and streamed items (client side: `FetchArtifact` chunks, `Subscribe` events)
 //! ourselves: the limit comes from [`Limits`](crate::limits::Limits) and the buffer only
 //! grows as payload bytes actually arrive. The wire format is unchanged (still irpc's), so
-//! this interoperates with stock irpc peers. One-shot replies are read by irpc with
-//! `read_to_end(limit)`, which already grows with the data received.
+//! this interoperates with stock irpc peers.
 
 use iroh::endpoint::{Connection, ConnectionError, RecvStream};
 use irpc::channel::mpsc;

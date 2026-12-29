@@ -2,7 +2,7 @@
 name = "coord-opt"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
 publish = false
 description = "Offline optimisation of the djev coordination program with DSRs (dspy-rs); exports djev templates"
@@ -15,13 +15,13 @@ description = "Offline optimisation of the djev coordination program with DSRs (
 [dependencies]
 dspy-rs = { git = "https://github.com/krypticmouse/DSRs", rev = "72b247e2bddc7337f923461fb27b4127c7d104f3", default-features = false }
 facet = { version = "0.43", default-features = false, features = ["std", "doc"] }
-anyhow = "1.0.99"
+anyhow = "1.0.104"
 axum = "0.8"
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.6.7", features = ["derive"] }
 hex = "0.4"
 parking_lot = "0.12"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
-serde = { version = "1.0.219", features = ["derive"] }
-serde_json = { version = "1.0.143", features = ["preserve_order"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.10"
-tokio = { version = "1.46.1", features = ["full"] }
+tokio = { version = "1.54.1", features = ["full"] }

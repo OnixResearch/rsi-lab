@@ -1578,15 +1578,17 @@ the nodes' `evidence_fetched` / `corrections_applied` counters (summed over node
 
 | crate | version | why |
 |---|---|---|
-| irpc | =0.17.0 | latest; `#[rpc_requests]`, local + postcard remote paths (features `rpc, derive, spans, stream`; the derive macro needs `spans`) |
-| irpc-iroh | =0.17.0 | latest; depends on `irpc 0.17.0` and `iroh ^1`; `IrohLazyRemoteConnection`, `read_request` |
-| iroh | =1.2.0 | latest 1.x, what irpc-iroh resolves to |
-| postcard | 1.1.x | irpc's wire encoding; also used for size checks and the durable log |
+| irpc | =1.0.0 | unified `irpc` with built-in Iroh transport (`irpc::iroh::IrohLazyRemoteConnection`); `#[rpc_requests]`, local + postcard remote paths (features `rpc, iroh, stream, derive`) |
+| iroh | =1.5.0 | OnixResearch fleet standard (`iroh = "=1.5.0"`), matching `irpc 1.0.0` |
+| postcard | 1.2.0 | irpc's wire encoding; also used for size checks and the durable log |
+| tokio | 1.54.1+ (locked 1.55.1) | async runtime aligned with OnixResearch fleet |
+| rusqlite | 0.40.2 | shared SQLite database (`bundled, functions, hooks`) |
+| blake3 | 1.8.9 | content addressing and deterministic message IDs |
+| serde_json | 1.0.157 | configs, scenarios, metrics, and exported traces |
 
-Versions were checked against crates.io and the crate sources (irpc-iroh's
-`examples/auth.rs` shows the custom `ProtocolHandler` + `read_request` pattern). Toolchain:
-rustc/cargo 1.98.1 (edition 2024). `Cargo.lock` is committed. Build/test on linux-host-a:
-`scripts/remote.sh run devenv shell -- cargo test`.
+Versions were aligned with the OnixResearch fleet (`kiln-adapter-iroh` uses `iroh = "=1.5.0"`
++ unified `irpc = "=1.0.0"`, dropping separate `irpc-iroh`). Toolchain: rustc/cargo 1.97.1
+(edition 2024, `rust-version = "1.97.1"`). `Cargo.lock` is committed.
 
 ## Measurement labels
 
