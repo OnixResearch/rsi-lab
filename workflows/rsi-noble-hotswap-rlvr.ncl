@@ -1,20 +1,21 @@
 # Autonomous Closed-Loop Gen 68 RLVR Rollout Burst & Hot-Swap Gate Workflow
 #
-# Topology (8 nodes: init -> live Gen 68 3-port health + B=16 rollout burst
-#           -> pure FCIS rlvr_m2_ultra contract verifier -> condition(pass|fail)
-#           -> seal-promotion-ledger | quarantine-failed-candidate -> merge(first) -> final)
+# Topology (10 nodes: init -> live Gen 68 3-port health + B=16 rollout burst
+#           -> pure FCIS rlvr_m2_ultra contract verifier -> condition(json_eq:/passed=true | else)
+#           -> seal-promotion-ledger | quarantine-failed-candidate -> merge(first) -> emit-final-ledger
+#           -> merge(settled) -> cleanup-rlvr-custody)
 #
-# Uses rsi-lab's typed Lattice builders (`./lib/rsi_lattice.ncl`) and compiled
-# `rsi-noble-m2-rlvr` CLI against live OnixOS Gen 68 Apple M2 Ultra endpoints.
+# Uses rsi-lab's typed Lattice builders (`./lib/rsi_lattice.ncl`, ac8b8e40 primitives)
+# and compiled `rsi-noble-m2-rlvr` CLI against live OnixOS Gen 68 Apple M2 Ultra endpoints.
 
 let L = import "./lib/rsi_lattice.ncl" in
 (
 {
   meta = {
     name = "rsi-noble-hotswap-rlvr",
-    description = "Closed-loop Wave 20 / OnixOS Gen 68 RLVR B=16 rollout burst + fail-closed health/hotswap contract verification DAG on Apple M2 Ultra",
+    description = "Closed-loop Wave 20 / OnixOS Gen 68 RLVR B=16 rollout burst + fail-closed health/hotswap contract verification DAG on Apple M2 Ultra with json_eq/else gating and Merge(settled) cleanup custody",
     created = "2026-12-23T23:25:00Z",
-    modified = "2026-12-23T23:25:00Z",
+    modified = "2026-12-29T06:56:00Z",
   },
   nodes = [
     L.shell_node 0 "init-rlvr-run" 0 0 1,
@@ -25,9 +26,12 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell_node 5 "quarantine-failed-candidate" 19 4 2,
     L.merge_node 6 "merge-rlvr-verdict" 23 ["pass_branch", "fail_branch"] 5 1,
     L.shell_node 7 "emit-final-ledger" 26 6 1,
+    L.merge_node 8 "merge-settled-cleanup" 30 ["init_done", "verdict_done"] 7 1,
+    L.shell_node 9 "cleanup-rlvr-custody" 33 8 1,
   ],
   edges = [
     { source = 1, target = 4 },
+    { source = 1, target = 30 },
     { source = 5, target = 8 },
     { source = 9, target = 12 },
     { source = 13, target = 15 },
@@ -35,6 +39,8 @@ let L = import "./lib/rsi_lattice.ncl" in
     { source = 16, target = 23 },
     { source = 20, target = 24 },
     { source = 25, target = 26 },
+    { source = 27, target = 31 },
+    { source = 32, target = 33 },
   ],
   configs = [
     L.shell 0 30 (
@@ -58,12 +64,9 @@ let L = import "./lib/rsi_lattice.ncl" in
       L.prologue
       ++ "W=$(cat); "
       ++ "if cargo test --manifest-path Cargo.toml -p rsi-noble-core rlvr_m2_ultra > \"$W/core-tests.log\" 2>&1; "
-      ++ "then printf 'PASS'; else printf 'FAIL'; fi"
+      ++ "then printf '{\"passed\":true,\"verdict\":\"PASS\"}'; else printf '{\"passed\":false,\"verdict\":\"FAIL\"}'; fi"
     ),
-    L.condition 3 [
-      { label = "pass", predicate = "eq:PASS" },
-      { label = "fail", predicate = "ne:PASS" },
-    ],
+    L.condition 3 L.fail_closed_branches,
     L.shell 4 30 (
       "set -eu; cat >/dev/null; "
       ++ "printf '{\"schema\":\"rsi-noble-hotswap-rlvr/v1\",\"verdict\":\"PASS\",\"gen68_verified\":true}'"
@@ -72,9 +75,22 @@ let L = import "./lib/rsi_lattice.ncl" in
       "set -eu; cat >/dev/null; "
       ++ "printf '{\"schema\":\"rsi-noble-hotswap-rlvr/v1\",\"verdict\":\"FAIL\",\"gen68_verified\":false}'"
     ),
-    L.merge 6 "first" ["pass_branch", "fail_branch"],
-    L.shell 7 30 (
-      "set -eu; OUT=$(cat); printf '%s\n' \"$OUT\""
+    L.merge_first 6 ["pass_branch", "fail_branch"],
+    L.shell_with_env 7 30 [L.env_var "RSI_RLVR_WS" "{{ node:0:port:1|trim }}"] (
+      "set -eu; OUT=$(cat); W=\"${RSI_RLVR_WS:-}\"; "
+      ++ "if [ -n \"$W\" ] && [ -d \"$W\" ]; then printf '%s\\n' \"$OUT\" > \"$W/final-ledger.json\"; fi; "
+      ++ "printf '%s\\n' \"$OUT\""
+    ),
+    L.merge_settled 8 ["init_done", "verdict_done"],
+    L.shell_with_env 9 30 [L.env_var "RSI_RLVR_WS" "{{ node:0:port:1|trim }}"] (
+      "set -eu; W=\"${RSI_RLVR_WS:-}\"; if [ -z \"$W\" ]; then W=\"${RSI_WORKSPACE:-}\"; fi; "
+      ++ "if [ -n \"$W\" ] && [ -d \"$W\" ]; then "
+      ++ "rm -f \"$W\"/*.tmp \"$W\"/*.pid 2>/dev/null || true; "
+      ++ "LEDGER=\"false\"; if [ -f \"$W/final-ledger.json\" ]; then LEDGER=\"true\"; fi; "
+      ++ "printf '{\"schema\":\"rsi-noble-hotswap-rlvr.custody.v1\",\"settled\":true,\"ledger_emitted\":%s}\\n' \"$LEDGER\" > \"$W/settled.json\"; "
+      ++ "if [ \"${RSI_CLEANUP_TEMP_WS:-0}\" = \"1\" ] && [ -z \"${RSI_WORKSPACE:-}\" ]; then rm -rf \"$W\"; fi; "
+      ++ "fi; "
+      ++ "printf '{\"schema\":\"rsi-noble-hotswap-rlvr.custody.v1\",\"settled\":true}\\n'"
     ),
   ],
 } | L.Workflow)

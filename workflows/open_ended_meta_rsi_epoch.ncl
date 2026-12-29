@@ -18,7 +18,7 @@ let L = import "./lib/rsi_lattice.ncl" in
     name = "open-ended-meta-rsi-epoch",
     description = "Real Code-Level Open-Ended Meta-RSI Epoch DAG ((G_t, M_t) -> (G_{t+1}, M_{t+1})): AST-sandboxed MetaImproverProgram evolution + Noble loop kernel Pareto evolution + Noble Mantle CA Store + data-lab novelty/lint + environment-lab Tier-3 epoch blind lockbox.",
     created = "2026-12-25T00:46:00Z",
-    modified = "2026-12-25T00:46:00Z",
+    modified = "2026-12-29T06:56:00Z",
   },
   nodes = [
     L.shell_node 0 "plan-epoch" 0 0 0,
@@ -37,9 +37,12 @@ let L = import "./lib/rsi_lattice.ncl" in
     L.shell_node 13 "skip-lockbox-noop" 51 11 1,
     L.merge_node 14 "join-lockbox" 55 ["lockbox_branch", "skip_branch"] 13 0,
     L.shell_node 15 "finalize-epoch" 58 14 0,
+    L.merge_node 16 "merge-settled-cleanup" 62 ["plan_done", "epoch_done"] 15 0,
+    L.shell_node 17 "cleanup-epoch-custody" 65 16 0,
   ],
   edges = [
     { source = 1, target = 4 },
+    { source = 1, target = 62 },
     { source = 5, target = 8 },
     { source = 9, target = 12 },
     { source = 13, target = 16 },
@@ -55,6 +58,8 @@ let L = import "./lib/rsi_lattice.ncl" in
     { source = 48, target = 55 },
     { source = 52, target = 56 },
     { source = 57, target = 58 },
+    { source = 59, target = 63 },
+    { source = 64, target = 65 },
   ],
   configs = [
     L.shell 0 120 (
@@ -171,14 +176,11 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/09-eval.out\" 2> \"$W/logs/09-eval.err\"; "
       ++ "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); c=d.get(\"contrasts\",{}); ok=bool(d.get(\"new_adapters\")) and c.get(\"vs_parent\",{}).get(\"wins\",0)>c.get(\"vs_parent\",{}).get(\"losses\",0) and c.get(\"vs_frozen\",{}).get(\"wins\",0)>c.get(\"vs_frozen\",{}).get(\"losses\",0); print(\"RUN_LOCKBOX\" if ok else \"SKIP_LOCKBOX\", end=\"\")' \"$W/epoch_eval_receipt.json\""
     ),
-    L.condition 10 [
-      { label = "run_lockbox", predicate = "eq:RUN_LOCKBOX" },
-      { label = "skip_lockbox", predicate = "ne:RUN_LOCKBOX" },
-    ],
-    L.shell 11 120 (
+    L.condition 10 (L.eq_else_branches "RUN_LOCKBOX" "run_lockbox" "skip_lockbox"),
+    L.shell_with_env 11 120 [L.env_var "RSI_EPOCH_WS" "{{ node:0:port:1|trim }}"] (
       L.prologue
       ++ "DEC=$(cat); test \"$DEC\" = \"RUN_LOCKBOX\"; "
-      ++ "W=\"{{ node:0:port:1|trim }}\"; "
+      ++ "W=\"${RSI_EPOCH_WS:?missing RSI_EPOCH_WS}\"; "
       ++ "EP=\"${RSI_LOCKBOX_EPOCH:-0}\"; "
       ++ "rm -rf \"$W/t3_lockbox\"; mkdir -p \"$W/t3_lockbox\"; "
       ++ "\"${ENVLAB_BIN:-$HOME/.local/bin/environment-lab}\" seal-noble-nssa-t3-epoch-lockbox "
@@ -199,19 +201,31 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "> \"$W/logs/12-eval-lb.out\" 2> \"$W/logs/12-eval-lb.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.shell 13 30 (
+    L.shell_with_env 13 30 [L.env_var "RSI_EPOCH_WS" "{{ node:0:port:1|trim }}"] (
       L.prologue
-      ++ "W=\"{{ node:0:port:1|trim }}\"; "
+      ++ "W=\"${RSI_EPOCH_WS:?missing RSI_EPOCH_WS}\"; "
       ++ "printf '%s' \"$W\""
     ),
-    L.merge 14 "first" ["lockbox_branch", "skip_branch"],
-    L.shell 15 120 (
+    L.merge_first 14 ["lockbox_branch", "skip_branch"],
+    L.shell_with_env 15 120 [L.env_var "RSI_EPOCH_WS" "{{ node:0:port:1|trim }}"] (
       L.prologue
-      ++ "W=\"{{ node:0:port:1|trim }}\"; "
+      ++ "W=\"${RSI_EPOCH_WS:?missing RSI_EPOCH_WS}\"; "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:-$PWD/data/evidence/open_ended_rsi/champion_state.json}\"; "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" finalize-epoch --state-path \"$ST\" --ws \"$W\" "
       ++ "> \"$W/logs/15-finalize.out\" 2> \"$W/logs/15-finalize.err\"; "
       ++ "printf 'meta-epoch-done'"
+    ),
+    L.merge_settled 16 ["plan_done", "epoch_done"],
+    L.shell_with_env 17 60 [L.env_var "RSI_EPOCH_WS" "{{ node:0:port:1|trim }}"] (
+      L.prologue
+      ++ "W=\"${RSI_EPOCH_WS:-}\"; if [ -z \"$W\" ]; then W=\"${RSI_OPEN_ENDED_WS_DIR:-}\"; fi; "
+      ++ "if [ -n \"$W\" ] && [ -d \"$W\" ]; then "
+      ++ "mkdir -p \"$W/logs\"; "
+      ++ "rm -f \"$W\"/*.tmp \"$W\"/*.lock 2>/dev/null || true; "
+      ++ "FIN=\"false\"; if [ -f \"$W/epoch_final_verdict.json\" ]; then FIN=\"true\"; fi; "
+      ++ "printf '{\"schema\":\"open-ended-meta-rsi-epoch.custody.v1\",\"settled\":true,\"finalized\":%s}\\n' \"$FIN\" > \"$W/logs/17-settled.json\"; "
+      ++ "fi; "
+      ++ "printf 'meta-epoch-custody-settled'"
     ),
   ],
 }
