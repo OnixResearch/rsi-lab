@@ -15,7 +15,7 @@
 #        - `q16_gemv_relu` (fixed-point GEMV+ReLU Gen-0 -> Gen-1)
 #        - `evidence_tlv_crc` (TLV CRC Gen-0 -> Gen-1)
 #   2. Object-Level Open-Ended Weight RSI executed BY `M_{t+1}` across Sparks 1/2/3:
-#        - Unified `4096` decode cap (resolving ep16 `2048` truncation defect)
+#        - Unified `6144` decode cap (eliminating ep25 `4096` truncation on hard Noble kernels)
 #        - 2-Spark frontier proposal + Colab Pro Iroh CA gossip pool + `data-lab audit-frontier-novelty`
 #        - 2-Spark search executing `M_{t+1}.plan_repair_schedule` + `select_and_weight_sft`
 #        - Spark 2 `--network none` consolidation governed by `M_{t+1}.plan_training_recipe`
@@ -323,7 +323,10 @@ let L = import "./lib/rsi_lattice.ncl" in
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "python3 \"$RSI/open_ended_rsi_stage.py\" expand-router-and-split --ws \"$W\" "
+      ++ "--max-noble-families \"${RSI_MAX_NOBLE_FAMILIES:-0}\" "
+      ++ "--dev-per-family \"${RSI_DEV_PER_FAMILY:-3}\" "
       ++ "--eval-per-family \"${RSI_EVAL_PER_FAMILY:-3}\" "
+      ++ "--anchor-per-family \"${RSI_ANCHOR_PER_FAMILY:-1}\" "
       ++ "--noble-bin \"${RSI_NOBLE_NSSA_BIN:-$HOME/.local/bin/noble-rust-to-nssa}\" "
       ++ "> \"$W/logs/11-expand.out\" 2> \"$W/logs/11-expand.err\"; "
       ++ "printf '%s' \"$W\""

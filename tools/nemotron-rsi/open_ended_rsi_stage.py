@@ -45,7 +45,7 @@ REPO_ROOT = _THIS_DIR.parents[1]
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
 DEFAULT_ENVLAB_BIN = str(Path.home() / ".local" / "bin" / "environment-lab")
 DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champion_state.json"
-DEFAULT_OPEN_ENDED_MAX_TOKENS = 4096
+DEFAULT_OPEN_ENDED_MAX_TOKENS = 6144
 
 
 def resolve_open_ended_max_tokens(override: int | None = None) -> int:
@@ -574,6 +574,32 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     return 0
 
 
+def _order_domain_diverse(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Deterministically interleave frontier rows round-robin across distinct domains
+    (preserving arrival order within each domain) so selecting `max_noble_fams` families
+    spans maximum orthogonal Noble systems domains."""
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    dom_order: list[str] = []
+    for r in rows:
+        d = str(r.get("domain") or "unknown")
+        if d not in buckets:
+            buckets[d] = []
+            dom_order.append(d)
+        buckets[d].append(dict(r))
+    out: list[dict[str, Any]] = []
+    idx = 0
+    while True:
+        added = False
+        for d in dom_order:
+            if idx < len(buckets[d]):
+                out.append(buckets[d][idx])
+                added = True
+        if not added:
+            break
+        idx += 1
+    return out
+
+
 def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     """Filter novelty-accepted proposals using `data-lab audit-frontier-novelty` output,
     expand parameterized skill families into coherent disjoint DEV/EVAL/ANCHOR splits,
@@ -585,16 +611,16 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         raise oel.OpenEndedRsiError("E_NOVELTY_FAIL_CLOSED", f"Novelty audit verdict: {novelty_res.get('verdict')}")
     accepted_ids = set(str(x) for x in novelty_res.get("accepted_task_ids", []))
     all_cands = _read_jsonl(ws / "proposed_frontier.jsonl")
-    novel = [c for c in all_cands if str(c.get("task_id")) in accepted_ids]
+    novel = _order_domain_diverse([c for c in all_cands if str(c.get("task_id")) in accepted_ids])
     if len(novel) < 8:
         raise oel.OpenEndedRsiError("E_TOO_FEW_NOVEL_TASKS", f"Only {len(novel)} novel frontier tasks (need >= 8)")
 
     # Expand coherent parameterized skill families (Noble P_A/P_B + Python algo) into disjoint DEV / EVAL / ANCHOR splits!
     noble_bin = str(getattr(args, "noble_bin", DEFAULT_NOBLE_BIN))
     epoch_idx = int(plan["epoch_index"])
-    dev_per_family = 3
-    eval_per_family = max(2, min(6, int(getattr(args, "eval_per_family", 3))))
-    anchor_per_family = 1
+    dev_per_family = max(2, min(12, int(getattr(args, "dev_per_family", 3))))
+    eval_per_family = max(2, min(16, int(getattr(args, "eval_per_family", 3))))
+    anchor_per_family = max(1, min(4, int(getattr(args, "anchor_per_family", 1))))
     total_variants_needed = dev_per_family + eval_per_family + anchor_per_family
     rng_fam = random.Random(20286000 + epoch_idx * 131)
     expanded_families: list[list[dict[str, Any]]] = []
@@ -603,7 +629,12 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     py_fam_count = 0
 
     has_py_candidates = any(str(r.get("modality", "noble_v3")) == "python_algo_verified" for r in novel)
-    max_noble_fams = 4 if has_py_candidates else 8
+    req_max_noble = int(getattr(args, "max_noble_families", 0))
+    max_noble_fams = (
+        max(2, min(8, req_max_noble))
+        if req_max_noble > 0
+        else (4 if has_py_candidates else 8)
+    )
     for row in novel:
         mod = str(row.get("modality", "noble_v3"))
         if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= total_variants_needed:
@@ -613,13 +644,14 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
             continue
         ref_src = str(row.get("ref_code_source") or "")
         if mod == "noble_v3" and ref_src and noble_fam_count < max_noble_fams:
-            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(total_variants_needed)]
-            # Deduplicate pairs
+            pair_target = total_variants_needed + 4
+            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(pair_target)]
+            # Deduplicate pairs (oversampled +4 so 1 edge case never drops a valid family)
             uniq_pairs: list[tuple[int, int]] = []
             for p in pairs:
                 if p not in uniq_pairs:
                     uniq_pairs.append(p)
-            while len(uniq_pairs) < total_variants_needed:
+            while len(uniq_pairs) < pair_target:
                 cand_p = (rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31))
                 if cand_p not in uniq_pairs:
                     uniq_pairs.append(cand_p)
@@ -630,8 +662,10 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 param_pairs=uniq_pairs,
             )
             verified_n_vars: list[dict[str, Any]] = []
-            if len(n_vars) == total_variants_needed:
+            if len(n_vars) >= total_variants_needed:
                 for vi, nv in enumerate(n_vars):
+                    if len(verified_n_vars) >= total_variants_needed:
+                        break
                     raw_syn = f"SPEC: {nv['spec']}\n```rust\n{nv['source']}\n```"
                     p_obj, _perr = oef.parse_noble_proposal(
                         raw_syn, domain=str(row["domain"]), seed=20286100 + epoch_idx * 97 + vi * 17
@@ -640,7 +674,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                         continue
                     vt_v, _verr = oef.verify_noble_proposal_with_compiler(
                         p_obj,
-                        task_id=f"{row['task_id']}_v{vi:02d}",
+                        task_id=f"{row['task_id']}_v{len(verified_n_vars):02d}",
                         epoch_index=epoch_idx,
                         noble_bin=noble_bin,
                     )
@@ -690,7 +724,11 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     prior_prompts = [r["spec"] for r in _read_jsonl(Path(plan["prior_exposed_path"]))[:64] if r.get("spec")]
     dev_prompts = [str(r["prompt"]) for r in dev_rows]
     ood_cal = [str(r["spec"]) for r in _read_jsonl(Path(plan["heldout_anchor_path"]))[:16] if r.get("spec")]
-    k_new = max(2, min(4, len(dev_prompts) // 2))
+    k_new = (
+        max(2, min(4, len(expanded_families)))
+        if expanded_families
+        else max(2, min(4, len(dev_prompts) // 2))
+    )
     expanded_meta: dict[str, Any] = {"expanded": False, "k_before": prior_router.k, "k_after": prior_router.k}
     if len(prior_prompts) >= prior_router.k * 2 and len(dev_prompts) >= k_new * 2 and len(ood_cal) >= 8:
         exp_router, meta = rsr.UnsupervisedSkillRouter.fit_expanded(
@@ -1051,8 +1089,23 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
         g_sft.append(base_row)
     f_t0, f_rep, f_sft = _search_arm("frozen_g0", None, use_meta=False)
 
-    # Strictly cross-family deranged shuffled placebo targets (ZERO same-family variant leakage!)
-    pl_sft = oem.build_cross_family_deranged_placebo(g_sft)
+    # Strictly cross-family deranged shuffled placebo targets (ZERO same-family variant leakage,
+    # even when only 1 of 3 deep families solves on DEV, using other proposed DEV families as donors!)
+    fallback_pl_donors: list[dict[str, Any]] = []
+    for pr in _read_jsonl(ws / "proposed_frontier.jsonl"):
+        rsrc = str(pr.get("ref_code_source") or "").strip()
+        if rsrc:
+            pmod = str(pr.get("modality", "noble_v3"))
+            fallback_pl_donors.append(
+                {
+                    "task_id": str(pr.get("task_id", "")),
+                    "family_id": str(pr.get("family_id") or pr.get("task_id") or ""),
+                    "domain": str(pr.get("domain", "")),
+                    "modality": pmod,
+                    "completion": _format_fenced_completion(rsrc, pmod),
+                }
+            )
+    pl_sft = oem.build_cross_family_deranged_placebo(g_sft, fallback_donors=fallback_pl_donors)
 
     _write_jsonl(ws / "sft_g_next.jsonl", g_sft)
     _write_jsonl(
@@ -1291,7 +1344,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         "lora_alpha": float(meta_recipe["lora_alpha"]),
         "lora_rank": int(meta_recipe["lora_rank"]),
         "max_epochs": eff_epochs,
-        "max_seq_len": 6144,
+        "max_seq_len": resolve_open_ended_max_tokens() + 2048,
         "meta_training_recipe": meta_recipe,
         "effective_training_recipe": {
             "learning_rate": eff_lr,
@@ -1453,8 +1506,6 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         elif fr_tag in trained_tags:
             prelim_fr_names[slot] = fr_tag
             frozen_new_slot_adapters[slot] = fr_tag
-        if pl_tag in trained_tags:
-            pl_names[slot] = pl_tag
 
     def _resolve_model(router: rsr.UnsupervisedSkillRouter | None, prompt: str, wrong: bool) -> str:
         if router is None:
@@ -1545,11 +1596,14 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     dev_preflight_gpu_secs = round(time.perf_counter() - t_preflight0, 2)
 
     g_next_names = dict(parent_router.adapter_names)
+    pl_names = dict(parent_router.adapter_names)
     pl_wrong_names = dict(parent_router.adapter_names)
     fr_names: dict[int, str] = {}
     for slot in admitted_new_slots:
         if slot in prelim_g_next_names:
             g_next_names[slot] = prelim_g_next_names[slot]
+        if pl_tag in trained_tags:
+            pl_names[slot] = pl_tag
         if slot in prelim_pl_wrong_names:
             pl_wrong_names[slot] = prelim_pl_wrong_names[slot]
     for slot in admitted_frozen_slots:
@@ -1629,7 +1683,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             modality=mod,
             max_tokens=eval_max_tok,
         )
-        is_tr = gen.finish_reason == "length"
+        is_tr = (gen.finish_reason == "length") or (len(gen.token_ids) >= eval_max_tok)
         th = int(sss.check_raw_think_token_ids(gen.token_ids))
         ok, err_str = _eval_frontier_task_code(task, gen.text, noble_bin=noble_bin, use_hidden=use_hidden)
         ca_memo.record(
@@ -1747,6 +1801,21 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             if c and not p and eval_rows[i].get("domain")
         }
     )
+    per_family_contrasts: dict[str, dict[str, Any]] = {}
+    fam_idxs: dict[str, list[int]] = {}
+    for i, er in enumerate(eval_rows):
+        fk = oem._row_family_key(er)
+        fam_idxs.setdefault(fk, []).append(i)
+    for fk, idxs in sorted(fam_idxs.items()):
+        dom_f = str(eval_rows[idxs[0]].get("domain", "")) if idxs else ""
+        per_family_contrasts[fk] = {
+            "domain": dom_f,
+            "n": len(idxs),
+            "vs_parent": _pair_wl([arm_pass["G_next"][i] for i in idxs], [arm_pass["G_parent"][i] for i in idxs]),
+            "vs_frozen": _pair_wl([arm_pass["G_next"][i] for i in idxs], [arm_pass["frozen_G0"][i] for i in idxs]),
+            "vs_pl_shuf": _pair_wl([arm_pass["G_next"][i] for i in idxs], [arm_pass["placebo_shuffled"][i] for i in idxs]),
+            "vs_pl_wrong": _pair_wl([arm_pass["G_next"][i] for i in idxs], [arm_pass["placebo_wrong_route"][i] for i in idxs]),
+        }
     ca_paired_gate_receipts: dict[str, Any] = {}
     if eval_rows and len(eval_rows) <= 64 and nca.discover_rsi_noble_ca_bin():
         for cname, base_arm in (
@@ -1881,6 +1950,7 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         "max_trunc_rate": round(max_trunc, 4),
         "think_hits": think_hits,
         "winning_domains": winning_domains,
+        "per_family_contrasts": per_family_contrasts,
         "val_gpu_secs": round(time.perf_counter() - t0, 2),
     }
     eval_rcpt_path = ws / "epoch_eval_receipt.json"
@@ -2355,7 +2425,10 @@ def build_parser() -> argparse.ArgumentParser:
     ex = sub.add_parser("expand-router-and-split", help="Apply novelty audit, expand families & router K_t -> K_t+K_new with prior-safe margins")
     ex.add_argument("--ws", required=True)
     ex.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+    ex.add_argument("--max-noble-families", type=int, default=0)
+    ex.add_argument("--dev-per-family", type=int, default=3)
     ex.add_argument("--eval-per-family", type=int, default=3)
+    ex.add_argument("--anchor-per-family", type=int, default=1)
 
     sf = sub.add_parser("search-frontier", help="Live multi-turn search for G_t and frozen_G0 on novel DEV frontier")
     sf.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))

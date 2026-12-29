@@ -483,13 +483,15 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
     def test_open_ended_unified_decode_cap_single_source_of_truth(self) -> None:
         import open_ended_rsi_stage as oers
 
-        self.assertEqual(oers.DEFAULT_OPEN_ENDED_MAX_TOKENS, 4096)
-        self.assertEqual(oers.resolve_open_ended_max_tokens(), 4096)
-        self.assertEqual(oers.resolve_open_ended_max_tokens(6144), 6144)
-        self.assertEqual(oems.resolve_meta_max_tokens(), 4096)
+        self.assertEqual(oers.DEFAULT_OPEN_ENDED_MAX_TOKENS, 6144)
+        self.assertEqual(oers.resolve_open_ended_max_tokens(), 6144)
+        self.assertEqual(oers.resolve_open_ended_max_tokens(8192), 8192)
+        self.assertEqual(oems.resolve_meta_max_tokens(), 6144)
+        self.assertEqual(oers.resolve_open_ended_max_tokens(), oems.resolve_meta_max_tokens())
         for fname in ("open_ended_rsi_stage.py", "open_ended_meta_stage.py"):
             src = (TOOLS_DIR / fname).read_text(encoding="utf-8")
             self.assertNotIn("max_tokens=2048", src, msg=f"hardcoded max_tokens=2048 found in {fname}")
+            self.assertNotIn("max_tokens=4096", src, msg=f"hardcoded max_tokens=4096 found in {fname}")
 
     def test_3spark_parallel_meta_rsi_lattice_dag_lints_imports_and_bash_checks_clean(self) -> None:
         if not Path(LATTICE_BIN).is_file():
@@ -808,6 +810,95 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
         self.assertIn("sft_n >= 2", dag_txt)
         self.assertIn("--eval-per-family", dag_txt)
         self.assertIn("export RSI_TRAINER_DAEMON_DIR=", dag_txt)
+
+    def test_ep26_deep_domain_diverse_families_and_cli_bounds(self) -> None:
+        import open_ended_rsi_stage as oers
+
+        # Round-robin domain diversity interleaving puts 3 distinct domains first
+        rows = [
+            {"task_id": "a0", "domain": "ct_crypto_fold"},
+            {"task_id": "a1", "domain": "ct_crypto_fold"},
+            {"task_id": "b0", "domain": "wire_frame_codec"},
+            {"task_id": "b1", "domain": "wire_frame_codec"},
+            {"task_id": "c0", "domain": "atomic_wal_state"},
+        ]
+        ordered = oers._order_domain_diverse(rows)
+        self.assertEqual([r["domain"] for r in ordered[:3]], ["ct_crypto_fold", "wire_frame_codec", "atomic_wal_state"])
+        self.assertEqual(len(ordered), 5)
+
+        # CLI parser accepts deep-family parameters cleanly and DAG wires all four flags
+        parser = oers.build_parser()
+        ns = parser.parse_args(
+            [
+                "expand-router-and-split",
+                "--ws",
+                "/tmp/ws",
+                "--max-noble-families",
+                "3",
+                "--dev-per-family",
+                "8",
+                "--eval-per-family",
+                "12",
+                "--anchor-per-family",
+                "2",
+            ]
+        )
+        self.assertEqual((ns.max_noble_families, ns.dev_per_family, ns.eval_per_family, ns.anchor_per_family), (3, 8, 12, 2))
+        dag_txt = (REPO_ROOT / "workflows" / "open_ended_meta_rsi_3spark.ncl").read_text(encoding="utf-8")
+        for flag in ("--max-noble-families", "--dev-per-family", "--eval-per-family", "--anchor-per-family"):
+            self.assertIn(flag, dag_txt)
+
+    def test_ep26_placebo_zero_leak_through_trainer_and_symmetric_slot_mounting(self) -> None:
+        import open_ended_multidomain as oem
+        import routed_skill_trainer as rst
+
+        # 1. Two-family batch: build_cross_family_deranged_placebo sets placebo_deranged=True so
+        # routed_skill_trainer.build_cluster_schedule NEVER double-shifts boundary rows back onto own family!
+        rows_2fam = [
+            {"task_id": f"famA_v{i}", "family_id": "famA", "domain": "ct_crypto_fold", "modality": "noble_v3", "prompt": f"pA{i}", "completion": f"CODE_A_{i}"}
+            for i in range(4)
+        ] + [
+            {"task_id": f"famB_v{i}", "family_id": "famB", "domain": "wire_frame_codec", "modality": "noble_v3", "prompt": f"pB{i}", "completion": f"CODE_B_{i}"}
+            for i in range(4)
+        ]
+        pl2 = oem.build_cross_family_deranged_placebo(rows_2fam)
+        self.assertEqual(len(pl2), 8)
+        for r in pl2:
+            self.assertTrue(r["placebo_deranged"])
+            self.assertNotEqual(r["family_id"], r["donor_family_id"])
+            own_tag = "CODE_A_" if r["family_id"] == "famA" else "CODE_B_"
+            self.assertNotIn(own_tag, r["completion"])
+        batches, vcorr = rst.build_cluster_schedule(
+            recovered_misses=pl2, in_cluster_replay=[], exact_steps=4, grad_accum=2, seed=42, placebo_shuffled=True
+        )
+        self.assertEqual(vcorr, 0.0)
+        for mb in batches:
+            for r in mb:
+                own_tag = "CODE_A_" if r["family_id"] == "famA" else "CODE_B_"
+                self.assertNotIn(own_tag, r["completion"], msg=f"trainer double-shift leaked own family: {r}")
+
+        # 2. Single-family batch with DEV fallback_donors: ZERO same-family leak!
+        rows_1fam = rows_2fam[:4]
+        fb_donors = [
+            {"task_id": "famC", "family_id": "famC", "domain": "atomic_wal_state", "modality": "noble_v3", "completion": "CODE_C_0"},
+            {"task_id": "famD", "family_id": "famD", "domain": "fixed_point_dsp", "modality": "noble_v3", "completion": "CODE_D_0"},
+        ]
+        pl1 = oem.build_cross_family_deranged_placebo(rows_1fam, fallback_donors=fb_donors)
+        self.assertEqual(len(pl1), 4)
+        for r in pl1:
+            self.assertTrue(r["placebo_deranged"])
+            self.assertNotEqual(r["family_id"], r["donor_family_id"])
+            self.assertNotIn("CODE_A_", r["completion"])
+
+        # 3. Verify r_pl_shuf mounts pl_tag strictly on admitted_new_slots (exact symmetry with G_next & pl_wrong)
+        src = (TOOLS_DIR / "open_ended_rsi_stage.py").read_text(encoding="utf-8")
+        self.assertIn("per_family_contrasts", src)
+        self.assertIn("len(gen.token_ids) >= eval_max_tok", src)
+        self.assertIn('"max_seq_len": resolve_open_ended_max_tokens() + 2048', src)
+        # Ensure pl_names is populated ONLY inside the `for slot in admitted_new_slots:` loop!
+        idx_admit_loop = src.index("for slot in admitted_new_slots:")
+        idx_pl_assign = src.index("pl_names[slot] = pl_tag")
+        self.assertGreater(idx_pl_assign, idx_admit_loop)
 
 
 if __name__ == "__main__":

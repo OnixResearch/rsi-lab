@@ -485,13 +485,18 @@ def _row_family_key(row: Mapping[str, Any]) -> str:
 
 def build_cross_family_deranged_placebo(
     rows: Sequence[Mapping[str, Any]],
+    *,
+    fallback_donors: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Build strictly cross-family deranged `placebo_shuffled` SFT rows.
 
     When parameterized families produce adjacent variants (`fam_A_v00`, `fam_A_v01`, ...),
     naive `(i + 1) % n` rotation pairs same-family algorithms together (leaking valid solutions
     into the placebo control). This helper guarantees `donor_family != row_family` whenever
-    `>= 2` distinct families exist (preferring cross-modality / cross-domain donors first).
+    `>= 2` distinct families exist (or via strictly-DEV `fallback_donors` when only 1 family
+    solved on DEV), cycles across distinct cross-family donors, and sets `placebo_deranged=True`
+    so `routed_skill_trainer.build_cluster_schedule` NEVER double-shifts rows back onto their
+    own family!
     """
     n = len(rows)
     if n < 2:
@@ -499,40 +504,52 @@ def build_cross_family_deranged_placebo(
     fams = [_row_family_key(r) for r in rows]
     mods = [str(r.get("modality", "noble_v3")) for r in rows]
     doms = [str(r.get("domain", "")) for r in rows]
+    fb_pool = [
+        {
+            "family_id": _row_family_key(d),
+            "domain": str(d.get("domain", "")),
+            "modality": str(d.get("modality", "noble_v3")),
+            "completion": str(d.get("completion") or ""),
+        }
+        for d in fallback_donors
+        if str(d.get("completion") or "").strip()
+    ]
     out: list[dict[str, Any]] = []
     for i, row in enumerate(rows):
         cand_order = [(i + off) % n for off in range(1, n)]
-        donor_idx: int | None = None
-        # Priority 1: different modality AND different family
-        for j in cand_order:
-            if fams[j] != fams[i] and mods[j] != mods[i]:
-                donor_idx = j
-                break
-        # Priority 2: different domain AND different family
-        if donor_idx is None:
-            for j in cand_order:
-                if fams[j] != fams[i] and doms[j] != doms[i]:
-                    donor_idx = j
-                    break
-        # Priority 3: different family
-        if donor_idx is None:
-            for j in cand_order:
-                if fams[j] != fams[i]:
-                    donor_idx = j
-                    break
-        if donor_idx is None:
-            donor_idx = (i + 1) % n
-        donor = rows[donor_idx]
+        p1 = [j for j in cand_order if fams[j] != fams[i] and mods[j] != mods[i]]
+        p2 = [j for j in cand_order if fams[j] != fams[i] and doms[j] != doms[i]]
+        p3 = [j for j in cand_order if fams[j] != fams[i]]
+        donor_comp: str | None = None
+        donor_fam: str | None = None
+        pool_idxs = p1 or p2 or p3
+        if pool_idxs:
+            j = pool_idxs[i % len(pool_idxs)]
+            donor_comp = str(rows[j]["completion"])
+            donor_fam = fams[j]
+        elif fb_pool:
+            fb_diff_dom = [d for d in fb_pool if d["family_id"] != fams[i] and d["domain"] != doms[i]]
+            fb_diff_fam = [d for d in fb_pool if d["family_id"] != fams[i]]
+            fb_cands = fb_diff_dom or fb_diff_fam
+            if fb_cands:
+                chosen_fb = fb_cands[i % len(fb_cands)]
+                donor_comp = chosen_fb["completion"]
+                donor_fam = chosen_fb["family_id"]
+        if donor_comp is None:
+            j = (i + 1) % n
+            donor_comp = str(rows[j]["completion"])
+            donor_fam = fams[j]
         out.append(
             {
                 "record_id": f"placebo_{row['task_id']}",
                 "task_id": row["task_id"],
                 "modality": row.get("modality", "noble_v3"),
                 "family_id": fams[i],
-                "donor_family_id": fams[donor_idx],
+                "donor_family_id": donor_fam,
+                "placebo_deranged": True,
                 "prompt": row["prompt"],
-                "code": donor["completion"],
-                "completion": donor["completion"],
+                "code": donor_comp,
+                "completion": donor_comp,
                 "is_fix": False,
             }
         )

@@ -44,7 +44,7 @@ import sleep_scale_stage as sss  # noqa: E402
 REPO_ROOT = _THIS_DIR.parents[1]
 DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champion_state.json"
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
-DEFAULT_META_MAX_TOKENS = 4096
+DEFAULT_META_MAX_TOKENS = 6144
 _RUST_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
 
 
