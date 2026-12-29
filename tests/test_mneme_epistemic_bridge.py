@@ -223,6 +223,35 @@ class TestMnemeEpistemicBridge(unittest.TestCase):
         self.assertIn("cluster_specialist_mode = len(g_slot_buckets) >= (2 if multidomain_dual else 1)", rsi_src)
         self.assertIn("if len(f_slot_buckets) >= (2 if multidomain_dual else 1):", rsi_src)
 
+    def test_strip_dead_shadowed_for_inits_handles_uninitialized_let_mut(self) -> None:
+        import noble_v3_tasks as nv3
+
+        src = (
+            "pub fn f(n: u64) -> u64 {\n"
+            "    let mut acc: u64 = 0u64;\n"
+            "    let mut i: u64;\n"
+            "    for i in 0..8u64 {\n"
+            "        acc = acc.wrapping_add(i);\n"
+            "    }\n"
+            "    acc\n"
+            "}\n"
+        )
+        cleaned = nv3.strip_dead_shadowed_for_inits(src)
+        self.assertNotIn("let mut i: u64;", cleaned)
+        self.assertIn("for i in 0..8u64 {", cleaned)
+
+        # Preserve when iterator RHS references `i` before shadowing
+        keep_src = (
+            "pub fn g(n: u64) -> u64 {\n"
+            "    let mut i: u64 = n;\n"
+            "    for i in 0..i {\n"
+            "        let _ = i;\n"
+            "    }\n"
+            "    0u64\n"
+            "}\n"
+        )
+        self.assertIn("let mut i: u64 = n;", nv3.strip_dead_shadowed_for_inits(keep_src))
+
 
 if __name__ == "__main__":
     unittest.main()

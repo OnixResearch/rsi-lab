@@ -40,7 +40,7 @@ if str(_THIS_DIR) not in sys.path:
 
 import sleep_scale_tasks as sst  # noqa: E402
 
-NOBLE_BIN = Path("/home/brittonr/.local/bin/noble-rust-to-nssa")
+NOBLE_BIN = Path.home() / ".local" / "bin" / "noble-rust-to-nssa"
 
 NOBLE_T1_FAMILIES: tuple[str, ...] = (
     "noble_t1_ct_fold",
@@ -114,7 +114,7 @@ class NobleV3Spec:
 
 
 _RE_LET_INIT = re.compile(
-    r"^\s*let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*[^;]+;\s*$"
+    r"^\s*let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=;]+)?(?:=\s*[^;]+)?;\s*$"
 )
 _RE_FOR_LOOP = re.compile(r"^\s*for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+")
 
