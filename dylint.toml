@@ -1,0 +1,149 @@
+# OnixResearch/rsi-lab (`rwkv-clm`) Octet Tier-1 Safety & Bug-Class Enforcement
+#
+# Tier 1 (`[octet.lint_levels]` = "deny") enforces all bug-class, exhaustiveness,
+# checked-arithmetic, durability, ambient-effect, and suppression-hygiene lints
+# aligned with `AGENTS.md` §8 across `rsi-lab`'s Rust workspace crates.
+#
+# Tier 2 (style, naming, structural/size, and FCIS effect-annotation lints) stays
+# listed in `disabled_lints` for a subsequent rollout wave so Tier 1 remains
+# zero-noise and strictly fail-closed.
+#
+# Octet `6606baab` source-integrity / anti-minification enforcement:
+# - `excessive_file_length_max` / `function_length_max` establish bounded-file
+#   defaults for future Tier-2 activation;
+# - Commit `6606baab` (`SourceIntegrityPolicy`: `forbid_multi_item_lines = true`,
+#   `max_code_line_chars`) is configured in the Nickel `ProjectArchitecturePolicy`
+#   referenced by `[workspace.metadata.octet].architecture_policy` in `Cargo.toml`
+#   (kept out of `[octet]` here because Octet warns on `UnknownConfigKey`).
+# - Shift-left pre-commit (`workflows/pre-commit.ncl`) runs `vein pre-commit` and
+#   `cargo-octet guard --stdin --fail-on-errors` on every staged `.rs` blob, and
+#   auto-discovers `core_source_scopes` below (Octet `85444553`).
+
+[octet]
+core_source_scopes = [
+  "crates/rsi-governance/src",
+  "crates/rsi-noble-core/src",
+  "crates/rsi-sim/src",
+  "crates/rsi-compiler/src",
+  "crates/swarm-core/src",
+]
+
+acronym_allowlist = [
+  "RSI",
+  "RWKV",
+  "CLM",
+  "GPU",
+  "CUDA",
+  "FFI",
+  "ELF",
+  "SSA",
+  "NSSA",
+  "QP",
+  "SVD",
+  "IRLS",
+  "FISTA",
+  "VAL",
+  "DEV",
+  "EVAL",
+  "DAG",
+  "CA",
+  "IO",
+  "ID",
+  "RPC",
+  "API",
+  "JSON",
+  "SHA",
+  "CLI",
+  "MCP",
+  "IR",
+]
+
+disabled_lints = [
+  # Tier 2: style / size / structure lints
+  "function_length",
+  "excessive_file_length",
+  "module_file_count",
+  "nested_conditionals",
+  "compound_condition",
+  "magic_number",
+  "too_many_parameters",
+  "fat_trait",
+  "type_accumulation",
+  "usize_in_public_api",
+  "borrowed_argument_types",
+  "deref_polymorphism",
+  "ambiguous_params",
+  "platform_dependent_cast",
+  "concrete_construction_in_core",
+  "primitive_domain_alias",
+  "raw_domain_value",
+  "newtype_invariant_bypass",
+
+  # Tier 2: naming & import-style lints
+  "acronym_style",
+  "bool_naming",
+  "negated_predicate",
+  "numeric_units",
+  "float_for_currency",
+  "underscore_in_module_filename",
+  "non_trait_imports",
+  "renamed_imports",
+  "path_segment_repetition",
+
+  # Tier 2: performance / assertion / loop-style lints
+  "allocation_in_loop",
+  "clone_then_borrow",
+  "assertion_density",
+  "compound_assertion",
+  "unbounded_loop",
+  "no_recursion",
+  "fragile_exhaustive_enum_match",
+
+  # Tier 2: FCIS / core purity & attribute-contract lints
+  "verified_purity",
+  "global_state_in_core",
+  "impure_call_in_core",
+  "interior_mutability_in_core",
+  "logging_in_core",
+  "missing_const_fn",
+  "mutating_input_in_pure",
+  "nondeterministic_output",
+  "pure_attr_contract",
+  "resource_return_from_core",
+  "spawn_in_core",
+  "zero_alloc_attr_contract",
+]
+
+[octet.lint_levels]
+# Tier 1: Exhaustiveness & bug-class safety lints
+catch_all_on_enum = "deny"
+foreign_enum_catch_all = "deny"
+state_machine_exhaustiveness = "deny"
+sentinel_fallback = "deny"
+ignored_result = "deny"
+drop_must_use = "deny"
+fallible_int_fallback = "deny"
+unbounded_collection_growth = "deny"
+unbounded_channel = "deny"
+explicit_defaults = "deny"
+defaulting_trait_method = "deny"
+no_unwrap = "deny"
+no_panic = "deny"
+no_todo = "deny"
+unjustified_no_todo_allow = "deny"
+unchecked_narrowing = "deny"
+raw_arithmetic_overflow = "deny"
+unchecked_division = "deny"
+unjustified_allow = "deny"
+public_unsafe_api = "deny"
+
+# Tier 1: Concurrency, durability & determinism / ambient-effect safety lints
+ignored_join_handle = "deny"
+multi_lock_ordering = "deny"
+contradictory_time = "deny"
+ambient_clock = "deny"
+ambient_env = "deny"
+ambient_random = "deny"
+discarded_sync_result = "deny"
+flush_only_durability = "deny"
+retry_sync_after_error = "deny"

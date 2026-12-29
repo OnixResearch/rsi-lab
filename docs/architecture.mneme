@@ -1,0 +1,69 @@
+# OnixResearch/rsi-lab (`rwkv-clm`) architectural contracts, crate layers, and governance invariants.
+# Checked zero-write via `mneme check docs/architecture.mneme --strict --json`
+# and `cairn validate --mneme-check`.
+
+scope project:rsi-lab-architecture
+
+declare functional crate_layer
+declare functional orchestration_dsl
+declare functional agents_md_ratchet
+declare functional lifecycle_root
+declare inertial unsafe_policy
+
+propose c_rsi_governance: rsi-governance crate_layer pure-core source "Cargo.toml"
+ratify c_rsi_governance by architecture-owner because "Pure-Rust RSI governance, exact campaign statistics, hash-chained ledger, CandidateBundle verification, ratchet, and registry custody"
+
+propose c_rsi_noble_core: rsi-noble-core crate_layer pure-core source "Cargo.toml"
+ratify c_rsi_noble_core by architecture-owner because "Self-hosted native Noble v3 (.nssa -> noble-lower ELF64 -> Noble Mantle CA store) Functional Core with pure modules under #![forbid(unsafe_code)] and FFI isolated in native_exec.rs"
+
+propose c_rsi_sim: rsi-sim crate_layer pure-core source "Cargo.toml"
+ratify c_rsi_sim by architecture-owner because "Pure-Rust deterministic coordination simulator, scenario pools, rules, parity, and pure-binary verifiers"
+
+propose c_rsi_compiler: rsi-compiler crate_layer pure-core source "Cargo.toml"
+ratify c_rsi_compiler by architecture-owner because "Pure-Rust closed-form residual head compiler (f64 Cholesky ridge, exact rank-1 orth, SVD, IRLS)"
+
+propose c_swarm_core: swarm-core crate_layer pure-core source "Cargo.toml"
+ratify c_swarm_core by architecture-owner because "Pure coordination protocol, message schemas, and deterministic swarm state core"
+
+propose c_swarm_model: swarm-model crate_layer model-adapter source "Cargo.toml"
+ratify c_swarm_model by architecture-owner because "RWKV-7 model backend and mmap weight adapter with unsafe strictly confined to weight file mapping"
+
+propose c_swarm_cuda: swarm-cuda crate_layer gpu-adapter source "Cargo.toml"
+ratify c_swarm_cuda by architecture-owner because "CUDA driver and cuBLAS FFI execution adapter"
+
+propose c_rsi_tools: rsi-tools crate_layer cli-and-analysis source "Cargo.toml"
+ratify c_rsi_tools by architecture-owner because "Custody digests, causal ablation and root-to-tip stats, Plan IR, safetensors/Projection.head, and FISTA dual QP compiler CLI"
+
+propose c_rsi_runner: rsi-runner crate_layer imperative-shell source "Cargo.toml"
+ratify c_rsi_runner by architecture-owner because "Stage-2 RSI execution CLI, round controller, 3-Spark fleet dispatch, paired VAL, and external lockbox runner"
+
+propose c_swarm_cli: swarm-cli crate_layer cli-shell source "Cargo.toml"
+ratify c_swarm_cli by architecture-owner because "Swarm command-line entrypoint shell"
+
+propose c_swarm_server: swarm-server crate_layer service-shell source "Cargo.toml"
+ratify c_swarm_server by architecture-owner because "Swarm inference and coordination RPC service shell"
+
+propose c_xtask: xtask crate_layer automation-shell source "Cargo.toml"
+ratify c_xtask by architecture-owner because "Workspace verification, ratchet, benchmark, and shift-left Lattice pre-commit hook automation"
+
+propose c_orchestration_dsl: workflows orchestration_dsl lattice-nickel source "AGENTS.md"
+ratify c_orchestration_dsl by architecture-owner because "Multi-stage and multi-lab workflows are authored and executed as typed Lattice Nickel DAGs (*.ncl) rather than Python or Bash orchestrators"
+
+propose c_agents_md_ratchet: agents_md agents_md_ratchet max-22000-bytes source "tests/test_agents_md_size_cap.py"
+ratify c_agents_md_ratchet by architecture-owner because "AGENTS.md must remain <= 22,000 bytes (2 KB headroom below Antigravity's 24,000-byte truncation cliff)"
+
+propose c_lifecycle_root: repo lifecycle_root dot-cairn source ".cairn/claim-units.ncl"
+ratify c_lifecycle_root by architecture-owner because "Narrow claim-unit manifest and Cairn lifecycle artifacts live under .cairn/"
+
+event e_unsafe_repo at 2026-12-29T00:00:00Z accepted { sets repo unsafe_policy forbidden-outside-audited-boundaries; }
+event e_unsafe_rsi_governance at 2026-12-29T00:00:00Z accepted { sets rsi-governance unsafe_policy forbidden; }
+event e_unsafe_rsi_sim at 2026-12-29T00:00:00Z accepted { sets rsi-sim unsafe_policy forbidden; }
+event e_unsafe_rsi_compiler at 2026-12-29T00:00:00Z accepted { sets rsi-compiler unsafe_policy forbidden; }
+event e_unsafe_rsi_tools at 2026-12-29T00:00:00Z accepted { sets rsi-tools unsafe_policy forbidden; }
+event e_unsafe_swarm_core at 2026-12-29T00:00:00Z accepted { sets swarm-core unsafe_policy forbidden; }
+event e_unsafe_xtask at 2026-12-29T00:00:00Z accepted { sets xtask unsafe_policy forbidden; }
+event e_unsafe_rsi_noble_core at 2026-12-29T00:00:00Z accepted { sets rsi-noble-core unsafe_policy confined-to-native-exec-ffi; }
+event e_unsafe_swarm_model at 2026-12-29T00:00:00Z accepted { sets swarm-model unsafe_policy confined-to-rwkv7-mmap; }
+event e_unsafe_swarm_cuda at 2026-12-29T00:00:00Z accepted { sets swarm-cuda unsafe_policy confined-to-cuda-driver-ffi; }
+
+rule pure_core_crate(C) :- assertion(C, crate_layer, "pure-core", A).

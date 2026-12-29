@@ -30,6 +30,15 @@ pub enum Commands {
     CudaBench,
     /// Build and run swarm-cuda-ckpt-parity
     CkptParity(CkptParityArgs),
+    /// Install (or --check) the Lattice shift-left pre-commit hook backed by workflows/pre-commit.ncl
+    InstallHooks(InstallHooksArgs),
+}
+
+#[derive(Args, Debug, PartialEq, Default)]
+pub struct InstallHooksArgs {
+    /// Verify the pre-commit hook is installed and executable without modifying it
+    #[arg(long)]
+    pub check: bool,
 }
 
 #[derive(Args, Debug, PartialEq, Default)]
@@ -179,6 +188,226 @@ fn run_command(mut cmd: Command, desc: &str) -> Result<()> {
             status.code().unwrap_or(-1)
         );
     }
+    Ok(())
+}
+
+pub const LATTICE_HOOK_BEGIN: &str = "# BEGIN LATTICE-PRE-COMMIT-HOOK";
+pub const LATTICE_HOOK_END: &str = "# END LATTICE-PRE-COMMIT-HOOK";
+pub const PRE_COMMIT_WORKFLOW_REL: &str = "workflows/pre-commit.ncl";
+
+pub fn lattice_hook_block() -> String {
+    concat!(
+        "# BEGIN LATTICE-PRE-COMMIT-HOOK\n",
+        "if command -v lattice >/dev/null 2>&1; then\n",
+        "  lattice pre-commit --fix || exit $?\n",
+        "else\n",
+        "  echo \"pre-commit: lattice not found on PATH (required for workflows/pre-commit.ncl)\" >&2\n",
+        "  exit 1\n",
+        "fi\n",
+        "# END LATTICE-PRE-COMMIT-HOOK",
+    )
+    .to_string()
+}
+
+fn find_hook_insertion_index(lines: &[&str]) -> Option<usize> {
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with('#') && trimmed.starts_with("exec ") {
+            return Some(idx);
+        }
+    }
+    for idx in (0..lines.len()).rev() {
+        let trimmed = lines[idx].trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        return if trimmed == "exit 0" { Some(idx) } else { None };
+    }
+    None
+}
+
+pub fn merge_hook_block(
+    existing: Option<&str>,
+    begin_marker: &str,
+    end_marker: &str,
+    block: &str,
+) -> String {
+    let Some(content) = existing else {
+        return format!("#!/bin/sh\nset -eu\n\n{block}\n");
+    };
+    if content.trim().is_empty() {
+        return format!("#!/bin/sh\nset -eu\n\n{block}\n");
+    }
+
+    if let Some(start) = content.find(begin_marker)
+        && let Some(end_rel) = content[start..].find(end_marker)
+    {
+        let end = start
+            .saturating_add(end_rel)
+            .saturating_add(end_marker.len());
+        let mut out = String::with_capacity(content.len().saturating_add(block.len()));
+        out.push_str(&content[..start]);
+        out.push_str(block);
+        out.push_str(&content[end..]);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        return out;
+    }
+
+    let lines: Vec<&str> = content.lines().collect();
+    let mut out =
+        String::with_capacity(content.len().saturating_add(block.len()).saturating_add(4));
+    match find_hook_insertion_index(&lines) {
+        Some(idx) => {
+            for line in &lines[..idx] {
+                out.push_str(line);
+                out.push('\n');
+            }
+            if !out.ends_with("\n\n") {
+                out.push('\n');
+            }
+            out.push_str(block);
+            out.push_str("\n\n");
+            for line in &lines[idx..] {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        None => {
+            out.push_str(content);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            if !out.ends_with("\n\n") {
+                out.push('\n');
+            }
+            out.push_str(block);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn resolve_pre_commit_hook_path(repo_root: &Path) -> Result<PathBuf> {
+    let cfg = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["config", "--get", "core.hooksPath"])
+        .output()
+        .context("failed to query git core.hooksPath")?;
+    if cfg.status.success() {
+        let configured = String::from_utf8_lossy(&cfg.stdout).trim().to_string();
+        if !configured.is_empty() {
+            let dir = PathBuf::from(&configured);
+            let abs = if dir.is_absolute() {
+                dir
+            } else {
+                repo_root.join(dir)
+            };
+            return Ok(abs.join("pre-commit"));
+        }
+    }
+
+    let git_path = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["rev-parse", "--git-path", "hooks/pre-commit"])
+        .output()
+        .context("failed to query git hooks/pre-commit path")?;
+    if !git_path.status.success() {
+        bail!(
+            "git rev-parse --git-path hooks/pre-commit failed: {}",
+            String::from_utf8_lossy(&git_path.stderr).trim()
+        );
+    }
+    let rel = String::from_utf8_lossy(&git_path.stdout).trim().to_string();
+    let path = PathBuf::from(rel);
+    Ok(if path.is_absolute() {
+        path
+    } else {
+        repo_root.join(path)
+    })
+}
+
+fn is_executable_hook(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn run_install_hooks(repo_root: &Path, args: &InstallHooksArgs) -> Result<()> {
+    let workflow_path = repo_root.join(PRE_COMMIT_WORKFLOW_REL);
+    if !workflow_path.is_file() {
+        bail!(
+            "missing Lattice pre-commit DAG at {}",
+            workflow_path.display()
+        );
+    }
+
+    let hook_path = resolve_pre_commit_hook_path(repo_root)?;
+    let existing = match std::fs::read_to_string(&hook_path) {
+        Ok(content) => Some(content),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(err).with_context(|| {
+                format!(
+                    "failed to read existing pre-commit hook {}",
+                    hook_path.display()
+                )
+            });
+        }
+    };
+
+    let desired = merge_hook_block(
+        existing.as_deref(),
+        LATTICE_HOOK_BEGIN,
+        LATTICE_HOOK_END,
+        &lattice_hook_block(),
+    );
+
+    if args.check {
+        if existing.as_deref() != Some(desired.as_str()) || !is_executable_hook(&hook_path) {
+            bail!(
+                "pre-commit hook at {} is missing, out of date, or not executable; run `cargo xtask install-hooks`",
+                hook_path.display()
+            );
+        }
+        println!(
+            "install-hooks: OK (Lattice pre-commit hook verified at {} -> {PRE_COMMIT_WORKFLOW_REL})",
+            hook_path.display()
+        );
+        return Ok(());
+    }
+
+    if let Some(parent) = hook_path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+    }
+    std::fs::write(&hook_path, &desired)
+        .with_context(|| format!("failed to write {}", hook_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("failed to chmod +x {}", hook_path.display()))?;
+    }
+    println!(
+        "install-hooks: installed Lattice pre-commit hook at {} -> {PRE_COMMIT_WORKFLOW_REL}",
+        hook_path.display()
+    );
     Ok(())
 }
 
@@ -362,6 +591,9 @@ fn main() -> Result<()> {
 
             run_command(parity_cmd, "swarm-cuda-ckpt-parity")?;
         }
+        Commands::InstallHooks(args) => {
+            run_install_hooks(&repo_root, &args)?;
+        }
     }
 
     Ok(())
@@ -434,5 +666,36 @@ mod tests {
                 extra_args: vec!["--batch".to_string(), "8".to_string()],
             })
         );
+
+        // install-hooks default
+        let cli = Cli::try_parse_from(["xtask", "install-hooks"]).unwrap();
+        assert_eq!(
+            cli.command,
+            Commands::InstallHooks(InstallHooksArgs { check: false })
+        );
+
+        // install-hooks --check
+        let cli = Cli::try_parse_from(["xtask", "install-hooks", "--check"]).unwrap();
+        assert_eq!(
+            cli.command,
+            Commands::InstallHooks(InstallHooksArgs { check: true })
+        );
+    }
+
+    #[test]
+    fn test_merge_hook_block_idempotent() {
+        let block = lattice_hook_block();
+        let fresh = merge_hook_block(None, LATTICE_HOOK_BEGIN, LATTICE_HOOK_END, &block);
+        assert!(fresh.starts_with("#!/bin/sh\nset -eu\n"));
+        assert!(fresh.contains("lattice pre-commit --fix || exit $?"));
+
+        let second = merge_hook_block(Some(&fresh), LATTICE_HOOK_BEGIN, LATTICE_HOOK_END, &block);
+        assert_eq!(fresh, second);
+
+        let custom = "#!/bin/sh\necho custom\nexit 0\n";
+        let merged = merge_hook_block(Some(custom), LATTICE_HOOK_BEGIN, LATTICE_HOOK_END, &block);
+        let hook_pos = merged.find(LATTICE_HOOK_BEGIN).unwrap();
+        let exit_pos = merged.find("exit 0").unwrap();
+        assert!(hook_pos < exit_pos);
     }
 }
