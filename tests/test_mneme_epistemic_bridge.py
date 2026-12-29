@@ -222,6 +222,8 @@ class TestMnemeEpistemicBridge(unittest.TestCase):
         self.assertNotIn("if turn > 1:\n                        live_fb = meta_sb.build_repair_feedback", rsi_src)
         self.assertIn("cluster_specialist_mode = len(g_slot_buckets) >= (2 if multidomain_dual else 1)", rsi_src)
         self.assertIn("if len(f_slot_buckets) >= (2 if multidomain_dual else 1):", rsi_src)
+        self.assertIn('os.environ.get("RSI_META_REPAIR_MIN_GEN", "4")', rsi_src)
+        self.assertIn("active_meta_gen >= meta_repair_min_gen", rsi_src)
 
     def test_strip_dead_shadowed_for_inits_handles_uninitialized_let_mut(self) -> None:
         import noble_v3_tasks as nv3

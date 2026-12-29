@@ -915,8 +915,10 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     rem_home_s = os.environ.get("RSI_REMOTE_HOME", str(Path.home())).rstrip("/")
     bdir_s = os.environ.get("RSI_BASE_MODEL_DIR", f"{rem_home_s}/models/nemotron-3.5-lightning-30b-a3b-bf16")
     state_path_arg = getattr(args, "state_path", None)
+    active_meta_gen = 0
     if state_path_arg and Path(state_path_arg).is_file():
         st = oel.ChampionState.load(Path(state_path_arg).resolve(), verify_files=True)
+        active_meta_gen = int(st.meta_generation)
         parent_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
         if parent_map:
             v4._serve_adapters(
@@ -925,6 +927,18 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 base_model_dir=bdir_s,
                 max_loras=16,
             )
+
+    meta_ev_p = ws / "meta_eval_receipt.json"
+    if meta_ev_p.is_file():
+        try:
+            active_meta_gen = max(
+                active_meta_gen,
+                int(json.loads(meta_ev_p.read_text(encoding="utf-8")).get("meta_generation_after", 0)),
+            )
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    meta_repair_min_gen_env = os.environ.get("RSI_META_REPAIR_MIN_GEN", "4").strip()
+    meta_repair_min_gen = int(meta_repair_min_gen_env) if meta_repair_min_gen_env.isdigit() else 4
 
     meta_sb = _load_active_meta_sandbox(ws)
     search_endpoints = [ep]
@@ -980,15 +994,18 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     },
                 )
 
-            # Execute live self-hosted `meta_sb.plan_repair_schedule` for `use_meta` Noble tasks!
+            # Execute live self-hosted `meta_sb.plan_repair_schedule` once `active_meta_gen >= meta_repair_min_gen`
+            # (defaults to 4 after Mneme ALBI falsified M_3's 3-turn-overfit flat 0.95 rewrite schedule on 6-turn
+            # deep Noble repair; automatically activates live as soon as M_4 wins the 6-turn meta_eval gate!).
             last_err = err0
             turn0_code = _extract_task_code(task, g0.text)[:4000]
             last_code = turn0_code
             anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08)
             n_turns = min(6, policy.repair_turns)
+            use_meta_repair_sched = use_meta and mod == "noble_v3" and (active_meta_gen >= meta_repair_min_gen)
             meta_sched = (
                 meta_sb.plan_repair_schedule(prompt, last_code, last_err, n_turns, default_temps=anneal_temps)
-                if (use_meta and mod == "noble_v3")
+                if use_meta_repair_sched
                 else None
             )
             for turn in range(1, n_turns + 1):

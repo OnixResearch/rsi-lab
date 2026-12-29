@@ -423,6 +423,26 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         )
         ep_brief = meb.load_epistemic_brief_for_meta(brief_path)
         if ep_brief:
+            # Attach strictly DEV-only recent repair yield deficit so M_t can optimize 6-turn repair schedule
+            ev_root = state_path.parent
+            recent_g_fix = 0
+            recent_f_fix = 0
+            recent_eps = 0
+            for ep_dir in [p for p in sorted(ev_root.glob("meta_epoch_*")) if (p / "search_frontier_summary.json").is_file()][-5:]:
+                sp = ep_dir / "search_frontier_summary.json"
+                try:
+                    sd = json.loads(sp.read_text(encoding="utf-8"))
+                    if not isinstance(sd, dict):
+                        continue
+                    recent_g_fix += int(sd.get("g_next_fix_rows", 0) or 0)
+                    recent_f_fix += int(sd.get("frozen_fix_rows", 0) or 0)
+                    recent_eps += 1
+                except (OSError, ValueError, TypeError, AttributeError):
+                    pass
+            if recent_eps > 0:
+                ep_brief["recent_dev_repair_yield"] = (
+                    f"g_next={recent_g_fix} vs frozen_G0={recent_f_fix} across last {recent_eps} DEV searches"
+                )
             dev_diag["mneme_epistemic_brief"] = ep_brief
     except Exception:
         pass
