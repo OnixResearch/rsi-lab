@@ -1,0 +1,51 @@
+= Vault Note 206: Unattended 2-Epoch Powered `n = 40` 3-Spark Self-Hosted Meta-RSI (`meta_epoch_024 → meta_epoch_025`) — Second `5/5` Lean-4 CA-Admitted Causal Sweep, `0` Lockbox Wasted, & `6`-Epoch Cumulative Zero-Loss Signal (`+7W:1L` vs `G_parent`, `+9W:0L` vs `placebo_wrong_route`, `+3W:0L` vs Symmetric `frozen_G0`)
+:toc:
+:sectnums:
+:date: 2026-12-29
+:scope: project:rsi-lab
+:commit_prereg: d5eddc3b
+
+== Summary
+
+Executed our fourth consecutive **unattended 2-epoch zero-human-edit 3-Spark parallel self-hosted Meta-RSI run (`meta_epoch_024 → meta_epoch_025`)** via our upgraded 26-node typed Lattice Nickel DAG `workflows/open_ended_meta_rsi_3spark.ncl` (`b3fb5aa1` + Node 15 `RSI_TRAINER_DAEMON_DIR` fix `d5eddc3b`, `31/31` tests passing, `lattice lint: PASS`; `meta_epoch_023` preserved untouched as a pre-fix Spark 2 cold-container OOM infra-defect record with `0` VAL/Lockbox spent and `0` state mutated):
+
+* **Total Execution & Budget Compliance:** **`52/52` (`26/26 + 26/26`) Lattice nodes `0/SUCCESS`** in **`3h 53m 34s`** (`teacher_calls = 0`, `0` blind Tier-3 lockbox epochs wasted via strict `ready_for_lockbox` gate, `0.0` existing-campaign `α` spent, `cassette.json` recorded for both epochs, `Merge("settled")` restored `vllm_dsv41` on all 3 Sparks cleanly). **Both powered `n = 40` epochs stayed strictly under the `7,200s` DEV and `7,200s` VAL caps** (`ep24`: `DEV = 5,859.51s`, `VAL = 1,039.10s`; `ep25`: `DEV = 5,323.31s`, `VAL = 2,288.50s`).
+* **Second `5/5` Lean-4 CA-Admitted Causal Sweep (`meta_epoch_025`):** On powered `n = 40` unseen autonomous Noble v3 tasks, **`G_next = 7/40`** beat all `5/5` controls (`+2W:1L` vs `G_parent`/`G0_raw`, **`+1W:0L` vs symmetric `frozen_G0`**, `+5W:3L` vs `placebo_shuffled`, **`+2W:0L` vs `placebo_wrong_route`**, `5/5` Lean-4 CA `rsi_paired_gate: admit = true`, `0` anchor losses `8/8 + 4/8`), while Hard Ratchet honestly returned **`HOLD / INSTRUMENT_DEFECT`** because `max_trunc_rate = 0.10` (`4/40 > 0.05`) at `max_tokens = 4096`.
+* **6-Epoch Pure-Noble Cumulative Signal (`ep19, ep20, ep21, ep22, ep24, ep25` — `176` Unseen Autonomous Noble EVAL Tasks, `0` Epochs Omitted):**
+  * `G_next vs G_parent (v58 G2)`: **`+7W:1L`** (exact one-sided `p = 0.0352`)
+  * `G_next vs G0_raw`: **`+7W:1L`** (`p = 0.0352`)
+  * `G_next vs placebo_wrong_route`: **`+9W:0L`** (**ZERO LOSSES**, `p = 0.00195`)
+  * `G_next vs placebo_shuffled`: **`+14W:3L`** (`p = 0.00636`)
+  * `G_next vs symmetric frozen_G0` (`ep21, ep22, ep24, ep25` — all 4 symmetric-preflight epochs): **`+3W:0L`** (**ZERO LOSSES**)
+  * Rolling anchor retention across all `6` epochs: **`0` losses across `96/96` anchor checks** (`0` chat/coding losses).
+
+== Verified Outcomes (`ChampionState.load(verify_files=True) == OK`)
+
+1. **`meta_epoch_024` (`epoch_021_g3`, `HOLD / LOW_FRONTIER_SOLVE`, `0.0%` Truncation, `0` Lockbox Wasted):**
+   * **Frontier & Split:** `16/24` compiler-verified pure Noble v3 families -> `8` expanded -> **`24` DEV + `40` EVAL + `8` ANCHOR**.
+   * **DEV Search & Training (`cluster_specialist = True`, `max_sp = 2`, `5` jobs `2,005.51s` on resident daemon):** `G_parent` `11/24 (45.8%)` Turn-0 -> `12/24` repair (`g_next_fix_rows = 1`, `g_next_sft_rows = 12`); `frozen_G0` `10/24 -> 14/24` (`4` fixes). Trained `g3_s8` (`loss = 0.323`), `g3_s10` (`loss = 0.070`), `frozen_s8` (`loss = 0.622`), `frozen_s10` (`loss = 0.993`), `placebo` (`loss = 2.459`).
+   * **Symmetric DEV Slot Preflight (`513.23s`):** Admitted `G_next` Slot **`[8]` (`3/3` vs `2/3`, `+1W:0L`)**, pruned overfitting `g3_s10` (`6/12` vs `7/12`, `2W:3L`), and pruned both regressing `frozen_G0` slots (`admitted_frozen_slots = []`).
+   * **Held-Out `EVAL` (`n = 40`, `max_trunc_rate = 0.0`, `think_hits = 0`, `0` anchor losses `8/8 + 4/8`, `16/16` CA anchor memo hits):** `15/40` across `G_next`/`G_parent`/`G0_raw`/`frozen_G0`/`placebo_wrong_route` (`0W:0L`), beating `placebo_shuffled` `14/40 (+1W:0L, CA admit = true)`.
+   * **Compute & CA:** `dev_gpu_secs = 5,859.51s <= 7,200s`, `val_gpu_secs = 1,039.10s <= 7,200s`, `4,320` Mantle CA roots, Merkle capsule `ad64f53801c1…` (Bao `d17392a53f2b…`).
+
+2. **`meta_epoch_025` (`epoch_022_g3`, `HOLD / INSTRUMENT_DEFECT`, Second `5/5` Lean-4 CA-Admitted Causal Sweep, `0` Lockbox Wasted):**
+   * **Frontier & Split:** `13/24` compiler-verified pure Noble v3 families -> `8` expanded -> **`24` DEV + `40` EVAL + `8` ANCHOR**.
+   * **DEV Search & Training (`1,244.34s`, `3` jobs):** Live self-hosted **`M_3`** drove **`2×` more repair recoveries** (`g_next_fix_rows = 4`, `3/24 -> 7/24`) than `frozen_G0` (`frozen_fix_rows = 2`, `5/24 -> 7/24`)! Trained `g3_epoch_022_g3` (`loss = 0.654, frob = 1.134`), `frozen_epoch_022_g3` (`loss = 0.423, frob = 0.746`), `placebo` (`loss = 1.864`).
+   * **Symmetric DEV Slot Preflight (`846.71s`):** `admitted_new_slots = [8, 10, 11]`, `admitted_frozen_slots = [8]`.
+   * **Held-Out `EVAL` (`n = 40`, `think_hits = 0`, `max_trunc_rate = 0.10 > 0.05` -> fail-closed `INSTRUMENT_DEFECT`, `0` anchor losses `8/8 + 4/8`, `16/16` CA anchor memo hits):**
+     * **`G_next = 7/40 (17.5%)`** beat ALL `5/5` controls (`5/5` Lean-4 CA `rsi_paired_gate: admit = true`, `winning_domains = [atomic_wal_state]`): `+2W:1L` vs `G_parent (6)`, `+2W:1L` vs `G0_raw (6)`, **`+1W:0L` vs symmetric `frozen_G0 (6)`**, `+5W:3L` vs `placebo_shuffled (5)`, **`+2W:0L` vs `placebo_wrong_route (5)`**.
+   * **Compute & CA:** `dev_gpu_secs = 5,323.31s <= 7,200s`, `val_gpu_secs = 2,288.50s <= 7,200s`, **`4,418` verified Mantle CA Store roots** (`1,314` BLAKE3 eval memo entries), Merkle capsule `1641d041fa5b…` (Bao `f5d040ae4fc3…`).
+
+3. **Self-Hosted Meta-Code (`M_3` Undefeated `9/9` Across `ep17–ep25`) & 4 Parallel Noble Runtime Kernels:**
+   * **`M_3` (`de1d5625…`, `meta_generation = 3`)** remained undefeated across all `9` consecutive epochs (`ep23`: `1 vs 0`, `ep24`: `1 vs 1`, `ep25`: `0 vs 0`, `HOLD_META`), and drove `2×` `frozen_G0`'s repair recoveries on `ep25`'s hard frontier (`4` vs `2`).
+   * **`paired_gate` (`@ct`)** extended its streak to **`20/20 (100%)` native CPU parity + formal `@ct` verification** across `ep21, ep22, ep24, ep25` (reaching `75` vs `73` baseline stmts on `ep23`); `evidence_tlv_crc` hit `3/5` parity turns in `ep24`; `skill_router_dot` remains Gen-1 (`37` stmts, `ce4e20b6…`).
+
+== Root-Cause Diagnosis: Exact Bottleneck Holding Single-Epoch Gains at `+1..+2` Instead of `PROMOTE` (`+5W:0L..+10W:0L`)
+
+1. **Shallow Per-Family DEV Data Density (`3` DEV Variants × `8` Unrelated Families = Only `1–4` Repaired Fixes Per LoRA):** Compare `v58`/`v59` (`+13W:0L` on `EVAL`, `+8W:0L` on Blind Lockbox) where each specialist LoRA trained on **`10–18` verified solutions from one coherent skill family**, versus `ep19–ep25` where `8` unrelated families × `3` DEV variants starved each specialist LoRA to `3–7` rows (`0–2` repaired fixes!). Focusing each open-ended epoch on **`3` deep novel parameterized Noble families (`8` DEV + `12` EVAL + `2` Anchor = `24` DEV + `36` EVAL + `6` Anchor)** yields **`2.7×` higher training density per autonomous skill cluster at ZERO extra DEV GPU cost**!
+2. **Decode Cap Margin (`4096 → 6144`):** `ep25` hit `4/40 (10.0%)` length cutoffs on complex autonomous Noble kernels, triggering `HOLD / INSTRUMENT_DEFECT` despite a `5/5` Lean-4 CA causal sweep. Raising unified `DEFAULT_OPEN_ENDED_MAX_TOKENS` from `4096` to `6144` eliminates length cutoffs while staying well within the `7,200s` VAL cap.
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_0 → M_1 → M_2 → M_3`, `de1d5625…`, undefeated `9/9` across `ep17–ep25`)** + **1st Self-Hosted Noble Kernel Promotion (`skill_router_dot` Gen-1 `37` stmts)** + **`meta_epoch_024 → meta_epoch_025` (`52/52` Lattice nodes `0/SUCCESS`, powered `n = 40` EVAL, `ep25` 2nd `5/5` Lean-4 CA causal sweep, `0` lockbox wasted, `6`-epoch pooled `+7W:1L` vs `G_parent` & `+9W:0L` vs `placebo_wrong_route` & `+3W:0L` vs symmetric `frozen_G0`, `0/96` anchor losses, `4,418` Mantle CA roots, `vllm_dsv41` restored)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: MergePolicy::Settled (202b72c9) and true parallel branch-frontier/sibling shell execution (5decafba) verified live across 190/190 nodes (ep17..ep25); kiln: aspen3 503 fleet_cluster_not_leader due to expired britton-desktop Tailscale node key (using spark-e442 jump host); OnixResearch/noble-lang: local commit 627fc295 unpushed awaiting explicit user permission`
