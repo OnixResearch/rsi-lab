@@ -1,0 +1,93 @@
+= Vault Note 210: Upgraded-Stack 3-Spark Meta-RSI (`meta_epoch_030 → meta_epoch_031`, `5,018` Mantle CA Roots) & Live 100× Mneme Epistemic Loop (`mneme-epistemic-audit.ncl`, ALBI Rule Induction, Pearl Causal Audit, VOI Planning, & First Embedded `[mneme]` Vault Block)
+:toc:
+:sectnums:
+:date: 2026-12-29
+:scope: project:rsi-lab
+:commit_prereg: acd6dc8d
+
+== Summary
+
+Completed two major milestones simultaneously:
+
+1. **First Full 3-Spark Meta-RSI Run on the Upgraded OnixResearch Stack (`meta_epoch_030 → meta_epoch_031`, `acd6dc8d`):**
+   * **Execution & Hygiene (`52/52` Lattice DAG Nodes `0/SUCCESS`, `2h 47m 08s`):** Verified our upgraded stack (`iroh 1.5.0`, unified `irpc 1.0.0`, rebuilt `noble@a5a50e32` with restarted `noble-iroh-store.service`, `lattice@917db0ba14e2`, `cairn@d6ab58ae5852`) under full 3-Spark load with **`0` crashes, `0.0%` truncation, `0` think hits, `0` anchor losses, `0` blind lockbox wasted, `5,018` verified Mantle CA Store roots (past `5,000`!),** and clean `vllm_dsv41` restoration on all 3 Sparks.
+   * **`meta_epoch_030` (`epoch_027_g3`, `HOLD / LOW_FRONTIER_SOLVE`):** `G_next = 7/36` beat `G_parent (3/36)`, `G0_raw (3/36)`, and `placebo_wrong_route (3/36)` by **`+5W:1L` (`p = 0.109`, `3/5` Lean-4 CA admitted, `winning_domains = [bitvec_index_scan]`, `0.0%` trunc, `0` anchor losses `8/8 + 4/8`)**, while losing to `frozen_G0 (12/36, +1W:6L)` and warm-started `placebo_shuffled (13/36, 0W:6L)` after `G_next` yielded only `2` DEV repairs (`6` SFT rows -> single shared adapter `g3_epoch_027_g3`, `loss = 0.434`) vs `frozen_G0`'s `10` DEV repairs (`13` SFT rows -> `2` dedicated specialists `frozen_s8` + `frozen_s9`).
+   * **`meta_epoch_031` (`epoch_028_g3`, `HOLD / STOP_DEV_NO_REPAIR_GAIN`, `val_gpu_secs = 0.0`):** First live firing of our native Lattice `Condition` early-stop gate (`STOP_DEV_NO_REPAIR_GAIN`), saving `~4,500s` of GPU time when both `G_next` and `frozen_G0` solved `8/24` Turn-0 with `0` repair fixes (`dev_gpu_secs = 3,029.35s`). **`M_3` (`de1d5625…`) defended out-of-sample `2` vs `1` (`0W:1L`), extending its undefeated streak to `15/15` across `ep17–ep31`!**
+   * **12-Epoch Pooled Pure-Noble Record (`ep19..ep31`, `11` Evaluated Epochs + `1` `STOP_DEV_NO_REPAIR_GAIN`, `356` Unseen Tasks, `0` Omitted):**
+     * `G_next vs G_parent (v58 G2)`: **`+41W:3L`** (`p = 8.09e-10`)
+     * `G_next vs G0_raw`: **`+41W:3L`** (`p = 8.09e-10`)
+     * `G_next vs placebo_wrong_route`: **`+48W:3L`** (`p = 9.84e-12`)
+     * `G_next vs placebo_shuffled`: **`+39W:9L`** (`p = 7.61e-6`)
+     * `G_next vs symmetric frozen_G0` (`9` symmetric epochs `ep21..ep30`): `+11W:17L` (and **`+11W:8L`** on matched-slot epochs excluding `ep28`/`ep30` specialist mismatch).
+     * Rolling Noble Anchors: **`0` losses across `176/176` anchor checks (`100.0%` retention)**.
+
+2. **100× Mneme Epistemic Loop Deployed & Verified Live (`tools/nemotron-rsi/mneme_epistemic_bridge.py`, `workflows/mneme-epistemic-audit.ncl`, `workflows/fleet-self-improve-rsi.ncl`):**
+   * Upgraded Mneme from a write-only `.adoc` archive (`0` lab runs, `0` playbooks, `0` `[mneme]` blocks) into a live, Lattice-orchestrated epistemic engine (`8/8` nodes `0/SUCCESS`, `12/12` isolated unit/integration tests passing in `1.994s`):
+     * **`mneme lab ingest` + `mneme lab frontier`:** Backfilled all **`12` pure-Noble epochs (`ep19..ep31`)** strictly from aggregate receipts (`0` VAL/EVAL trajectory reads) -> **`12` live Datalog `campaignCandidates`, `0` `activeNoGoBlockers`**.
+     * **`mneme playbook create`:** Published **`3` versioned operational playbooks** (`3-Spark Meta-RSI Lattice DAG Launch & Custody`, `Noble Toolchain & noble-rust-to-nssa Binary Custody`, `Symmetric DEV Preflight & Causal Audit Gate for G2->G3`).
+     * **`mneme memory check-bounds`:** Confirmed **`0` quantitative bound attacks** across `ep28..ep31` (`max_trunc_rate <= 0.05`, `dev/val_gpu_secs <= 7200s`, `anchor_losses <= 0`, `think_hits <= 0`).
+     * **`mneme memory causal-audit` (Pearl Rung 2–3):** Automatically pinpointed the exact open backdoor confound on `meta_epoch_028` (`warm_start_g2 <- dev_repair_yield -> slot_cardinality -> eval_pass`, `minimalAdjustmentSets = [["dev_repair_yield"], ["slot_cardinality"]]`), while confirming `ep29..ep31` had `openBackdoorPaths = []`.
+     * **`mneme memory induce-rules` (ALBI Horn-Clause Induction on Real 12-Epoch Data):** Automatically discovered two **zero-false-positive (`negativeFalsified = 0`)** symbolic rules explaining **`75%` (`3/4`)** of all `G_next > frozen_G0` wins:
+       * `albi-beats_frozen-r1`: `beats_frozen(X0) :- has_cluster_specialist(X0)` (`0` falsifications; covers `ep27, ep29`)
+       * `albi-beats_frozen-r2`: `beats_frozen(X0) :- repair_yield_at_least_frozen(X0)` (`0` falsifications; covers `ep25, ep27, ep29`)
+     * **`mneme memory plan-experiments` (Exact Rational VOI):** Ranked **`#1 equalize_dev_repair_budget_g2_vs_frozen` (`VOI = 137/360 = 0.381`)** ahead of **`#2 feed_mneme_albi_rules_into_m3_meta_proposer` (`VOI = 67/180 = 0.372`)** and **`#3 zero_delta_ep32_ep33_replication` (`VOI = 5/48 = 0.104`)**.
+     * **Fixed `workflows/fleet-self-improve-rsi.ncl`:** Corrected `mneme code index` and `mneme lab frontier` CLI arguments to match live `mneme@f04cfc29`.
+
+3. **Cross-Repo Rising-Tide Upstream Fixes Landed & Verified:**
+   * **`OnixResearch/lattice@917db0ba14e2`:** Fixed `InvalidExpressionSyntax` suppression in `src/shift_left/lint.rs` (plus non-`node:` template & `OperationPack` binding checks, `51/51` tests PASS, `0` new `#[allow]`), atomically reinstalled `~/.local/bin/lattice`.
+   * **`OnixResearch/cairn@d6ab58ae5852`:** Documented `--mneme-check` and `--mneme-bin PATH` in `cairn validate --help` & `cairn --help` (`427/427` tests PASS, `0` new `#[allow]`), atomically reinstalled `~/.local/bin/cairn`.
+
+== Declarative `[mneme]` Epistemic Contract (Verified by `mneme check --strict` & `cairn validate --mneme-check`)
+
+[mneme]
+----
+scope project:rsi-lab-epochs
+
+declare functional epoch_verdict
+declare functional trunc_hygiene
+declare functional anchor_hygiene
+declare functional causal_slot_symmetry
+
+propose c_meta_epoch_028_verdict: meta_epoch_028 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_028_verdict by rsi-audit because "Recorded aggregate epoch receipt (epoch_025_g3)"
+propose c_meta_epoch_028_trunc: meta_epoch_028 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_028_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_028_anchor: meta_epoch_028 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_028_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_028_sym: meta_epoch_028 causal_slot_symmetry unmatched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_028_sym by rsi-audit because "Admitted new=1 vs frozen=2"
+
+propose c_meta_epoch_029_verdict: meta_epoch_029 epoch_verdict hold-frozen-tie source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_029_verdict by rsi-audit because "Recorded aggregate epoch receipt (epoch_026_g3)"
+propose c_meta_epoch_029_trunc: meta_epoch_029 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_029_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_029_anchor: meta_epoch_029 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_029_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_029_sym: meta_epoch_029 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_029_sym by rsi-audit because "Admitted new=2 vs frozen=2"
+
+propose c_meta_epoch_030_verdict: meta_epoch_030 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_030_verdict by rsi-audit because "Recorded aggregate epoch receipt (epoch_027_g3)"
+propose c_meta_epoch_030_trunc: meta_epoch_030 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_030_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_030_anchor: meta_epoch_030 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_030_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_030_sym: meta_epoch_030 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_030_sym by rsi-audit because "Admitted new=1 vs frozen=1"
+
+propose c_meta_epoch_031_verdict: meta_epoch_031 epoch_verdict hold-stop-dev-no-repair-gain source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_031_verdict by rsi-audit because "Recorded aggregate epoch receipt (epoch_028_g3)"
+propose c_meta_epoch_031_trunc: meta_epoch_031 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_031_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_031_anchor: meta_epoch_031 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_031_anchor by rsi-audit because "Measured anchor_losses=0/0"
+propose c_meta_epoch_031_sym: meta_epoch_031 causal_slot_symmetry dev-early-stop source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_031_sym by rsi-audit because "Admitted new=0 vs frozen=0"
+
+rule clean_evaluated_epoch(E) :- assertion(E, trunc_hygiene, "clean-zero-trunc", A), assertion(E, anchor_hygiene, "zero-loss", B).
+----
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_3`, `de1d5625…`, undefeated `15/15` across `ep17–ep31`)** + **Gen-1 `skill_router_dot` (`37` stmts)** + **`meta_epoch_030 → meta_epoch_031` (`52/52` Lattice nodes `0/SUCCESS`, `ep30` `+5W:1L` vs `G_parent`/`G0_raw`/`placebo_wrong_route`, `ep31` first live `STOP_DEV_NO_REPAIR_GAIN` saving `~4,500s` GPU, `0.0%` trunc, `0/176` anchor losses across 12 epochs, `0` lockbox wasted, `5,018` Mantle CA roots, `vllm_dsv41` restored)** + **Live 100× Mneme Epistemic Loop (`12` lab runs ingested, `3` playbooks, ALBI `0`-falsification Horn rules, Pearl causal audit, VOI planner, first `[mneme]` Vault block)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: InvalidExpressionSyntax lint/import mismatch -> FIXED in 917db0ba14e2; OnixResearch/cairn: cairn validate --help omits --mneme-check -> FIXED in d6ab58ae5852; OnixResearch/noble-lang: tools/noble-rust-to-nssa pruned in 09a813ea (existing binary preserved), tools/noble-pack/Cargo.lock stale vs Cargo.toml, 7c8bad81 removed noble-witness-check export-option-b-ssa, local commits 627fc295..a5a50e32 unpushed awaiting explicit user permission; OnixResearch/mantle@f272cd97: mantle-build-contract defaults to tigerstyle & wrapper bypasses Nix-store rustc; kiln: aspen3 503 fleet_cluster_not_leader due to expired britton-desktop Tailscale node key (using spark-e442 jump host)`

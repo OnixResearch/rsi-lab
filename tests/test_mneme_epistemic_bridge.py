@@ -1,0 +1,188 @@
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "nemotron-rsi"))
+
+import mneme_epistemic_bridge as meb
+
+
+def _make_agg(
+    name: str,
+    *,
+    verdict: str = "HOLD",
+    hold_reason: str = "FROZEN_TIE",
+    eval_total: int = 36,
+    max_trunc_rate: float = 0.0,
+    think_hits: int = 0,
+    anchor_losses: int = 0,
+    dev_gpu_secs: float = 5100.0,
+    val_gpu_secs: float = 1450.0,
+    new_slots: tuple[int, ...] = (9, 10),
+    frz_slots: tuple[int, ...] | None = (9, 10),
+    cluster_specialist: bool = True,
+    g_next_fix: int = 9,
+    frz_fix: int = 8,
+    vs_parent: tuple[int, int] = (19, 1),
+    vs_frozen: tuple[int, int] = (3, 1),
+) -> meb.EpochAggregate:
+    return meb.EpochAggregate(
+        epoch_dir_name=name,
+        epoch_id=f"id_{name}",
+        verdict=verdict,
+        hold_reason=hold_reason,
+        eval_total=eval_total,
+        max_trunc_rate=max_trunc_rate,
+        think_hits=think_hits,
+        anchor_losses=anchor_losses,
+        anchor_total=16,
+        dev_gpu_secs=dev_gpu_secs,
+        val_gpu_secs=val_gpu_secs,
+        admitted_new_slots=new_slots,
+        admitted_frozen_slots=frz_slots,
+        cluster_specialist=cluster_specialist,
+        g_next_fix_rows=g_next_fix,
+        frozen_fix_rows=frz_fix,
+        vs_parent_w=vs_parent[0],
+        vs_parent_l=vs_parent[1],
+        vs_g0_w=vs_parent[0],
+        vs_g0_l=vs_parent[1],
+        vs_frozen_w=vs_frozen[0],
+        vs_frozen_l=vs_frozen[1],
+        vs_pl_shuf_w=22,
+        vs_pl_shuf_l=0,
+        vs_pl_wrong_w=20,
+        vs_pl_wrong_l=0,
+        ca_admit_count=5,
+        winning_domains=("graph_queue_sched", "wire_frame_codec"),
+        early_stop_reason=None,
+        mantle_castore_roots=4824,
+        verdict_blob_blake3="a" * 64,
+        capsule_merkle_blake3="b" * 64,
+    )
+
+
+@unittest.skipUnless(shutil.which("mneme"), "mneme binary required")
+class TestMnemeEpistemicBridge(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="test-mneme-bridge-")
+        self.td = pathlib.Path(self._td.name)
+        self.vault = self.td / "vault"
+        subprocess.run(["mneme", "workspace", "init", str(self.vault)], check=True, stdout=subprocess.DEVNULL)
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def test_refuses_non_aggregate_trajectory_reads(self) -> None:
+        bad = self.td / "eval_rows.jsonl"
+        bad.write_text("{}\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            meb._load_json_if_exists(bad)
+
+    def test_lab_ingest_idempotent_and_frontier_query(self) -> None:
+        agg = _make_agg("meta_epoch_029")
+        r1 = meb.ingest_epoch_to_mneme(agg, self.vault, scope="project:rsi-test")
+        self.assertTrue(r1["committed"])
+        self.assertFalse(r1["replayed"])
+        r2 = meb.ingest_epoch_to_mneme(agg, self.vault, scope="project:rsi-test")
+        self.assertTrue(r2["replayed"])
+
+        frontier = subprocess.run(
+            ["mneme", "lab", "frontier", str(self.vault), "--scope", "project:rsi-test"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        data = json.loads(frontier.stdout)
+        self.assertTrue(data["exhaustive"])
+
+    def test_check_bounds_pass_and_fail_closed_violation(self) -> None:
+        clean = _make_agg("meta_epoch_029", max_trunc_rate=0.0, dev_gpu_secs=5121.59, val_gpu_secs=1456.9)
+        ok_rep = meb.check_epoch_metric_bounds(clean, self.vault, scope="project:rsi-test", strict=True)
+        self.assertTrue(ok_rep["passed"])
+        self.assertEqual(ok_rep["attackCount"], 0)
+
+        bad = _make_agg("meta_epoch_bad", max_trunc_rate=0.10, dev_gpu_secs=8500.0, anchor_losses=1)
+        bad_rep = meb.check_epoch_metric_bounds(bad, self.vault, scope="project:rsi-test", strict=True)
+        self.assertFalse(bad_rep["passed"])
+        self.assertEqual(bad_rep["exit_code"], 2)
+        self.assertGreaterEqual(bad_rep["attackCount"], 3)
+
+    def test_causal_audit_passes_symmetric_and_catches_slot_asymmetry(self) -> None:
+        sym = _make_agg("meta_epoch_029", new_slots=(9, 10), frz_slots=(9, 10))
+        ok_rep = meb.audit_epoch_causality(sym, self.vault, scope="project:rsi-test", strict=True)
+        self.assertTrue(ok_rep["passed"])
+        self.assertTrue(ok_rep["symmetric_slots"])
+
+        asym = _make_agg("meta_epoch_028", new_slots=(8,), frz_slots=(8, 10))
+        bad_rep = meb.audit_epoch_causality(asym, self.vault, scope="project:rsi-test", strict=True)
+        self.assertFalse(bad_rep["passed"])
+        self.assertEqual(bad_rep["exit_code"], 2)
+        self.assertFalse(bad_rep["symmetric_slots"])
+        self.assertTrue(bad_rep["openBackdoorPaths"])
+
+    def test_albi_induce_rules_discovers_specialist_pattern(self) -> None:
+        epochs = [
+            _make_agg("meta_epoch_021", cluster_specialist=True, new_slots=(11,), frz_slots=(11,), g_next_fix=4, frz_fix=2, vs_frozen=(2, 0)),
+            _make_agg("meta_epoch_027", cluster_specialist=True, new_slots=(10,), frz_slots=(10,), g_next_fix=8, frz_fix=8, vs_frozen=(4, 1)),
+            _make_agg("meta_epoch_029", cluster_specialist=True, new_slots=(9, 10), frz_slots=(9, 10), g_next_fix=9, frz_fix=8, vs_frozen=(3, 1)),
+            _make_agg("meta_epoch_028", cluster_specialist=False, new_slots=(8,), frz_slots=(8, 10), g_next_fix=8, frz_fix=10, vs_frozen=(0, 9)),
+            _make_agg("meta_epoch_030", cluster_specialist=False, new_slots=(8,), frz_slots=(8, 9), g_next_fix=2, frz_fix=10, vs_frozen=(1, 6)),
+        ]
+        rep = meb.induce_epistemic_rules(epochs, self.vault, scope="project:rsi-test")
+        self.assertEqual(rep["positives_count"], 3)
+        self.assertEqual(rep["negatives_count"], 2)
+        rules = rep.get("proposedRules") or []
+        self.assertGreaterEqual(len(rules), 1, f"expected >= 1 induced Horn rule, got {rep}")
+        self.assertEqual(rep["totalPositiveCoveragePpm"], 1_000_000)
+        self.assertEqual(rep["totalNegativeFalsified"], 0)
+
+    def test_cow_branch_lifecycle_merge_and_abort(self) -> None:
+        b1 = meb.branch_create(self.vault, "ep_merge_test", scope="project:rsi-test", purpose="test merge")
+        self.assertTrue(b1)
+        d1 = meb.branch_diff(self.vault, "ep_merge_test", scope="project:rsi-test")
+        self.assertIsInstance(d1, dict)
+        m1 = meb.branch_merge(self.vault, "ep_merge_test", scope="project:rsi-test", idempotency_key="merge-test-1")
+        self.assertIsInstance(m1, dict)
+
+        meb.branch_create(self.vault, "ep_abort_test", scope="project:rsi-test", purpose="test abort")
+        a1 = meb.branch_abort(self.vault, "ep_abort_test", scope="project:rsi-test", reason="HOLD")
+        self.assertIsInstance(a1, dict)
+
+    def test_playbooks_and_mneme_adoc_block_check_strict(self) -> None:
+        for pb in meb.RSI_OPERATIONAL_PLAYBOOKS:
+            res = meb.create_playbook(
+                self.vault,
+                title=pb["title"],
+                steps=pb["steps"],
+                preconditions=pb["preconditions"],
+                trigger_tags=pb["trigger_tags"],
+                idempotency_key=pb["idempotency_key"],
+                scope="project:rsi-test",
+            )
+            self.assertIsInstance(res, dict)
+
+        adoc_path = self.td / "vault_note_test.adoc"
+        block = meb.render_epoch_mneme_adoc_block([
+            _make_agg("meta_epoch_029"),
+            _make_agg("meta_epoch_030", new_slots=(8,), frz_slots=(8,), vs_frozen=(1, 6)),
+        ])
+        adoc_path.write_text(f"= Test Vault Note\n\n{block}", encoding="utf-8")
+        chk = subprocess.run(
+            ["mneme", "check", str(adoc_path), "--strict", "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(chk.returncode, 0, f"mneme check failed: {chk.stdout}\n{chk.stderr}")
+        parsed = json.loads(chk.stdout)
+        self.assertTrue(parsed["consistent"])
+
+
+if __name__ == "__main__":
+    unittest.main()
