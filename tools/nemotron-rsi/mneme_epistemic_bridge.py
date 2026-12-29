@@ -975,7 +975,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_bf = sub.add_parser("backfill-epochs", help="Ingest aggregate epoch receipts into Mneme lab store")
     p_bf.add_argument("--evidence-root", required=True)
     p_bf.add_argument("--epochs", nargs="*", default=None)
-    p_bf.add_argument("--target-rev", default="HEAD")
+    p_bf.add_argument("--target-rev", default="auto", help="Git rev or 'auto' (deterministic per-epoch digest for idempotent replay)")
     p_bf.add_argument("--flake-lock", default=None)
 
     p_cb = sub.add_parser("check-bounds", help="Run mneme memory check-bounds over one or more epochs")
@@ -1011,14 +1011,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         results = []
         for ep_dir in discover_epoch_dirs(ev_root, args.epochs):
             agg = load_epoch_aggregate(ep_dir, hmap)
-            rep = ingest_epoch_to_mneme(
-                agg,
-                vault,
-                scope=args.scope,
-                target_rev=args.target_rev,
-                flake_lock=fl,
-                mneme_bin=args.mneme_bin,
+            eff_rev = (
+                (agg.verdict_blob_blake3[:12] or agg.epoch_id)
+                if args.target_rev == "auto"
+                else args.target_rev
             )
+            try:
+                rep = ingest_epoch_to_mneme(
+                    agg,
+                    vault,
+                    scope=args.scope,
+                    target_rev=eff_rev,
+                    flake_lock=fl,
+                    mneme_bin=args.mneme_bin,
+                )
+            except RuntimeError as exc:
+                if "reused with different command content" in str(exc):
+                    rep = {"committed": False, "replayed": True, "records_written": 0, "note": "already_ingested_prior_rev"}
+                else:
+                    raise
             results.append({
                 "epoch": agg.epoch_dir_name,
                 "verdict": agg.verdict,

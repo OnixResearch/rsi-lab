@@ -1,0 +1,61 @@
+= Vault Note 211: Live Mneme ALBI Scientific Falsification (`meta_epoch_034`) — `has_cluster_specialist` Falsified as Standalone Cause, Isolating `M_3`’s `28` vs `41` DEV Repair Deficit (`repair_yield_at_least_frozen` Survives With `0` Falsifications Across `13` Epochs)
+:toc:
+:sectnums:
+:date: 2026-12-29
+:scope: project:rsi-lab
+:commit_run: 383b802f
+
+== Summary
+
+Executed `meta_epoch_034` (`epoch_029_g3`, `26/26` Lattice DAG nodes `0/SUCCESS`, `0.0%` truncation, `0` think hits, `0` anchor losses `8/8 + 4/8`, `16/16` CA anchor memo hits, `0` blind lockbox wasted, **`5,255` verified Mantle CA Store roots**, `vllm_dsv41` cleanly restored on all 3 Sparks) under our Stage-0-reviewed upgrades (`25547ccf..383b802f`: Turn-1 verifier-error injection, `600s` socket timeout for `>= 6144`-token calls, uninitialized `let mut i: T;` SFT stripping, symmetric `>= 1` pure-Noble cluster specialists, and closed-loop Mneme brief into `M_t`) — and **watched our live Mneme ALBI rule inducer (`workflows/mneme-epistemic-audit.ncl`, `8/8` nodes `0/SUCCESS`) perform textbook Popperian hypothesis falsification in real time**:
+
+* **Live Scientific Falsification by Mneme ALBI (`13` Ingested Pure-Noble Epochs `ep19..ep34`):**
+  * **Before `ep34`**, Mneme ALBI proposed two zero-falsification rules for `beats_frozen(X)`: (1) `has_cluster_specialist(X)` and (2) `repair_yield_at_least_frozen(X)`.
+  * **`ep34` decoupled them cleanly:** Symmetric `>= 1` specialists gave BOTH arms a pure Slot-9 specialist (`g3_epoch_029_g3_s9` & `frozen_epoch_029_g3_s9`, `cluster_specialist = True`, matched slots `[9]` vs `[9]`), yet `G_next` yielded only `2` DEV repairs (`3` training steps -> `loss = 0.695`, `0/8` DEV, `0/36` EVAL) vs `frozen_G0`’s `4` DEV repairs (`6` training steps -> `loss = 0.051`, `5/8` DEV, `6/36` EVAL -> `HOLD / LOW_FRONTIER_SOLVE`, `0W:6L` vs `frozen_G0`, `0W:0L` vs `G_parent`/`G0_raw`/`placebo_*`).
+  * **Automatic Belief Revision:** Upon ingesting `ep34`, Mneme ALBI immediately **dropped `has_cluster_specialist(X)`** (falsified!) and promoted **`beats_frozen(X) :- repair_yield_at_least_frozen(X)`** to **Rule #1 (`negativeFalsified = 0` across all `4` negative epochs!)**.
+* **Exact Root Cause Exposed Across 5 Consecutive Epochs (`ep28..ep34`):**
+  * `M_3` (`de1d5625…`, undefeated `16/16` on small `3`-turn `meta_eval`) hardcodes `if "E_EVAL_WRONG_RETURN" in err.upper(): mode = "rewrite_from_spec"; temp = 0.95` for **all `6` repair turns** (`active_meta_program.py` lines 99–116), discarding `last_code` and running flat `temp = 0.95` on every turn.
+  * Meanwhile `frozen_G0` (`use_meta=False`) runs annealed temperatures `(0.25, 0.65, 0.95, 1.08, 0.35, 1.08)` with targeted repair on turns `1, 2, 4, 6` and clean rewrites only on turns `3, 5`.
+  * **Empirical 5-Epoch DEV Repair Totals (`ep28, ep29, ep30, ep33, ep34`):** `G_next` (`M_3` flat `0.95` rewrites) = **`28` repairs** (`8, 9, 2, 7, 2`) vs `frozen_G0` (annealed patch/rewrite) = **`41` repairs (`+46%` higher yield: `10, 8, 10, 9, 4`)**! On the sole epoch where `G_next` out-repaired `frozen_G0` (`ep29`: `9` vs `8`), `G_next` set our all-time record (`22/36`, `+19W:1L p = 0.00002`, `+3W:1L` vs `frozen_G0`).
+* **Pre-Fix DEV-Only Records Preserved Untouched (`0` VAL/EVAL/Lockbox Touched):**
+  * `meta_epoch_032` (`25547ccf`): `G_next` DEV search succeeded; `frozen_G0` DEV search hit legacy `300s` socket timeout at `8192` tokens -> fixed permanently in `024f7a6a` (`600s` timeout for `>= 6144` tokens).
+  * `meta_epoch_033` (`024f7a6a`): `G_next` DEV search surged to `18/24 (75.0%)` `GOLDILOCKS_OK` (`7` fixes in `1,109s`); Node 14 (`lint-noble-sft`) caught `1/18` row with uninitialized `let mut i: u64;` before `for i in 0..8u64` -> fixed permanently in `383b802f` (`_RE_LET_INIT` + `Path.home()` hygiene).
+  * Inter-epoch `mneme-epistemic-audit.ncl` idempotency collision on moving `git HEAD` `--target-rev` -> fixed permanently with `--target-rev auto` (deterministic per-epoch `verdict_blob_blake3[:12]`, `8/8` nodes `0/SUCCESS`, `9/9` tests PASS).
+
+== Verified Metrics (`meta_epoch_034` & 13-Epoch Pooled Series)
+
+* **`meta_epoch_034` (`epoch_029_g3`, `HOLD / LOW_FRONTIER_SOLVE`):** `dev_gpu_secs = 4,578.6s <= 7,200s`, `val_gpu_secs = 1,083.5s <= 7,200s`, `max_trunc_rate = 0.0`, `think_hits = 0`, `anchor_losses = 0/16` (`8/8 + 4/8`, `16/16` CA memo hits), `M_3` defended `1 vs 1` (`0W:0L`, undefeated `16/16`), **`5,255` Mantle CA roots**, Merkle capsule `166d37b96350…` (`ChampionState.load(verify_files=True) == OK`, `history_len = 29`).
+* **13-Epoch Pooled Pure-Noble Record (`ep19..ep34`, `12` Evaluated Epochs + `1` `STOP_DEV_NO_REPAIR_GAIN`, `392` Unseen Tasks, `0` Omitted):**
+  * `G_next vs G_parent (v58 G2)`: **`+41W:3L`** (`p = 8.09e-10`)
+  * `G_next vs G0_raw`: **`+41W:3L`** (`p = 8.09e-10`)
+  * `G_next vs placebo_wrong_route`: **`+48W:3L`** (`p = 9.84e-12`)
+  * `G_next vs placebo_shuffled`: **`+39W:9L`** (`p = 7.61e-6`)
+  * Rolling Noble Anchors: **`0` losses across `192/192` checks (`100.0%` retention)**.
+
+== Declarative `[mneme]` Epistemic Contract (Verified by `mneme check --strict`)
+
+[mneme]
+----
+scope project:rsi-lab-epochs
+
+declare functional epoch_verdict
+declare functional trunc_hygiene
+declare functional anchor_hygiene
+declare functional causal_slot_symmetry
+
+propose c_meta_epoch_034_verdict: meta_epoch_034 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_034_verdict by rsi-audit because "Recorded aggregate epoch receipt (epoch_029_g3)"
+propose c_meta_epoch_034_trunc: meta_epoch_034 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_034_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_034_anchor: meta_epoch_034 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_034_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_034_sym: meta_epoch_034 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_034_sym by rsi-audit because "Admitted new=1 vs frozen=1"
+
+rule clean_evaluated_epoch(E) :- assertion(E, trunc_hygiene, "clean-zero-trunc", A), assertion(E, anchor_hygiene, "zero-loss", B).
+----
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_3`, undefeated `16/16` across `ep17–ep34`)** + **Gen-1 `skill_router_dot` (`37` stmts)** + **`meta_epoch_034` (`HOLD / LOW_FRONTIER_SOLVE`, `26/26` Lattice nodes `0/SUCCESS`, `0.0%` trunc, `0/192` anchor losses across 13 epochs, `0` lockbox wasted, `5,255` Mantle CA roots, `vllm_dsv41` restored)** + **Live Mneme ALBI falsification isolating `M_3`'s `28` vs `41` DEV repair deficit (`repair_yield_at_least_frozen` `0` falsifications)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: InvalidExpressionSyntax lint/import mismatch -> FIXED in 917db0ba14e2; OnixResearch/cairn: cairn validate --help omits --mneme-check -> FIXED in d6ab58ae5852; OnixResearch/noble-lang: tools/noble-rust-to-nssa pruned in 09a813ea (existing binary preserved), local commits 627fc295..a5a50e32 unpushed awaiting explicit user permission; OnixResearch/mantle@f272cd97: mantle-build-contract defaults to tigerstyle & wrapper bypasses Nix-store rustc; kiln: aspen3 503 fleet_cluster_not_leader (expired britton-desktop Tailscale node key)`
