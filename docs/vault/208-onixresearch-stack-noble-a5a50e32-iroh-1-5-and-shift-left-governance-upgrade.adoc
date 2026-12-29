@@ -1,0 +1,35 @@
+= Vault Note 208: 4-Workstream Parallel Swarm Upgrade — Iroh `1.5.0` / Unified `irpc 1.0.0`, Noble `a5a50e32` Features, OnixResearch Governance Contracts (`docs/architecture.mneme` / `.cairn/` / `dylint.toml` / Lattice V5 Pre-Commit), & Multi-Lab Workflows
+:toc:
+:sectnums:
+:date: 2026-12-29
+:scope: project:rsi-lab
+:commits: 5b44e8e5, 65160258, 5d9fef26, 5554c2c6
+
+== Summary
+
+Executed a **4-workstream zero-conflict parallel swarm upgrade** of `rsi-lab` (`rwkv-clm`) to the latest OnixResearch fleet stack and `noble@a5a50e32` features while `meta_epoch_028 → meta_epoch_029` continued running uninterrupted on all 3 DGX Sparks:
+
+* **Zero Merge Conflicts & Full Combined Verification:** All 4 workstreams cherry-picked cleanly onto `main` (`5b44e8e5`, `65160258`, `5d9fef26`, `5554c2c6`), passing `cargo check --workspace --all-targets`, **`384/384` Rust tests** (`swarm-core`, `rsi-governance`, `rsi-noble-core`, `xtask`, zero new `#[allow(...)]`), **`49/49` Python/Lattice/Noble v3/Iroh CA tests** in `2.92s`, `mneme check docs/architecture.mneme --strict`, `cairn validate --mneme-check`, `lattice lint --strict`, `lattice sim --all-branches`, and `0` live CA store pollution.
+* **12 Fleet Binaries Rebuilt & Atomically Installed:** `noble` *(new unified CLI)*, `noble-tools`, `noble-lower`, `noble-witness-check`, `noble-iroh-store`, `noble-pack`, `noble-exec`, `noble-execd` (all from `noble@a5a50e32`, leaving `noble-lang` git state clean and unpushed), `cairn` (`d2723533`, enabling `--mneme-check`), `mantle-core` & `mantle-rustc-wrapper` (`f272cd97`), and `rsi-noble-ca` (`65160258`). Preserved existing `noble-rust-to-nssa` untouched (`sha256: 4d3df715…`) because `tools/noble-rust-to-nssa/` was pruned upstream in `noble@09a813ea`.
+
+== Workstream Breakdown & Verified Artifacts
+
+1. **Workstream A (`5b44e8e5`) — Rust Workspace, Iroh `1.5.0` / Unified `irpc 1.0.0` & Fleet Crate Alignment:**
+   * Migrated `Cargo.toml`, `crates/swarm-core`, and `tools/coord-opt` from `iroh = "=1.2.0"` + `irpc = "=0.17.0"` + `irpc-iroh = "=0.17.0"` to fleet-standard **`iroh = "=1.5.0"`** + unified **`irpc = "=1.0.0"`** (`features = ["rpc", "iroh", "stream", "derive"]`, `irpc::iroh::IrohLazyRemoteConnection`).
+   * Aligned `rust-version = "1.97.1"`, `tokio = "1.54.1"` (`1.55.1`), `blake3 = "1.8.9"`, `serde_json = "1.0.157"`, `postcard = "1.2.0"`, and `rusqlite = "0.40.2"` (propagating newly `#[must_use]` `authorizer`/`progress_handler` `Result`s in `crates/swarm-core/src/shared_db.rs`); updated `docs/ARCHITECTURE.md` *Versions*.
+2. **Workstream B (`65160258`) — Noble `a5a50e32` Rebuild & `rsi-noble-core` / Python Bridge Upgrade:**
+   * Rebuilt and atomically installed all 8 `noble@a5a50e32` binaries picking up Dec 24–29 Verus TCB, red-team P0–P3 closure, remote `ProofAdmitted` forgery closure (`f30479ba`), `124/124` `shared_ra`/PVH fixes (`60d752fc`), and O(1) `WfLvVec`/`DenseExprMap` (`9874ebda`).
+   * Wired three new `noble@a5a50e32` capabilities into `crates/rsi-noble-core` (`rsi-noble-ca`) and `tools/nemotron-rsi/{noble_ca_bridge.py,iroh_ca_mesh.py}` with 100% backwards compatibility (`21/21` Rust tests `-D warnings`, `tests/test_noble_v3_upgrade.py`):
+     * **Shift-Left `<50ms` `noble guard-nssa --stdin --fastvc`:** `NobleGuardPort`, `rsi-noble-ca guard-nssa`, `noble_ca_bridge.guard_nssa_fastvc(...)`.
+     * **NMD1 World Root & NFD1 Flat DAG:** `NobleWorldStorePort`, `rsi-noble-ca {world-index-nfd1,world-status,world-commit}`, and `iroh_ca_mesh.{index_nssa_into_world_nfd1,get_world_root_status,commit_world_root_snapshot}`.
+     * **`noble-lower` Superopt & AArch64 (GB10 ARM64) Lowering + Witness Self-Disclosure:** `NobleV3LowerExtPort`, `rsi-noble-ca {lower-superopt,lower-aarch64,witness-self-disclosure}`, and `noble_ca_bridge.{lower_superopt_nssa,lower_aarch64}`.
+3. **Workstream C (`5d9fef26`) — OnixResearch Fleet Governance Contracts & Shift-Left Lattice V5 Pre-Commit:**
+   * Authored `docs/architecture.mneme` (`mneme check --strict --json`: `consistent: true`, `47` statements, `30` assertions, `0` diagnostics; `cairn validate --mneme-check`: `valid: true`), `.cairn/claim-units.ncl` (schema v1), `dylint.toml` (Octet Tier-1 bug-class lints + pure-core scopes), unified diff-routed `workflows/pre-commit.ncl` (`lattice lint --strict` PASS, `lattice sim --all-branches 4/4` PASS), and `cargo xtask install-hooks` (installed `.git/hooks/pre-commit -> workflows/pre-commit.ncl`).
+4. **Workstream D (`5554c2c6`) — Lattice `ac8b8e40` Primitives & Multi-Lab Workflows:**
+   * Upgraded `workflows/lib/rsi_lattice.ncl` (100% backwards-compatible), `workflows/open_ended_meta_rsi_epoch.ncl`, and `workflows/rsi-noble-hotswap-rlvr.ncl` to Lattice `ac8b8e40` `json_eq`, fail-closed `else`, `Merge("settled")`, and `Merge("collect")` primitives (`0` lint warnings, `0` `cargo-octet` findings).
+   * Authored `workflows/fleet-self-improve-rsi.ncl` (adapted from `campaign@ec91151`) and `workflows/gb10-silicon-qual.ncl` (chaining `inference-lab@1ee9f9b` GB10 FP8/NVFP4 & dual-Spark hot-LoRA qual gate + `compiler-lab@fbb69335` Wave-14 `sm_121a`/Lean qual manifest) with full test coverage in `tests/test_lattice_stack_workflows.py` (including live offline `lattice run` PASS/HOLD/IDLE checks).
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_3`, `de1d5625…`, undefeated `11/11`)** + **1st Self-Hosted Noble Kernel (`skill_router_dot` Gen-1 `37` stmts)** + **8-Epoch ALL `5/5` Pooled Contrasts `p < 0.05`** + **4-Workstream OnixResearch Stack & Noble `a5a50e32` Upgrade (`5b44e8e5..5554c2c6`, `384/384` Rust tests, `49/49` Python/Lattice/Noble tests)** (`meta_epoch_028 → meta_epoch_029` running live on 3 Sparks) | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/noble-lang: (1) tools/noble-rust-to-nssa pruned in 09a813ea while rsi-lab & environment-lab rely on its CLI (preserved existing binary), (2) tools/noble-pack/Cargo.lock stale vs Cargo.toml, (3) 7c8bad81 removed noble-witness-check export-option-b-ssa, local commits 627fc295..a5a50e32 unpushed awaiting explicit user permission; OnixResearch/lattice@ac8b8e40: src/shift_left/lint.rs filters InvalidExpressionSyntax out of diagnostics so lint can pass when import rejects nested POSIX syntax; OnixResearch/cairn@d2723533: cairn validate --help omits [--mneme-check]; OnixResearch/mantle@f272cd97: mantle-build-contract defaults to tigerstyle requiring RUSTC_BOOTSTRAP=1 and mantle-rustc-wrapper bypasses Nix-store rustc; kiln: aspen3 503 fleet_cluster_not_leader due to expired britton-desktop Tailscale node key`
