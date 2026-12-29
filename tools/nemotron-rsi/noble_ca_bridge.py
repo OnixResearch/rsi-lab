@@ -315,3 +315,176 @@ def evolve_kernel(
         state_dir=state_dir,
         ca_bin=ca_bin,
     )
+
+
+def guard_nssa_fastvc(
+    nssa_source: str,
+    *,
+    fastvc: bool = True,
+    label: str | None = None,
+    ca_bin: str | None = None,
+    timeout_secs: float = 30.0,
+) -> dict[str, Any]:
+    """Run `<50ms` shift-left `noble guard-nssa --stdin [--fastvc]` via `rsi-noble-ca`."""
+    binary = ca_bin or discover_rsi_noble_ca_bin()
+    if not binary:
+        raise NobleCaBridgeError(
+            "E_CA_BIN_MISSING",
+            "rsi-noble-ca binary not found in RSI_NOBLE_CA_BIN, ~/.local/bin, or PATH",
+        )
+    cmd = [binary, "guard-nssa", "--stdin"]
+    if fastvc:
+        cmd.append("--fastvc")
+    if label:
+        cmd.extend(["--file", str(label)])
+    proc = subprocess.run(
+        cmd,
+        input=nssa_source,
+        capture_output=True,
+        text=True,
+        timeout=timeout_secs,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise NobleCaBridgeError(
+            "E_CA_CLI_FAILED",
+            f"rsi-noble-ca guard-nssa exited {proc.returncode}: {detail[:400]}",
+        )
+    try:
+        report = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise NobleCaBridgeError(
+            "E_CA_BAD_JSON",
+            f"failed to parse JSON from rsi-noble-ca guard-nssa: {exc}",
+        ) from exc
+    if report.get("schema") != "noble.guard-nssa.v1":
+        raise NobleCaBridgeError(
+            "E_CA_BAD_SCHEMA",
+            f"unexpected guard-nssa schema: {report.get('schema')!r}",
+        )
+    return report
+
+
+def world_index_nfd1(
+    nssa_paths: Sequence[Path | str],
+    *,
+    world_dir: Path | str | None = None,
+    proof_blob: str | None = None,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Index `.nssa` files into NFD1 Flat DAG subgraphs and advance the NMD1 World Root."""
+    if not nssa_paths:
+        raise NobleCaBridgeError("E_CA_INPUT_MISSING", "world_index_nfd1 requires at least one .nssa path")
+    args: list[str] = ["world-index-nfd1"]
+    for raw_p in nssa_paths:
+        p = Path(raw_p).resolve()
+        if not p.is_file():
+            raise NobleCaBridgeError("E_CA_INPUT_MISSING", f".nssa file missing: {p}")
+        args.extend(["--nssa", str(p)])
+    if world_dir is not None:
+        args.extend(["--world-dir", str(Path(world_dir).resolve())])
+    if proof_blob:
+        args.extend(["--proof-blob", str(proof_blob)])
+    return _run_ca_json(args, state_dir=state_dir, ca_bin=ca_bin)
+
+
+def world_status(
+    *,
+    world_dir: Path | str | None = None,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Inspect the live NMD1 Merkle-HAMT World Root snapshot via `rsi-noble-ca world-status`."""
+    args: list[str] = ["world-status"]
+    if world_dir is not None:
+        args.extend(["--world-dir", str(Path(world_dir).resolve())])
+    return _run_ca_json(args, state_dir=state_dir, ca_bin=ca_bin)
+
+
+def world_commit(
+    *,
+    world_dir: Path | str | None = None,
+    nfd1_path: Path | str | None = None,
+    proof_blob: str | None = None,
+    vein_promotions_blob: str | None = None,
+    rollback_to: str | None = None,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Atomically commit (or MVCC rollback) a monotonic NMD1 World Root snapshot."""
+    args: list[str] = ["world-commit"]
+    if world_dir is not None:
+        args.extend(["--world-dir", str(Path(world_dir).resolve())])
+    if nfd1_path is not None:
+        p = Path(nfd1_path).resolve()
+        if not p.is_file():
+            raise NobleCaBridgeError("E_CA_INPUT_MISSING", f"nfd1 file missing: {p}")
+        args.extend(["--nfd1", str(p)])
+    if proof_blob:
+        args.extend(["--proof-blob", str(proof_blob)])
+    if vein_promotions_blob:
+        args.extend(["--vein-promotions-blob", str(vein_promotions_blob)])
+    if rollback_to:
+        args.extend(["--rollback-to", str(rollback_to)])
+    return _run_ca_json(args, state_dir=state_dir, ca_bin=ca_bin)
+
+
+def lower_superopt_nssa(
+    nssa_source: str,
+    *,
+    fn_name: str | None = None,
+    publish: bool = False,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Compile `.nssa` via `noble-lower compile-store-world-superopt` (11-GPR + AVX2)."""
+    with tempfile.NamedTemporaryFile(
+        prefix="rsi_ca_superopt_", suffix=".nssa", mode="w", encoding="utf-8", delete=False
+    ) as fh:
+        fh.write(nssa_source)
+        tmp = Path(fh.name)
+    try:
+        args = ["lower-superopt", "--nssa", str(tmp)]
+        if fn_name:
+            args.extend(["--fn-name", str(fn_name)])
+        if publish:
+            args.append("--publish")
+        return _run_ca_json(args, state_dir=state_dir, ca_bin=ca_bin)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def lower_aarch64(
+    *,
+    nssa_source: str | None = None,
+    kernel_name: str | None = None,
+    publish: bool = False,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Lower `.nssa` or built-in kernel to verified LAP AArch64 (`ARMv8-A` / AAPCS64)."""
+    if (nssa_source is None) == (kernel_name is None):
+        raise NobleCaBridgeError(
+            "E_CA_USAGE",
+            "lower_aarch64 requires exactly one of nssa_source or kernel_name",
+        )
+    tmp: Path | None = None
+    try:
+        args = ["lower-aarch64"]
+        if nssa_source is not None:
+            with tempfile.NamedTemporaryFile(
+                prefix="rsi_ca_a64_", suffix=".nssa", mode="w", encoding="utf-8", delete=False
+            ) as fh:
+                fh.write(nssa_source)
+                tmp = Path(fh.name)
+            args.extend(["--nssa", str(tmp)])
+        else:
+            args.extend(["--kernel", str(kernel_name)])
+        if publish:
+            args.append("--publish")
+        return _run_ca_json(args, state_dir=state_dir, ca_bin=ca_bin)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)

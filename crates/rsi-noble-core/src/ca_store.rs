@@ -86,6 +86,88 @@ pub struct BaoVerifyReceipt {
     pub chunk_count: u64,
 }
 
+/// Schema identifier emitted by `noble store index-nfd1 --json`.
+pub const STORE_INDEX_NFD1_SCHEMA_V1: &str = "noble-store-index-nfd1/v1";
+
+/// Schema identifier emitted by `noble store world-status --json`.
+pub const STORE_WORLD_STATUS_SCHEMA_V1: &str = "noble-store-world-status/v1";
+
+/// Receipt emitted by `noble store index-nfd1 --nssa ... --store-dir <DIR> --json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldIndexNfd1Receipt {
+    pub schema: String,
+    pub world_root: String,
+    pub generation: u64,
+    pub files_indexed: usize,
+    pub total_nodes: usize,
+    pub newly_indexed_subgraphs: usize,
+    pub reused_subgraphs: usize,
+    pub spec_subgraph_root: Option<String>,
+    pub proof_status: String,
+    pub execution_admitted: bool,
+}
+
+/// Receipt emitted by `noble store world-status --store-dir <DIR> --json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldStatusReceipt {
+    pub schema: String,
+    pub world_root: String,
+    pub generation: u64,
+    pub parent_world_root: Option<String>,
+    pub spec_subgraph_root: Option<String>,
+    pub pareto_egraph_root: Option<String>,
+    pub equiv_edges_root: Option<String>,
+    pub vein_promotions_blob: Option<String>,
+    pub reachable_blobs: usize,
+    pub execution_admitted: bool,
+}
+
+/// Receipt emitted by `noble-iroh-store world-commit --store-dir <DIR>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldCommitReceipt {
+    pub status: String,
+    pub store_dir: String,
+    pub world_root_blake3: String,
+    pub generation: u64,
+    pub parent_world_root: Option<String>,
+    #[serde(default)]
+    pub spec_subgraph_root: Option<String>,
+    #[serde(default)]
+    pub pareto_egraph_root: Option<String>,
+    #[serde(default)]
+    pub equiv_edges_root: Option<String>,
+    #[serde(default)]
+    pub nfd1_blob_blake3: Option<String>,
+    #[serde(default)]
+    pub newly_indexed_subgraphs: usize,
+    #[serde(default)]
+    pub reused_subgraphs: usize,
+}
+
+/// Hexagonal port for Noble NMD1 Merkle-HAMT World Root & NFD1 Flat DAG operations (`noble@a5a50e32`).
+pub trait NobleWorldStorePort {
+    /// Index one or more `.nssa` files into NFD1 Flat DAG subgraphs and advance the NMD1 World Root.
+    fn index_nfd1(
+        &self,
+        world_store_dir: &Path,
+        nssa_paths: &[&Path],
+        proof_blob: Option<&str>,
+    ) -> Result<WorldIndexNfd1Receipt, NobleCaStoreError>;
+
+    /// Inspect the live NMD1 Merkle-HAMT World Root snapshot and reachable CAS blob count.
+    fn world_status(&self, world_store_dir: &Path) -> Result<WorldStatusReceipt, NobleCaStoreError>;
+
+    /// Atomically commit (or MVCC rollback) a monotonic NMD1 Merkle-HAMT World Root snapshot.
+    fn world_commit(
+        &self,
+        world_store_dir: &Path,
+        nfd1_path: Option<&Path>,
+        proof_blob: Option<&str>,
+        vein_promotions_blob: Option<&str>,
+        rollback_to: Option<&str>,
+    ) -> Result<WorldCommitReceipt, NobleCaStoreError>;
+}
+
 /// Content-addressed record for ANY arbitrary verified `.nssa` kernel (e.g. autonomous RSI frontier)
 /// lowered via `noble-lower` and persisted (`.nssa` + ELF64 `.so`) into the Noble Mantle CA Store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +417,174 @@ impl NobleIrohCaStore {
         let stdout = self.run_subcmd("ouroboros-verify", &["--store-dir", &sd])?;
         Ok(serde_json::from_slice(&stdout)?)
     }
+
+    /// Resolve `noble` unified CLI binary (`NOBLE_BIN`, `$HOME/.local/bin/noble`, or `PATH`).
+    #[must_use]
+    pub fn discover_noble_bin() -> PathBuf {
+        if let Ok(env_bin) = std::env::var("NOBLE_BIN") {
+            let trimmed = env_bin.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed);
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let candidate = PathBuf::from(home).join(".local/bin/noble");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+        PathBuf::from("noble")
+    }
+
+    fn run_noble_store_subcmd(
+        subcmd: &str,
+        args: &[String],
+    ) -> Result<Vec<u8>, NobleCaStoreError> {
+        let noble_bin = Self::discover_noble_bin();
+        let out = Command::new(&noble_bin)
+            .arg("store")
+            .arg(subcmd)
+            .args(args)
+            .output()
+            .map_err(|source| NobleCaStoreError::SpawnFailed {
+                path: noble_bin.clone(),
+                source,
+            })?;
+        if !out.status.success() {
+            let detail = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out.stdout)
+            );
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: format!("noble store {subcmd}"),
+                status: out.status.code().unwrap_or(-1),
+                detail: detail.trim().to_owned(),
+            });
+        }
+        Ok(out.stdout)
+    }
+}
+
+impl NobleWorldStorePort for NobleIrohCaStore {
+    fn index_nfd1(
+        &self,
+        world_store_dir: &Path,
+        nssa_paths: &[&Path],
+        proof_blob: Option<&str>,
+    ) -> Result<WorldIndexNfd1Receipt, NobleCaStoreError> {
+        if nssa_paths.is_empty() {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "noble store index-nfd1".to_owned(),
+                status: 2,
+                detail: "at least one --nssa path is required".to_owned(),
+            });
+        }
+        fs::create_dir_all(world_store_dir)?;
+        let mut args: Vec<String> = Vec::with_capacity(nssa_paths.len() * 2 + 5);
+        for p in nssa_paths {
+            args.push("--nssa".to_owned());
+            args.push(p.to_string_lossy().to_string());
+        }
+        args.push("--store-dir".to_owned());
+        args.push(world_store_dir.to_string_lossy().to_string());
+        if let Some(pb) = proof_blob {
+            args.push("--proof-blob".to_owned());
+            args.push(pb.to_owned());
+        }
+        args.push("--json".to_owned());
+
+        let stdout = Self::run_noble_store_subcmd("index-nfd1", &args)?;
+        let receipt: WorldIndexNfd1Receipt = serde_json::from_slice(&stdout)?;
+        if receipt.schema != STORE_INDEX_NFD1_SCHEMA_V1 {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "noble store index-nfd1".to_owned(),
+                status: 1,
+                detail: format!("unexpected schema `{}`", receipt.schema),
+            });
+        }
+        if receipt.execution_admitted {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "noble store index-nfd1".to_owned(),
+                status: 1,
+                detail: "index-nfd1 must never set execution_admitted=true".to_owned(),
+            });
+        }
+        Ok(receipt)
+    }
+
+    fn world_status(&self, world_store_dir: &Path) -> Result<WorldStatusReceipt, NobleCaStoreError> {
+        let args = vec![
+            "--store-dir".to_owned(),
+            world_store_dir.to_string_lossy().to_string(),
+            "--json".to_owned(),
+        ];
+        let stdout = Self::run_noble_store_subcmd("world-status", &args)?;
+        let receipt: WorldStatusReceipt = serde_json::from_slice(&stdout)?;
+        if receipt.schema != STORE_WORLD_STATUS_SCHEMA_V1 {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "noble store world-status".to_owned(),
+                status: 1,
+                detail: format!("unexpected schema `{}`", receipt.schema),
+            });
+        }
+        if receipt.execution_admitted {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "noble store world-status".to_owned(),
+                status: 1,
+                detail: "world-status must never set execution_admitted=true".to_owned(),
+            });
+        }
+        Ok(receipt)
+    }
+
+    fn world_commit(
+        &self,
+        world_store_dir: &Path,
+        nfd1_path: Option<&Path>,
+        proof_blob: Option<&str>,
+        vein_promotions_blob: Option<&str>,
+        rollback_to: Option<&str>,
+    ) -> Result<WorldCommitReceipt, NobleCaStoreError> {
+        fs::create_dir_all(world_store_dir)?;
+        let sd = world_store_dir.to_string_lossy().to_string();
+        let nfd1_s = nfd1_path.map(|p| p.to_string_lossy().to_string());
+        let mut args: Vec<&str> = vec!["--store-dir", sd.as_str()];
+        if let Some(ref p) = nfd1_s {
+            args.push("--nfd1");
+            args.push(p.as_str());
+        }
+        if let Some(pb) = proof_blob {
+            args.push("--proof-blob");
+            args.push(pb);
+        }
+        if let Some(vb) = vein_promotions_blob {
+            args.push("--vein-promotions-blob");
+            args.push(vb);
+        }
+        if let Some(rb) = rollback_to {
+            args.push("--rollback-to");
+            args.push(rb);
+        }
+        let stdout = self.run_subcmd("world-commit", &args)?;
+        let receipt: WorldCommitReceipt = serde_json::from_slice(&stdout)?;
+        let expected_status = if rollback_to.is_some() {
+            "world_rolled_back"
+        } else {
+            "world_committed"
+        };
+        if receipt.status != expected_status {
+            return Err(NobleCaStoreError::CliFailed {
+                subcmd: "world-commit".to_owned(),
+                status: 1,
+                detail: format!(
+                    "expected status `{expected_status}`, got `{}`",
+                    receipt.status
+                ),
+            });
+        }
+        Ok(receipt)
+    }
 }
 
 impl NobleCaStorePort for NobleIrohCaStore {
@@ -485,4 +735,81 @@ pub fn compile_and_publish_arbitrary_nssa_to_ca_store(
         regalloc_text_len: compiled.receipt.regalloc_text_len,
         static_stack_bound_bytes: compiled.receipt.static_stack_bound_bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nmd1_world_root_and_nfd1_flat_dag_index_status_commit_and_rollback_roundtrip() {
+        let seq = STORE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root_dir = std::env::temp_dir().join(format!(
+            "rsi_noble_world_nmd1_{}_{}",
+            std::process::id(),
+            seq
+        ));
+        let _ = fs::remove_dir_all(&root_dir);
+        fs::create_dir_all(&root_dir).expect("create temp dir");
+
+        let state_dir = root_dir.join("ca_state");
+        let world_dir = root_dir.join("nmd1_world");
+        let nssa_path = root_dir.join("rsi_paired_gate.nssa");
+        fs::write(&nssa_path, NobleCoreKernelId::PairedGate.spec().nssa_source)
+            .expect("write nssa");
+
+        let store = NobleIrohCaStore::discover(&state_dir);
+
+        // 1. Index NFD1 Flat DAG subgraphs -> generation 1
+        let idx1 = store
+            .index_nfd1(&world_dir, &[nssa_path.as_path()], None)
+            .expect("index-nfd1 gen1");
+        assert_eq!(idx1.schema, STORE_INDEX_NFD1_SCHEMA_V1);
+        assert_eq!(idx1.generation, 1);
+        assert_eq!(idx1.files_indexed, 1);
+        assert!(idx1.newly_indexed_subgraphs > 0);
+        assert_eq!(idx1.world_root.len(), 64);
+        assert!(!idx1.execution_admitted);
+
+        // 2. Re-index identical .nssa -> generation 2 with 100% subgraph reuse
+        let idx2 = store
+            .index_nfd1(&world_dir, &[nssa_path.as_path()], None)
+            .expect("index-nfd1 gen2 dedup");
+        assert_eq!(idx2.generation, 2);
+        assert_eq!(idx2.newly_indexed_subgraphs, 0);
+        assert!(idx2.reused_subgraphs >= idx1.newly_indexed_subgraphs);
+
+        // 3. Inspect NMD1 World Root status
+        let status = store.world_status(&world_dir).expect("world-status");
+        assert_eq!(status.schema, STORE_WORLD_STATUS_SCHEMA_V1);
+        assert_eq!(status.generation, 2);
+        assert_eq!(status.world_root, idx2.world_root);
+        assert_eq!(status.parent_world_root.as_deref(), Some(idx1.world_root.as_str()));
+        assert!(status.reachable_blobs > 0);
+
+        // 4. Commit generation 3 via `noble-iroh-store world-commit`
+        let commit3 = store
+            .world_commit(&world_dir, None, None, None, None)
+            .expect("world-commit gen3");
+        assert_eq!(commit3.status, "world_committed");
+        assert_eq!(commit3.generation, 3);
+        assert_eq!(
+            commit3.parent_world_root.as_deref(),
+            Some(idx2.world_root.as_str())
+        );
+
+        // 5. MVCC rollback back to generation 1
+        let rb = store
+            .world_commit(&world_dir, None, None, None, Some(&idx1.world_root))
+            .expect("world-commit rollback");
+        assert_eq!(rb.status, "world_rolled_back");
+        assert_eq!(rb.generation, 1);
+        assert_eq!(rb.world_root_blake3, idx1.world_root);
+
+        let status_after_rb = store.world_status(&world_dir).expect("world-status after rb");
+        assert_eq!(status_after_rb.generation, 1);
+        assert_eq!(status_after_rb.world_root, idx1.world_root);
+
+        let _ = fs::remove_dir_all(&root_dir);
+    }
 }

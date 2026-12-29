@@ -113,6 +113,16 @@ impl NobleProofTools {
             base_cache_dir,
         }
     }
+
+    /// Query `noble-witness-check self-disclosure` to audit active TCB verifier posture.
+    pub fn witness_self_disclosure(&self) -> Result<serde_json::Value, NobleProofError> {
+        run_json_cli(
+            "noble-witness-check",
+            &self.noble_witness_check_bin,
+            "self-disclosure",
+            &[],
+        )
+    }
 }
 
 /// Complete Noble Mantle CA Store record binding a self-hosted kernel's `.nssa`, StoreWorld
@@ -617,4 +627,18 @@ pub fn verify_certified_kernel_from_ca_store(
     })();
     let _ = fs::remove_dir_all(&tmp_dir);
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn witness_check_self_disclosure_reports_active_verifier_posture() {
+        let tools = NobleProofTools::discover();
+        let disc = tools
+            .witness_self_disclosure()
+            .expect("noble-witness-check self-disclosure must return valid JSON");
+        assert!(disc.is_object(), "self-disclosure must be a JSON object");
+    }
 }

@@ -11,9 +11,13 @@
 //!   execute the compiled constant-time x86-64 machine code on CPU.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use rsi_noble_core::ca_store::NobleWorldStorePort;
+use rsi_noble_core::lower::NobleV3LowerExtPort;
+use rsi_noble_core::port::{CliNobleGuard, NobleGuardPort};
 use rsi_noble_core::{
     admit_candidate_kernel, certify_and_publish_kernel_to_ca_store,
     compile_and_publish_arbitrary_nssa_to_ca_store, compile_and_publish_nssa_to_ca_store,
@@ -74,6 +78,33 @@ fn parse_kernel_id(raw: &str) -> Result<NobleCoreKernelId, String> {
 
 fn arg_val(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+}
+
+fn arg_vals(args: &[String], flag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        if args[i] == flag
+            && let Some(v) = args.get(i + 1)
+        {
+            out.push(v.clone());
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
+}
+
+fn default_world_dir(state_dir: &Path, args: &[String]) -> PathBuf {
+    arg_val(args, "--world-dir")
+        .or_else(|| arg_val(args, "--store-dir"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state_dir.join("nmd1-world"))
 }
 
 fn manifest_path(state_dir: &Path) -> PathBuf {
@@ -662,6 +693,206 @@ fn cmd_evolve_kernel(state_dir: &Path, kernel_raw: &str, candidate_rs_path: &Pat
     Ok(())
 }
 
+fn cmd_guard_nssa(
+    nssa_path: Option<&Path>,
+    use_stdin: bool,
+    fastvc: bool,
+    label: Option<&str>,
+    strict_exit: bool,
+) -> Result<(), String> {
+    let (source, effective_label) = if use_stdin {
+        let mut buf = String::new();
+        std::io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| format!("failed to read stdin: {e}"))?;
+        (buf, label.map(str::to_owned))
+    } else if let Some(path) = nssa_path {
+        let src = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+        let lbl = label
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.display().to_string());
+        (src, Some(lbl))
+    } else {
+        return Err(
+            "guard-nssa requires `--nssa <FILE>` or `--stdin` [--fastvc] [--file <LABEL>]"
+                .to_owned(),
+        );
+    };
+    let guard = CliNobleGuard::discover();
+    let report = guard
+        .guard_nssa(&source, fastvc, effective_label.as_deref())
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
+    if strict_exit && !report.ok {
+        return Err("guard-nssa rejected input".to_owned());
+    }
+    Ok(())
+}
+
+fn cmd_world_index_nfd1(
+    state_dir: &Path,
+    world_dir: &Path,
+    nssa_paths: &[PathBuf],
+    proof_blob: Option<&str>,
+) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let path_refs: Vec<&Path> = nssa_paths.iter().map(PathBuf::as_path).collect();
+    let rcpt = ca_store
+        .index_nfd1(world_dir, &path_refs, proof_blob)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_world_status(state_dir: &Path, world_dir: &Path) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .world_status(world_dir)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_world_commit(
+    state_dir: &Path,
+    world_dir: &Path,
+    nfd1_path: Option<&Path>,
+    proof_blob: Option<&str>,
+    vein_promotions_blob: Option<&str>,
+    rollback_to: Option<&str>,
+) -> Result<(), String> {
+    let ca_store = NobleIrohCaStore::discover(state_dir);
+    let rcpt = ca_store
+        .world_commit(
+            world_dir,
+            nfd1_path,
+            proof_blob,
+            vein_promotions_blob,
+            rollback_to,
+        )
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rcpt).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn cmd_lower_superopt(
+    state_dir: &Path,
+    nssa_path: &Path,
+    fn_name: Option<&str>,
+    publish: bool,
+) -> Result<(), String> {
+    let nssa_source = fs::read_to_string(nssa_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", nssa_path.display()))?;
+    let lower = CliNobleLower::discover();
+    let compiled = lower
+        .compile_nssa_to_superopt(&nssa_source, fn_name)
+        .map_err(|e| e.to_string())?;
+    if publish {
+        let ca_store = NobleIrohCaStore::discover(state_dir);
+        ca_store.init_store().map_err(|e| e.to_string())?;
+        let nssa_put = ca_store
+            .put_blob_verified(nssa_source.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let bin_put = ca_store
+            .put_blob_verified(&compiled.bin_bytes)
+            .map_err(|e| e.to_string())?;
+        let elf_put = ca_store
+            .put_blob_verified(&compiled.elf_bytes)
+            .map_err(|e| e.to_string())?;
+        let resp = serde_json::json!({
+            "published": true,
+            "nssa_blob_blake3": nssa_put.full_blob_blake3,
+            "bin_blob_blake3": bin_put.full_blob_blake3,
+            "elf_blob_blake3": elf_put.full_blob_blake3,
+            "receipt": compiled.receipt,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&compiled.receipt).map_err(|e| e.to_string())?
+        );
+    }
+    Ok(())
+}
+
+fn cmd_lower_aarch64(
+    state_dir: &Path,
+    nssa_path: Option<&Path>,
+    kernel_name: Option<&str>,
+    publish: bool,
+) -> Result<(), String> {
+    let lower = CliNobleLower::discover();
+    let compiled = match (nssa_path, kernel_name) {
+        (Some(p), None) => {
+            let nssa_source = fs::read_to_string(p)
+                .map_err(|e| format!("failed to read `{}`: {e}", p.display()))?;
+            lower
+                .compile_nssa_to_aarch64(&nssa_source)
+                .map_err(|e| e.to_string())?
+        }
+        (None, Some(k)) => lower
+            .compile_builtin_to_aarch64(k)
+            .map_err(|e| e.to_string())?,
+        _ => {
+            return Err(
+                "lower-aarch64 requires exactly one of `--nssa <FILE>` or `--kernel <NAME>`"
+                    .to_owned(),
+            );
+        }
+    };
+    if publish {
+        let ca_store = NobleIrohCaStore::discover(state_dir);
+        ca_store.init_store().map_err(|e| e.to_string())?;
+        let bin_put = ca_store
+            .put_blob_verified(&compiled.bin_bytes)
+            .map_err(|e| e.to_string())?;
+        let resp = serde_json::json!({
+            "published": true,
+            "a64_bin_blob_blake3": bin_put.full_blob_blake3,
+            "receipt": compiled.receipt,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&compiled.receipt).map_err(|e| e.to_string())?
+        );
+    }
+    Ok(())
+}
+
+fn cmd_witness_self_disclosure() -> Result<(), String> {
+    let tools = NobleProofTools::discover();
+    let disc = tools
+        .witness_self_disclosure()
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&disc).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let sub = args.get(1).map(String::as_str).unwrap_or("");
@@ -747,8 +978,69 @@ fn main() -> ExitCode {
                 .unwrap_or(75);
             cmd_paired_gate(&state_dir, &pairs, ceiling)
         }
+        "guard-nssa" => {
+            let nssa = arg_val(&args, "--nssa").map(PathBuf::from);
+            let use_stdin = has_flag(&args, "--stdin");
+            let fastvc = has_flag(&args, "--fastvc");
+            let label = arg_val(&args, "--file");
+            let strict_exit = has_flag(&args, "--strict-exit");
+            cmd_guard_nssa(
+                nssa.as_deref(),
+                use_stdin,
+                fastvc,
+                label.as_deref(),
+                strict_exit,
+            )
+        }
+        "world-index-nfd1" => {
+            let nssa_paths: Vec<PathBuf> = arg_vals(&args, "--nssa")
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            if nssa_paths.is_empty() {
+                Err("world-index-nfd1 requires at least one --nssa <FILE>".to_owned())
+            } else {
+                let world_dir = default_world_dir(&state_dir, &args);
+                let proof_blob = arg_val(&args, "--proof-blob");
+                cmd_world_index_nfd1(&state_dir, &world_dir, &nssa_paths, proof_blob.as_deref())
+            }
+        }
+        "world-status" => {
+            let world_dir = default_world_dir(&state_dir, &args);
+            cmd_world_status(&state_dir, &world_dir)
+        }
+        "world-commit" => {
+            let world_dir = default_world_dir(&state_dir, &args);
+            let nfd1 = arg_val(&args, "--nfd1").map(PathBuf::from);
+            let proof_blob = arg_val(&args, "--proof-blob");
+            let vein_blob = arg_val(&args, "--vein-promotions-blob");
+            let rollback_to = arg_val(&args, "--rollback-to");
+            cmd_world_commit(
+                &state_dir,
+                &world_dir,
+                nfd1.as_deref(),
+                proof_blob.as_deref(),
+                vein_blob.as_deref(),
+                rollback_to.as_deref(),
+            )
+        }
+        "lower-superopt" => match arg_val(&args, "--nssa") {
+            Some(nssa) => {
+                let fn_name = arg_val(&args, "--fn-name");
+                let publish = has_flag(&args, "--publish");
+                cmd_lower_superopt(&state_dir, Path::new(&nssa), fn_name.as_deref(), publish)
+            }
+            None => Err("lower-superopt requires --nssa <FILE> [--fn-name <NAME>] [--publish]".to_owned()),
+        },
+        "lower-aarch64" => {
+            let nssa = arg_val(&args, "--nssa").map(PathBuf::from);
+            let kernel = arg_val(&args, "--kernel");
+            let publish = has_flag(&args, "--publish");
+            cmd_lower_aarch64(&state_dir, nssa.as_deref(), kernel.as_deref(), publish)
+        }
+        "witness-self-disclosure" => cmd_witness_self_disclosure(),
         _ => Err(
-            "usage: rsi-noble-ca <materialize | certify-all | verify-certified | store-info | put-blob | get-blob | verify-blob | publish-nssa | export-bridge | verify-bridge | bao-encode | bao-verify | ouroboros-bootstrap | ouroboros-verify | paired-gate> [--state-dir DIR]"
+            "usage: rsi-noble-ca <materialize | certify-all | verify-certified | store-info | put-blob | get-blob | verify-blob | publish-nssa | export-bridge | verify-bridge | bao-encode | bao-verify | ouroboros-bootstrap | ouroboros-verify | evolve-kernel | paired-gate | guard-nssa | world-index-nfd1 | world-status | world-commit | lower-superopt | lower-aarch64 | witness-self-disclosure> [--state-dir DIR]"
                 .to_owned(),
         ),
     };

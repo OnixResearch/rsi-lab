@@ -966,6 +966,91 @@ def replicate_capsule_to_remote_host(
     }
 
 
+# =============================================================================
+# Phase 6 — NMD1 Merkle-HAMT World Root & NFD1 Flat DAG Ports (`noble@a5a50e32`)
+# =============================================================================
+
+
+def index_nssa_into_world_nfd1(
+    nssa_paths: Sequence[Path | str],
+    *,
+    world_dir: Path | str | None = None,
+    proof_blob: str | None = None,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Index one or more `.nssa` files into NFD1 Flat DAG subgraphs under an NMD1 World Root."""
+    sd = _ca_dir(state_dir)
+    wd = Path(world_dir).resolve() if world_dir is not None else (sd / "nmd1-world")
+    if not _ca_available(ca_bin):
+        raise IrohCaMeshError(
+            "E_CA_BIN_MISSING",
+            "index_nssa_into_world_nfd1 requires installed `rsi-noble-ca`",
+        )
+    try:
+        return nca.world_index_nfd1(
+            nssa_paths,
+            world_dir=wd,
+            proof_blob=proof_blob,
+            state_dir=sd,
+            ca_bin=ca_bin,
+        )
+    except nca.NobleCaBridgeError as exc:
+        raise IrohCaMeshError(exc.code, exc.message) from exc
+
+
+def get_world_root_status(
+    *,
+    world_dir: Path | str | None = None,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Query the live NMD1 Merkle-HAMT World Root snapshot and reachable blob count."""
+    sd = _ca_dir(state_dir)
+    wd = Path(world_dir).resolve() if world_dir is not None else (sd / "nmd1-world")
+    if not _ca_available(ca_bin):
+        raise IrohCaMeshError(
+            "E_CA_BIN_MISSING",
+            "get_world_root_status requires installed `rsi-noble-ca`",
+        )
+    try:
+        return nca.world_status(world_dir=wd, state_dir=sd, ca_bin=ca_bin)
+    except nca.NobleCaBridgeError as exc:
+        raise IrohCaMeshError(exc.code, exc.message) from exc
+
+
+def commit_world_root_snapshot(
+    *,
+    world_dir: Path | str | None = None,
+    nfd1_path: Path | str | None = None,
+    proof_blob: str | None = None,
+    vein_promotions_blob: str | None = None,
+    rollback_to: str | None = None,
+    state_dir: Path | str | None = None,
+    ca_bin: str | None = None,
+) -> dict[str, Any]:
+    """Commit (or MVCC rollback) a monotonic NMD1 World Root snapshot via `noble-iroh-store world-commit`."""
+    sd = _ca_dir(state_dir)
+    wd = Path(world_dir).resolve() if world_dir is not None else (sd / "nmd1-world")
+    if not _ca_available(ca_bin):
+        raise IrohCaMeshError(
+            "E_CA_BIN_MISSING",
+            "commit_world_root_snapshot requires installed `rsi-noble-ca`",
+        )
+    try:
+        return nca.world_commit(
+            world_dir=wd,
+            nfd1_path=nfd1_path,
+            proof_blob=proof_blob,
+            vein_promotions_blob=vein_promotions_blob,
+            rollback_to=rollback_to,
+            state_dir=sd,
+            ca_bin=ca_bin,
+        )
+    except nca.NobleCaBridgeError as exc:
+        raise IrohCaMeshError(exc.code, exc.message) from exc
+
+
 def _build_cli() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Iroh CA Store 100x Mesh CLI for rsi-lab")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -986,6 +1071,10 @@ def _build_cli() -> argparse.ArgumentParser:
     sp_cap.add_argument("--replicate-host", default="")
     sp_cap.add_argument("--replicate-dir", default="")
     sp_cap.add_argument("--proxy-jump", default="")
+
+    sp_ws = sub.add_parser("world-status", help="Inspect NMD1 Merkle-HAMT World Root status")
+    sp_ws.add_argument("--state-dir", default=None)
+    sp_ws.add_argument("--world-dir", default=None)
 
     return p
 
@@ -1037,6 +1126,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 proxy_jump=str(args.proxy_jump),
             )
         print(json.dumps(out, indent=2, sort_keys=True))
+        return 0
+    if args.cmd == "world-status":
+        st = get_world_root_status(world_dir=args.world_dir, state_dir=args.state_dir)
+        print(json.dumps(st, indent=2, sort_keys=True))
         return 0
     return 1
 
