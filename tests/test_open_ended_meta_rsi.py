@@ -483,15 +483,16 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
     def test_open_ended_unified_decode_cap_single_source_of_truth(self) -> None:
         import open_ended_rsi_stage as oers
 
-        self.assertEqual(oers.DEFAULT_OPEN_ENDED_MAX_TOKENS, 6144)
-        self.assertEqual(oers.resolve_open_ended_max_tokens(), 6144)
-        self.assertEqual(oers.resolve_open_ended_max_tokens(8192), 8192)
-        self.assertEqual(oems.resolve_meta_max_tokens(), 6144)
+        self.assertEqual(oers.DEFAULT_OPEN_ENDED_MAX_TOKENS, 8192)
+        self.assertEqual(oers.resolve_open_ended_max_tokens(), 8192)
+        self.assertEqual(oers.resolve_open_ended_max_tokens(10240), 10240)
+        self.assertEqual(oems.resolve_meta_max_tokens(), 8192)
         self.assertEqual(oers.resolve_open_ended_max_tokens(), oems.resolve_meta_max_tokens())
         for fname in ("open_ended_rsi_stage.py", "open_ended_meta_stage.py"):
             src = (TOOLS_DIR / fname).read_text(encoding="utf-8")
             self.assertNotIn("max_tokens=2048", src, msg=f"hardcoded max_tokens=2048 found in {fname}")
             self.assertNotIn("max_tokens=4096", src, msg=f"hardcoded max_tokens=4096 found in {fname}")
+            self.assertNotIn("max_tokens=6144", src, msg=f"hardcoded max_tokens=6144 found in {fname}")
 
     def test_3spark_parallel_meta_rsi_lattice_dag_lints_imports_and_bash_checks_clean(self) -> None:
         if not Path(LATTICE_BIN).is_file():
@@ -899,6 +900,89 @@ pub fn rsi_skill_router_dot(query: &[u8], centroids: &[u8], n_clusters: u64, thr
         idx_admit_loop = src.index("for slot in admitted_new_slots:")
         idx_pl_assign = src.index("pl_names[slot] = pl_tag")
         self.assertGreater(idx_pl_assign, idx_admit_loop)
+
+    def test_ep28_multi_slot_strong_winner_preflight_and_min_steps_env(self) -> None:
+        import os
+        from unittest import mock
+        import open_ended_multidomain as oem
+        import open_ended_rsi_stage as oers
+
+        # Strong high-ratio winner (+5W:1L) co-admits alongside zero-loss winner (+4W:0L),
+        # while noisy low-ratio (+2W:1L) and regressing (0W:2L) slots stay rejected!
+        ep27_like = {
+            8: {"n": 8, "wins": 5, "losses": 1},
+            9: {"n": 8, "wins": 2, "losses": 1},
+            10: {"n": 8, "wins": 4, "losses": 0},
+            11: {"n": 8, "wins": 0, "losses": 2},
+        }
+        self.assertEqual(oem.select_admitted_slots_from_dev_preflight(ep27_like), [8, 10])
+
+        # Verify RSI_MIN_TRAIN_STEPS=10 applies symmetrically to all jobs in train_epoch_manifest.json
+        with tempfile.TemporaryDirectory(prefix="oe_ep28_steps_") as td:
+            tdir = Path(td)
+            ws = tdir / "ws"
+            ws.mkdir()
+            rpath = tdir / "router.json"
+            rpath.write_text('{"k": 2}\n', encoding="utf-8")
+            st_path = tdir / "state.json"
+            st = oel.ChampionState(
+                generation=2,
+                epoch_id="test_g2",
+                parent_state_sha256=None,
+                base_model_id="nemotron-3.5-lightning-30b-a3b-bf16",
+                router_path=str(rpath),
+                router_sha256=oel.sha256_file(rpath),
+                router_k=2,
+                adapter_registry=(),
+                anchor_suites=(),
+                exposed_spec_manifests=(),
+                lockbox_epoch_next=5,
+                policy_genome=oel.PolicyGenome(),
+                history=(),
+            ).save(st_path)
+            (ws / "epoch_plan.json").write_text(
+                json.dumps(
+                    {
+                        "epoch_index": 25,
+                        "epoch_id": "epoch_025_g3",
+                        "candidate_generation": 3,
+                        "policy_genome": st.policy_genome.to_dict(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rows = [
+                {"task_id": f"nb_{i}", "modality": "noble_v3", "prompt": "p", "completion": "```rust\nfn f(){}\n```"}
+                for i in range(4)
+            ]
+            for fn in ("sft_g_next.jsonl", "sft_frozen.jsonl", "sft_placebo_shuf.jsonl"):
+                (ws / fn).write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"RSI_MIN_TRAIN_STEPS": "10"}):
+                rc = oers.main(
+                    [
+                        "train-epoch",
+                        "--state-path",
+                        str(st_path),
+                        "--ws",
+                        str(ws),
+                        "--remote-adapters-base",
+                        "/workspace/nemotron-rsi-work/open_ended_adapters",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            m = json.loads((ws / "train_epoch_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(m["max_seq_len"], 10240)
+            self.assertTrue(all(int(j["max_steps"]) == 10 for j in m["jobs"]))
+
+        # Stage-0 regression: repair loops bound prev_code / fb to <= 4000 chars so 8192 decode + prompt << 16384!
+        rsi_src = (TOOLS_DIR / "open_ended_rsi_stage.py").read_text(encoding="utf-8")
+        meta_src = (TOOLS_DIR / "open_ended_meta_stage.py").read_text(encoding="utf-8")
+        self.assertIn("last_code[:4000]", rsi_src)
+        self.assertIn("fb_m = fb_m[:4000]", rsi_src)
+        self.assertIn("prev_code[:4000]", meta_src)
+        self.assertIn("fb = fb[:4000]", meta_src)
+        self.assertIn("cur_rs[:4000]", meta_src)
 
 
 if __name__ == "__main__":

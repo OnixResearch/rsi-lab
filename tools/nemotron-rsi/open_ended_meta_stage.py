@@ -44,7 +44,7 @@ import sleep_scale_stage as sss  # noqa: E402
 REPO_ROOT = _THIS_DIR.parents[1]
 DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champion_state.json"
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
-DEFAULT_META_MAX_TOKENS = 6144
+DEFAULT_META_MAX_TOKENS = 8192
 _RUST_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
 
 
@@ -229,7 +229,7 @@ def _run_scheduled_repair(
     Supports both `"patch"` (incremental edit of previous code) and `"rewrite_from_spec"`
     (clean re-derivation from task SPEC + distilled error lesson, discarding broken code).
     """
-    prev_code = _extract_rust_code(g0_text)
+    prev_code = _extract_rust_code(g0_text)[:4000]
     prev_err = err0
     default_temps = (float(turn1_temp), float(turn2_temp), min(1.0, float(turn2_temp) + 0.35))
     sched = sb.plan_repair_schedule(prompt, prev_code, prev_err, budget_calls, default_temps=default_temps)
@@ -241,6 +241,7 @@ def _run_scheduled_repair(
             # Refresh live diagnostic with the latest error on subsequent turns
             live_fb = sb.build_repair_feedback(prompt, prev_code, prev_err, step_idx)
             fb = f"{fb}\nLatest verifier error (turn {step_idx - 1}): {prev_err[:240]}\n{live_fb}"
+        fb = fb[:4000]
         if mode == "rewrite_from_spec":
             rep_prompt = (
                 f"{prompt}\n\n"
@@ -248,7 +249,7 @@ def _run_scheduled_repair(
                 f"{fb}"
             )
         else:
-            rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{prev_code}\n```\n\n{fb}"
+            rep_prompt = f"{prompt}\n\nPrevious code:\n```rust\n{prev_code[:4000]}\n```\n\n{fb}"
         gr = sss._vllm_generate(
             endpoint,
             model_id,
@@ -260,7 +261,7 @@ def _run_scheduled_repair(
         ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=noble_bin)
         if ok_r:
             return True
-        prev_code = _extract_rust_code(gr.text)
+        prev_code = _extract_rust_code(gr.text)[:4000]
         prev_err = err_r
     return False
 
@@ -432,7 +433,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         n_att = max(1, int(args.attempts))
         want_cands = max(1, int(args.meta_candidates))
         for idx in range(n_att):
-            if len(valid_cands) >= want_cands and cand_kernel_rs is not None:
+            if len(valid_cands) >= want_cands and (not target_k or cand_kernel_rs is not None):
                 break
             try:
                 gen = sss._vllm_generate(
@@ -693,7 +694,7 @@ def cmd_evolve_single_kernel(args: argparse.Namespace) -> int:
             "Produce a genuinely simpler, strictly Pareto-better Noble Rust implementation."
         )
         for k_turn in range(k_turns):
-            prompt_prev = None if (prev_verdict_sig and prev_verdict_sig == last_verdict[:120]) else cur_rs
+            prompt_prev = None if (prev_verdict_sig and prev_verdict_sig == last_verdict[:120]) else (cur_rs[:4000] if cur_rs else None)
             prev_verdict_sig = last_verdict[:120]
             k_prompt = mrc.build_kernel_repair_prompt(
                 target_kernel_name=target_k,

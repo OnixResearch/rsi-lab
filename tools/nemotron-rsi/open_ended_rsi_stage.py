@@ -45,7 +45,7 @@ REPO_ROOT = _THIS_DIR.parents[1]
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
 DEFAULT_ENVLAB_BIN = str(Path.home() / ".local" / "bin" / "environment-lab")
 DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champion_state.json"
-DEFAULT_OPEN_ENDED_MAX_TOKENS = 6144
+DEFAULT_OPEN_ENDED_MAX_TOKENS = 8192
 
 
 def resolve_open_ended_max_tokens(override: int | None = None) -> int:
@@ -982,7 +982,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
 
             # Execute live self-hosted `meta_sb.plan_repair_schedule` for `use_meta` Noble tasks!
             last_err = err0
-            turn0_code = _extract_task_code(task, g0.text)
+            turn0_code = _extract_task_code(task, g0.text)[:4000]
             last_code = turn0_code
             anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08)
             n_turns = min(6, policy.repair_turns)
@@ -1000,6 +1000,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     if turn > 1:
                         live_fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
                         fb_m = f"{fb_m}\nLatest verifier error (turn {turn - 1}): {last_err[:240]}\n{live_fb}"
+                    fb_m = fb_m[:4000]
                     if mode_m == "rewrite_from_spec":
                         rep_prompt = (
                             f"{prompt}\n\n--- Meta Rewrite Turn {turn} ---\n"
@@ -1007,7 +1008,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             f"bug-free solution directly from SPEC and the public examples.\n{fb_m}"
                         )
                     else:
-                        rep_prompt = f"{prompt}\n\nPrevious code:\n```{fence}\n{last_code}\n```\n\n{fb_m}"
+                        rep_prompt = f"{prompt}\n\nPrevious code:\n```{fence}\n{last_code[:4000]}\n```\n\n{fb_m}"
                 else:
                     turn_temp = anneal_temps[min(turn - 1, len(anneal_temps) - 1)]
                     if turn in (3, 5):
@@ -1056,7 +1057,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "repair_turns_used": turn,
                         },
                     )
-                last_code = _extract_task_code(task, gr.text)
+                last_code = _extract_task_code(task, gr.text)[:4000]
                 last_err = errr
             return idx, tid, False, False, None
 
@@ -1295,8 +1296,10 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             "history_len": len(st.history),
         }
     )
+    min_steps_env = os.environ.get("RSI_MIN_TRAIN_STEPS", "").strip()
+    min_steps_floor = max(7, min(12, int(min_steps_env))) if min_steps_env.isdigit() else 7
     eff_lr = max(float(meta_recipe["learning_rate"]), float(policy.train_lr), 1.8e-4)
-    eff_steps = max(int(meta_recipe["max_steps"]), int(policy.train_steps), 7)
+    eff_steps = max(int(meta_recipe["max_steps"]), int(policy.train_steps), min_steps_floor)
     eff_epochs = max(float(meta_recipe["max_epochs"]), 3.0)
     eff_ga = max(int(meta_recipe["grad_accum"]), 2)
     eff_kl = float(meta_recipe["kl_beta"])

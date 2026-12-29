@@ -15,7 +15,7 @@
 #        - `q16_gemv_relu` (fixed-point GEMV+ReLU Gen-0 -> Gen-1)
 #        - `evidence_tlv_crc` (TLV CRC Gen-0 -> Gen-1)
 #   2. Object-Level Open-Ended Weight RSI executed BY `M_{t+1}` across Sparks 1/2/3:
-#        - Unified `6144` decode cap (eliminating ep25 `4096` truncation on hard Noble kernels)
+#        - Unified `8192` decode cap (eliminating ep27 `6144` tail truncation on hard Noble kernels)
 #        - 2-Spark frontier proposal + Colab Pro Iroh CA gossip pool + `data-lab audit-frontier-novelty`
 #        - 2-Spark search executing `M_{t+1}.plan_repair_schedule` + `select_and_weight_sft`
 #        - Spark 2 `--network none` consolidation governed by `M_{t+1}.plan_training_recipe`
