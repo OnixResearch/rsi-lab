@@ -410,6 +410,23 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         dev_diag["last_frontier_parent_wl"] = f"{last.frontier_parent_wins}W:{last.frontier_parent_losses}L"
         dev_diag["last_frontier_frozen_wl"] = f"{last.frontier_frozen_wins}W:{last.frontier_frozen_losses}L"
 
+    # Inject compact, strictly aggregate Mneme epistemic brief (ALBI Horn rules + Pearl causal confounds + VOI)
+    # when available (ZERO VAL/EVAL trajectory rows!).
+    try:
+        import mneme_epistemic_bridge as meb
+
+        brief_env = os.environ.get("RSI_MNEME_EPISTEMIC_BRIEF", "").strip()
+        brief_path = (
+            Path(brief_env)
+            if brief_env
+            else (Path(__file__).resolve().parents[2] / ".runtime" / "mneme-epistemic-audit" / "epistemic_brief.json")
+        )
+        ep_brief = meb.load_epistemic_brief_for_meta(brief_path)
+        if ep_brief:
+            dev_diag["mneme_epistemic_brief"] = ep_brief
+    except Exception:
+        pass
+
     target_k = str(args.target_kernel).strip() if args.target_kernel else None
     target_k_src, target_k_meta = load_incumbent_kernel_source(target_k, ca_state_dir=ca_sd) if target_k else (None, {})
     target_k_base_sha = _normalize_kernel_source_sha256(target_k_src) if target_k_src else None

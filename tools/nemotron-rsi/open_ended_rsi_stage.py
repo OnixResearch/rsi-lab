@@ -997,9 +997,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     mode_m = str(step_m.get("mode", "patch"))
                     turn_temp = float(step_m.get("temperature", anneal_temps[min(turn - 1, len(anneal_temps) - 1)]))
                     fb_m = str(step_m.get("feedback", ""))
-                    if turn > 1:
-                        live_fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
-                        fb_m = f"{fb_m}\nLatest verifier error (turn {turn - 1}): {last_err[:240]}\n{live_fb}"
+                    live_fb = meta_sb.build_repair_feedback(prompt, last_code, last_err, turn)
+                    fb_m = f"Latest verifier error (turn {turn - 1}): {last_err[:360]}\n{fb_m[:1600]}\n{live_fb}"
                     fb_m = fb_m[:4000]
                     if mode_m == "rewrite_from_spec":
                         rep_prompt = (
@@ -1248,7 +1247,11 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
 
     fallback_parent_name = chosen_parent_name or (st.adapter_registry[-1].adapter_name if st.adapter_registry else None)
     job_specs: list[tuple[str, Path, str | None, bool, str | None]] = []
-    cluster_specialist_mode = len(g_slot_buckets) >= 2
+    # Symmetric per-cluster specialist mode whenever >= 1 new slot qualifies (`>= 2` rows) on pure-Noble
+    # frontiers (or >= 2 slots in multidomain mode), preventing 1-row orphan slots from polluting a
+    # specialist's clean cluster rows (Mneme ALBI Rule #1: beats_frozen(X) :- has_cluster_specialist(X)).
+    multidomain_dual = len(noble_g_rows) >= 2 and len(py_g_rows) >= 2
+    cluster_specialist_mode = len(g_slot_buckets) >= (2 if multidomain_dual else 1)
     if cluster_specialist_mode:
         for slot_id in sorted(g_slot_buckets.keys()):
             sp_path = ws / f"sft_g_next_s{slot_id}.jsonl"
@@ -1257,7 +1260,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             sp_parent_path = avail_map.get(sp_parent_name) if sp_parent_name else parent_init
             eff_parent_name = sp_parent_name if (sp_parent_name and sp_parent_name in avail_map) else fallback_parent_name
             job_specs.append((f"g{next_gen}_{epoch_id}_s{slot_id}", sp_path, sp_parent_path, False, eff_parent_name))
-    elif len(noble_g_rows) >= 2 and len(py_g_rows) >= 2:
+    elif multidomain_dual:
         noble_sft_path = ws / "sft_g_next_noble.jsonl"
         py_sft_path = ws / "sft_g_next_python.jsonl"
         _write_jsonl(noble_sft_path, noble_g_rows)
@@ -1267,8 +1270,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     else:
         job_specs.append((f"g{next_gen}_{epoch_id}", ws / "sft_g_next.jsonl", parent_init, False, chosen_parent_name))
 
-    # Matched-budget symmetric per-cluster specialists for `frozen_G0` whenever >= 2 frozen slots qualify!
-    if len(f_slot_buckets) >= 2:
+    # Matched-budget symmetric per-cluster specialists for `frozen_G0` under the EXACT same threshold!
+    if len(f_slot_buckets) >= (2 if multidomain_dual else 1):
         for slot_id in sorted(f_slot_buckets.keys()):
             fp_path = ws / f"sft_frozen_s{slot_id}.jsonl"
             _write_jsonl(fp_path, f_slot_buckets[slot_id])

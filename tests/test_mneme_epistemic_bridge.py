@@ -183,6 +183,46 @@ class TestMnemeEpistemicBridge(unittest.TestCase):
         parsed = json.loads(chk.stdout)
         self.assertTrue(parsed["consistent"])
 
+    def test_load_epistemic_brief_for_meta_and_ep32_invariants(self) -> None:
+        brief_path = self.td / "epistemic_brief.json"
+        brief_path.write_text(
+            json.dumps(
+                {
+                    "ingest": {"ingested": 12},
+                    "albi_rules": {
+                        "proposedRules": [
+                            {
+                                "head": {"predicate": "beats_frozen"},
+                                "body": [{"atom": {"predicate": "has_cluster_specialist"}, "polarity": "positive"}],
+                                "receipt": {"positiveCoveragePpm": 500000, "negativeFalsified": 0},
+                            }
+                        ]
+                    },
+                    "causal": {
+                        "reports": [
+                            {
+                                "epoch": "meta_epoch_028",
+                                "openBackdoorPaths": [{"rendered": "warm_start_g2 <- dev_repair_yield -> slot_cardinality -> eval_pass"}],
+                            }
+                        ]
+                    },
+                    "voi_plan": {"rankedExperiments": [{"experimentId": "equalize_dev_repair_budget_g2_vs_frozen"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        brief = meb.load_epistemic_brief_for_meta(brief_path)
+        self.assertEqual(brief["mneme_ingested_epochs"], 12)
+        self.assertIn("beats_frozen(X0) :- has_cluster_specialist(X0)", brief["albi_rules"][0])
+        self.assertEqual(brief["top_voi_intervention"], "equalize_dev_repair_budget_g2_vs_frozen")
+        self.assertEqual(len(brief["causal_confounds"]), 1)
+
+        # Verify ep32 Turn-1 verifier error injection & symmetric >=1 cluster specialist threshold
+        rsi_src = (ROOT / "tools" / "nemotron-rsi" / "open_ended_rsi_stage.py").read_text(encoding="utf-8")
+        self.assertNotIn("if turn > 1:\n                        live_fb = meta_sb.build_repair_feedback", rsi_src)
+        self.assertIn("cluster_specialist_mode = len(g_slot_buckets) >= (2 if multidomain_dual else 1)", rsi_src)
+        self.assertIn("if len(f_slot_buckets) >= (2 if multidomain_dual else 1):", rsi_src)
+
 
 if __name__ == "__main__":
     unittest.main()

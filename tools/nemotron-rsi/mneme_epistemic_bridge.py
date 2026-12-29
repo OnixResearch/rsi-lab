@@ -891,6 +891,56 @@ RSI_OPERATIONAL_PLAYBOOKS: tuple[dict[str, Any], ...] = (
 )
 
 
+def load_epistemic_brief_for_meta(
+    brief_path: pathlib.Path,
+    *,
+    max_rules: int = 4,
+) -> dict[str, Any]:
+    """Return a compact, strictly aggregate Mneme epistemic brief for `M_t` meta-mutation.
+
+    Contains ONLY symbolic ALBI rules, Pearl causal confound status, and VOI top-1
+    recommendation — ZERO VAL/EVAL/lockbox trajectory rows.
+    """
+    if not brief_path.is_file():
+        return {}
+    try:
+        raw = json.loads(brief_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    albi = raw.get("albi_rules") or {}
+    rules_out: list[str] = []
+    for r in (albi.get("proposedRules") or [])[: max(1, int(max_rules))]:
+        head = r.get("head") or {}
+        h_pred = str(head.get("predicate", "target"))
+        body_parts = []
+        for lit in r.get("body") or []:
+            atom = lit.get("atom") or {}
+            pol = "" if lit.get("polarity", "positive") == "positive" else "not "
+            body_parts.append(f"{pol}{atom.get('predicate', '?')}(X0)")
+        rec = r.get("receipt") or {}
+        cov = int(rec.get("positiveCoveragePpm", 0)) / 10000.0
+        fals = int(rec.get("negativeFalsified", 0))
+        rules_out.append(f"{h_pred}(X0) :- {', '.join(body_parts)} [cov={cov:.0f}%, fals={fals}]")
+
+    causal_notes: list[str] = []
+    for rep in (raw.get("causal") or {}).get("reports") or []:
+        paths = rep.get("openBackdoorPaths") or []
+        if paths:
+            causal_notes.append(f"{rep.get('epoch')}: {paths[0].get('rendered', 'confounded')}")
+
+    voi_ranked = (raw.get("voi_plan") or {}).get("rankedExperiments") or []
+    top_voi = voi_ranked[0].get("experimentId") if voi_ranked else None
+
+    return {
+        "mneme_ingested_epochs": int((raw.get("ingest") or {}).get("ingested", 0)),
+        "albi_rules": rules_out,
+        "causal_confounds": causal_notes[-3:],
+        "top_voi_intervention": top_voi,
+    }
+
+
 def _load_history_map(evidence_root: pathlib.Path) -> dict[str, dict[str, Any]]:
     cs_path = evidence_root / "champion_state.json"
     if not cs_path.is_file():
