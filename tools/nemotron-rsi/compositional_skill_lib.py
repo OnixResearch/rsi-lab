@@ -14,7 +14,217 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import hashlib
+import json
+from pathlib import Path
+import re
 from typing import Any, Mapping, Sequence
+
+
+FORBIDDEN_REPLAY_TOKENS: tuple[str, ...] = ("eval", "val", "lockbox", "heldout", "anchor")
+
+# Domain-discriminating Noble v3 systems-kernel idiom detectors (pure FCIS).
+# Deliberately excludes universal Noble boilerplate (`P_A`, `P_B`, `for i in 0..`, `@pre`) so
+# orthogonal domains remain strictly gated to `cold_g0` instead of false-blending!
+_STRUCTURAL_IDIOM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ct_branchless_mask", re.compile(r"wrapping_sub\s*\(|@ct|constant[- ]time|branchless|hit_mask|eq_bit", re.I)),
+    ("wrapping_mul_fold", re.compile(r"wrapping_mul|rolling|keyed.*fold|mac|digest|sponge", re.I)),
+    ("stride_unpack", re.compile(r"stride|tlv|wire[- _]?frame|record.*unpack|payload.*tag|& 60u?64?", re.I)),
+    ("saturating_clamp", re.compile(r"saturat|clamp|q8\.8|q16|fixed[- ]point|dsp|biquad|fir\b", re.I)),
+    ("bitvec_probe", re.compile(r"bitvec|bitmap|bitset|>> 3u?64?|& 7u?64?|membership|bloom|popcount", re.I)),
+    ("token_bucket", re.compile(r"token[- _]?bucket|credit|debit|priority[- _]?queue|sched|graph[- _]?queue", re.I)),
+    ("wal_checksum", re.compile(r"\bwal\b|journal|ledger|crc|checksum|atomic[- _]?wal|commit[- _]?log", re.I)),
+)
+
+
+def extract_noble_structural_features(text: str) -> frozenset[str]:
+    """Pure-FCIS structural Noble v3 operator/idiom signature extractor."""
+    if not text:
+        return frozenset()
+    hits = [name for name, pat in _STRUCTURAL_IDIOM_PATTERNS if pat.search(text)]
+    return frozenset(hits)
+
+
+def structural_jaccard_similarity(a: frozenset[str], b: frozenset[str]) -> float:
+    """Jaccard similarity over extracted Noble structural idiom sets (`0.0` if either empty)."""
+    if not a or not b:
+        return 0.0
+    union = len(a | b)
+    return float(len(a & b)) / float(union) if union > 0 else 0.0
+
+
+def rank_goldilocks_families(
+    family_probes: Sequence[Mapping[str, Any]],
+    *,
+    max_select: int = 3,
+    target_rate: float = 0.40,
+) -> list[dict[str, Any]]:
+    """Rank DEV-probed candidate families to maximize Goldilocks solvability (`0 < turn0_rate < 1`)
+    and cross-domain diversity BEFORE emitting held-out EVAL splits.
+
+    Scoring tiers (strictly deterministic):
+      - Tier 3 (ideal Goldilocks): `0 < turn0_hits < probe_total` — closest to `target_rate` wins.
+      - Tier 2 (challenging, non-trivial): `turn0_hits == 0` with non-zero partial/syntax progress.
+      - Tier 1 (hard `0/N`): `turn0_hits == 0`.
+      - Tier 0 (saturated/trivial): `turn0_hits >= probe_total`.
+    """
+    if not family_probes:
+        return []
+    scored: list[dict[str, Any]] = []
+    for idx, p in enumerate(family_probes):
+        total = max(1, int(p.get("probe_total", 1)))
+        hits = max(0, min(total, int(p.get("turn0_hits", 0))))
+        rate = float(hits) / float(total)
+        compile_ok = int(p.get("compile_ok_count", hits))
+        if 0 < hits < total:
+            tier = 3
+            proximity = 1.0 - abs(rate - float(target_rate))
+        elif hits == 0 and compile_ok > 0:
+            tier = 2
+            proximity = float(compile_ok) / float(total)
+        elif hits == 0:
+            tier = 1
+            proximity = 0.0
+        else:
+            tier = 0
+            proximity = 0.0
+        entry = dict(p)
+        entry["probe_index"] = int(p.get("probe_index", idx))
+        entry["turn0_rate"] = round(rate, 4)
+        entry["goldilocks_tier"] = tier
+        entry["goldilocks_score"] = round(float(tier) * 10.0 + proximity, 6)
+        scored.append(entry)
+
+    # First pass: greedy domain-diverse selection among highest-scoring families; then fill remaining slots.
+    ordered = sorted(
+        scored,
+        key=lambda e: (-float(e["goldilocks_score"]), int(e["probe_index"])),
+    )
+    want = max(1, int(max_select))
+    chosen: list[dict[str, Any]] = []
+    used_indices: set[int] = set()
+    seen_domains: set[str] = set()
+    for item in ordered:
+        if len(chosen) >= want:
+            break
+        dom = str(item.get("domain") or "unknown")
+        if dom not in seen_domains:
+            chosen.append(item)
+            used_indices.add(int(item["probe_index"]))
+            seen_domains.add(dom)
+    for item in ordered:
+        if len(chosen) >= want:
+            break
+        if int(item["probe_index"]) not in used_indices:
+            chosen.append(item)
+            used_indices.add(int(item["probe_index"]))
+    return chosen
+
+
+def curate_dev_skill_replay_rows(
+    epoch_dirs: Sequence[Path],
+    *,
+    current_epoch_index: int,
+    current_family_ids: set[str] | frozenset[str] = frozenset(),
+    current_spec_sha256s: set[str] | frozenset[str] = frozenset(),
+    target_domain: str = "",
+    target_features: frozenset[str] = frozenset(),
+    max_rows: int = 4,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Curate up to `max_rows` verified DEV-only prior-epoch skill rows for `G_next` lineage replay.
+
+    STRICT HYGIENE INVARIANTS (fail-closed):
+      - Reads ONLY `sft_g_next.jsonl` from prior epochs (`epoch_index < current_epoch_index`).
+      - Refuses any path, split, or task_id containing `eval`, `val`, `lockbox`, `heldout`, or `anchor`.
+      - Excludes 100% of current-epoch `family_id` and `spec_sha256` overlap.
+    """
+    candidates: list[tuple[float, int, dict[str, Any]]] = []
+    seen_tids: set[str] = set()
+    seen_comp_shas: set[str] = set()
+    scanned_epochs = 0
+
+    for ep_dir in sorted(epoch_dirs, key=lambda p: p.name, reverse=True):
+        ep_p = Path(ep_dir)
+        sft_path = ep_p / "sft_g_next.jsonl"
+        resolved_parts = [part.lower() for part in sft_path.resolve().parts]
+        if any(tok in part for part in resolved_parts for tok in FORBIDDEN_REPLAY_TOKENS):
+            raise RuntimeError(f"E_SKILL_REPLAY_FORBIDDEN_PATH: {sft_path}")
+        if not sft_path.is_file():
+            continue
+        plan_path = ep_p / "epoch_plan.json"
+        ep_idx = -1
+        if plan_path.is_file():
+            try:
+                ep_idx = int(json.loads(plan_path.read_text(encoding="utf-8")).get("epoch_index", -1))
+            except (OSError, ValueError, TypeError):
+                ep_idx = -1
+        if ep_idx >= int(current_epoch_index) and int(current_epoch_index) > 0:
+            continue
+        scanned_epochs += 1
+        for raw in sft_path.read_text(encoding="utf-8").splitlines():
+            if not raw.strip():
+                continue
+            row = json.loads(raw)
+            row_split = str(row.get("split", "dev")).strip().lower()
+            if any(tok in row_split for tok in FORBIDDEN_REPLAY_TOKENS):
+                raise RuntimeError(f"E_SKILL_REPLAY_FORBIDDEN_SPLIT: {row_split!r}")
+            tid = str(row.get("task_id") or "").strip()
+            if any(tok in tid.lower() for tok in ("_eval_", "_val_", "lockbox", "heldout", "anchor")):
+                raise RuntimeError(f"E_SKILL_REPLAY_FORBIDDEN_TASK_ID: {tid!r}")
+            if str(row.get("modality", "noble_v3")).strip().lower() not in ("noble", "noble_v3"):
+                continue
+            fam_id = str(row.get("family_id") or "").strip()
+            if fam_id and fam_id in current_family_ids:
+                continue
+            prompt_txt = str(row.get("prompt") or "")
+            comp_txt = str(row.get("completion") or "")
+            if not tid or not prompt_txt or not comp_txt:
+                continue
+            spec_sha = str(
+                row.get("spec_sha256")
+                or hashlib.sha256(prompt_txt.encode("utf-8")).hexdigest()
+            )
+            if spec_sha in current_spec_sha256s:
+                continue
+            comp_sha = hashlib.sha256(comp_txt.encode("utf-8")).hexdigest()[:16]
+            if tid in seen_tids or comp_sha in seen_comp_shas:
+                continue
+            seen_tids.add(tid)
+            seen_comp_shas.add(comp_sha)
+
+            row_feats = extract_noble_structural_features(prompt_txt + "\n" + comp_txt)
+            sim = structural_jaccard_similarity(target_features, row_feats) if target_features else 0.0
+            dom_bonus = 0.5 if (target_domain and target_domain in (fam_id + " " + tid + " " + prompt_txt).lower()) else 0.0
+            fix_bonus = 0.35 if bool(row.get("is_fix", False)) else 0.0
+            score = round(sim + dom_bonus + fix_bonus, 6)
+            clean_row = {
+                "record_id": f"replay_{ep_p.name}_{tid}",
+                "task_id": tid,
+                "family_id": fam_id or tid,
+                "modality": "noble_v3",
+                "prompt": prompt_txt,
+                "completion": comp_txt,
+                "is_fix": bool(row.get("is_fix", False)),
+                "is_skill_replay": True,
+                "source_epoch": ep_p.name,
+            }
+            if row.get("turn0_rejected"):
+                clean_row["turn0_rejected"] = str(row["turn0_rejected"])
+            if row.get("orpo_rejected"):
+                clean_row["orpo_rejected"] = str(row["orpo_rejected"])
+            candidates.append((score, ep_idx, clean_row))
+
+    candidates.sort(key=lambda item: (-item[0], -item[1], item[2]["task_id"]))
+    selected = [item[2] for item in candidates[: max(0, int(max_rows))]]
+    manifest = {
+        "schema": "rsi-lab.dev-skill-replay.v1",
+        "source_split": "DEV_ONLY",
+        "val_eval_lockbox_overlap": 0,
+        "scanned_prior_epochs": scanned_epochs,
+        "candidate_pool": len(candidates),
+        "selected_count": len(selected),
+        "source_epochs": sorted({str(r.get("source_epoch", "")) for r in selected}),
+    }
+    return selected, manifest
 
 
 @dataclass(frozen=True)
@@ -161,19 +371,35 @@ def plan_hierarchical_warmstart_blend(
     second_min_cos: float = 0.25,
     max_parents: int = 2,
     temperature: float = 0.15,
+    use_structural_sim: bool = False,
+    prior_slot_features: Mapping[int, frozenset[str]] | None = None,
+    structural_weight: float = 0.40,
 ) -> HierarchicalWarmstartPlan:
     """Compute similarity-gated single-parent or 2-parent hierarchical LoRA warm-start weights.
 
     - If highest mean cosine across prior slots < `min_cos`: returns `cold_g0` (`parents=()`),
       preventing negative KL transfer on orthogonal domains.
+    - When `use_structural_sim=True`, blends router lexical cosine `(1 - structural_weight)` with
+      Noble AST/operator-signature Jaccard `structural_weight` so compositional Tier-3 clusters
+      align with both constituent prior specialists.
     - If `max_parents >= 2` and a second distinct prior adapter also clears `second_min_cos`:
       returns softmax-normalized blend weights `(w1, w2)` (`w1 + w2 == 1.0`, `w1 >= w2`) for
-      additive LoRA warm-start composition across both prior skills!
+      exact SVD rank-`r` hierarchical LoRA composition across both prior skills!
     """
     import math
 
     if not cluster_rows or prior_k <= 0 or not avail_map:
         return HierarchicalWarmstartPlan(mode="cold_g0", parents=(), top_cosine=0.0)
+
+    w_struct = max(0.0, min(0.8, float(structural_weight))) if use_structural_sim else 0.0
+    slot_feats_map: dict[int, frozenset[str]] = {}
+    if use_structural_sim:
+        if prior_slot_features:
+            slot_feats_map = {int(k): frozenset(v) for k, v in prior_slot_features.items()}
+        elif hasattr(exp_router, "centroids"):
+            for ps in range(min(int(prior_k), len(exp_router.centroids))):
+                c_terms = " ".join(str(k) for k in exp_router.centroids[ps].keys())
+                slot_feats_map[ps] = extract_noble_structural_features(c_terms)
 
     slot_sums: dict[int, float] = {}
     slot_counts: dict[int, int] = {}
@@ -181,11 +407,20 @@ def plan_hierarchical_warmstart_blend(
         tid = str(row.get("task_id", ""))
         prompt = raw_prompt_by_tid.get(tid, str(row.get("prompt", "")))
         scores = exp_router.raw_scores(prompt)
+        row_feats = (
+            extract_noble_structural_features(prompt + "\n" + str(row.get("completion", "")))
+            if use_structural_sim
+            else frozenset()
+        )
         for ps in range(min(int(prior_k), len(scores))):
             ad_name = parent_adapter_names.get(ps)
             if not ad_name or ad_name == "base_model" or ad_name not in avail_map:
                 continue
             sim = float(scores[ps])
+            if use_structural_sim and w_struct > 0.0:
+                p_feats = slot_feats_map.get(ps, frozenset())
+                s_sim = structural_jaccard_similarity(row_feats, p_feats)
+                sim = (1.0 - w_struct) * sim + w_struct * s_sim
             slot_sums[ps] = slot_sums.get(ps, 0.0) + sim
             slot_counts[ps] = slot_counts.get(ps, 0) + 1
 
@@ -208,9 +443,10 @@ def plan_hierarchical_warmstart_blend(
         return HierarchicalWarmstartPlan(mode="cold_g0", parents=(), top_cosine=round(top_cos, 6))
 
     selected: list[tuple[str, float]] = [(top_ad, top_cos)]
+    sec_thresh = float(second_min_cos) if use_structural_sim else max(float(min_cos), float(second_min_cos))
     if int(max_parents) >= 2 and len(ranked) >= 2:
         for ad, cos in ranked[1 : int(max_parents)]:
-            if cos >= max(float(min_cos), float(second_min_cos)):
+            if cos >= sec_thresh:
                 selected.append((ad, cos))
 
     if len(selected) == 1:

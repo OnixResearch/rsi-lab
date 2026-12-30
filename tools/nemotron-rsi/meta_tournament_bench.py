@@ -129,14 +129,30 @@ def curate_dev_hard_miss_bench(
     per_domain: dict[str, int] = {}
 
     # Newest epochs first so the meta-bench tracks the live evolving frontier!
+    # Pass 1 per epoch: prioritize proven DEV Turn-0 misses (`is_fix=True` in DEV SFT logs) and
+    # enforce <= 1 task per `family_id` so the 24-task bench spans maximum independent families!
     for ep_dir in reversed(list(epoch_dirs)):
-        dev_path = Path(ep_dir) / "frontier_dev.jsonl"
+        ep_p = Path(ep_dir)
+        dev_path = ep_p / "frontier_dev.jsonl"
         resolved_parts = [part.lower() for part in dev_path.resolve().parts]
         if any(tok in part for part in resolved_parts for tok in FORBIDDEN_BENCH_PATH_TOKENS):
             raise RuntimeError(f"E_META_BENCH_FORBIDDEN_PATH: {dev_path}")
         if not dev_path.is_file():
             continue
-        taken_ep = 0
+        proven_miss_tids: set[str] = set()
+        for sft_name in ("sft_g_next.jsonl", "sft_frozen.jsonl"):
+            sp = ep_p / sft_name
+            if sp.is_file():
+                for sl in sp.read_text(encoding="utf-8").splitlines():
+                    if not sl.strip():
+                        continue
+                    try:
+                        srow = json.loads(sl)
+                        if bool(srow.get("is_fix", False)) and srow.get("task_id"):
+                            proven_miss_tids.add(str(srow["task_id"]).strip())
+                    except (ValueError, TypeError):
+                        pass
+        ep_rows: list[dict[str, Any]] = []
         for raw in dev_path.read_text(encoding="utf-8").splitlines():
             if not raw.strip():
                 continue
@@ -149,17 +165,46 @@ def curate_dev_hard_miss_bench(
             tid = str(row.get("task_id") or "").strip()
             if any(tok in tid.lower() for tok in ("_eval_", "_val_", "lockbox", "heldout", "anchor")):
                 raise RuntimeError(f"E_META_BENCH_FORBIDDEN_TASK_ID: {tid!r}")
+            if tid:
+                ep_rows.append(row)
+        # Prioritize proven DEV Turn-0 misses first, preserving deterministic order within ties
+        ep_rows.sort(key=lambda r: (0 if str(r.get("task_id", "")).strip() in proven_miss_tids else 1))
+        taken_ep = 0
+        seen_fams_ep: set[str] = set()
+        deferred: list[dict[str, Any]] = []
+        for row in ep_rows:
+            tid = str(row.get("task_id") or "").strip()
             spec_sha = str(row.get("spec_sha256") or hashlib.sha256(str(row.get("prompt", "")).encode("utf-8")).hexdigest()[:16])
-            if not tid or tid in seen_ids or spec_sha in seen_specs:
+            if tid in seen_ids or spec_sha in seen_specs:
+                continue
+            fam = str(row.get("family_id") or "").strip()
+            if fam and fam in seen_fams_ep:
+                deferred.append(row)
                 continue
             seen_ids.add(tid)
             seen_specs.add(spec_sha)
+            if fam:
+                seen_fams_ep.add(fam)
             dom = str(row.get("domain") or "unknown")
             per_domain[dom] = per_domain.get(dom, 0) + 1
             selected.append(row)
             taken_ep += 1
             if taken_ep >= int(max_per_epoch) or len(selected) >= int(max_tasks):
                 break
+        if taken_ep < int(max_per_epoch) and len(selected) < int(max_tasks):
+            for row in deferred:
+                tid = str(row.get("task_id") or "").strip()
+                spec_sha = str(row.get("spec_sha256") or hashlib.sha256(str(row.get("prompt", "")).encode("utf-8")).hexdigest()[:16])
+                if tid in seen_ids or spec_sha in seen_specs:
+                    continue
+                seen_ids.add(tid)
+                seen_specs.add(spec_sha)
+                dom = str(row.get("domain") or "unknown")
+                per_domain[dom] = per_domain.get(dom, 0) + 1
+                selected.append(row)
+                taken_ep += 1
+                if taken_ep >= int(max_per_epoch) or len(selected) >= int(max_tasks):
+                    break
         if len(selected) >= int(max_tasks):
             break
 

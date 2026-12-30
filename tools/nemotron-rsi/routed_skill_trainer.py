@@ -163,6 +163,7 @@ def build_cluster_schedule(
     seed: int = 20261206,
     placebo_shuffled: bool = False,
     preserve_replay_order: bool = False,
+    replay_every_n_steps: int = 1,
 ) -> tuple[list[list[Mapping[str, Any]]], float]:
     """Build deterministic 50% recovered-miss / 50% in-cluster-replay micro-batch schedule.
 
@@ -203,11 +204,13 @@ def build_cluster_schedule(
     pi = 0
     ri = 0
     eff_accum = max(1, grad_accum)
+    rep_stride = max(1, int(replay_every_n_steps))
     for step_idx in range(exact_steps):
         mb: list[Mapping[str, Any]] = []
+        use_rep_this_step = has_rep and (step_idx % rep_stride == (rep_stride - 1))
         if eff_accum == 1:
             # Fix #575 Blocker 1b: alternate positive/replay across steps when grad_accum == 1!
-            if has_rep and (step_idx % 2 == 1):
+            if has_rep and (step_idx % max(2, rep_stride) == 1):
                 mb.append(pool_rep[ri % len(pool_rep)])
                 ri += 1
             else:
@@ -215,7 +218,7 @@ def build_cluster_schedule(
                 pi += 1
         else:
             for slot in range(eff_accum):
-                if slot % 2 == 0:
+                if slot % 2 == 0 or not use_rep_this_step:
                     mb.append(pool_pos[pi % len(pool_pos)])
                     pi += 1
                 else:
@@ -654,6 +657,8 @@ class _ResidentTrainerSession:
         kl_anchor_init_adapter = bool(manifest.get("kl_anchor_init_adapter", False))
         orpo_lambda = max(0.0, float(manifest.get("orpo_lambda", 0.0)))
         orpo_beta = max(0.01, float(manifest.get("orpo_beta", 0.15)))
+        orpo_diff_mask = bool(manifest.get("orpo_diff_mask", False))
+        orpo_fast_2pass = bool(manifest.get("orpo_fast_2pass", True))
         surprise_alpha = float(manifest.get("surprise_weight_alpha", 0.0))
         surprise_floor = float(manifest.get("surprise_weight_floor", 0.25))
         surprise_cap = float(manifest.get("surprise_weight_cap", 4.0))
@@ -671,9 +676,10 @@ class _ResidentTrainerSession:
                 f"Invalid repair_diff_weight bounds: diff={repair_diff_weight}, ctx={repair_context_weight}, bp={repair_boilerplate_weight}",
             )
         diff_mask_fn = None
-        if repair_diff_weight > 1.0:
+        if repair_diff_weight > 1.0 or orpo_diff_mask:
             from repair_diff_distill import compute_token_diff_weights as diff_mask_fn
         diff_weight_cache: dict[tuple[str, str], Any] = {}
+        rej_token_cache: dict[tuple[str, str], tuple[Any, int] | None] = {}
         grad_accum = int(manifest.get("grad_accum", 2))
         max_seq_len = int(manifest.get("max_seq_len", 4096))
         fail_on_truncate = bool(manifest.get("fail_on_truncate", True))
@@ -740,13 +746,15 @@ class _ResidentTrainerSession:
             req_steps = int(job.get("max_steps", 20))
             job_lr = float(job.get("learning_rate", lr))
             unique_ids = {str(r.get("task_id", i)) for i, r in enumerate(pos_rows + rep_rows)}
+            cap_by_pos_only = bool(job.get("cap_steps_by_pos_only", False))
+            pos_unique_ids = {str(r.get("task_id", i)) for i, r in enumerate(pos_rows)}
             eff_steps = compute_dynamic_step_cap(
                 requested_steps=req_steps,
-                n_unique_samples=len(unique_ids),
+                n_unique_samples=len(pos_unique_ids) if cap_by_pos_only else len(unique_ids),
                 grad_accum=grad_accum,
                 max_epochs=max_epochs,
                 n_pos_samples=len(pos_rows),
-                has_replay=len(rep_rows) > 0,
+                has_replay=False if cap_by_pos_only else (len(rep_rows) > 0),
             )
             if not pos_rows or eff_steps <= 0:
                 job_receipts.append({"adapter_name": job_name, "skipped": True, "reason": "no_positive_samples"})
@@ -770,6 +778,7 @@ class _ResidentTrainerSession:
                 seed=seed,
                 placebo_shuffled=placebo_shuf,
                 preserve_replay_order=bool(job.get("preserve_replay_order", False)),
+                replay_every_n_steps=int(job.get("replay_every_n_steps", 1)),
             )
 
             use_init_kl_anchor = bool(kl_anchor_init_adapter and (init_dir_raw or blend_digest))
@@ -822,39 +831,115 @@ class _ResidentTrainerSession:
                     if cached is None:
                         continue
                     full_ids_cpu, p_len, lp_ref_cpu = cached
+                    # Phase A1 (100x RSI v2): Exact 2-Pass Fast LoRA-Grad-Buffer ORPO + optional diff-masked margin.
+                    # Computes `rejected` ONCE via `torch.autograd.grad(..., lora_params)` (6.8 MB LoRA grads,
+                    # zero interference with accumulated microbatch `p.grad`, 1x peak VRAM, ~33% faster than 3-pass!).
+                    orpo_rej_text = str(rec.get("orpo_rejected") or rec.get("turn0_rejected") or "").strip()
+                    if orpo_rej_text and c_text.lstrip().startswith("```") and not orpo_rej_text.startswith("```"):
+                        fence_lang = c_text.lstrip().splitlines()[0].strip()[3:].strip() or "rust"
+                        orpo_rej_text = f"```{fence_lang}\n{orpo_rej_text}\n```"
+
+                    rej_orpo_grads: tuple[Any, ...] | None = None
+                    rej_orpo_val: float | None = None
+                    rej_ids_cpu_cached: Any = None
+                    rej_p_len_cached: int = 0
+                    if orpo_lambda > 0.0 and not placebo_shuf and orpo_rej_text and orpo_rej_text != c_text.strip():
+                        rk = (p_text, orpo_rej_text)
+                        if rk not in rej_token_cache:
+                            r_ids, r_plen = tokenize_training_pair(
+                                self.tokenizer,
+                                p_text,
+                                orpo_rej_text,
+                                max_seq_len=max_seq_len,
+                                model_arch=model_arch,
+                                system_prompt=system_prompt,
+                                use_chat_template=use_chat_template,
+                            )
+                            if r_ids.shape[1] >= max_seq_len:
+                                if fail_on_truncate:
+                                    raise RoutedSkillTrainError(
+                                        "VOID_TRAJ_TRUNCATED",
+                                        f"ORPO rejected trajectory length {int(r_ids.shape[1])} >= max_seq_len={max_seq_len}",
+                                    )
+                                rej_token_cache[rk] = None
+                            else:
+                                rej_token_cache[rk] = (r_ids, r_plen)
+                        cached_rej = rej_token_cache[rk]
+                        if cached_rej is not None:
+                            rej_ids_cpu_cached, rej_p_len_cached = cached_rej
+                            if orpo_fast_2pass:
+                                self._set_lora_enabled(True)
+                                rej_ids_dev = rej_ids_cpu_cached.to(self.model.device)
+                                lp_rej = self._seq_logprobs(rej_ids_dev, rej_p_len_cached)
+                                if lp_rej.numel() > 0:
+                                    rej_score = lp_rej.mean()
+                                    if orpo_diff_mask and diff_mask_fn is not None:
+                                        rdk = ("rej_mask", c_text, orpo_rej_text)
+                                        if rdk not in diff_weight_cache:
+                                            comp_ids_m = full_ids_cpu[0, p_len:].tolist()
+                                            rej_ids_m = rej_ids_cpu_cached[0, rej_p_len_cached:].tolist()
+                                            # Swap order so changed/buggy tokens inside `rejected` get upweighted!
+                                            rmask = diff_mask_fn(
+                                                comp_ids_m,
+                                                rej_ids_m,
+                                                diff_weight=max(2.0, repair_diff_weight),
+                                                context_weight=repair_context_weight,
+                                                boilerplate_weight=repair_boilerplate_weight,
+                                                context_radius=2,
+                                                normalize_mean=True,
+                                            )
+                                            diff_weight_cache[rdk] = torch.tensor(rmask.weights, dtype=torch.float32)
+                                        rw_cpu = diff_weight_cache[rdk]
+                                        if rw_cpu.numel() == lp_rej.numel():
+                                            rw = rw_cpu.to(device=lp_rej.device, dtype=lp_rej.dtype).view_as(lp_rej)
+                                            rw = rw / rw.mean().clamp_min(1e-6)
+                                            rej_score = (rw * lp_rej).mean()
+                                    rej_orpo_val = float(rej_score.detach().item())
+                                    rej_orpo_grads = torch.autograd.grad(
+                                        rej_score,
+                                        lora_params,
+                                        retain_graph=False,
+                                        create_graph=False,
+                                        allow_unused=True,
+                                    )
+                                    del rej_score
+                                del lp_rej, rej_ids_dev
+
                     full_ids = full_ids_cpu.to(self.model.device)
                     lp_ref = lp_ref_cpu.to(self.model.device)
                     self._set_lora_enabled(True)
                     lp_cur = self._seq_logprobs(full_ids, p_len)
                     if lp_cur.numel() == 0:
+                        del rej_orpo_grads
                         continue
                     tok_w = None
+                    chosen_diff_w = None
                     if surprise_alpha > 0.0:
                         surp = torch.clamp(-lp_ref.detach(), min=0.0, max=10.0)
                         tok_w = torch.clamp(surprise_floor + surprise_alpha * surp, min=surprise_floor, max=surprise_cap)
                     if diff_mask_fn is not None and not placebo_shuf:
-                        rej_text = str(rec.get("turn0_rejected") or "").strip()
-                        if rej_text:
-                            if c_text.lstrip().startswith("```") and not rej_text.startswith("```"):
-                                rej_text = f"```rust\n{rej_text}\n```"
+                        rej_text = orpo_rej_text
                         if rej_text and rej_text != c_text.strip():
                             dk = (rej_text, c_text)
                             if dk not in diff_weight_cache:
                                 comp_ids = full_ids_cpu[0, p_len:].tolist()
-                                rej_full_ids_cpu, rej_p_len = tokenize_training_pair(
-                                    self.tokenizer,
-                                    p_text,
-                                    rej_text,
-                                    max_seq_len=max_seq_len,
-                                    model_arch=model_arch,
-                                    system_prompt=system_prompt,
-                                    use_chat_template=use_chat_template,
-                                )
-                                rej_ids = rej_full_ids_cpu[0, rej_p_len:].tolist()
+                                if rej_ids_cpu_cached is not None:
+                                    rej_ids = rej_ids_cpu_cached[0, rej_p_len_cached:].tolist()
+                                else:
+                                    rej_full_ids_cpu, rej_p_len = tokenize_training_pair(
+                                        self.tokenizer,
+                                        p_text,
+                                        rej_text,
+                                        max_seq_len=max_seq_len,
+                                        model_arch=model_arch,
+                                        system_prompt=system_prompt,
+                                        use_chat_template=use_chat_template,
+                                    )
+                                    rej_ids = rej_full_ids_cpu[0, rej_p_len:].tolist()
                                 mask_res = diff_mask_fn(
                                     rej_ids,
                                     comp_ids,
-                                    diff_weight=repair_diff_weight,
+                                    diff_weight=repair_diff_weight if repair_diff_weight > 1.0 else 2.0,
                                     context_weight=repair_context_weight,
                                     boilerplate_weight=repair_boilerplate_weight,
                                     context_radius=2,
@@ -864,75 +949,100 @@ class _ResidentTrainerSession:
                             dw_cpu = diff_weight_cache[dk]
                             if dw_cpu.numel() == lp_cur.numel():
                                 dw = dw_cpu.to(device=lp_cur.device, dtype=lp_cur.dtype).view_as(lp_cur)
-                                tok_w = dw if tok_w is None else (tok_w * dw)
-                                repair_diff_pairs_used += 1
+                                chosen_diff_w = dw / dw.mean().clamp_min(1e-6)
+                                if repair_diff_weight > 1.0:
+                                    tok_w = dw if tok_w is None else (tok_w * dw)
+                                    repair_diff_pairs_used += 1
                     if tok_w is not None:
                         tok_w = tok_w / tok_w.mean().clamp_min(1e-6)
                         sft_nll = -(tok_w * lp_cur).mean()
                     else:
                         sft_nll = -lp_cur.mean()
                     kl = (torch.exp(torch.clamp(lp_ref - lp_cur, -10.0, 10.0)) - (lp_ref - lp_cur) - 1.0).mean()
-                    # Phase A1 (100x RSI, default-off orpo_lambda=0.0): exact 2-pass decoupled ORPO backward
-                    # (bit-identical gradients to `-log sigmoid(beta * (lp_cur.mean() - lp_rej.mean()))`
-                    # at 1x peak VRAM — never holds two 30B autograd graphs simultaneously!).
+
                     orpo_rej_pack: tuple[Any, int, float] | None = None
                     orpo_cur_coeff = 0.0
-                    if orpo_lambda > 0.0 and not placebo_shuf:
-                        rej_orpo = str(rec.get("turn0_rejected") or "").strip()
-                        if rej_orpo and c_text.lstrip().startswith("```") and not rej_orpo.startswith("```"):
-                            fence_lang = c_text.lstrip().splitlines()[0].strip()[3:].strip() or "rust"
-                            rej_orpo = f"```{fence_lang}\n{rej_orpo}\n```"
-                        if rej_orpo and rej_orpo != c_text.strip():
-                            rej_ids_cpu, rej_p_len_orpo = tokenize_training_pair(
-                                self.tokenizer,
-                                p_text,
-                                rej_orpo,
-                                max_seq_len=max_seq_len,
-                                model_arch=model_arch,
-                                system_prompt=system_prompt,
-                                use_chat_template=use_chat_template,
-                            )
-                            if rej_ids_cpu.shape[1] >= max_seq_len:
-                                if fail_on_truncate:
-                                    raise RoutedSkillTrainError(
-                                        "VOID_TRAJ_TRUNCATED",
-                                        f"ORPO rejected trajectory length {int(rej_ids_cpu.shape[1])} >= max_seq_len={max_seq_len}",
+                    orpo_cur_score = (chosen_diff_w * lp_cur).mean() if (orpo_diff_mask and chosen_diff_w is not None) else lp_cur.mean()
+                    if rej_orpo_grads is not None and rej_orpo_val is not None:
+                        margin_val = float(orpo_beta * (orpo_cur_score.detach().item() - rej_orpo_val))
+                        sig_neg = 1.0 / (1.0 + math.exp(max(-40.0, min(40.0, margin_val))))
+                        orpo_val = math.log1p(math.exp(-margin_val)) if margin_val >= 0.0 else (-margin_val + math.log1p(math.exp(margin_val)))
+                        orpo_losses.append(orpo_val)
+                        orpo_pairs_used += 1
+                        orpo_cur_coeff = orpo_lambda * orpo_beta * sig_neg
+                    elif (not orpo_fast_2pass) and orpo_lambda > 0.0 and not placebo_shuf and rej_ids_cpu_cached is not None:
+                        with torch.no_grad():
+                            lp_rej_ng = self._seq_logprobs(rej_ids_cpu_cached.to(self.model.device), rej_p_len_cached)
+                        if lp_rej_ng.numel() > 0:
+                            rej_ng_score = lp_rej_ng.mean()
+                            if orpo_diff_mask and diff_mask_fn is not None:
+                                rdk = ("rej_mask", c_text, orpo_rej_text)
+                                if rdk not in diff_weight_cache:
+                                    comp_ids_m = full_ids_cpu[0, p_len:].tolist()
+                                    rej_ids_m = rej_ids_cpu_cached[0, rej_p_len_cached:].tolist()
+                                    rmask = diff_mask_fn(
+                                        comp_ids_m,
+                                        rej_ids_m,
+                                        diff_weight=repair_diff_weight if repair_diff_weight > 1.0 else 2.0,
+                                        context_weight=repair_context_weight,
+                                        boilerplate_weight=repair_boilerplate_weight,
+                                        context_radius=2,
+                                        normalize_mean=True,
                                     )
-                                rej_ids_cpu = None
-                            if rej_ids_cpu is not None:
-                                with torch.no_grad():
-                                    lp_rej_ng = self._seq_logprobs(rej_ids_cpu.to(self.model.device), rej_p_len_orpo)
-                                if lp_rej_ng.numel() > 0:
-                                    margin_val = float(orpo_beta * (lp_cur.detach().mean().item() - lp_rej_ng.mean().item()))
-                                    # L = -log(sigmoid(margin_val)); dL/d(lp_cur_mean) = -beta * sigmoid(-margin_val)
-                                    sig_neg = 1.0 / (1.0 + math.exp(max(-40.0, min(40.0, margin_val))))
-                                    orpo_val = math.log1p(math.exp(-margin_val)) if margin_val >= 0.0 else (-margin_val + math.log1p(math.exp(margin_val)))
-                                    orpo_losses.append(orpo_val)
-                                    orpo_pairs_used += 1
-                                    orpo_cur_coeff = orpo_lambda * orpo_beta * sig_neg
-                                    orpo_rej_pack = (rej_ids_cpu, rej_p_len_orpo, orpo_cur_coeff)
-                                del lp_rej_ng
-                    # Pass 1: SFT + KL + chosen ORPO linear term (frees lp_cur graph before Pass 2!)
-                    loss_p1 = (sft_nll + kl_beta * kl - orpo_cur_coeff * lp_cur.mean()) / float(len(mb))
+                                    diff_weight_cache[rdk] = torch.tensor(rmask.weights, dtype=torch.float32)
+                                rw_cpu = diff_weight_cache[rdk]
+                                if rw_cpu.numel() == lp_rej_ng.numel():
+                                    rw = rw_cpu.to(device=lp_rej_ng.device, dtype=lp_rej_ng.dtype).view_as(lp_rej_ng)
+                                    rw = rw / rw.mean().clamp_min(1e-6)
+                                    rej_ng_score = (rw * lp_rej_ng).mean()
+                            margin_val = float(orpo_beta * (orpo_cur_score.detach().item() - rej_ng_score.item()))
+                            sig_neg = 1.0 / (1.0 + math.exp(max(-40.0, min(40.0, margin_val))))
+                            orpo_val = math.log1p(math.exp(-margin_val)) if margin_val >= 0.0 else (-margin_val + math.log1p(math.exp(margin_val)))
+                            orpo_losses.append(orpo_val)
+                            orpo_pairs_used += 1
+                            orpo_cur_coeff = orpo_lambda * orpo_beta * sig_neg
+                            orpo_rej_pack = (rej_ids_cpu_cached, rej_p_len_cached, orpo_cur_coeff)
+                        del lp_rej_ng
+
+                    loss_p1 = (sft_nll + kl_beta * kl - orpo_cur_coeff * orpo_cur_score) / float(len(mb))
                     loss_p1.backward()
+                    cur_score_det = float(orpo_cur_score.detach().cpu().item())
+                    has_orpo = (rej_orpo_grads is not None) or (orpo_rej_pack is not None)
                     step_loss += float(loss_p1.detach().cpu().item()) + (
-                        (orpo_lambda * orpo_losses[-1] + orpo_cur_coeff * float(lp_cur.detach().mean().item())) / float(len(mb))
-                        if orpo_rej_pack is not None
+                        (orpo_lambda * orpo_losses[-1] + orpo_cur_coeff * cur_score_det) / float(len(mb))
+                        if has_orpo
                         else 0.0
                     )
                     step_kl += float(kl.detach().cpu().item()) / float(len(mb))
                     valid_mb += 1
-                    del loss_p1, sft_nll, kl, lp_cur, lp_ref, full_ids
-                    # Pass 2: rejected ORPO linear term with 1x peak VRAM!
-                    if orpo_rej_pack is not None:
+                    del loss_p1, sft_nll, kl, lp_cur, lp_ref, full_ids, orpo_cur_score
+
+                    if rej_orpo_grads is not None:
+                        scale_rej = float(orpo_cur_coeff) / float(len(mb))
+                        for p_l, g_r in zip(lora_params, rej_orpo_grads):
+                            if g_r is None:
+                                continue
+                            if p_l.grad is None:
+                                p_l.grad = (scale_rej * g_r).detach().clone()
+                            else:
+                                p_l.grad.add_(g_r, alpha=scale_rej)
+                        del rej_orpo_grads
+                    elif orpo_rej_pack is not None:
                         rej_ids_cpu, rej_p_len_orpo, coeff = orpo_rej_pack
                         rej_ids_dev = rej_ids_cpu.to(self.model.device)
                         lp_rej_g = self._seq_logprobs(rej_ids_dev, rej_p_len_orpo)
                         if lp_rej_g.numel() > 0:
-                            loss_p2 = (coeff * lp_rej_g.mean()) / float(len(mb))
+                            rej_g_score = lp_rej_g.mean()
+                            if orpo_diff_mask and ("rej_mask", c_text, orpo_rej_text) in diff_weight_cache:
+                                rw_cpu = diff_weight_cache[("rej_mask", c_text, orpo_rej_text)]
+                                if rw_cpu.numel() == lp_rej_g.numel():
+                                    rw = rw_cpu.to(device=lp_rej_g.device, dtype=lp_rej_g.dtype).view_as(lp_rej_g)
+                                    rw = rw / rw.mean().clamp_min(1e-6)
+                                    rej_g_score = (rw * lp_rej_g).mean()
+                            loss_p2 = (coeff * rej_g_score) / float(len(mb))
                             loss_p2.backward()
-                            del loss_p2
-                        del lp_rej_g, rej_ids_dev, rej_ids_cpu, orpo_rej_pack
+                            del loss_p2, rej_g_score
+                        del lp_rej_g, rej_ids_dev, orpo_rej_pack
                 if valid_mb > 0:
                     torch.nn.utils.clip_grad_norm_(lora_params, 1.0)
                     opt.step()
@@ -982,6 +1092,8 @@ class _ResidentTrainerSession:
                     "mean_kl": round(sum(kls) / max(1, len(kls)), 6),
                     "orpo_active": bool(orpo_lambda > 0.0 and not placebo_shuf),
                     "orpo_lambda": 0.0 if placebo_shuf else orpo_lambda,
+                    "orpo_diff_mask": bool(orpo_diff_mask and not placebo_shuf),
+                    "orpo_fast_2pass": bool(orpo_fast_2pass),
                     "orpo_pairs_used": orpo_pairs_used,
                     "mean_orpo_loss": round(sum(orpo_losses) / max(1, len(orpo_losses)), 6) if orpo_losses else 0.0,
                     "repair_diff_pairs_used": repair_diff_pairs_used,
@@ -1087,7 +1199,12 @@ def serve_trainer_daemon(
             "load_secs": session.load_secs,
             "step0_max_lp_diff": round(session.step0_diff, 8),
             "target_module_count": len(session.wrappers),
-            "trainer_capabilities": ["orpo_2pass", "svd_init_adapter_blend"],
+            "trainer_capabilities": [
+                "orpo_2pass",
+                "orpo_exact_2pass_fast",
+                "orpo_diff_masked",
+                "svd_init_adapter_blend",
+            ],
         },
     )
     print(f"[routed_skill_trainer] daemon ready at {daemon_dir} (load_secs={session.load_secs}s)", flush=True)

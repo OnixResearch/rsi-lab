@@ -277,6 +277,7 @@ def _screen_meta_candidates_on_dev(
     turn1_temp: float,
     turn2_temp: float,
     budget_calls: int = 3,
+    peer_endpoint: str = "",
 ) -> tuple[int, list[dict[str, Any]]]:
     """Screen K distinct valid `MetaImproverProgram` candidates on strictly disjoint DEV-Meta-Screen
     tasks (seed `2028970001 + (len(history)+1)*1009`, zero overlap with `eval-and-gate-meta`'s
@@ -298,12 +299,16 @@ def _screen_meta_candidates_on_dev(
     screen_tasks = list(corpus.dev_search_g1_64[:half]) + list(corpus.dev_search_g2_40[: int(n_tasks) - half])
     screen_tasks = screen_tasks[: max(2, int(n_tasks))]
     cand_sbs = [mrc.MetaProgramSandbox(src) for src, _ in candidates]
+    screen_eps = [str(endpoint)]
+    if peer_endpoint and str(peer_endpoint).strip() != str(endpoint):
+        screen_eps.append(str(peer_endpoint).strip())
 
     def _run_screen_task(idx_task: tuple[int, Any]) -> tuple[bool, bool, list[bool]]:
         idx, task = idx_task
+        ep_t = screen_eps[idx % len(screen_eps)]
         prompt = task.format_prompt()
         g0 = sss._vllm_generate(
-            endpoint,
+            ep_t,
             st.base_model_id,
             prompt,
             temperature=0.0,
@@ -320,7 +325,7 @@ def _screen_meta_candidates_on_dev(
             prompt=prompt,
             g0_text=g0.text,
             err0=err0,
-            endpoint=endpoint,
+            endpoint=ep_t,
             model_id=st.base_model_id,
             noble_bin=noble_bin,
             base_seed=screen_seed + idx * 100,
@@ -335,7 +340,7 @@ def _screen_meta_candidates_on_dev(
                 prompt=prompt,
                 g0_text=g0.text,
                 err0=err0,
-                endpoint=endpoint,
+                endpoint=ep_t,
                 model_id=st.base_model_id,
                 noble_bin=noble_bin,
                 base_seed=screen_seed + idx * 100,
@@ -347,7 +352,7 @@ def _screen_meta_candidates_on_dev(
         ]
         return True, p_ok, c_oks
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=min(8, max(4, len(screen_eps) * 4))) as pool:
         results = list(pool.map(_run_screen_task, list(enumerate(screen_tasks))))
 
     rows: list[dict[str, Any]] = []
@@ -470,9 +475,16 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         n_att = max(1, int(args.attempts))
         want_cands = max(1, int(args.meta_candidates))
         _mode_100x_meta = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
+        _mode_100x_v2_meta = os.environ.get("RSI_100X_V2", "0").strip() == "1"
         _use_multi_axis = (
-            os.environ.get("RSI_META_MULTI_AXIS", "1" if _mode_100x_meta else "0").strip() == "1"
+            os.environ.get("RSI_META_MULTI_AXIS", "1" if (_mode_100x_meta or _mode_100x_v2_meta) else "0").strip() == "1"
         )
+        prop_peer_ep = str(getattr(args, "peer_endpoint", "") or "").strip()
+        if not prop_peer_ep and _mode_100x_v2_meta:
+            prop_peer_ep = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
+        prop_eps = [str(args.endpoint)]
+        if prop_peer_ep and prop_peer_ep != str(args.endpoint):
+            prop_eps.append(prop_peer_ep)
         axis_directives: list[Any] = []
         if _use_multi_axis:
             import meta_tournament_bench as mtb
@@ -482,9 +494,8 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 mneme_brief=dev_diag.get("mneme_epistemic_brief"),
                 epoch_idx=len(st.history),
             )
-        for idx in range(n_att):
-            if len(valid_cands) >= want_cands and (not target_k or cand_kernel_rs is not None):
-                break
+
+        def _gen_one_meta_attempt(idx: int) -> tuple[int, str | None, str | None, str | None]:
             att_prompt = prompt
             if axis_directives:
                 ax = axis_directives[idx % len(axis_directives)]
@@ -494,46 +505,96 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                     f"{ax.directive}\n"
                     f"Live Mneme Context: {ax.mneme_context}\n"
                 )
+            ep_att = prop_eps[idx % len(prop_eps)]
             try:
                 gen = sss._vllm_generate(
-                    str(args.endpoint),
+                    ep_att,
                     st.base_model_id,
                     att_prompt,
                     temperature=min(1.15, 0.72 + 0.08 * idx),
                     max_tokens=resolve_meta_max_tokens(),
                     seed=20289900 + st.meta_generation * 100 + len(st.history) * 31 + idx * 17,
                 )
-                py_src, rs_src = mrc.parse_meta_mutation_proposal(gen.text)
+                py_src_i, rs_src_i = mrc.parse_meta_mutation_proposal(gen.text)
+                return idx, py_src_i, rs_src_i, None
             except Exception as exc:  # noqa: BLE001
-                reject_reasons.append(f"E_VLLM:{type(exc).__name__}")
-                continue
-            if rs_src and not cand_kernel_rs:
-                if not re.search(r"\b(while\s+|loop\s*\{)", rs_src):
-                    cand_kernel_rs = rs_src
-                else:
-                    reject_reasons.append("E_META_KERNEL_FORBIDDEN_LOOP")
-            if len(valid_cands) >= want_cands:
-                continue
-            if not py_src:
-                reject_reasons.append("E_META_NO_PY_BLOCK")
-                continue
-            audit = mrc.validate_meta_program_ast(py_src)
-            if not audit.ok:
-                reject_reasons.append(f"{audit.error_code}:{audit.detail[:120]}")
-                continue
-            norm_py = py_src.strip() + "\n"
-            py_sha = hashlib.sha256(norm_py.encode("utf-8")).hexdigest()
-            if py_sha in seen_shas:
-                reject_reasons.append("E_META_IDENTICAL_OR_DUPLICATE")
-                continue
-            try:
-                sb = mrc.MetaProgramSandbox(norm_py)
-                smoke = sb.run_self_test_battery()
-            except Exception as exc:  # noqa: BLE001
-                reject_reasons.append(f"E_META_SMOKE:{str(exc)[:80]}")
-                continue
-            seen_shas.add(py_sha)
-            valid_cands.append((norm_py, smoke))
+                return idx, None, None, f"E_VLLM:{type(exc).__name__}"
+
+        if len(prop_eps) >= 2 or _mode_100x_v2_meta:
+            # Dual-Spark parallel proposal generation in deterministic index-ordered batches!
+            batch_n = min(n_att, max(2, want_cands))
+            for start_i in range(0, n_att, batch_n):
+                if len(valid_cands) >= want_cands and (not target_k or cand_kernel_rs is not None):
+                    break
+                idxs = list(range(start_i, min(n_att, start_i + batch_n)))
+                with ThreadPoolExecutor(max_workers=min(len(idxs), 4)) as pool:
+                    batch_res = sorted(pool.map(_gen_one_meta_attempt, idxs), key=lambda r: r[0])
+                for _i, py_src, rs_src, g_err in batch_res:
+                    if g_err is not None:
+                        reject_reasons.append(g_err)
+                        continue
+                    if rs_src and not cand_kernel_rs:
+                        if not re.search(r"\b(while\s+|loop\s*\{)", rs_src):
+                            cand_kernel_rs = rs_src
+                        else:
+                            reject_reasons.append("E_META_KERNEL_FORBIDDEN_LOOP")
+                    if len(valid_cands) >= want_cands:
+                        continue
+                    if not py_src:
+                        reject_reasons.append("E_META_NO_PY_BLOCK")
+                        continue
+                    audit = mrc.validate_meta_program_ast(py_src)
+                    if not audit.ok:
+                        reject_reasons.append(f"{audit.error_code}:{audit.detail[:120]}")
+                        continue
+                    norm_py = py_src.strip() + "\n"
+                    py_sha = hashlib.sha256(norm_py.encode("utf-8")).hexdigest()
+                    if py_sha in seen_shas:
+                        reject_reasons.append("E_META_IDENTICAL_OR_DUPLICATE")
+                        continue
+                    try:
+                        sb = mrc.MetaProgramSandbox(norm_py)
+                        smoke = sb.run_self_test_battery()
+                    except Exception as exc:  # noqa: BLE001
+                        reject_reasons.append(f"E_META_SMOKE:{str(exc)[:80]}")
+                        continue
+                    seen_shas.add(py_sha)
+                    valid_cands.append((norm_py, smoke))
+        else:
+            for idx in range(n_att):
+                if len(valid_cands) >= want_cands and (not target_k or cand_kernel_rs is not None):
+                    break
+                _i, py_src, rs_src, g_err = _gen_one_meta_attempt(idx)
+                if g_err is not None:
+                    reject_reasons.append(g_err)
+                    continue
+                if rs_src and not cand_kernel_rs:
+                    if not re.search(r"\b(while\s+|loop\s*\{)", rs_src):
+                        cand_kernel_rs = rs_src
+                    else:
+                        reject_reasons.append("E_META_KERNEL_FORBIDDEN_LOOP")
+                if len(valid_cands) >= want_cands:
+                    continue
+                if not py_src:
+                    reject_reasons.append("E_META_NO_PY_BLOCK")
+                    continue
+                audit = mrc.validate_meta_program_ast(py_src)
+                if not audit.ok:
+                    reject_reasons.append(f"{audit.error_code}:{audit.detail[:120]}")
+                    continue
+                norm_py = py_src.strip() + "\n"
+                py_sha = hashlib.sha256(norm_py.encode("utf-8")).hexdigest()
+                if py_sha in seen_shas:
+                    reject_reasons.append("E_META_IDENTICAL_OR_DUPLICATE")
+                    continue
+                try:
+                    sb = mrc.MetaProgramSandbox(norm_py)
+                    smoke = sb.run_self_test_battery()
+                except Exception as exc:  # noqa: BLE001
+                    reject_reasons.append(f"E_META_SMOKE:{str(exc)[:80]}")
+                    continue
+                seen_shas.add(py_sha)
+                valid_cands.append((norm_py, smoke))
 
         # Verifier-guided multi-turn repair loop for self-hosted Noble loop kernel evolution!
         k_turns = max(0, int(args.kernel_repair_turns))
@@ -629,6 +690,9 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         best_cand_src, best_cand_smoke = valid_cands[0]
     elif len(valid_cands) > 1:
         if not args.dry_run and int(args.meta_screen_tasks) > 0:
+            screen_peer_ep = str(getattr(args, "peer_endpoint", "") or "").strip()
+            if not screen_peer_ep and os.environ.get("RSI_100X_V2", "0").strip() == "1":
+                screen_peer_ep = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
             selected_idx, screening_rows = _screen_meta_candidates_on_dev(
                 st=st,
                 parent_sb=parent_sb,
@@ -639,6 +703,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 turn1_temp=float(args.turn1_temp),
                 turn2_temp=float(args.turn2_temp),
                 budget_calls=int(args.budget_calls),
+                peer_endpoint=screen_peer_ep,
             )
             best_cand_src, best_cand_smoke = valid_cands[selected_idx]
         else:
@@ -885,6 +950,65 @@ def cmd_commit_evolved_kernels(args: argparse.Namespace) -> int:
     return 0
 
 
+class _DevFrontierNobleSpec:
+    """Lightweight typed adapter exposing `frontier_dev.jsonl` rows to `_eval_noble_task_code`."""
+
+    __slots__ = ("fn_name", "require_ct", "require_pre_count", "cases_json")
+
+    def __init__(self, row: Mapping[str, Any]) -> None:
+        self.fn_name = str(row["fn_name"])
+        self.require_ct = bool(row.get("require_ct", False))
+        self.require_pre_count = int(row.get("require_pre_count", 1))
+        self.cases_json = list(row.get("hidden_cases") or row.get("cases_json") or [])
+
+
+class _DevFrontierMetaTask:
+    """Strictly DEV-only historical frontier task adapter for `N=24` cached meta-evaluation."""
+
+    __slots__ = ("task_id", "prompt_raw", "noble_spec")
+
+    def __init__(self, row: Mapping[str, Any]) -> None:
+        self.task_id = str(row["task_id"])
+        self.prompt_raw = str(row["prompt"])
+        self.noble_spec = _DevFrontierNobleSpec(row)
+
+    def format_prompt(self) -> str:
+        prefix = (
+            "You are an expert Noble v3 systems-kernel engineer. "
+            "Emit ONLY the complete Noble Rust-subset function inside a single ```rust code block.\n\n"
+        )
+        return self.prompt_raw if self.prompt_raw.startswith(prefix) else (prefix + self.prompt_raw)
+
+
+def _stable_task_seed(task_id: str) -> int:
+    """Deterministic seed derived strictly from `task_id` so `VerifiedCaStepCache` hits ~100% across epochs."""
+    return 2029000000 + int(hashlib.sha256(task_id.encode("utf-8")).hexdigest()[:6], 16)
+
+
+def _build_dev_hard_miss_meta_tasks(
+    *,
+    evidence_root: Path,
+    exclude_ws: Path,
+    max_tasks: int,
+) -> tuple[list[_DevFrontierMetaTask], dict[str, Any]]:
+    import meta_tournament_bench as mtb
+
+    ep_dirs = sorted(
+        p for p in evidence_root.glob("meta_epoch_*") if p.is_dir() and p.resolve() != exclude_ws.resolve()
+    )
+    rows, manifest = mtb.curate_dev_hard_miss_bench(
+        ep_dirs,
+        max_tasks=max_tasks,
+        max_per_epoch=4,
+    )
+    tasks: list[_DevFrontierMetaTask] = []
+    for r in rows:
+        if r.get("fn_name") and r.get("prompt") and (r.get("hidden_cases") or r.get("cases_json")):
+            tasks.append(_DevFrontierMetaTask(r))
+    manifest["adapted_task_count"] = len(tasks)
+    return tasks, manifest
+
+
 def _verify_peer_b1_parity_or_none(
     *,
     primary_endpoint: str,
@@ -975,26 +1099,46 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     has_cand = bool(prop.get("candidate_valid")) and cand_path.is_file()
 
     meta_ca_cache: Any = None
+    meta_bench_source = "synthetic_v4"
+    meta_bench_manifest: dict[str, Any] | None = None
     if has_cand and not args.dry_run:
         cand_src = cand_path.read_text(encoding="utf-8")
         cand_sb = mrc.MetaProgramSandbox(cand_src)
         epoch_seed = 2028980001 + (len(st.history) + 1) * 1009
-        corpus = t4.build_routed_skill_v4_corpus(
-            base_seed=epoch_seed,
-            prior_manifests=(),
-            tier1_families=nv3.NOBLE_T1_FAMILIES,
-            tier2_families=nv3.NOBLE_T2_FAMILIES,
-            g1_per_family=4,
-            g2_per_family=4,
-            cg1_per_family=1,
-            cg2_per_family=1,
-            guard_per_family=1,
-            eval_t2_per_family=1,
+        _mode_100x_v2_ev = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+        _use_hard_miss_bench = (
+            os.environ.get("RSI_META_HARD_MISS_BENCH", "1" if _mode_100x_v2_ev else "0").strip() == "1"
         )
-        # Disjoint DEV-Meta benchmark mixing Tier-1 & Tier-2 tasks
-        half = max(1, int(args.meta_val_tasks) // 2)
-        meta_tasks = list(corpus.dev_search_g1_64[:half]) + list(corpus.dev_search_g2_40[: int(args.meta_val_tasks) - half])
-        meta_tasks = meta_tasks[: max(2, int(args.meta_val_tasks))]
+        want_n = max(2, int(args.meta_val_tasks))
+        meta_tasks: list[Any] = []
+        if _use_hard_miss_bench:
+            curated_tasks, bench_man = _build_dev_hard_miss_meta_tasks(
+                evidence_root=state_path.parent,
+                exclude_ws=ws,
+                max_tasks=want_n,
+            )
+            if curated_tasks:
+                meta_tasks.extend(curated_tasks)
+                meta_bench_source = "dev_hard_miss_bench"
+                meta_bench_manifest = bench_man
+        if len(meta_tasks) < want_n:
+            rem_n = want_n - len(meta_tasks)
+            corpus = t4.build_routed_skill_v4_corpus(
+                base_seed=epoch_seed,
+                prior_manifests=(),
+                tier1_families=nv3.NOBLE_T1_FAMILIES,
+                tier2_families=nv3.NOBLE_T2_FAMILIES,
+                g1_per_family=max(4, (rem_n + 7) // 8),
+                g2_per_family=max(4, (rem_n + 7) // 8),
+                cg1_per_family=1,
+                cg2_per_family=1,
+                guard_per_family=1,
+                eval_t2_per_family=1,
+            )
+            half = max(1, rem_n // 2)
+            fill_tasks = list(corpus.dev_search_g1_64[:half]) + list(corpus.dev_search_g2_40[: rem_n - half])
+            meta_tasks.extend(fill_tasks[:rem_n])
+        meta_tasks = meta_tasks[:want_n]
         pair_codes: list[int] = []
 
         endpoints = [str(args.endpoint)]
@@ -1019,7 +1163,7 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
 
         _mode_100x_eval = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
         _use_ca_cache = (
-            os.environ.get("RSI_META_CA_CACHE", "1" if _mode_100x_eval else "0").strip() == "1"
+            os.environ.get("RSI_META_CA_CACHE", "1" if (_mode_100x_eval or _mode_100x_v2_ev) else "0").strip() == "1"
         )
         parent_digest = str(
             prop.get("parent_meta_blake3")
@@ -1041,17 +1185,65 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
             idx, task = idx_task
             ep_task = endpoints[idx % len(endpoints)]
             prompt = task.format_prompt()
+            tid_s = str(getattr(task, "task_id", f"meta_{idx}"))
+            # Stable per-task seed on DEV hard-miss bench unlocks ~100% cross-epoch Turn-0 & M_parent CA cache hits!
+            is_frontier_task = isinstance(task, _DevFrontierMetaTask)
+            t0_seed = _stable_task_seed(tid_s) if is_frontier_task else (epoch_seed + idx * 13)
+            rep_base_seed = (_stable_task_seed(tid_s) + 1000) if is_frontier_task else (epoch_seed + idx * 100)
             with ep_locks[ep_task]:
-                sss.reset_vllm_prefix_cache(ep_task)
-                g0 = sss._vllm_generate(
-                    ep_task,
-                    st.base_model_id,
-                    prompt,
-                    temperature=0.0,
-                    max_tokens=resolve_meta_max_tokens(),
-                    seed=epoch_seed + idx * 13,
-                )
-                ok0, err0 = _eval_noble_task_code(task, g0.text, noble_bin=str(args.noble_bin))
+                g0_text: str | None = None
+                ok0: bool | None = None
+                err0: str = ""
+                t0_cache_key: str | None = None
+                if meta_ca_cache is not None and is_frontier_task:
+                    import ca_step_cache as csc
+
+                    t0_cache_key = csc.canonical_eval_cache_key(
+                        model_id=st.base_model_id,
+                        adapter_id="meta_turn0_base",
+                        adapter_sha256=st.base_model_id,
+                        task_id=tid_s,
+                        prompt_text=prompt,
+                        decode_cap=resolve_meta_max_tokens(),
+                        temperature=0.0,
+                        seed=t0_seed,
+                        verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
+                        extra_salt="turn0",
+                        split="dev",
+                    )
+                    t0_hit = meta_ca_cache.get(t0_cache_key)
+                    if t0_hit is not None and "ok0" in t0_hit and "g0_code_fenced" in t0_hit:
+                        ok0 = bool(t0_hit["ok0"])
+                        g0_text = str(t0_hit["g0_code_fenced"])
+                        err0 = str(t0_hit.get("err0", ""))
+                if ok0 is None or g0_text is None:
+                    t_t0 = time.perf_counter()
+                    sss.reset_vllm_prefix_cache(ep_task)
+                    g0 = sss._vllm_generate(
+                        ep_task,
+                        st.base_model_id,
+                        prompt,
+                        temperature=0.0,
+                        max_tokens=resolve_meta_max_tokens(),
+                        seed=t0_seed,
+                    )
+                    ok0, err0_raw = _eval_noble_task_code(task, g0.text, noble_bin=str(args.noble_bin))
+                    # Normalize extracted Rust code & error BEFORE both cache put and `t0_state_sha` so
+                    # miss and hit paths produce byte-identical `(g0_text, err0, t0_state_sha)` without
+                    # ever chopping a ```rust block behind long `<think>` traces!
+                    g0_code_only = _extract_rust_code(g0.text)[:4000]
+                    g0_text = f"```rust\n{g0_code_only}\n```" if g0_code_only else ""
+                    err0 = str(err0_raw)[:360]
+                    if meta_ca_cache is not None and t0_cache_key is not None:
+                        meta_ca_cache.put(
+                            t0_cache_key,
+                            {
+                                "ok0": bool(ok0),
+                                "g0_code_fenced": g0_text,
+                                "err0": err0,
+                                "elapsed_secs": round(time.perf_counter() - t_t0, 3),
+                            },
+                        )
                 if ok0:
                     return idx, False, False, False, 3
 
@@ -1060,7 +1252,7 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
                 t1_temp = float(args.turn1_temp)
                 t2_temp = float(args.turn2_temp)
                 b_calls = max(1, int(args.budget_calls))
-                t0_state_sha = hashlib.sha256(f"{g0.text}\x00{err0}".encode("utf-8")).hexdigest()[:16]
+                t0_state_sha = hashlib.sha256(f"{g0_text}\x00{err0}".encode("utf-8")).hexdigest()[:16]
                 arms_order = (
                     (("parent", parent_sb), ("cand", cand_sb))
                     if (idx % 2 == 0)
@@ -1075,11 +1267,11 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
                             model_id=st.base_model_id,
                             adapter_id=f"meta_parent:{parent_digest[:16]}",
                             adapter_sha256=parent_digest,
-                            task_id=str(getattr(task, "task_id", f"meta_{idx}")),
+                            task_id=tid_s,
                             prompt_text=prompt,
                             decode_cap=resolve_meta_max_tokens(),
                             temperature=t1_temp,
-                            seed=epoch_seed + idx * 100,
+                            seed=rep_base_seed,
                             verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
                             extra_salt=f"b={b_calls}:t2={t2_temp:.3f}:t0={t0_state_sha}",
                             split="dev",
@@ -1094,12 +1286,12 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
                         sb=sb,
                         task=task,
                         prompt=prompt,
-                        g0_text=g0.text,
+                        g0_text=g0_text,
                         err0=err0,
                         endpoint=ep_task,
                         model_id=st.base_model_id,
                         noble_bin=str(args.noble_bin),
-                        base_seed=epoch_seed + idx * 100,
+                        base_seed=rep_base_seed,
                         budget_calls=b_calls,
                         turn1_temp=t1_temp,
                         turn2_temp=t2_temp,
@@ -1157,7 +1349,9 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     else:
         active_src = parent_src
         next_meta_gen = st.meta_generation
-    active_path.write_text(active_src, encoding="utf-8")
+    active_tmp = ws / "active_meta_program.py.tmp"
+    active_tmp.write_text(active_src, encoding="utf-8")
+    os.replace(active_tmp, active_path)
 
     active_b3 = prop.get("parent_meta_blake3")
     active_bao_root = prop.get("parent_meta_bao_root")
@@ -1208,6 +1402,8 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         "meta_p_one_sided": decision.p_one_sided,
         "ca_paired_gate_receipt": ca_paired_rcpt,
         "ca_step_cache": meta_ca_cache.stats.to_dict() if meta_ca_cache is not None else None,
+        "meta_bench_source": meta_bench_source,
+        "meta_bench_manifest": meta_bench_manifest,
         "elapsed_secs": round(time.perf_counter() - t0, 2),
     }
     rcpt_path = ws / "meta_eval_receipt.json"
@@ -1228,6 +1424,7 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
     pm.add_argument("--ws", required=True)
     pm.add_argument("--endpoint", required=True)
+    pm.add_argument("--peer-endpoint", default="")
     pm.add_argument("--attempts", type=int, default=6)
     pm.add_argument("--meta-candidates", type=int, default=3)
     pm.add_argument("--meta-screen-tasks", type=int, default=0)

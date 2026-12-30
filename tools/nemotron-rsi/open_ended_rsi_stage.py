@@ -96,13 +96,28 @@ def _pair_codes_from_bools(cand: Sequence[bool], base: Sequence[bool]) -> list[i
     return [((1 if b else 0) | ((1 if c else 0) << 1)) for c, b in zip(cand, base)]
 
 
-def _load_active_meta_sandbox(ws: Path, *, current_meta_generation: int = -1) -> mrc.MetaProgramSandbox:
-    """Resolve the active `MetaImproverProgram`, preferring this epoch's validated `ws/active_meta_program.py`
-    first so aborted retries never pick up an orphaned global slot, then falling back to the Noble Iroh CA Store
-    monotonic Spec-Handle Hot-Swap slot and finally `DEFAULT_META_PROGRAM_SOURCE`."""
+def _load_active_meta_sandbox(
+    ws: Path,
+    *,
+    current_meta_generation: int = -1,
+    prefer_epoch_start: bool = False,
+) -> mrc.MetaProgramSandbox:
+    """Resolve the active `MetaImproverProgram`.
+
+    When `prefer_epoch_start=True` (used by overlapped v2 Branch A stages so concurrent Branch B
+    `eval-and-gate-meta` writing `ws/active_meta_program.py` can NEVER race mid-epoch), reads the
+    immutable `ws/epoch_start_meta_program.py` materialized by `plan-epoch` from `ChampionState_t`.
+    Otherwise prefers this epoch's validated `ws/active_meta_program.py`, falling back to
+    `ws/epoch_start_meta_program.py`, the CA hot-swap slot, and finally `DEFAULT_META_PROGRAM_SOURCE`.
+    """
+    start_p = ws / "epoch_start_meta_program.py"
     active_p = ws / "active_meta_program.py"
+    if prefer_epoch_start and start_p.is_file():
+        return mrc.MetaProgramSandbox(start_p.read_text(encoding="utf-8"))
     if active_p.is_file():
         return mrc.MetaProgramSandbox(active_p.read_text(encoding="utf-8"))
+    if start_p.is_file():
+        return mrc.MetaProgramSandbox(start_p.read_text(encoding="utf-8"))
     try:
         hs = icm.CaMetaHotSwapRegistry()
         resolved = hs.resolve_if_newer(current_generation=current_meta_generation)
@@ -253,6 +268,21 @@ def cmd_plan_epoch(args: argparse.Namespace) -> int:
     _write_jsonl(prior_path, prior_rows)
     _write_jsonl(heldout_path, heldout_rows)
 
+    # Materialize immutable epoch-start `M_t` snapshot from `ChampionState_t.meta_program_blake3`
+    # so overlapped 3-Spark v2 stages (`propose-frontier`, `search-frontier`, `train-epoch`) are
+    # 100% pinned to `M_t` and immune to concurrent Branch B `eval-and-gate-meta` promotions!
+    epoch_start_meta_path = ws / "epoch_start_meta_program.py"
+    meta_seeded = False
+    if st.meta_program_blake3 and nca.discover_rsi_noble_ca_bin():
+        try:
+            nca.get_file(st.meta_program_blake3, epoch_start_meta_path)
+            mrc.MetaProgramSandbox(epoch_start_meta_path.read_text(encoding="utf-8")).run_self_test_battery()
+            meta_seeded = True
+        except Exception:  # noqa: BLE001
+            meta_seeded = False
+    if not meta_seeded:
+        epoch_start_meta_path.write_text(mrc.DEFAULT_META_PROGRAM_SOURCE.strip() + "\n", encoding="utf-8")
+
     plan = {
         "epoch_index": epoch_index,
         "epoch_id": epoch_id,
@@ -319,7 +349,9 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     n_attempts = int(args.attempts)
     multidomain = bool(getattr(args, "multidomain", False))
     seed = int(args.seed) + epoch_idx * 9973
-    meta_sb = _load_active_meta_sandbox(ws)
+    meta_sb = _load_active_meta_sandbox(
+        ws, prefer_epoch_start=(os.environ.get("RSI_100X_V2", "0").strip() == "1")
+    )
     strategy_plan = meta_sb.propose_frontier_strategy(
         {
             "domains": [d for d, _ in policy.domain_weights],
@@ -335,7 +367,9 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     t0 = time.perf_counter()
     target_verified = max(int(args.min_verified) + 12, 20) if n_attempts >= 40 else max(int(args.min_verified) + 4, 12)
     ca_avail = bool(nca.discover_rsi_noble_ca_bin())
-    batch_size = 6
+    _mode_100x_v2_prop = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+    _bs_raw = os.environ.get("RSI_PROPOSE_BATCH_SIZE", "").strip()
+    batch_size = max(2, min(24, int(_bs_raw))) if _bs_raw.isdigit() else (12 if _mode_100x_v2_prop else 6)
 
     # Phase 3 (Iroh CA Store Frontier Gossip Pool): pull pre-verified zero-overlap families
     # produced by Google Colab Pro GPUs or peer Sparks in < 1s before spending Spark GPU time!
@@ -673,6 +707,17 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         if req_max_noble > 0
         else (4 if has_py_candidates else 8)
     )
+    _mode_100x_v2_exp = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+    _use_gold_prefilter = (
+        os.environ.get("RSI_GOLDILOCKS_PREFILTER", "1" if _mode_100x_v2_exp else "0").strip() == "1"
+    )
+    prefilter_ep = str(getattr(args, "endpoint", "") or os.environ.get("RSI_PARENT_ENDPOINT", "")).strip()
+    _probe_fams_raw = os.environ.get("RSI_GOLDILOCKS_PROBE_FAMILIES", "6").strip()
+    probe_noble_limit = (
+        max(max_noble_fams, min(8, int(_probe_fams_raw) if _probe_fams_raw.isdigit() else 6))
+        if (_use_gold_prefilter and prefilter_ep)
+        else max_noble_fams
+    )
     for row in novel:
         mod = str(row.get("modality", "noble_v3"))
         if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= total_variants_needed:
@@ -681,7 +726,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 py_fam_count += 1
             continue
         ref_src = str(row.get("ref_code_source") or "")
-        if mod == "noble_v3" and ref_src and noble_fam_count < max_noble_fams:
+        if mod == "noble_v3" and ref_src and noble_fam_count < probe_noble_limit:
             pair_target = total_variants_needed + 4
             pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(pair_target)]
             # Deduplicate pairs (oversampled +4 so 1 edge case never drops a valid family)
@@ -726,6 +771,80 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 noble_fam_count += 1
                 continue
         singleton_rows.append(row)
+
+    goldilocks_prefilter_summary: dict[str, Any] | None = None
+    noble_expanded = [f for f in expanded_families if f and str(f[0].get("modality", "noble_v3")) == "noble_v3"]
+    py_expanded = [f for f in expanded_families if f and str(f[0].get("modality", "noble_v3")) != "noble_v3"]
+    if _use_gold_prefilter and prefilter_ep and len(noble_expanded) > max_noble_fams:
+        import compositional_skill_lib as csl
+
+        t_pf = time.perf_counter()
+        probe_tasks_n = max(2, min(dev_per_family, int(os.environ.get("RSI_GOLDILOCKS_PROBE_TASKS", "4").strip() or "4")))
+        pf_endpoints = [prefilter_ep]
+        peer_pf = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
+        if peer_pf and peer_pf != prefilter_ep:
+            pf_endpoints.append(peer_pf)
+        base_mid_pf = str(plan["base_model_id"])
+        probe_jobs: list[tuple[int, int, Mapping[str, Any]]] = []
+        for f_i, fam_vars in enumerate(noble_expanded):
+            # STRICTLY DEV-only slice `[:dev_per_family]` — NEVER touches eval or anchor variants!
+            for v_i, vt_row in enumerate(fam_vars[:probe_tasks_n]):
+                probe_jobs.append((f_i, v_i, vt_row))
+
+        def _probe_one_dev_task(job: tuple[int, int, Mapping[str, Any]]) -> tuple[int, bool, bool]:
+            f_i, v_i, vt_row = job
+            ep_p = pf_endpoints[(f_i * probe_tasks_n + v_i) % len(pf_endpoints)]
+            try:
+                g0 = _run_routed_or_base_generate(
+                    endpoint=ep_p,
+                    base_model_id=base_mid_pf,
+                    router=None,
+                    wrong_route=False,
+                    prompt=str(vt_row["prompt"]),
+                    temperature=0.0,
+                    seed=20286500 + epoch_idx * 101 + f_i * 19 + v_i,
+                    modality="noble_v3",
+                )
+                ok0, err0 = _eval_frontier_task_code(vt_row, g0.text, noble_bin=noble_bin, use_hidden=True)
+                compiled = ok0 or str(err0).startswith("E_EVAL_")
+                return f_i, ok0, compiled
+            except Exception:  # noqa: BLE001
+                return f_i, False, False
+
+        with ThreadPoolExecutor(max_workers=min(12, max(2, len(probe_jobs)))) as pool:
+            probe_results = list(pool.map(_probe_one_dev_task, probe_jobs))
+
+        hits_by_f: dict[int, int] = {i: 0 for i in range(len(noble_expanded))}
+        comp_by_f: dict[int, int] = {i: 0 for i in range(len(noble_expanded))}
+        for f_i, ok0, compiled in probe_results:
+            if ok0:
+                hits_by_f[f_i] += 1
+            if compiled:
+                comp_by_f[f_i] += 1
+        probe_records = [
+            {
+                "probe_index": i,
+                "family_id": str(noble_expanded[i][0].get("family_id") or noble_expanded[i][0].get("task_id", "")),
+                "domain": str(noble_expanded[i][0].get("domain") or "unknown"),
+                "probe_total": probe_tasks_n,
+                "turn0_hits": hits_by_f[i],
+                "compile_ok_count": comp_by_f[i],
+            }
+            for i in range(len(noble_expanded))
+        ]
+        ranked_selected = csl.rank_goldilocks_families(probe_records, max_select=max_noble_fams)
+        chosen_indices = [int(r["probe_index"]) for r in ranked_selected]
+        noble_expanded = [noble_expanded[i] for i in chosen_indices]
+        noble_fam_count = len(noble_expanded)
+        expanded_families = noble_expanded + py_expanded
+        goldilocks_prefilter_summary = {
+            "enabled": True,
+            "probed_families": len(probe_records),
+            "probe_tasks_per_family": probe_tasks_n,
+            "selected_family_ids": [str(r["family_id"]) for r in ranked_selected],
+            "probes": probe_records,
+            "elapsed_secs": round(time.perf_counter() - t_pf, 2),
+        }
 
     dev_rows: list[dict[str, Any]] = []
     eval_rows: list[dict[str, Any]] = []
@@ -815,6 +934,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         "dev_count": len(dev_rows),
         "eval_count": len(eval_rows),
         "anchor_next_count": len(anc_rows),
+        "goldilocks_prefilter": goldilocks_prefilter_summary,
         "router_expansion": expanded_meta,
     }
     _write_json(ws / "frontier_split_summary.json", out)
@@ -978,7 +1098,9 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     meta_repair_min_gen_env = os.environ.get("RSI_META_REPAIR_MIN_GEN", "4").strip()
     meta_repair_min_gen = int(meta_repair_min_gen_env) if meta_repair_min_gen_env.isdigit() else 4
 
-    meta_sb = _load_active_meta_sandbox(ws)
+    meta_sb = _load_active_meta_sandbox(
+        ws, prefer_epoch_start=(os.environ.get("RSI_100X_V2", "0").strip() == "1")
+    )
     search_endpoints = [ep]
     rcfg_s = json.loads((ws / "run_config.json").read_text(encoding="utf-8")) if (ws / "run_config.json").is_file() else {}
     peer_ep_s = str(rcfg_s.get("peer_endpoint") or "").strip() if rcfg_s.get("peer_host") else ""
@@ -1038,6 +1160,17 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             last_err = err0
             turn0_code = _extract_task_code(task, g0.text)[:4000]
             last_code = turn0_code
+            rejected_attempts: list[dict[str, Any]] = []
+            if turn0_code.strip():
+                rejected_attempts.append(
+                    {
+                        "turn": 0,
+                        "passed": False,
+                        "code": turn0_code,
+                        "error_code": str(err0).split(":")[0].strip() or "E_UNKNOWN",
+                        "error_detail": str(err0)[:240],
+                    }
+                )
             anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08)
             n_turns = min(6, policy.repair_turns)
             use_meta_repair_sched = use_meta and mod == "noble_v3" and (active_meta_gen >= meta_repair_min_gen)
@@ -1092,6 +1225,29 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 if okr:
                     rawr = _extract_task_code(task, gr.text)
                     coder = rawr if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(rawr)
+                    best_orpo_rej = turn0_code
+                    if rejected_attempts and (
+                        os.environ.get("RSI_100X_V2", "0").strip() == "1"
+                        or os.environ.get("RSI_CONTRASTIVE_MINER", "0").strip() == "1"
+                    ):
+                        try:
+                            import contrastive_pair_miner as cpm
+
+                            trace_one = {
+                                "task_id": tid,
+                                "domain": str(task.get("domain") or "unknown"),
+                                "split": "dev",
+                                "prompt": _format_frontier_user_prompt(prompt, mod),
+                                "attempts": rejected_attempts
+                                + [{"turn": turn, "passed": True, "code": coder, "error_code": "", "error_detail": ""}],
+                            }
+                            mined_pairs, _diag_sft, _msum = cpm.mine_contrastive_pairs_and_repair_sft(
+                                [trace_one], max_pairs_per_task=1, max_diag_sft_per_task=0
+                            )
+                            if mined_pairs:
+                                best_orpo_rej = mined_pairs[0].rejected
+                        except Exception:  # noqa: BLE001
+                            best_orpo_rej = turn0_code
                     return (
                         idx,
                         tid,
@@ -1106,19 +1262,34 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "code": coder,
                             "completion": _format_fenced_completion(coder, mod),
                             "turn0_rejected": _format_fenced_completion(turn0_code, mod) if turn0_code.strip() else "",
+                            "orpo_rejected": _format_fenced_completion(best_orpo_rej, mod) if best_orpo_rej.strip() else "",
                             "rejected": turn0_code,
+                            "rejected_attempts_count": len(rejected_attempts),
                             "is_fix": True,
                             "repair_turns_used": turn,
                         },
                     )
                 last_code = _extract_task_code(task, gr.text)[:4000]
                 last_err = errr
+                if last_code.strip():
+                    rejected_attempts.append(
+                        {
+                            "turn": turn,
+                            "passed": False,
+                            "code": last_code,
+                            "error_code": str(errr).split(":")[0].strip() or "E_UNKNOWN",
+                            "error_detail": str(errr)[:240],
+                        }
+                    )
             return idx, tid, False, False, None
 
         t0_ok: dict[str, bool] = {}
         rep_ok: dict[str, bool] = {}
         sft_rows: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        _mode_100x_v2_s = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+        _sw_raw = os.environ.get("RSI_SEARCH_WORKERS", "").strip()
+        search_workers = max(2, min(24, int(_sw_raw))) if _sw_raw.isdigit() else (12 if _mode_100x_v2_s else 4)
+        with ThreadPoolExecutor(max_workers=search_workers) as pool:
             results = sorted(pool.map(_solve_one, list(enumerate(dev_rows))), key=lambda r: r[0])
         for _idx, tid, ok0, okr, row in results:
             t0_ok[tid] = ok0
@@ -1287,7 +1458,9 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     rem_data = f"{rem_base}/{epoch_id}/sft_data"
 
     # Warm-start `G_{t+1}` via active `MetaImproverProgram.select_warmstart_parent`
-    meta_sb = _load_active_meta_sandbox(ws)
+    meta_sb = _load_active_meta_sandbox(
+        ws, prefer_epoch_start=(os.environ.get("RSI_100X_V2", "0").strip() == "1")
+    )
     avail_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
     slot_to_ad = {
         str(s): rec.adapter_name
@@ -1356,9 +1529,55 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     slot_warmstart_diagnostics: dict[str, dict[str, Any]] = {}
     slot_warmstart_blends: dict[str, list[dict[str, Any]]] = {}
     _mode_100x_train = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
+    _mode_100x_v2_train = os.environ.get("RSI_100X_V2", "0").strip() == "1"
     _use_hier_merge = (
-        os.environ.get("RSI_HIERARCHICAL_LORA_MERGE", "1" if _mode_100x_train else "0").strip() == "1"
+        os.environ.get("RSI_HIERARCHICAL_LORA_MERGE", "1" if (_mode_100x_train or _mode_100x_v2_train) else "0").strip() == "1"
     )
+    _use_ast_sim = (
+        os.environ.get("RSI_AST_WARMSTART_SIM", "1" if _mode_100x_v2_train else "0").strip() == "1"
+    )
+    _sec_cos_raw = os.environ.get("RSI_SECOND_MIN_COS", "").strip()
+    try:
+        second_min_cos = float(_sec_cos_raw) if _sec_cos_raw else (0.18 if _mode_100x_v2_train else 0.25)
+    except ValueError:
+        second_min_cos = 0.18 if _mode_100x_v2_train else 0.25
+    _use_skill_replay = (
+        os.environ.get("RSI_SKILL_REPLAY", "1" if _mode_100x_v2_train else "0").strip() == "1"
+    )
+    _replay_max_raw = os.environ.get("RSI_SKILL_REPLAY_MAX", "4").strip()
+    skill_replay_max = max(0, min(8, int(_replay_max_raw))) if _replay_max_raw.isdigit() else 4
+    slot_replay_files: dict[str, Path] = {}
+    slot_replay_manifests: dict[str, dict[str, Any]] = {}
+    prior_slot_feats: dict[int, frozenset[str]] | None = None
+    if _use_ast_sim and exp_router_path.is_file():
+        import compositional_skill_lib as csl
+
+        prior_k_tmp = int(plan.get("router_k", st.router_k))
+        prior_slot_feats = {}
+        prior_exp_p = Path(str(plan.get("prior_exposed_path", "")))
+        if prior_exp_p.is_file():
+            slot_text_acc: dict[int, list[str]] = {}
+            for pr in _read_jsonl(prior_exp_p)[:160]:
+                sp_txt = str(pr.get("spec") or pr.get("prompt") or "")
+                if not sp_txt:
+                    continue
+                sc = exp_rtr.raw_scores(sp_txt)
+                if sc and prior_k_tmp > 0:
+                    best_ps = max(range(min(prior_k_tmp, len(sc))), key=lambda s_i: float(sc[s_i]))
+                    slot_text_acc.setdefault(best_ps, []).append(sp_txt)
+            for ps, txts in slot_text_acc.items():
+                sample = txts[:20]
+                feat_counts: dict[str, int] = {}
+                for t_s in sample:
+                    for f_name in csl.extract_noble_structural_features(t_s):
+                        feat_counts[f_name] = feat_counts.get(f_name, 0) + 1
+                min_freq = max(1, (len(sample) + 3) // 4)
+                prior_slot_feats[ps] = frozenset(f for f, cnt in feat_counts.items() if cnt >= min_freq)
+        for ps in range(min(prior_k_tmp, len(exp_rtr.centroids))):
+            if ps not in prior_slot_feats or not prior_slot_feats[ps]:
+                prior_slot_feats[ps] = csl.extract_noble_structural_features(
+                    " ".join(str(k) for k in exp_rtr.centroids[ps].keys())
+                )
     job_specs: list[tuple[str, Path, str | None, bool, str | None]] = []
     # Symmetric per-cluster specialist mode whenever >= 1 new slot qualifies (`>= 2` rows) on pure-Noble
     # frontiers (or >= 2 slots in multidomain mode), preventing 1-row orphan slots from polluting a
@@ -1367,10 +1586,43 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     cluster_specialist_mode = len(g_slot_buckets) >= (2 if multidomain_dual else 1)
     if cluster_specialist_mode:
         prior_k_val = int(plan.get("router_k", st.router_k))
+        cur_fams = {str(r.get("family_id") or "") for r in dev_rows if r.get("family_id")}
+        cur_spec_shas: set[str] = set()
+        for r in dev_rows:
+            if r.get("spec_sha256"):
+                cur_spec_shas.add(str(r["spec_sha256"]))
+            p_raw = str(r.get("prompt", ""))
+            if p_raw:
+                cur_spec_shas.add(hashlib.sha256(p_raw.encode("utf-8")).hexdigest())
+                p_fmt = _format_frontier_user_prompt(p_raw, str(r.get("modality", "noble_v3")))
+                cur_spec_shas.add(hashlib.sha256(p_fmt.encode("utf-8")).hexdigest())
+        prior_ep_dirs = sorted(p for p in state_path.parent.glob("meta_epoch_*") if p.is_dir() and p.resolve() != ws)
         for slot_id in sorted(g_slot_buckets.keys()):
             sp_path = ws / f"sft_g_next_s{slot_id}.jsonl"
             _write_jsonl(sp_path, g_slot_buckets[slot_id])
             tag_name = f"g{next_gen}_{epoch_id}_s{slot_id}"
+            if _use_skill_replay and skill_replay_max > 0 and prior_ep_dirs:
+                import compositional_skill_lib as csl
+
+                slot_blob = "\n".join(
+                    raw_prompt_by_tid.get(str(r.get("task_id", "")), str(r.get("prompt", ""))) + "\n" + str(r.get("completion", ""))
+                    for r in g_slot_buckets[slot_id]
+                )
+                slot_feats = csl.extract_noble_structural_features(slot_blob)
+                rep_rows_s, rep_man_s = csl.curate_dev_skill_replay_rows(
+                    prior_ep_dirs,
+                    current_epoch_index=int(plan.get("epoch_index", 0)),
+                    current_family_ids=cur_fams,
+                    current_spec_sha256s=cur_spec_shas,
+                    target_features=slot_feats,
+                    max_rows=skill_replay_max,
+                )
+                slot_replay_manifests[tag_name] = rep_man_s
+                if rep_rows_s:
+                    rep_path_s = ws / f"replay_g_next_s{slot_id}.jsonl"
+                    _write_jsonl(rep_path_s, rep_rows_s)
+                    slot_replay_files[tag_name] = rep_path_s
+                    local_sync_files.append(rep_path_s)
             if exp_router_path.is_file() and dev_rows and warmstart_min_cos > 0.0:
                 if _use_hier_merge:
                     import compositional_skill_lib as csl
@@ -1383,8 +1635,10 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
                         avail_map=avail_map,
                         raw_prompt_by_tid=raw_prompt_by_tid,
                         min_cos=warmstart_min_cos,
-                        second_min_cos=0.25,
+                        second_min_cos=second_min_cos,
                         max_parents=2,
+                        use_structural_sim=_use_ast_sim,
+                        prior_slot_features=prior_slot_feats,
                     )
                     eff_parent_name = hplan.parents[0][0] if hplan.parents else None
                     sp_parent_path = hplan.parents[0][1] if hplan.parents else None
@@ -1486,8 +1740,11 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             continue
         local_sync_files.append(sft_file)
         out_dir = f"{rem_base}/{epoch_id}/{tag}"
+        rep_file_for_job = slot_replay_files.get(tag, empty_rep)
+        has_skill_replay = tag in slot_replay_files
         job_entry: dict[str, Any] = {
             "adapter_name": tag,
+            "cap_steps_by_pos_only": has_skill_replay,
             "init_adapter_dir": init_from,
             "init_adapter_name": parent_name_meta,
             "learning_rate": eff_lr,
@@ -1495,7 +1752,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             "out_adapter_dir": out_dir,
             "placebo_shuffled": bool(shuf),
             "preserve_replay_order": True,
-            "replay_jsonl": f"{rem_data}/{empty_rep.name}",
+            "replay_every_n_steps": 2 if has_skill_replay else 1,
+            "replay_jsonl": f"{rem_data}/{rep_file_for_job.name}",
             "seed": 20289000 + int(plan["epoch_index"]) * 100 + j_idx * 17,
             "sft_jsonl": f"{rem_data}/{sft_file.name}",
             "system_prompt": _system_prompt_for_rows(rows),
@@ -1508,9 +1766,15 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     eff_orpo_lambda = (
         max(0.0, float(_orpo_lam_raw))
         if _orpo_lam_raw
-        else (0.25 if _mode_100x_train else 0.0)
+        else (0.15 if _mode_100x_v2_train else (0.25 if _mode_100x_train else 0.0))
     )
-    eff_orpo_beta = max(0.01, float(os.environ.get("RSI_CONTRASTIVE_ORPO_BETA", "0.15").strip() or "0.15"))
+    eff_orpo_beta = max(
+        0.01,
+        float(os.environ.get("RSI_CONTRASTIVE_ORPO_BETA", "0.20" if _mode_100x_v2_train else "0.15").strip() or "0.15"),
+    )
+    _use_orpo_diff_mask = (
+        os.environ.get("RSI_DIFF_MASKED_ORPO", "1" if _mode_100x_v2_train else "0").strip() == "1"
+    )
     manifest = {
         "base_model_dir": str(args.base_model_dir),
         "fail_on_truncate": True,
@@ -1532,12 +1796,19 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             "max_epochs": eff_epochs,
             "orpo_lambda": eff_orpo_lambda,
             "orpo_beta": eff_orpo_beta,
+            "orpo_diff_mask": _use_orpo_diff_mask,
+            "orpo_fast_2pass": _mode_100x_v2_train,
+            "ast_warmstart_sim": _use_ast_sim,
+            "skill_replay_enabled": _use_skill_replay,
         },
         "model_arch": "nemotron_moe_surgical",
         "orpo_beta": eff_orpo_beta,
+        "orpo_diff_mask": _use_orpo_diff_mask,
+        "orpo_fast_2pass": _mode_100x_v2_train,
         "orpo_lambda": eff_orpo_lambda,
         "out_receipt": f"{rem_base}/{epoch_id}/train_receipt.json",
         "repair_diff_weight": float(policy.repair_diff_weight),
+        "slot_replay_manifests": slot_replay_manifests,
         "slot_warmstart_diagnostics": slot_warmstart_diagnostics,
         "surprise_weight_alpha": float(policy.surprise_weight_alpha),
         "surprise_weight_cap": 4.0,
@@ -2365,6 +2636,13 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                     dev_gpu_secs_total += float(json.loads(kp.read_text(encoding="utf-8")).get("elapsed_secs", 0.0))
                 except Exception:  # noqa: BLE001
                     pass
+        split_sum_p = ws / "frontier_split_summary.json"
+        if split_sum_p.is_file():
+            try:
+                gp_d = json.loads(split_sum_p.read_text(encoding="utf-8")).get("goldilocks_prefilter") or {}
+                dev_gpu_secs_total += float(gp_d.get("elapsed_secs", 0.0) or 0.0)
+            except Exception:  # noqa: BLE001
+                pass
         dev_gpu_secs_total = round(dev_gpu_secs_total, 2)
 
     val_gpu_secs_total = round(
@@ -2607,6 +2885,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     ex = sub.add_parser("expand-router-and-split", help="Apply novelty audit, expand families & router K_t -> K_t+K_new with prior-safe margins")
     ex.add_argument("--ws", required=True)
+    ex.add_argument("--endpoint", default="")
     ex.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
     ex.add_argument("--max-noble-families", type=int, default=0)
     ex.add_argument("--dev-per-family", type=int, default=3)
