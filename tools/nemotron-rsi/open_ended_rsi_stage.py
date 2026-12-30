@@ -1464,7 +1464,12 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     eff_steps = max(int(meta_recipe["max_steps"]), int(policy.train_steps), min_steps_floor)
     eff_epochs = max(float(meta_recipe["max_epochs"]), 3.0)
     eff_ga = max(int(meta_recipe["grad_accum"]), 2)
-    eff_kl = float(meta_recipe["kl_beta"])
+    min_kl_env = os.environ.get("RSI_MIN_KL_BETA", "").strip()
+    try:
+        min_kl_floor = max(0.0, min(0.5, float(min_kl_env))) if min_kl_env else 0.0
+    except ValueError:
+        min_kl_floor = 0.0
+    eff_kl = max(float(meta_recipe["kl_beta"]), min_kl_floor)
 
     # Exact train/eval system-prompt parity (`v58`/`v59` NOBLE_V3_SYSTEM_PROMPT for Noble rows,
     # SS_SYSTEM_PROMPT for Python rows — fixes the ep17/ep18 Python-prompt-on-Noble-rows bug!).

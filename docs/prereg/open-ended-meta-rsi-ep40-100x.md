@@ -35,4 +35,9 @@
 - `ep41–ep42` confirmed live `75%` `ca://` `M_parent` cache hits (`2.9×` faster `meta_eval`: `1,416s → 494s`) and `4/4` `K=4` multi-axis screening wins over `M_3`, while DEV diagnostics on `frontier_dev.jsonl` isolated `SPEC:` prompt-echo (`example_mix`) and vague-prose specs as the cause of `0/15` DEV repairs (`STOP_DEV_NO_REPAIR_GAIN`).
 - For **`meta_epoch_043 → meta_epoch_044`**: (1) enforce `E_PROP_SPEC_PROMPT_ECHO`, `E_PROP_SPEC_MISSING_PARAMS`, and `E_PROP_SPEC_MISSING_FORMULA` at proposal time (`open_ended_frontier.py`), (2) blend 1/3 compositional skill library / 1/3 single-pass Tier-3 / 1/3 classic domain prompts, and (3) raise `RSI_META_VAL_TASKS=12` (powered by our `75%`-hit `VerifiedCaStepCache`) so `K=4` screening winners have real statistical power to promote `M_3 → M_4`.
 
+## Pre-`ep46` Guardrail Tightening (Driven by `ep44–ep45` Live 100× Telemetry)
+
+- `ep44–ep45` validated live 2-pass ORPO (`+8W:0L`/`+11W:0L` in `ep44`, `5/5` zero-loss sweep `+2W:0L` vs `frozen_G0` in `ep45`), `100%` `ca://` cache hits (`734.4s` saved), and live circuit-breaker rescue (`13/36`), while flagging `dev_gpu_secs > 7,200s` under `RSI_META_VAL_TASKS=12` and `ep45` `mean_kl = 0.959 > 0.50`.
+- For **`meta_epoch_046 → meta_epoch_047`**: tighten symmetrically to `RSI_META_VAL_TASKS=8`, `RSI_META_SCREEN_TASKS=3`, `RSI_META_CANDIDATES=3`, `RSI_META_ATTEMPTS=4`, `RSI_CONTRASTIVE_ORPO_LAMBDA=0.15`, and `RSI_MIN_KL_BETA=0.04` (keeping `DEV <= 7,200s` and `mean_kl <= 0.50` while preserving all 3 100× phases).
+
 `Upstream Friction: OnixResearch/lattice: pre_commit.rs blanket helper fan-out -> FIXED upstream in f70cd1b35753 (66/66 tests, 0 clippy warnings, reinstalled); OnixResearch/noble-lang: tools/noble-rust-to-nssa pruned in 09a813ea (existing binary preserved), local dirty tree untouched; kiln: aspen3 503 fleet_cluster_not_leader (expired britton-desktop Tailscale node key)`
