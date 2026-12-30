@@ -372,6 +372,12 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     if peer_ep_env and peer_ep_env != str(args.endpoint):
         propose_endpoints.append(peer_ep_env)
 
+    _mode_100x_cb = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
+    _use_breaker = (
+        os.environ.get("RSI_PROPOSER_CIRCUIT_BREAKER", "1" if _mode_100x_cb else "0").strip() == "1"
+    )
+    breaker_state: dict[str, Any] = {"tripped": False, "tripped_at_attempt": None}
+
     def _run_one_attempt(item: tuple[int, Mapping[str, Any]]) -> tuple[int, dict[str, Any] | None, str | None]:
         idx, step = item
         ep_cur = propose_endpoints[idx % len(propose_endpoints)]
@@ -430,13 +436,20 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         # Domain 1 (Noble v3 Rust-Subset Parameterized Skill Families — ALWAYS parameterized!)
         dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
-        # 50/50 blend (even attempts: single-pass compositional Tier-3; odd: classic domain prompt)
-        # to keep verified proposal yield >= 12/36 while injecting compositional Tier-3 families.
-        comp_hint = (
-            oef.COMPOSITIONAL_TIER3_HINTS.get(dom, "")
-            if (os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1" and (idx % 2 == 0))
-            else ""
+        # 50/50 blend (even attempts: single-pass compositional Tier-3 or Phase-A2 skill library;
+        # odd attempts: classic domain prompt). Auto-disabled if Phase-C1 circuit-breaker trips!
+        _mode_100x = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
+        _use_skill_lib = (
+            os.environ.get("RSI_SKILL_LIBRARY_HINTS", "1" if _mode_100x else "0").strip() == "1"
         )
+        comp_hint = ""
+        if (not breaker_state["tripped"]) and (idx % 2 == 0):
+            if _use_skill_lib:
+                import compositional_skill_lib as csl
+
+                comp_hint = csl.build_compositional_library_hint(dom, epoch_idx=epoch_idx)
+            elif os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1":
+                comp_hint = oef.COMPOSITIONAL_TIER3_HINTS.get(dom, "")
         addendum = str(step.get("addendum", "")).strip()
         param_instruction = (
             "MANDATORY PARAMETERIZED SKILL FAMILY TEMPLATE: Your function body MUST start with these exact two "
@@ -545,6 +558,18 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 verified.append(row)
             elif rej is not None:
                 reject_stats[rej] = reject_stats.get(rej, 0) + 1
+        if _use_breaker and not breaker_state["tripped"]:
+            import meta_tournament_bench as mtb
+
+            local_verified = max(0, len(verified) - int(ca_pool_consumed))
+            if mtb.should_trip_proposer_circuit_breaker(
+                attempts_done=attempts_executed,
+                verified_count=local_verified,
+                probe_window=12,
+                min_yield_rate=0.25,
+            ):
+                breaker_state["tripped"] = True
+                breaker_state["tripped_at_attempt"] = attempts_executed
 
     elapsed = round(time.perf_counter() - t0, 2)
     cand_path = ws / "proposed_frontier.jsonl"
@@ -569,6 +594,8 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             ca_cand_put["full_blob_blake3"] if ca_cand_put else None
         ),
         "reject_stats": reject_stats,
+        "circuit_breaker_tripped": bool(breaker_state["tripped"]),
+        "circuit_breaker_tripped_at": breaker_state["tripped_at_attempt"],
         "elapsed_secs": elapsed,
         "candidate_path": str(cand_path),
     }
@@ -1324,6 +1351,11 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         for s in rec.slot_ids
     }
     slot_warmstart_diagnostics: dict[str, dict[str, Any]] = {}
+    slot_warmstart_blends: dict[str, list[dict[str, Any]]] = {}
+    _mode_100x_train = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
+    _use_hier_merge = (
+        os.environ.get("RSI_HIERARCHICAL_LORA_MERGE", "1" if _mode_100x_train else "0").strip() == "1"
+    )
     job_specs: list[tuple[str, Path, str | None, bool, str | None]] = []
     # Symmetric per-cluster specialist mode whenever >= 1 new slot qualifies (`>= 2` rows) on pure-Noble
     # frontiers (or >= 2 slots in multidomain mode), preventing 1-row orphan slots from polluting a
@@ -1335,28 +1367,55 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         for slot_id in sorted(g_slot_buckets.keys()):
             sp_path = ws / f"sft_g_next_s{slot_id}.jsonl"
             _write_jsonl(sp_path, g_slot_buckets[slot_id])
+            tag_name = f"g{next_gen}_{epoch_id}_s{slot_id}"
             if exp_router_path.is_file() and dev_rows and warmstart_min_cos > 0.0:
-                sim_ad, sim_path, sim_cos = select_similarity_gated_warmstart_parent(
-                    g_slot_buckets[slot_id],
-                    exp_router=exp_rtr,
-                    prior_k=prior_k_val,
-                    parent_adapter_names=parent_slot_adapter_map,
-                    avail_map=avail_map,
-                    raw_prompt_by_tid=raw_prompt_by_tid,
-                    min_cos=warmstart_min_cos,
-                )
-                eff_parent_name = sim_ad
-                sp_parent_path = sim_path
-                slot_warmstart_diagnostics[str(slot_id)] = {
-                    "selected_parent": sim_ad or "G0_raw",
-                    "best_prior_cos": sim_cos,
-                    "min_cos_threshold": warmstart_min_cos,
-                }
+                if _use_hier_merge:
+                    import compositional_skill_lib as csl
+
+                    hplan = csl.plan_hierarchical_warmstart_blend(
+                        g_slot_buckets[slot_id],
+                        exp_router=exp_rtr,
+                        prior_k=prior_k_val,
+                        parent_adapter_names=parent_slot_adapter_map,
+                        avail_map=avail_map,
+                        raw_prompt_by_tid=raw_prompt_by_tid,
+                        min_cos=warmstart_min_cos,
+                        second_min_cos=0.25,
+                        max_parents=2,
+                    )
+                    eff_parent_name = hplan.parents[0][0] if hplan.parents else None
+                    sp_parent_path = hplan.parents[0][1] if hplan.parents else None
+                    if hplan.mode == "hierarchical_blend" and len(hplan.parents) >= 2:
+                        slot_warmstart_blends[tag_name] = [
+                            {"adapter": ad, "path": p, "weight": w} for ad, p, w, _ in hplan.parents
+                        ]
+                    slot_warmstart_diagnostics[str(slot_id)] = hplan.to_dict() | {
+                        "selected_parent": eff_parent_name or "G0_raw",
+                        "best_prior_cos": hplan.top_cosine,
+                        "min_cos_threshold": warmstart_min_cos,
+                    }
+                else:
+                    sim_ad, sim_path, sim_cos = select_similarity_gated_warmstart_parent(
+                        g_slot_buckets[slot_id],
+                        exp_router=exp_rtr,
+                        prior_k=prior_k_val,
+                        parent_adapter_names=parent_slot_adapter_map,
+                        avail_map=avail_map,
+                        raw_prompt_by_tid=raw_prompt_by_tid,
+                        min_cos=warmstart_min_cos,
+                    )
+                    eff_parent_name = sim_ad
+                    sp_parent_path = sim_path
+                    slot_warmstart_diagnostics[str(slot_id)] = {
+                        "selected_parent": sim_ad or "G0_raw",
+                        "best_prior_cos": sim_cos,
+                        "min_cos_threshold": warmstart_min_cos,
+                    }
             else:
                 sp_parent_name = meta_sb.select_warmstart_parent(str(slot_id), lineage_ctx)
                 sp_parent_path = avail_map.get(sp_parent_name) if sp_parent_name else parent_init
                 eff_parent_name = sp_parent_name if (sp_parent_name and sp_parent_name in avail_map) else fallback_parent_name
-            job_specs.append((f"g{next_gen}_{epoch_id}_s{slot_id}", sp_path, sp_parent_path, False, eff_parent_name))
+            job_specs.append((tag_name, sp_path, sp_parent_path, False, eff_parent_name))
     elif multidomain_dual:
         noble_sft_path = ws / "sft_g_next_noble.jsonl"
         py_sft_path = ws / "sft_g_next_python.jsonl"
@@ -1419,23 +1478,31 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             continue
         local_sync_files.append(sft_file)
         out_dir = f"{rem_base}/{epoch_id}/{tag}"
-        jobs.append(
-            {
-                "adapter_name": tag,
-                "init_adapter_dir": init_from,
-                "init_adapter_name": parent_name_meta,
-                "learning_rate": eff_lr,
-                "max_steps": eff_steps,
-                "out_adapter_dir": out_dir,
-                "placebo_shuffled": bool(shuf),
-                "preserve_replay_order": True,
-                "replay_jsonl": f"{rem_data}/{empty_rep.name}",
-                "seed": 20289000 + int(plan["epoch_index"]) * 100 + j_idx * 17,
-                "sft_jsonl": f"{rem_data}/{sft_file.name}",
-                "system_prompt": _system_prompt_for_rows(rows),
-            }
-        )
+        job_entry: dict[str, Any] = {
+            "adapter_name": tag,
+            "init_adapter_dir": init_from,
+            "init_adapter_name": parent_name_meta,
+            "learning_rate": eff_lr,
+            "max_steps": eff_steps,
+            "out_adapter_dir": out_dir,
+            "placebo_shuffled": bool(shuf),
+            "preserve_replay_order": True,
+            "replay_jsonl": f"{rem_data}/{empty_rep.name}",
+            "seed": 20289000 + int(plan["epoch_index"]) * 100 + j_idx * 17,
+            "sft_jsonl": f"{rem_data}/{sft_file.name}",
+            "system_prompt": _system_prompt_for_rows(rows),
+        }
+        if tag in slot_warmstart_blends:
+            job_entry["init_adapter_blend"] = slot_warmstart_blends[tag]
+        jobs.append(job_entry)
 
+    _orpo_lam_raw = os.environ.get("RSI_CONTRASTIVE_ORPO_LAMBDA", "").strip()
+    eff_orpo_lambda = (
+        max(0.0, float(_orpo_lam_raw))
+        if _orpo_lam_raw
+        else (0.25 if _mode_100x_train else 0.0)
+    )
+    eff_orpo_beta = max(0.01, float(os.environ.get("RSI_CONTRASTIVE_ORPO_BETA", "0.15").strip() or "0.15"))
     manifest = {
         "base_model_dir": str(args.base_model_dir),
         "fail_on_truncate": True,
@@ -1455,8 +1522,12 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             "kl_beta": eff_kl,
             "grad_accum": eff_ga,
             "max_epochs": eff_epochs,
+            "orpo_lambda": eff_orpo_lambda,
+            "orpo_beta": eff_orpo_beta,
         },
         "model_arch": "nemotron_moe_surgical",
+        "orpo_beta": eff_orpo_beta,
+        "orpo_lambda": eff_orpo_lambda,
         "out_receipt": f"{rem_base}/{epoch_id}/train_receipt.json",
         "repair_diff_weight": float(policy.repair_diff_weight),
         "slot_warmstart_diagnostics": slot_warmstart_diagnostics,

@@ -569,6 +569,53 @@ class _ResidentTrainerSession:
         if loaded != len(self.wrappers):
             raise RoutedSkillTrainError("E_INIT_ADAPTER_MISMATCH", f"Loaded {loaded}/{len(self.wrappers)} from {init_dir}")
 
+    def _load_blended_init_adapters(self, blend_specs: Sequence[Mapping[str, Any]]) -> str:
+        """Phase A2 (100x RSI): Exact rank-r thin-QR + SVD projection of `sum_i w_i * (B_i @ A_i)`.
+
+        Eliminates the naive `(w1*B1 + w2*B2)(w1*A1 + w2*A2)` cross-term corruption across
+        orthogonal Kaiming subspaces in O(r^2 * (d_out + d_in)) (<5ms total for rank-16).
+        """
+        torch = self._torch
+        valid = [
+            (Path(str(sp["path"])), float(sp["weight"]))
+            for sp in blend_specs
+            if sp.get("path") and float(sp.get("weight", 0.0)) > 0.0
+        ]
+        if not valid:
+            raise RoutedSkillTrainError("E_INIT_BLEND_EMPTY", "Empty init_adapter_blend specification")
+        w_sum = sum(w for _, w in valid)
+        norm = [(p, w / w_sum) for p, w in valid]
+        sds = [(self._load_file(str(p / "adapter_model.safetensors"), device="cpu"), w, p) for p, w in norm]
+        hasher = hashlib.sha256()
+        for _, w, p in sds:
+            hasher.update((p / "adapter_model.safetensors").read_bytes())
+            hasher.update(f":{w:.6f}:".encode("utf-8"))
+        loaded = 0
+        with torch.no_grad():
+            for mod_name, wr in self.wrappers.items():
+                ka = f"base_model.model.{mod_name}.lora_A.weight"
+                kb = f"base_model.model.{mod_name}.lora_B.weight"
+                if all(ka in sd and kb in sd for sd, _, _ in sds):
+                    r = int(wr.lora_a.shape[0])
+                    b_cat = torch.cat([sd[kb].float() * w for sd, w, _ in sds], dim=1)
+                    a_cat = torch.cat([sd[ka].float() for sd, _, _ in sds], dim=0)
+                    q_b, r_b = torch.linalg.qr(b_cat, mode="reduced")
+                    q_a, r_a = torch.linalg.qr(a_cat.transpose(0, 1), mode="reduced")
+                    core = r_b @ r_a.transpose(0, 1)
+                    u, s, vh = torch.linalg.svd(core, full_matrices=False)
+                    k = min(r, int(s.shape[0]))
+                    sqrt_s = torch.sqrt(torch.clamp(s[:k], min=0.0))
+                    b_proj = (q_b @ u[:, :k]) * sqrt_s.unsqueeze(0)
+                    a_proj = sqrt_s.unsqueeze(1) * (vh[:k, :] @ q_a.transpose(0, 1))
+                    wr.lora_a.zero_()
+                    wr.lora_b.zero_()
+                    wr.lora_a[:k, :].copy_(a_proj.to(wr.lora_a.device))
+                    wr.lora_b[:, :k].copy_(b_proj.to(wr.lora_b.device))
+                    loaded += 1
+        if loaded != len(self.wrappers):
+            raise RoutedSkillTrainError("E_INIT_BLEND_MISMATCH", f"Loaded {loaded}/{len(self.wrappers)} blended adapters")
+        return hasher.hexdigest()[:16]
+
     def _export_state_bf16(self) -> tuple[dict[str, Any], float]:
         torch = self._torch
         sd: dict[str, Any] = {}
@@ -605,6 +652,8 @@ class _ResidentTrainerSession:
         lr = float(manifest.get("learning_rate", 1.5e-4))
         kl_beta = float(manifest.get("kl_beta", 0.05))
         kl_anchor_init_adapter = bool(manifest.get("kl_anchor_init_adapter", False))
+        orpo_lambda = max(0.0, float(manifest.get("orpo_lambda", 0.0)))
+        orpo_beta = max(0.01, float(manifest.get("orpo_beta", 0.15)))
         surprise_alpha = float(manifest.get("surprise_weight_alpha", 0.0))
         surprise_floor = float(manifest.get("surprise_weight_floor", 0.25))
         surprise_cap = float(manifest.get("surprise_weight_cap", 4.0))
@@ -703,7 +752,11 @@ class _ResidentTrainerSession:
                 job_receipts.append({"adapter_name": job_name, "skipped": True, "reason": "no_positive_samples"})
                 continue
 
-            if init_dir_raw:
+            init_blend = job.get("init_adapter_blend")
+            blend_digest: str | None = None
+            if isinstance(init_blend, list) and len(init_blend) >= 2:
+                blend_digest = self._load_blended_init_adapters(init_blend)
+            elif init_dir_raw:
                 self._load_init_adapter(Path(init_dir_raw))
             else:
                 for k_i, wr in enumerate(self.wrappers.values()):
@@ -719,11 +772,14 @@ class _ResidentTrainerSession:
                 preserve_replay_order=bool(job.get("preserve_replay_order", False)),
             )
 
-            use_init_kl_anchor = bool(kl_anchor_init_adapter and init_dir_raw)
+            use_init_kl_anchor = bool(kl_anchor_init_adapter and (init_dir_raw or blend_digest))
             init_ref_cache: dict[tuple[str, str], tuple[Any, int, Any] | None] = {}
             if use_init_kl_anchor:
-                init_weights_path = Path(init_dir_raw) / "adapter_model.safetensors"
-                anchor_tag = f"init:{hashlib.sha256(init_weights_path.read_bytes()).hexdigest()[:16]}"
+                if blend_digest:
+                    anchor_tag = f"blend:{blend_digest}"
+                else:
+                    init_weights_path = Path(init_dir_raw) / "adapter_model.safetensors"
+                    anchor_tag = f"init:{hashlib.sha256(init_weights_path.read_bytes()).hexdigest()[:16]}"
                 # Precompute exact Step-0 parent-adapter reference logprobs BEFORE any optimizer step.
                 self.model.eval()
                 for mb in batches:
@@ -743,6 +799,8 @@ class _ResidentTrainerSession:
             t_j = time.perf_counter()
             losses: list[float] = []
             kls: list[float] = []
+            orpo_losses: list[float] = []
+            orpo_pairs_used = 0
             repair_diff_pairs_used = 0
 
             for step_i, mb in enumerate(batches):
@@ -814,12 +872,67 @@ class _ResidentTrainerSession:
                     else:
                         sft_nll = -lp_cur.mean()
                     kl = (torch.exp(torch.clamp(lp_ref - lp_cur, -10.0, 10.0)) - (lp_ref - lp_cur) - 1.0).mean()
-                    loss = (sft_nll + kl_beta * kl) / float(len(mb))
-                    loss.backward()
-                    step_loss += float(loss.detach().cpu().item())
+                    # Phase A1 (100x RSI, default-off orpo_lambda=0.0): exact 2-pass decoupled ORPO backward
+                    # (bit-identical gradients to `-log sigmoid(beta * (lp_cur.mean() - lp_rej.mean()))`
+                    # at 1x peak VRAM — never holds two 30B autograd graphs simultaneously!).
+                    orpo_rej_pack: tuple[Any, int, float] | None = None
+                    orpo_cur_coeff = 0.0
+                    if orpo_lambda > 0.0 and not placebo_shuf:
+                        rej_orpo = str(rec.get("turn0_rejected") or "").strip()
+                        if rej_orpo and c_text.lstrip().startswith("```") and not rej_orpo.startswith("```"):
+                            fence_lang = c_text.lstrip().splitlines()[0].strip()[3:].strip() or "rust"
+                            rej_orpo = f"```{fence_lang}\n{rej_orpo}\n```"
+                        if rej_orpo and rej_orpo != c_text.strip():
+                            rej_ids_cpu, rej_p_len_orpo = tokenize_training_pair(
+                                self.tokenizer,
+                                p_text,
+                                rej_orpo,
+                                max_seq_len=max_seq_len,
+                                model_arch=model_arch,
+                                system_prompt=system_prompt,
+                                use_chat_template=use_chat_template,
+                            )
+                            if rej_ids_cpu.shape[1] >= max_seq_len:
+                                if fail_on_truncate:
+                                    raise RoutedSkillTrainError(
+                                        "VOID_TRAJ_TRUNCATED",
+                                        f"ORPO rejected trajectory length {int(rej_ids_cpu.shape[1])} >= max_seq_len={max_seq_len}",
+                                    )
+                                rej_ids_cpu = None
+                            if rej_ids_cpu is not None:
+                                with torch.no_grad():
+                                    lp_rej_ng = self._seq_logprobs(rej_ids_cpu.to(self.model.device), rej_p_len_orpo)
+                                if lp_rej_ng.numel() > 0:
+                                    margin_val = float(orpo_beta * (lp_cur.detach().mean().item() - lp_rej_ng.mean().item()))
+                                    # L = -log(sigmoid(margin_val)); dL/d(lp_cur_mean) = -beta * sigmoid(-margin_val)
+                                    sig_neg = 1.0 / (1.0 + math.exp(max(-40.0, min(40.0, margin_val))))
+                                    orpo_val = math.log1p(math.exp(-margin_val)) if margin_val >= 0.0 else (-margin_val + math.log1p(math.exp(margin_val)))
+                                    orpo_losses.append(orpo_val)
+                                    orpo_pairs_used += 1
+                                    orpo_cur_coeff = orpo_lambda * orpo_beta * sig_neg
+                                    orpo_rej_pack = (rej_ids_cpu, rej_p_len_orpo, orpo_cur_coeff)
+                                del lp_rej_ng
+                    # Pass 1: SFT + KL + chosen ORPO linear term (frees lp_cur graph before Pass 2!)
+                    loss_p1 = (sft_nll + kl_beta * kl - orpo_cur_coeff * lp_cur.mean()) / float(len(mb))
+                    loss_p1.backward()
+                    step_loss += float(loss_p1.detach().cpu().item()) + (
+                        (orpo_lambda * orpo_losses[-1] + orpo_cur_coeff * float(lp_cur.detach().mean().item())) / float(len(mb))
+                        if orpo_rej_pack is not None
+                        else 0.0
+                    )
                     step_kl += float(kl.detach().cpu().item()) / float(len(mb))
                     valid_mb += 1
-                    del loss, sft_nll, kl, lp_cur, lp_ref, full_ids
+                    del loss_p1, sft_nll, kl, lp_cur, lp_ref, full_ids
+                    # Pass 2: rejected ORPO linear term with 1x peak VRAM!
+                    if orpo_rej_pack is not None:
+                        rej_ids_cpu, rej_p_len_orpo, coeff = orpo_rej_pack
+                        rej_ids_dev = rej_ids_cpu.to(self.model.device)
+                        lp_rej_g = self._seq_logprobs(rej_ids_dev, rej_p_len_orpo)
+                        if lp_rej_g.numel() > 0:
+                            loss_p2 = (coeff * lp_rej_g.mean()) / float(len(mb))
+                            loss_p2.backward()
+                            del loss_p2
+                        del lp_rej_g, rej_ids_dev, rej_ids_cpu, orpo_rej_pack
                 if valid_mb > 0:
                     torch.nn.utils.clip_grad_norm_(lora_params, 1.0)
                     opt.step()
@@ -856,8 +969,9 @@ class _ResidentTrainerSession:
                 | {
                     "adapter_name": job_name,
                     "skipped": False,
-                    "init_from": str(init_dir_raw) if init_dir_raw else "G0_raw",
-                    "kl_anchor": "init_adapter" if use_init_kl_anchor else "G0_raw",
+                    "init_from": f"blend:{blend_digest}" if blend_digest else (str(init_dir_raw) if init_dir_raw else "G0_raw"),
+                    "init_adapter_blend": init_blend if blend_digest else None,
+                    "kl_anchor": ("blended_init_adapter" if blend_digest else "init_adapter") if use_init_kl_anchor else "G0_raw",
                     "n_pos": len(pos_rows),
                     "n_replay": len(rep_rows),
                     "n_unique": len(unique_ids),
@@ -866,6 +980,10 @@ class _ResidentTrainerSession:
                     "realized_epochs": round((len(losses) * grad_accum) / max(1.0, float(len(unique_ids))), 3),
                     "final_loss": round(losses[-1], 6) if losses else 0.0,
                     "mean_kl": round(sum(kls) / max(1, len(kls)), 6),
+                    "orpo_active": bool(orpo_lambda > 0.0 and not placebo_shuf),
+                    "orpo_lambda": 0.0 if placebo_shuf else orpo_lambda,
+                    "orpo_pairs_used": orpo_pairs_used,
+                    "mean_orpo_loss": round(sum(orpo_losses) / max(1, len(orpo_losses)), 6) if orpo_losses else 0.0,
                     "repair_diff_pairs_used": repair_diff_pairs_used,
                     "delta_frob": round(frob, 6),
                     "verdict_corr": verdict_corr,
@@ -969,6 +1087,7 @@ def serve_trainer_daemon(
             "load_secs": session.load_secs,
             "step0_max_lp_diff": round(session.step0_diff, 8),
             "target_module_count": len(session.wrappers),
+            "trainer_capabilities": ["orpo_2pass", "svd_init_adapter_blend"],
         },
     )
     print(f"[routed_skill_trainer] daemon ready at {daemon_dir} (load_secs={session.load_secs}s)", flush=True)

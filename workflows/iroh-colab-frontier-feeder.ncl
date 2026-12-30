@@ -5,7 +5,7 @@
 # each = 3 DEV + 3 EVAL + 1 Anchor), then ingests every verified family directly into `aspen3`'s
 # Noble Mantle CA Store Frontier Pool (`iroh_ca_mesh.py ingest-frontier`) for <1s Spark consumption!
 
-let L = import "./lib/rsi_lattice.ncl" in
+let L = import "./lib/rsi_lattice_v2.ncl" in
 (
 {
   meta = {
@@ -76,13 +76,15 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "printf '%s/colab3_receipt.json' \"$W\""
     ),
     L.merge 4 "all" ["colab1", "colab2", "colab3"],
-    L.shell 5 120 (
-      L.prologue
-      ++ "W=\"{{ node:0:port:1|trim }}\"; "
-      ++ "python3 -c 'import json, pathlib, sys; sys.path.insert(0, \"tools/nemotron-rsi\"); import iroh_ca_mesh as icm; w=pathlib.Path(sys.argv[1]); pool=icm.CaFrontierGossipPool(); tot=[]; [tot.append(pool.publish_families((json.loads((w/f).read_text()).get(\"dev_metrics\") or {}).get(\"families\") or [], source_worker=f.replace(\"_receipt.json\",\"\"))) for f in (\"colab1_receipt.json\",\"colab2_receipt.json\",\"colab3_receipt.json\") if (w/f).is_file()]; out={\"ingest\":tot, \"pool_summary\":pool.summary()}; (w/\"ca_pool_ingest_receipt.json\").write_text(json.dumps(out,indent=2,sort_keys=True)+\"\\n\"); print(json.dumps(out,indent=2))' \"$W\" "
-      ++ "> \"$W/logs/05-ingest.out\" 2> \"$W/logs/05-ingest.err\"; "
-      ++ "printf 'iroh-colab-feeder-done'"
-    ),
+    L.shell_with_env 5 120
+      [ L.env_var "FEEDER_WS" (L.ref_trim 0 1) ]
+      (
+        L.prologue
+        ++ "W=\"$FEEDER_WS\"; "
+        ++ "python3 -c 'import json, pathlib, sys; sys.path.insert(0, \"tools/nemotron-rsi\"); import iroh_ca_mesh as icm; w=pathlib.Path(sys.argv[1]); pool=icm.CaFrontierGossipPool(); tot=[]; [tot.append(pool.publish_families((json.loads((w/f).read_text()).get(\"dev_metrics\") or {}).get(\"families\") or [], source_worker=f.replace(\"_receipt.json\",\"\"))) for f in (\"colab1_receipt.json\",\"colab2_receipt.json\",\"colab3_receipt.json\") if (w/f).is_file()]; out={\"ingest\":tot, \"pool_summary\":pool.summary()}; (w/\"ca_pool_ingest_receipt.json\").write_text(json.dumps(out,indent=2,sort_keys=True)+\"\\n\"); print(json.dumps(out,indent=2))' \"$W\" "
+        ++ "> \"$W/logs/05-ingest.out\" 2> \"$W/logs/05-ingest.err\"; "
+        ++ "printf 'iroh-colab-feeder-done'"
+      ),
   ],
 }
 ) | L.Workflow

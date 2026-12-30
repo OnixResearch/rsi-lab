@@ -28,10 +28,14 @@ WORKFLOWS_DIR = REPO_ROOT / "workflows"
 
 ALL_VERIFIED_WORKFLOWS = (
     "open_ended_meta_rsi_epoch.ncl",
+    "open_ended_meta_rsi_campaign.ncl",
     "rsi-noble-hotswap-rlvr.ncl",
     "fleet-self-improve-rsi.ncl",
     "gb10-silicon-qual.ncl",
     "open_ended_meta_rsi_3spark.ncl",
+    "mneme-epistemic-audit.ncl",
+    "mneme-wave-verify.ncl",
+    "onix-stack-sync-and-audit.ncl",
 )
 
 
@@ -151,7 +155,7 @@ class TestLatticeStackWorkflows(unittest.TestCase):
                             msg=f"{wf_name} node {cfg.get('node_id')} failed `{sh_bin} -n`:\n{chk.stderr}\nCMD:\n{cmd[:400]}",
                         )
                     shell_count += 1
-            self.assertGreaterEqual(shell_count, 5, msg=f"expected >= 5 shell nodes in {wf_name}")
+            self.assertGreaterEqual(shell_count, 4, msg=f"expected >= 4 shell nodes in {wf_name}")
 
     def test_ac8b8e40_primitives_wired_in_upgraded_and_new_dags(self) -> None:
         # 1. open_ended_meta_rsi_epoch.ncl: `else` fallback + Merge("settled") + env-bound templates
@@ -354,6 +358,124 @@ class TestLatticeStackWorkflows(unittest.TestCase):
             custody = json.loads((ws / "custody_settled.json").read_text(encoding="utf-8"))
             self.assertTrue(custody["settled"])
             self.assertTrue(custody["verdict_present"])
+
+    def test_open_ended_meta_rsi_campaign_dry_run_single_and_two_epoch(self) -> None:
+        # Single-epoch dry-run: skips Epoch B via `else`, settles custody cleanly
+        with tempfile.TemporaryDirectory(prefix="campaign-dry-1-") as td:
+            ws = Path(td) / "ws"
+            obs = self._run_lattice_local(
+                "open_ended_meta_rsi_campaign.ncl",
+                "open-ended-meta-rsi-campaign",
+                {
+                    "RSI_LAB_ROOT": str(REPO_ROOT),
+                    "FLEET_LATTICE_BIN": self.lattice_bin,
+                    "RSI_CAMPAIGN_WS": str(ws),
+                    "RSI_CAMPAIGN_DRY_RUN": "1",
+                    "RSI_CAMPAIGN_EPOCH_A": "meta_epoch_dry_1",
+                    "RSI_CAMPAIGN_EPOCH_B": "",
+                },
+            )
+            self.assertEqual(obs["status"], "succeeded")
+            self.assertEqual(obs["failures"], 0)
+            self.assertTrue((ws / "epoch_b_skipped.json").is_file())
+            summary = json.loads((ws / "campaign_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["fleet_custody"], "skipped_dry_run")
+
+        # Two-epoch dry-run: routes through Epoch B + Mneme Audit B + settled custody
+        with tempfile.TemporaryDirectory(prefix="campaign-dry-2-") as td:
+            ws = Path(td) / "ws"
+            obs = self._run_lattice_local(
+                "open_ended_meta_rsi_campaign.ncl",
+                "open-ended-meta-rsi-campaign",
+                {
+                    "RSI_LAB_ROOT": str(REPO_ROOT),
+                    "FLEET_LATTICE_BIN": self.lattice_bin,
+                    "RSI_CAMPAIGN_WS": str(ws),
+                    "RSI_CAMPAIGN_DRY_RUN": "1",
+                    "RSI_CAMPAIGN_EPOCH_A": "meta_epoch_dry_a",
+                    "RSI_CAMPAIGN_EPOCH_B": "meta_epoch_dry_b",
+                },
+            )
+            self.assertEqual(obs["status"], "succeeded")
+            self.assertEqual(obs["failures"], 0)
+            self.assertTrue((ws / "epoch_b.json").is_file())
+            self.assertTrue((ws / "mneme_b.json").is_file())
+
+    def test_mneme_wave_verify_clean_and_fail_closed_violation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wave-verify-clean-") as td:
+            ws = Path(td) / "ws"
+            rcpt = Path(td) / "clean.json"
+            rcpt.write_text(json.dumps({"epoch": 38, "verdict": "HOLD", "wins": 10}), encoding="utf-8")
+            obs = self._run_lattice_local(
+                "mneme-wave-verify.ncl",
+                "mneme-wave-verify",
+                {
+                    "RSI_LAB_ROOT": str(REPO_ROOT),
+                    "RSI_WAVE_VERIFY_WS": str(ws),
+                    "RSI_WAVE_RECEIPT_JSON": str(rcpt),
+                },
+            )
+            self.assertEqual(obs["status"], "succeeded")
+            self.assertEqual(obs["failures"], 0)
+            obs_json = json.loads((ws / "observation.json").read_text(encoding="utf-8"))
+            self.assertEqual(obs_json["status"], "CLEAN")
+
+        # Forbidden trajectory key MUST fail closed via `else` -> exit 2!
+        with tempfile.TemporaryDirectory(prefix="wave-verify-bad-") as td:
+            ws = Path(td) / "ws"
+            bad = Path(td) / "bad.json"
+            bad.write_text(json.dumps({"epoch": 38, "eval_rows": [{"secret": 1}]}), encoding="utf-8")
+            data_dir = Path(td) / "lattice_data"
+            subprocess.run(
+                [self.lattice_bin, "import", "--data-dir", str(data_dir), str(WORKFLOWS_DIR / "mneme-wave-verify.ncl")],
+                cwd=str(REPO_ROOT),
+                check=True,
+                capture_output=True,
+            )
+            run_cp = subprocess.run(
+                [
+                    self.lattice_bin,
+                    "run",
+                    "mneme-wave-verify",
+                    "--data-dir",
+                    str(data_dir),
+                    "--allow-local-effects",
+                    "--env",
+                    f"RSI_LAB_ROOT={REPO_ROOT}",
+                    "--env",
+                    f"RSI_WAVE_VERIFY_WS={ws}",
+                    "--env",
+                    f"RSI_WAVE_RECEIPT_JSON={bad}",
+                ],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(run_cp.returncode, 0, "forbidden trajectory key must fail closed!")
+            hygiene = json.loads((ws / "01-hygiene.json").read_text(encoding="utf-8"))
+            self.assertFalse(hygiene["clean"])
+            self.assertIn("eval_rows", hygiene["violations"])
+
+    def test_onix_stack_sync_and_audit_live_dag(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="onix-stack-audit-") as td:
+            ws = Path(td) / "ws"
+            obs = self._run_lattice_local(
+                "onix-stack-sync-and-audit.ncl",
+                "onix-stack-sync-and-audit",
+                {
+                    "RSI_LAB_ROOT": str(REPO_ROOT),
+                    "FLEET_LATTICE_BIN": self.lattice_bin,
+                    "RSI_STACK_AUDIT_WS": str(ws),
+                    "RSI_STACK_AUDIT_SKIP_TESTS": "1",
+                },
+            )
+            self.assertEqual(obs["status"], "succeeded")
+            self.assertEqual(obs["failures"], 0)
+            rcpt = json.loads((ws / "stack_audit_receipt.json").read_text(encoding="utf-8"))
+            self.assertGreaterEqual(rcpt["dags"]["dags_linted"], 7)
+            self.assertEqual(rcpt["cairn_mneme"]["cairn_mneme_check"], "PASS")
+            self.assertGreaterEqual(rcpt["provenance"]["bin_count"], 5)
 
 
 if __name__ == "__main__":

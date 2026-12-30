@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# [DEPRECATED FOR NEW RUNS — Lattice-First Mandate (AGENTS.md §0, docs/LATTICE_FIRST_RUNBOOK.md)]
+# Use typed Lattice Nickel DAGs (`workflows/open_ended_meta_rsi_campaign.ncl`,
+# `workflows/open_ended_meta_rsi_3spark.ncl`, `workflows/mneme-epistemic-audit.ncl`)
+# instead of this historical Wave W7 bash runner.
+#
 # Standardized 3-Spark DGX GB10 RSI Wave Orchestrator (AGENTS.md §5 & §7).
 #
 # Manages clean single-build binary distribution, isolated `systemd-run --user`

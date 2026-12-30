@@ -469,14 +469,36 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
     if not args.dry_run:
         n_att = max(1, int(args.attempts))
         want_cands = max(1, int(args.meta_candidates))
+        _mode_100x_meta = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
+        _use_multi_axis = (
+            os.environ.get("RSI_META_MULTI_AXIS", "1" if _mode_100x_meta else "0").strip() == "1"
+        )
+        axis_directives: list[Any] = []
+        if _use_multi_axis:
+            import meta_tournament_bench as mtb
+
+            axis_directives = mtb.build_multi_axis_meta_directives(
+                k=max(want_cands, n_att),
+                mneme_brief=dev_diag.get("mneme_epistemic_brief"),
+                epoch_idx=len(st.history),
+            )
         for idx in range(n_att):
             if len(valid_cands) >= want_cands and (not target_k or cand_kernel_rs is not None):
                 break
+            att_prompt = prompt
+            if axis_directives:
+                ax = axis_directives[idx % len(axis_directives)]
+                att_prompt = (
+                    f"{prompt}\n\n"
+                    f"EVOLUTIONARY TOURNAMENT AXIS [{ax.axis_id} — {ax.title}]:\n"
+                    f"{ax.directive}\n"
+                    f"Live Mneme Context: {ax.mneme_context}\n"
+                )
             try:
                 gen = sss._vllm_generate(
                     str(args.endpoint),
                     st.base_model_id,
-                    prompt,
+                    att_prompt,
                     temperature=min(1.15, 0.72 + 0.08 * idx),
                     max_tokens=resolve_meta_max_tokens(),
                     seed=20289900 + st.meta_generation * 100 + len(st.history) * 31 + idx * 17,
@@ -952,6 +974,7 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     cand_path = ws / "meta_candidate.py"
     has_cand = bool(prop.get("candidate_valid")) and cand_path.is_file()
 
+    meta_ca_cache: Any = None
     if has_cand and not args.dry_run:
         cand_src = cand_path.read_text(encoding="utf-8")
         cand_sb = mrc.MetaProgramSandbox(cand_src)
@@ -994,6 +1017,26 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         for e_url in endpoints:
             ep_locks[e_url] = threading.Lock()
 
+        _mode_100x_eval = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
+        _use_ca_cache = (
+            os.environ.get("RSI_META_CA_CACHE", "1" if _mode_100x_eval else "0").strip() == "1"
+        )
+        parent_digest = str(
+            prop.get("parent_meta_blake3")
+            or hashlib.sha256(parent_src.encode("utf-8")).hexdigest()
+        )
+        noble_bin_p = Path(str(args.noble_bin))
+        verifier_digest = (
+            hashlib.sha256(noble_bin_p.read_bytes()).hexdigest()[:16]
+            if noble_bin_p.is_file()
+            else str(args.noble_bin)
+        )
+        meta_ca_cache = None
+        if _use_ca_cache:
+            import ca_step_cache as csc
+
+            meta_ca_cache = csc.VerifiedCaStepCache(state_path.parent / ".ca_meta_step_cache")
+
         def _eval_one_meta_task(idx_task: tuple[int, Any]) -> tuple[int, bool, bool, bool, int]:
             idx, task = idx_task
             ep_task = endpoints[idx % len(endpoints)]
@@ -1017,14 +1060,37 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
                 t1_temp = float(args.turn1_temp)
                 t2_temp = float(args.turn2_temp)
                 b_calls = max(1, int(args.budget_calls))
+                t0_state_sha = hashlib.sha256(f"{g0.text}\x00{err0}".encode("utf-8")).hexdigest()[:16]
                 arms_order = (
                     (("parent", parent_sb), ("cand", cand_sb))
                     if (idx % 2 == 0)
                     else (("cand", cand_sb), ("parent", parent_sb))
                 )
                 for arm_name, sb in arms_order:
+                    cache_key = None
+                    if meta_ca_cache is not None and arm_name == "parent":
+                        import ca_step_cache as csc
+
+                        cache_key = csc.canonical_eval_cache_key(
+                            model_id=st.base_model_id,
+                            adapter_id=f"meta_parent:{parent_digest[:16]}",
+                            adapter_sha256=parent_digest,
+                            task_id=str(getattr(task, "task_id", f"meta_{idx}")),
+                            prompt_text=prompt,
+                            decode_cap=resolve_meta_max_tokens(),
+                            temperature=t1_temp,
+                            seed=epoch_seed + idx * 100,
+                            verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
+                            extra_salt=f"b={b_calls}:t2={t2_temp:.3f}:t0={t0_state_sha}",
+                            split="dev",
+                        )
+                        hit = meta_ca_cache.get(cache_key)
+                        if hit is not None and "solved" in hit:
+                            arm_solved[arm_name] = bool(hit["solved"])
+                            continue
                     sss.reset_vllm_prefix_cache(ep_task)
-                    arm_solved[arm_name] = _run_scheduled_repair(
+                    t_arm = time.perf_counter()
+                    solved = _run_scheduled_repair(
                         sb=sb,
                         task=task,
                         prompt=prompt,
@@ -1038,6 +1104,12 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
                         turn1_temp=t1_temp,
                         turn2_temp=t2_temp,
                     )
+                    arm_solved[arm_name] = solved
+                    if meta_ca_cache is not None and cache_key is not None:
+                        meta_ca_cache.put(
+                            cache_key,
+                            {"solved": bool(solved), "elapsed_secs": round(time.perf_counter() - t_arm, 3)},
+                        )
 
             p_ok = arm_solved["parent"]
             c_ok = arm_solved["cand"]
@@ -1135,6 +1207,7 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         "meta_losses": meta_losses,
         "meta_p_one_sided": decision.p_one_sided,
         "ca_paired_gate_receipt": ca_paired_rcpt,
+        "ca_step_cache": meta_ca_cache.stats.to_dict() if meta_ca_cache is not None else None,
         "elapsed_secs": round(time.perf_counter() - t0, 2),
     }
     rcpt_path = ws / "meta_eval_receipt.json"

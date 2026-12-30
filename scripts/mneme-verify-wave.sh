@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# [DEPRECATED FOR NEW RUNS — Lattice-First Mandate (AGENTS.md §0, docs/LATTICE_FIRST_RUNBOOK.md)]
+# Use `workflows/mneme-wave-verify.ncl` via `lattice run --allow-local-effects mneme-wave-verify`.
+#
 # Mneme Wave Verification Observation Wrapper (`rsi-lab.wave-verify.v1`)
 #
 # Executes the pinned `rsi-lab` wave verification gates (`rsi-run wave-validate-spec`
