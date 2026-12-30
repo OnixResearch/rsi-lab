@@ -262,6 +262,9 @@ class TestMnemeEpistemicBridge(unittest.TestCase):
         self.assertEqual(set(oef.COMPOSITIONAL_TIER3_HINTS.keys()), set(oef.FRONTIER_DOMAIN_PROMPTS.keys()))
         for dom, hint in oef.COMPOSITIONAL_TIER3_HINTS.items():
             self.assertIn("COMPOSITIONAL TIER-3", hint, f"missing header for {dom}")
+            self.assertIn("SINGLE-PASS ONLY", hint, f"must stay single-pass compile-friendly for {dom}")
+            self.assertNotIn("2-pass framed", hint, f"avoid 2-pass while-loop trap in {dom}")
+            self.assertNotIn("negative error codes", hint, f"avoid trivial -1 return trap in {dom}")
 
         # Build a minimal 2-slot prior router (`slot 0 -> g2_c0` ct/crypto, `slot 1 -> g2_c2` tlv/frame)
         router = rsr.UnsupervisedSkillRouter(

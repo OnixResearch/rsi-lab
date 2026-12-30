@@ -85,33 +85,40 @@ FRONTIER_DOMAIN_PROMPTS: Mapping[str, str] = {
 
 COMPOSITIONAL_TIER3_HINTS: Mapping[str, str] = {
     "ct_crypto_fold": (
-        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) constant-time `/// @ct` branchless tag-selection "
-        "masks (`0u64.wrapping_sub(eq_bit)`, zero secret-dependent `if`) AND (b) multi-round keyed XOR/"
-        "`wrapping_mul` byte-folding over 32-byte `key: &[u8]` and `msg: &[u8]` with `len: u64`."
+        "COMPOSITIONAL TIER-3 (SINGLE-PASS ONLY): Inside ONE bounded `for i in 0u64..len` loop "
+        "(NEVER `while`/`loop`, NEVER early `return -1`), compose BOTH (a) constant-time `/// @ct` "
+        "branchless mask selection (`0u64.wrapping_sub(eq_bit)`, zero secret-dependent `if`) AND "
+        "(b) keyed `wrapping_mul`/`wrapping_add` rolling byte-fold over 32-byte `key: &[u8]` and `msg: &[u8]`."
     ),
     "wire_frame_codec": (
-        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) 2-pass framed TLV record validation (mask low-bit "
-        "header tags with `& 3u64`/`& 7u64` so arbitrary byte buffers hit both valid and invalid paths, returning "
-        "negative error codes `-1`/`-2` on bounds/tag violations) AND (b) weighted payload fold into a deterministic `i64` digest."
+        "COMPOSITIONAL TIER-3 (SINGLE-PASS ONLY): Inside ONE bounded `for i in 0u64..count` loop "
+        "(NEVER `while`/`loop`, NEVER early `return -1` on random bytes), compose BOTH (a) stride-4 "
+        "packed record unpacking (`let off = i * 4u64;`, masked 2-bit tag `& 3u64` + payload bytes from "
+        "64-byte `frame: &[u8]`) AND (b) tag-weighted rolling checksum fold into a deterministic `i64`."
     ),
     "fixed_point_dsp": (
-        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) framed header/bounds validation over `samples: &[u8]` "
-        "(64 bytes) AND (b) signed Q8.8 or Q16.16 fixed-point weighted dot-product + branchless saturating "
-        "ReLU/deadband accumulation."
+        "COMPOSITIONAL TIER-3 (SINGLE-PASS ONLY): Inside ONE bounded `for i in 0u64..count` loop "
+        "(NEVER `while`/`loop`, NEVER early `return -1`), compose BOTH (a) Q8.8 fixed-point weighted "
+        "sample scaling over 64-byte `samples: &[u8]` AND (b) branchless saturating clamp/deadband "
+        "accumulation folded into `i64`."
     ),
     "atomic_wal_state": (
-        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) a strict read-only pass validating every op record "
-        "in `ops: &[u8]` against `state: &mut [u8]` capacity/invariants (returning negative error code with ZERO "
-        "mutations on failure) AND (b) an atomic commit pass updating `state` and returning the folded checksum."
+        "COMPOSITIONAL TIER-3 (SINGLE-PASS ONLY): Inside ONE bounded `for i in 0u64..count` loop "
+        "(NEVER `while`/`loop`, NEVER 2-pass rollback or early `return -1`), compose BOTH (a) masked "
+        "slot update into 64-byte `state: &mut [u8]` from `ops: &[u8]` AND (b) running keyed checksum "
+        "fold of each updated byte returned as `i64`."
     ),
     "bitvec_index_scan": (
-        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) bounded bitvec/popcount membership probing over "
-        "`bits: &[u8]` and `queries: &[u8]` AND (b) branchless masked tag-selection + weighted digest folding."
+        "COMPOSITIONAL TIER-3 (SINGLE-PASS ONLY): Inside ONE bounded `for i in 0u64..count` loop "
+        "(NEVER `while`/`loop`, NEVER early `return -1`), compose BOTH (a) bit-probe membership over "
+        "64-byte `bits: &[u8]` indexed by `queries: &[u8]` AND (b) branchless masked tag-weighted "
+        "digest folding into `i64`."
     ),
     "graph_queue_sched": (
-        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) 2-pass validation of packed 8-byte task descriptors "
-        "in `jobs: &[u8]` (64 bytes, rejecting malformed descriptors with negative error codes) AND (b) priority-"
-        "weighted fixed-point token-bucket/deadline score accumulation."
+        "COMPOSITIONAL TIER-3 (SINGLE-PASS ONLY): Inside ONE bounded `for i in 0u64..count` loop "
+        "(NEVER `while`/`loop`, NEVER early `return -1`), compose BOTH (a) stride-4 packed descriptor "
+        "unpacking (priority, cost, deadline from 64-byte `jobs: &[u8]`) AND (b) bounded token-bucket "
+        "priority-weighted score accumulation into `i64`."
     ),
 }
 

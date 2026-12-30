@@ -430,9 +430,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         # Domain 1 (Noble v3 Rust-Subset Parameterized Skill Families — ALWAYS parameterized!)
         dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
+        # 50/50 blend (even attempts: single-pass compositional Tier-3; odd: classic domain prompt)
+        # to keep verified proposal yield >= 12/36 while injecting compositional Tier-3 families.
         comp_hint = (
             oef.COMPOSITIONAL_TIER3_HINTS.get(dom, "")
-            if os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1"
+            if (os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1" and (idx % 2 == 0))
             else ""
         )
         addendum = str(step.get("addendum", "")).strip()
