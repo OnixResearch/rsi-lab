@@ -123,8 +123,7 @@ def build_compositional_library_hint(
         f"compose BOTH prior verified skills:\n"
         f"  [Skill A: {p1.primitive_id}] {p1.idiom_summary}\n"
         f"  [Skill B: {p2.primitive_id}] {p2.idiom_summary}\n"
-        f"Write the exact step-by-step bitwise/arithmetic formulas (every mask, shift, initializer, and `P_A`/`P_B` use) "
-        f"in `SPEC:` so an independent solver can match the exact `i64` output from `SPEC:` alone (NEVER mention `example_mix`).{extra}"
+        f"Ensure both `P_A` and `P_B` non-trivially govern the composed output.{extra}"
     )
 
 
