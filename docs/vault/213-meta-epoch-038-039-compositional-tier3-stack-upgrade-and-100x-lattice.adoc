@@ -1,0 +1,71 @@
+= Vault Note 213: `meta_epoch_038 → meta_epoch_039` (`68/68` Nodes `0/SUCCESS`, `5,655` Mantle CA Roots), Full OnixResearch Stack Upgrade (`lattice@f70cd1b3`), & Stage-0 `PASS` 100× RSI Phase A+B+C + Lattice-First Migration
+:toc:
+:sectnums:
+:date: 2026-12-30
+:scope: project:rsi-lab
+:commit_run: 34b44251
+
+== Summary
+
+Completed our second consecutive unattended `68/68`-node closed-loop 3-Spark Meta-RSI + Inter-Epoch Mneme Epistemic Audit chain (`meta_epoch_038 → mneme-epistemic-audit → meta_epoch_039 → mneme-epistemic-audit`, `34b44251`, `docs/prereg/open-ended-meta-rsi-ep37-3spark.md`), landed a full OnixResearch stack upgrade + upstream `OnixResearch/lattice` Rising-Tide fix (`f70cd1b35753`), migrated all future runs to typed Lattice Nickel DAGs, and passed independent Stage-0 Adversarial Review for our 100× RSI Phase A+B+C engine (`02036dc2`, `57/57` tests PASS):
+
+* **Flawless End-to-End `ep38 → ep39` Execution (`68/68` Lattice Nodes `0/SUCCESS` in `2h 36m 48s`):** Both epochs and both live `mneme-epistemic-audit.ncl` loops finished with **`0` crashes, `0.0%` truncation, `0` think hits, `0` anchor losses (`0/240` across 17 pure-Noble epochs), `0` blind lockbox wasted, `0` Mneme `check-bounds` attacks (`17/17` pure-Noble epochs ingested), `5,655` verified Mantle CA Store roots, and clean `vllm_dsv41` restoration on all 3 Sparks**.
+* **50/50 Single-Pass Compositional Tier-3 Fix (`34b44251`) Restored Proposer Yield Immediately:**
+  * Pre-fix `meta_epoch_037` (preserved untouched as a DEV-only proposer record, `0` VAL/lockbox touched) exited cleanly at Node 9 with `3/36` verified proposals due to 2-pass validation / early `-1` error-code traps (`E_PROP_FORBIDDEN_LOOP: 8`).
+  * Tightening `COMPOSITIONAL_TIER3_HINTS` to single-pass bounded `for i in 0u64..n` 2-stage compositions blended 50/50 (`idx % 2 == 0`) with classic prompts restored verified yield immediately: **`ep38`: `10/36` verified (`10/10` `.nssa` + ELF published, `E_PROP_FORBIDDEN_LOOP` `8 → 2`)** and **`ep39`: `13/36` verified (`13/13` `.nssa` + ELF published)**.
+* **Similarity-Gated Warm-Start (`RSI_WARMSTART_MIN_COS=0.20`) & DEV-Preflight Isolation:**
+  * **`ep38` (`epoch_032_g3`, `HOLD / LOW_FRONTIER_SOLVE`, `DEV = 5,973.3s`, `VAL = 491.4s`, `verdict_blob_blake3 = 4885ebfe…`):** Hit `GOLDILOCKS_OK` (`turn0_rate = 5/24 = 20.8%`), with **`G_next` out-repairing `frozen_G0` on DEV (`3` vs `2` fixes, `8` SFT rows per arm)**! Similarity-gated warm-start correctly detected orthogonal Slot `9` (`best_prior_cos = 0.1175 < 0.20`) and cleanly fell back to `selected_parent = G0_raw` (zero negative KL transfer from unrelated `g2_c0`). On DEV slot preflight, `g3_s9` (`5/8`, `1W:3L` vs parent) was pruned (`admitted = false`) while `frozen_s9` (`8/8`, `1W:0L`) was admitted (`vs_frozen = 1W:3L`, `vs_parent/vs_g0/vs_pl_* = 0W:0L`, `0` anchor losses). `M_3` defended `1W:1L` (`2 vs 2`, `p = 0.75`).
+  * **`ep39` (`epoch_033_g3`, `HOLD / STOP_DEV_NO_REPAIR_GAIN`, `DEV = 3,151.2s`, `VAL = 0.0s`, `verdict_blob_blake3 = b3d3c93f…`):** `13/36` verified frontier families were hard (`0/24` DEV solved), cleanly triggering our native Lattice **`STOP_DEV_NO_REPAIR_GAIN`** branch (`VAL = 0.0s`, saving `~4,500s` GPU; `M_3` undefeated **`19/19`** across `ep17–ep39` including `ep39` candidate AST reject).
+* **Live Mneme ALBI Synthesis (`17/17` Pure-Noble Epochs):** `mneme memory induce-rules` converged on two `0`-falsification Horn rules covering `75%` of `beats_frozen` positives (`beats_frozen(X) :- repair_yield_at_least_frozen(X)` and `beats_frozen(X) :- has_cluster_specialist(X), strong_parent_lift(X)`), while VOI ranked `equalize_dev_repair_budget_g2_vs_frozen` (`137/360`) and `feed_mneme_albi_rules_into_m3_meta_proposer` (`67/180`) at `#1` and `#2`.
+
+== Cross-Repo Rising-Tide, Full OnixResearch Stack Upgrade & Stage-0 `PASS` 100× RSI Engine (`02036dc2`)
+
+While `ep38 → ep39` executed on the 3 Sparks, we completed three major infrastructure and algorithmic leaps:
+
+1. **Full OnixResearch Stack Upgrade + Upstream `lattice` Rising-Tide Fix (`f70cd1b35753`):**
+   * Fast-forwarded all 10 behind `OnixResearch/*` repos and atomically rebuilt/installed `lattice@f70cd1b3` (`e200558d…`), `kiln-fleet@508621c7` (`f1c18e66…`), `mantle@a9015b76` (`135814cb…`) + `mantle-rustc-wrapper`, and `inference-lab@f4d978c` (`fe3bd5d8…`).
+   * **Rising-Tide Fix (`OnixResearch/lattice@f70cd1b35753`):** Staging a new helper module under `workflows/lib/` caused `src/pre_commit.rs` to blindly fan out to all `164` workflows in `workflows/` (`3,229ms`). Fixed upstream with pure FCIS reverse transitive import-closure fan-out (`66/66` Rust tests PASS, `0` clippy warnings, `0` new `#[allow]`), cutting `rsi-lab` pre-commit to **`4 staged workflow(s)` PASS in `474ms` (`~7×` faster, zero false fan-out)**.
+2. **100% Lattice-First Future Run Migration (`02036dc2`, `docs/LATTICE_FIRST_RUNBOOK.md`):**
+   * Authored and verified [`workflows/open_ended_meta_rsi_campaign.ncl`](../../workflows/open_ended_meta_rsi_campaign.ncl) (10-node multi-epoch campaign orchestrator with conditional Epoch-B / early-promote gate and unconditional `Merge("settled")` 3-Spark `vllm_dsv41` restore), [`workflows/onix-stack-sync-and-audit.ncl`](../../workflows/onix-stack-sync-and-audit.ncl) (`7/7` nodes `0/SUCCESS`), [`workflows/mneme-wave-verify.ncl`](../../workflows/mneme-wave-verify.ncl), and strict-lint-clean [`workflows/iroh-colab-frontier-feeder.ncl`](../../workflows/iroh-colab-frontier-feeder.ncl).
+3. **Stage-0 `PASS` 100× RSI Phase A + B + C Engine (`02036dc2`, `57/57` Tests PASS, `docs/prereg/open-ended-meta-rsi-ep40-100x.md`):**
+   * **Phase A:** Symmetric **1×-VRAM exact 2-pass zero-teacher ORPO contrastive loss** against verified-wrong `turn0_rejected` completions (`routed_skill_trainer.py`, `contrastive_pair_miner.py`) + **exact rank-`r` thin-QR + `2r×2r` SVD 2-parent LoRA blending** (`_load_blended_init_adapters`, `compositional_skill_lib.py`).
+   * **Phase B:** Thread-safe, tamper-checked `ca://`-semantics `M_parent` step cache (`ca_step_cache.py`, lockbox fail-closed) + `K=4` orthogonal multi-axis `M_t` evolutionary tournament (`meta_tournament_bench.py`, `open_ended_meta_stage.py`).
+   * **Phase C:** 12-attempt local proposer yield circuit-breaker (`open_ended_rsi_stage.py`) + `RSI_100X_MODE=1` campaign wiring.
+   * Independent Stage-0 Adversarial Review caught and verified fixes for all 8 pre-GPU blockers (`B1–B7` + `B7-NEW`: `parent_digest` `NameError`, `ca_step_cache` lock + turn-0 paired validity, SVD vs naive LoRA averaging, circuit-breaker `ca_pool_consumed` denominator, `epoch_final_verdict.json` path, strict DEV allowlist + `noble_v3` modality, 1×-VRAM 2-pass ORPO + `fail_on_truncate` check).
+
+== Declarative `[mneme]` Epistemic Contract (Verified by `mneme check --strict`)
+
+[mneme]
+----
+scope project:rsi-lab-epochs
+
+declare functional epoch_verdict
+declare functional trunc_hygiene
+declare functional anchor_hygiene
+declare functional causal_slot_symmetry
+
+propose c_meta_epoch_038_verdict: meta_epoch_038 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_038_verdict by rsi-audit because "Recorded aggregate epoch receipt (epoch_032_g3)"
+propose c_meta_epoch_038_trunc: meta_epoch_038 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_038_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_038_anchor: meta_epoch_038 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_038_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_038_sym: meta_epoch_038 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_038_sym by rsi-audit because "Similarity-gated cold G0 fallback on orthogonal slot 9"
+
+propose c_meta_epoch_039_verdict: meta_epoch_039 epoch_verdict hold-stop-dev-no-repair-gain source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_039_verdict by rsi-audit because "Native Lattice early-stop STOP_DEV_NO_REPAIR_GAIN saved VAL GPU"
+propose c_meta_epoch_039_trunc: meta_epoch_039 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_039_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_039_anchor: meta_epoch_039 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_039_anchor by rsi-audit because "Early-stopped before VAL (0 anchor losses)"
+propose c_meta_epoch_039_sym: meta_epoch_039 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_039_sym by rsi-audit because "Symmetric DEV search early-stopped cleanly"
+
+rule clean_evaluated_epoch(E) :- assertion(E, trunc_hygiene, "clean-zero-trunc", A), assertion(E, anchor_hygiene, "zero-loss", B).
+----
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_3`, undefeated `19/19` across `ep17–ep39`)** + **Gen-1 `skill_router_dot` (`37` stmts)** + **`meta_epoch_038 → meta_epoch_039` (`68/68` Lattice nodes `0/SUCCESS`, `ep38` `10/36` verified / `GOLDILOCKS_OK` / `G_next 3 vs frozen 2` DEV repairs / similarity-gated cold fallback `cos=0.1175 < 0.20`, `ep39` `13/36` verified / native `STOP_DEV_NO_REPAIR_GAIN`, `0.0%` trunc, `0/240` anchor losses across 17 epochs, `5,655` Mantle CA roots, `vllm_dsv41` restored) + Stage-0 `PASS` 100× Phase A+B+C engine (`02036dc2`, `57/57` tests)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: pre_commit.rs blanket helper fan-out -> FIXED upstream in f70cd1b35753 (66/66 tests, 0 clippy warnings, reinstalled); OnixResearch/noble-lang: tools/noble-rust-to-nssa pruned in 09a813ea (existing binary preserved), local dirty tree untouched; kiln: aspen3 503 fleet_cluster_not_leader (expired britton-desktop Tailscale node key)`
