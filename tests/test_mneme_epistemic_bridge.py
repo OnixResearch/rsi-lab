@@ -254,6 +254,58 @@ class TestMnemeEpistemicBridge(unittest.TestCase):
         )
         self.assertIn("let mut i: u64 = n;", nv3.strip_dead_shadowed_for_inits(keep_src))
 
+    def test_compositional_tier3_hints_and_similarity_gated_warmstart(self) -> None:
+        import open_ended_frontier as oef
+        import open_ended_rsi_stage as oers
+        import routed_skill_router as rsr
+
+        self.assertEqual(set(oef.COMPOSITIONAL_TIER3_HINTS.keys()), set(oef.FRONTIER_DOMAIN_PROMPTS.keys()))
+        for dom, hint in oef.COMPOSITIONAL_TIER3_HINTS.items():
+            self.assertIn("COMPOSITIONAL TIER-3", hint, f"missing header for {dom}")
+
+        # Build a minimal 2-slot prior router (`slot 0 -> g2_c0` ct/crypto, `slot 1 -> g2_c2` tlv/frame)
+        router = rsr.UnsupervisedSkillRouter(
+            k=2,
+            idf={"ct": 2.0, "mask": 2.0, "key": 2.0, "tlv": 2.0, "frame": 2.0, "checksum": 2.0, "dsp": 2.0, "ema": 2.0},
+            centroids=[
+                {"ct": 0.577, "mask": 0.577, "key": 0.577},
+                {"tlv": 0.577, "frame": 0.577, "checksum": 0.577},
+            ],
+            threshold_tau=0.25,
+            adapter_names={0: "g2_c0", 1: "g2_c2"},
+        )
+        avail = {"g2_c0": "/rem/g2_c0", "g2_c2": "/rem/g2_c2"}
+
+        # High similarity to TLV/frame should select g2_c2 (NOT blindly g2_c0!)
+        tlv_rows = [{"task_id": "t1", "prompt": "tlv frame checksum parser"}]
+        ad, path, cos = oers.select_similarity_gated_warmstart_parent(
+            tlv_rows,
+            exp_router=router,
+            prior_k=2,
+            parent_adapter_names={0: "g2_c0", 1: "g2_c2"},
+            avail_map=avail,
+            raw_prompt_by_tid={"t1": "tlv frame checksum parser"},
+            min_cos=0.20,
+        )
+        self.assertEqual(ad, "g2_c2")
+        self.assertEqual(path, "/rem/g2_c2")
+        self.assertGreater(cos, 0.8)
+
+        # Orthogonal domain (`dsp ema`) below min_cos falls back cleanly to G0_raw (`None`)
+        dsp_rows = [{"task_id": "t2", "prompt": "dsp ema filter"}]
+        ad2, path2, cos2 = oers.select_similarity_gated_warmstart_parent(
+            dsp_rows,
+            exp_router=router,
+            prior_k=2,
+            parent_adapter_names={0: "g2_c0", 1: "g2_c2"},
+            avail_map=avail,
+            raw_prompt_by_tid={"t2": "dsp ema filter"},
+            min_cos=0.20,
+        )
+        self.assertIsNone(ad2)
+        self.assertIsNone(path2)
+        self.assertEqual(cos2, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

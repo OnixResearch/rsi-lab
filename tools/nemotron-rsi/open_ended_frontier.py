@@ -83,6 +83,38 @@ FRONTIER_DOMAIN_PROMPTS: Mapping[str, str] = {
     ),
 }
 
+COMPOSITIONAL_TIER3_HINTS: Mapping[str, str] = {
+    "ct_crypto_fold": (
+        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) constant-time `/// @ct` branchless tag-selection "
+        "masks (`0u64.wrapping_sub(eq_bit)`, zero secret-dependent `if`) AND (b) multi-round keyed XOR/"
+        "`wrapping_mul` byte-folding over 32-byte `key: &[u8]` and `msg: &[u8]` with `len: u64`."
+    ),
+    "wire_frame_codec": (
+        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) 2-pass framed TLV record validation (mask low-bit "
+        "header tags with `& 3u64`/`& 7u64` so arbitrary byte buffers hit both valid and invalid paths, returning "
+        "negative error codes `-1`/`-2` on bounds/tag violations) AND (b) weighted payload fold into a deterministic `i64` digest."
+    ),
+    "fixed_point_dsp": (
+        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) framed header/bounds validation over `samples: &[u8]` "
+        "(64 bytes) AND (b) signed Q8.8 or Q16.16 fixed-point weighted dot-product + branchless saturating "
+        "ReLU/deadband accumulation."
+    ),
+    "atomic_wal_state": (
+        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) a strict read-only pass validating every op record "
+        "in `ops: &[u8]` against `state: &mut [u8]` capacity/invariants (returning negative error code with ZERO "
+        "mutations on failure) AND (b) an atomic commit pass updating `state` and returning the folded checksum."
+    ),
+    "bitvec_index_scan": (
+        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) bounded bitvec/popcount membership probing over "
+        "`bits: &[u8]` and `queries: &[u8]` AND (b) branchless masked tag-selection + weighted digest folding."
+    ),
+    "graph_queue_sched": (
+        "COMPOSITIONAL TIER-3 REQUIREMENT: Compose BOTH (a) 2-pass validation of packed 8-byte task descriptors "
+        "in `jobs: &[u8]` (64 bytes, rejecting malformed descriptors with negative error codes) AND (b) priority-"
+        "weighted fixed-point token-bucket/deadline score accumulation."
+    ),
+}
+
 
 @dataclass(frozen=True)
 class ProposedNobleKernel:

@@ -430,6 +430,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         # Domain 1 (Noble v3 Rust-Subset Parameterized Skill Families — ALWAYS parameterized!)
         dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
+        comp_hint = (
+            oef.COMPOSITIONAL_TIER3_HINTS.get(dom, "")
+            if os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1"
+            else ""
+        )
         addendum = str(step.get("addendum", "")).strip()
         param_instruction = (
             "MANDATORY PARAMETERIZED SKILL FAMILY TEMPLATE: Your function body MUST start with these exact two "
@@ -442,6 +447,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         user_msg = (
             f"Epoch {epoch_idx} Frontier Proposal #{idx + 1} (domain: {dom}).\n"
             f"{dom_hint}\n"
+            + (f"{comp_hint}\n" if comp_hint else "")
             + (f"{param_instruction}\n" if param_instruction else "")
             + (f"{addendum}\n" if addendum else "")
             + f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
@@ -1193,6 +1199,48 @@ def _partition_sft_rows_by_new_slots(
     return {s: b for s, b in qualified[: max(1, int(max_specialists))]}
 
 
+def select_similarity_gated_warmstart_parent(
+    slot_rows: Sequence[Mapping[str, Any]],
+    *,
+    exp_router: rsr.UnsupervisedSkillRouter,
+    prior_k: int,
+    parent_adapter_names: Mapping[int, str],
+    avail_map: Mapping[str, str],
+    raw_prompt_by_tid: Mapping[str, str],
+    min_cos: float = 0.20,
+) -> tuple[str | None, str | None, float]:
+    """Choose the highest-cosine prior specialist for a new cluster, or fall back to `G0_raw` (`None`)
+    when all prior skills are orthogonal (`best_cos < min_cos`), preventing negative KL transfer."""
+    # Compute per-slot mean cosine (not averaged across multi-slot adapters like g1_c1/g1_c3,
+    # avoiding dilution when a new cluster strongly matches one centroid of a 2-slot adapter).
+    slot_sums: dict[int, float] = {}
+    slot_counts: dict[int, int] = {}
+    for row in slot_rows:
+        tid = str(row.get("task_id", ""))
+        raw_p = raw_prompt_by_tid.get(tid) or str(row.get("prompt", ""))
+        scores = exp_router.raw_scores(raw_p)
+        for p_slot in range(min(int(prior_k), len(scores))):
+            ad_name = parent_adapter_names.get(p_slot)
+            if not ad_name or ad_name == "base_model" or ad_name not in avail_map:
+                continue
+            slot_sums[p_slot] = slot_sums.get(p_slot, 0.0) + float(scores[p_slot])
+            slot_counts[p_slot] = slot_counts.get(p_slot, 0) + 1
+    if not slot_sums:
+        return None, None, 0.0
+    ranked = sorted(
+        (
+            (slot_sums[ps] / slot_counts[ps], parent_adapter_names[ps], ps)
+            for ps in slot_sums
+            if slot_counts[ps] > 0
+        ),
+        key=lambda item: (-item[0], item[1], item[2]),
+    )
+    best_cos, best_ad, _ = ranked[0]
+    if best_cos >= float(min_cos):
+        return best_ad, avail_map[best_ad], round(best_cos, 6)
+    return None, None, round(best_cos, 6)
+
+
 def cmd_train_epoch(args: argparse.Namespace) -> int:
     """Train `G_{t+1}` (warm-started per-cluster specialists from `ChampionState_t`), matched-budget
     cold-start `frozen_G0` specialists, and `placebo_shuffled` on the warm `nemotron-trainer-daemon`."""
@@ -1263,6 +1311,17 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         )
 
     fallback_parent_name = chosen_parent_name or (st.adapter_registry[-1].adapter_name if st.adapter_registry else None)
+    min_cos_env = os.environ.get("RSI_WARMSTART_MIN_COS", "0.20").strip()
+    try:
+        warmstart_min_cos = max(0.0, min(1.0, float(min_cos_env)))
+    except ValueError:
+        warmstart_min_cos = 0.20
+    parent_slot_adapter_map = {
+        int(s): rec.adapter_name
+        for rec in st.adapter_registry
+        for s in rec.slot_ids
+    }
+    slot_warmstart_diagnostics: dict[str, dict[str, Any]] = {}
     job_specs: list[tuple[str, Path, str | None, bool, str | None]] = []
     # Symmetric per-cluster specialist mode whenever >= 1 new slot qualifies (`>= 2` rows) on pure-Noble
     # frontiers (or >= 2 slots in multidomain mode), preventing 1-row orphan slots from polluting a
@@ -1270,12 +1329,31 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     multidomain_dual = len(noble_g_rows) >= 2 and len(py_g_rows) >= 2
     cluster_specialist_mode = len(g_slot_buckets) >= (2 if multidomain_dual else 1)
     if cluster_specialist_mode:
+        prior_k_val = int(plan.get("router_k", st.router_k))
         for slot_id in sorted(g_slot_buckets.keys()):
             sp_path = ws / f"sft_g_next_s{slot_id}.jsonl"
             _write_jsonl(sp_path, g_slot_buckets[slot_id])
-            sp_parent_name = meta_sb.select_warmstart_parent(str(slot_id), lineage_ctx)
-            sp_parent_path = avail_map.get(sp_parent_name) if sp_parent_name else parent_init
-            eff_parent_name = sp_parent_name if (sp_parent_name and sp_parent_name in avail_map) else fallback_parent_name
+            if exp_router_path.is_file() and dev_rows and warmstart_min_cos > 0.0:
+                sim_ad, sim_path, sim_cos = select_similarity_gated_warmstart_parent(
+                    g_slot_buckets[slot_id],
+                    exp_router=exp_rtr,
+                    prior_k=prior_k_val,
+                    parent_adapter_names=parent_slot_adapter_map,
+                    avail_map=avail_map,
+                    raw_prompt_by_tid=raw_prompt_by_tid,
+                    min_cos=warmstart_min_cos,
+                )
+                eff_parent_name = sim_ad
+                sp_parent_path = sim_path
+                slot_warmstart_diagnostics[str(slot_id)] = {
+                    "selected_parent": sim_ad or "G0_raw",
+                    "best_prior_cos": sim_cos,
+                    "min_cos_threshold": warmstart_min_cos,
+                }
+            else:
+                sp_parent_name = meta_sb.select_warmstart_parent(str(slot_id), lineage_ctx)
+                sp_parent_path = avail_map.get(sp_parent_name) if sp_parent_name else parent_init
+                eff_parent_name = sp_parent_name if (sp_parent_name and sp_parent_name in avail_map) else fallback_parent_name
             job_specs.append((f"g{next_gen}_{epoch_id}_s{slot_id}", sp_path, sp_parent_path, False, eff_parent_name))
     elif multidomain_dual:
         noble_sft_path = ws / "sft_g_next_noble.jsonl"
@@ -1379,6 +1457,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         "model_arch": "nemotron_moe_surgical",
         "out_receipt": f"{rem_base}/{epoch_id}/train_receipt.json",
         "repair_diff_weight": float(policy.repair_diff_weight),
+        "slot_warmstart_diagnostics": slot_warmstart_diagnostics,
         "surprise_weight_alpha": float(policy.surprise_weight_alpha),
         "surprise_weight_cap": 4.0,
         "surprise_weight_floor": 0.25,
