@@ -37,9 +37,10 @@ EVOLUTIONARY_AXES: tuple[dict[str, str], ...] = (
         "axis_id": "repair_schedule_annealing",
         "title": "Error-Adaptive Multi-Turn Repair Annealing",
         "directive": (
-            "Focus mutation on `plan_repair_schedule`: adapt temperature and strategy (`targeted_patch` "
-            "vs `rewrite_from_spec`) by exact error class and turn index — use low-temp surgical patching "
-            "for single-bug `E_EVAL_WRONG_RETURN` and higher-temp structured rewrites for `E_STATIC_*`."
+            "Focus mutation on `plan_repair_schedule`: adapt temperature and mode (`patch` "
+            "vs `rewrite_from_spec` — ONLY those two exact mode strings!) by error class and turn index — "
+            "use low-temp surgical `patch` for single-bug `E_EVAL_WRONG_RETURN` and higher-temp "
+            "`rewrite_from_spec` for `E_STATIC_*`."
         ),
     },
     {

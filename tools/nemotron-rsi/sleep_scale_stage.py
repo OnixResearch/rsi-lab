@@ -670,14 +670,14 @@ def _vllm_generate(
     last_exc: Exception | None = None
     data = None
     req_timeout = 600.0 if int(max_tokens) >= 6144 else 300.0
-    for _attempt in range(3):
+    for _attempt in range(6):
         try:
             with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             break
         except (TimeoutError, urllib.error.URLError, http.client.HTTPException, ConnectionError) as exc:
             last_exc = exc
-            time.sleep(2.0)
+            time.sleep(min(8.0, 2.0 * (_attempt + 1)))
     if data is None:
         raise last_exc if last_exc is not None else RuntimeError("vLLM transport failed")
     choice = data["choices"][0]
