@@ -436,19 +436,22 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         # Domain 1 (Noble v3 Rust-Subset Parameterized Skill Families — ALWAYS parameterized!)
         dom = str(step["domain"])
         dom_hint = oef.FRONTIER_DOMAIN_PROMPTS.get(dom, dom)
-        # 50/50 blend (even attempts: single-pass compositional Tier-3 or Phase-A2 skill library;
-        # odd attempts: classic domain prompt). Auto-disabled if Phase-C1 circuit-breaker trips!
+        # Balanced 1/3 compositional skill library, 1/3 single-pass Tier-3, 1/3 classic domain prompt
+        # when RSI_100X_MODE=1 so every 3-family frontier combines Goldilocks solvability with Tier-3 stacking!
         _mode_100x = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
         _use_skill_lib = (
             os.environ.get("RSI_SKILL_LIBRARY_HINTS", "1" if _mode_100x else "0").strip() == "1"
         )
         comp_hint = ""
-        if (not breaker_state["tripped"]) and (idx % 2 == 0):
+        if not breaker_state["tripped"]:
             if _use_skill_lib:
-                import compositional_skill_lib as csl
+                if idx % 3 == 0:
+                    import compositional_skill_lib as csl
 
-                comp_hint = csl.build_compositional_library_hint(dom, epoch_idx=epoch_idx)
-            elif os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1":
+                    comp_hint = csl.build_compositional_library_hint(dom, epoch_idx=epoch_idx)
+                elif idx % 3 == 1 and os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1":
+                    comp_hint = oef.COMPOSITIONAL_TIER3_HINTS.get(dom, "")
+            elif os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1" and (idx % 2 == 0):
                 comp_hint = oef.COMPOSITIONAL_TIER3_HINTS.get(dom, "")
         addendum = str(step.get("addendum", "")).strip()
         param_instruction = (

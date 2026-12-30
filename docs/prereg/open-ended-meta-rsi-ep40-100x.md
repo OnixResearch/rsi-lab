@@ -30,4 +30,9 @@
 - **Object-Level `PROMOTE` (`G2 → G3`):** ALL `5/5` Berger IUT contrasts (`vs_parent`, `vs_g0`, `vs_frozen`, `vs_pl_shuf`, `vs_pl_wrong`) `wins > losses` & exact one-sided `p < 0.05` + `0` rolling Noble anchor losses + `max_trunc_rate <= 0.05` + `think_hits == 0` + blind single-use external Tier-3 lockbox (`open-ended-meta-ep-5+`).
 - **Stop / Rollback Rules:** Abort `RSI_100X_MODE=1` and roll back to `orpo_lambda=0.0` if Spark 2 exhibits any NaN/OOM/truncation fault, `mean_kl > 0.50`, or `>= 1` rolling Noble anchor loss (`anchor_gen1_tier1`, `anchor_gen2_tier2`).
 
+## Pre-`ep43` Amendment (Driven by `ep41–ep42` DEV-Only Diagnostics)
+
+- `ep41–ep42` confirmed live `75%` `ca://` `M_parent` cache hits (`2.9×` faster `meta_eval`: `1,416s → 494s`) and `4/4` `K=4` multi-axis screening wins over `M_3`, while DEV diagnostics on `frontier_dev.jsonl` isolated `SPEC:` prompt-echo (`example_mix`) and vague-prose specs as the cause of `0/15` DEV repairs (`STOP_DEV_NO_REPAIR_GAIN`).
+- For **`meta_epoch_043 → meta_epoch_044`**: (1) enforce `E_PROP_SPEC_PROMPT_ECHO`, `E_PROP_SPEC_MISSING_PARAMS`, and `E_PROP_SPEC_MISSING_FORMULA` at proposal time (`open_ended_frontier.py`), (2) blend 1/3 compositional skill library / 1/3 single-pass Tier-3 / 1/3 classic domain prompts, and (3) raise `RSI_META_VAL_TASKS=12` (powered by our `75%`-hit `VerifiedCaStepCache`) so `K=4` screening winners have real statistical power to promote `M_3 → M_4`.
+
 `Upstream Friction: OnixResearch/lattice: pre_commit.rs blanket helper fan-out -> FIXED upstream in f70cd1b35753 (66/66 tests, 0 clippy warnings, reinstalled); OnixResearch/noble-lang: tools/noble-rust-to-nssa pruned in 09a813ea (existing binary preserved), local dirty tree untouched; kiln: aspen3 503 fleet_cluster_not_leader (expired britton-desktop Tailscale node key)`

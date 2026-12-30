@@ -247,6 +247,46 @@ class TestRsi100xPhases(unittest.TestCase):
         )
         self.assertEqual(cp.returncode, 0, msg=f"iroh-colab-frontier-feeder lint failed:\n{cp.stdout}\n{cp.stderr}")
 
+    def test_spec_echo_and_formula_clarity_guards(self) -> None:
+        import open_ended_frontier as oef
+
+        code = (
+            "/// @pre readable_const 0 32\n"
+            "/// @pre arg_bounds 1 0 32\n"
+            "pub fn noble_ep43_ct_01(buf: &[u8], len: u64) -> i64 {\n"
+            "    let P_A: u64 = 19u64;\n"
+            "    let P_B: u64 = 7u64;\n"
+            "    let mut acc: u64 = P_B;\n"
+            "    for i in 0u64..len {\n"
+            "        acc = acc.wrapping_mul(P_A).wrapping_add(buf[i & 31u64] as u64);\n"
+            "    }\n"
+            "    acc as i64\n"
+            "}\n"
+        )
+        # 1. Echoing example_mix fails closed
+        raw_echo = f"SPEC:\nLike `example_mix`, fold bytes with P_A and P_B via acc = acc.wrapping_mul(P_A).\n```rust\n{code}```\n"
+        prop, err = oef.parse_noble_proposal(raw_echo, domain="ct_crypto_fold", seed=1)
+        self.assertIsNone(prop)
+        self.assertEqual(err, "E_PROP_SPEC_PROMPT_ECHO")
+
+        # 2. Missing P_B in SPEC fails closed
+        raw_missing_param = f"SPEC:\nFold len bytes from buf using P_A via acc = acc.wrapping_mul(P_A) + byte across 0..len.\n```rust\n{code}```\n"
+        prop, err = oef.parse_noble_proposal(raw_missing_param, domain="ct_crypto_fold", seed=1)
+        self.assertIsNone(prop)
+        self.assertEqual(err, "E_PROP_SPEC_MISSING_PARAMS")
+
+        # 3. Vague prose with no formula fails closed
+        raw_vague = f"SPEC:\nCombine P_A and P_B across all bytes of buf to compute a rolling checksum digest for authentication.\n```rust\n{code}```\n"
+        prop, err = oef.parse_noble_proposal(raw_vague, domain="ct_crypto_fold", seed=1)
+        self.assertIsNone(prop)
+        self.assertEqual(err, "E_PROP_SPEC_MISSING_FORMULA")
+
+        # 4. Crisp spec with P_A, P_B, and explicit formula passes cleanly
+        raw_ok = f"SPEC:\nInit acc = P_B; for i in 0..len update acc = acc.wrapping_mul(P_A).wrapping_add(buf[i & 31]). Return acc as i64.\n```rust\n{code}```\n"
+        prop, err = oef.parse_noble_proposal(raw_ok, domain="ct_crypto_fold", seed=1)
+        self.assertIsNotNone(prop, msg=err)
+        self.assertEqual(err, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

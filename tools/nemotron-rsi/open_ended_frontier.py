@@ -39,7 +39,9 @@ PROPOSER_SYSTEM_PROMPT = (
     "NEVER `while`/`loop`, NEVER `.len()` — pass explicit `u64` length args, shift counts MUST be `u64`, "
     "NEVER `.wrapping_xor`/`.wrapping_and`/`.wrapping_or`, NEVER `write_u64_le` on `&[u8]`, "
     "with exact `/// @pre readable_const <idx> <N>` and `/// @pre arg_bounds <idx> <lo> <hi>` contracts). "
-    "Keep `SPEC:` concise (<= 6 lines) and emit ONLY `SPEC:` followed by one complete ```rust block, matching this exact format:\n"
+    "Keep `SPEC:` concise (<= 8 lines) with exact step-by-step arithmetic/bitwise equations (every initializer, "
+    "mask, shift, and `P_A`/`P_B` use so an independent solver can reproduce the exact `i64` return value from "
+    "`SPEC:` alone; NEVER echo `example_mix`) and emit ONLY `SPEC:` followed by one complete ```rust block, matching this exact format:\n"
     "SPEC:\n"
     "Implement `example_mix(buf: &[u8], len: u64) -> i64`: fold `len` bytes from `buf` (32 bytes) via "
     "`acc = (acc.wrapping_mul(31u64).wrapping_add((buf[i & 31u64] as u64) ^ i)) & 0x7FFF_FFFFu64` starting from `acc = 17u64`.\n"
@@ -291,6 +293,12 @@ def parse_noble_proposal(raw_text: str, *, domain: str, seed: int = 20280001) ->
     spec = re.sub(r"^\s*SPEC\s*:\s*", "", spec_raw, flags=re.I).strip()
     if len(spec) < 60 or len(ref_code) < 80:
         return None, "E_PROP_TOO_SHORT"
+    if "example_mix" in spec.lower() or "example_mix" in fn_name.lower():
+        return None, "E_PROP_SPEC_PROMPT_ECHO"
+    if ("let P_A" in ref_code and "P_A" not in spec) or ("let P_B" in ref_code and "P_B" not in spec):
+        return None, "E_PROP_SPEC_MISSING_PARAMS"
+    if not any(tok in spec for tok in ("=", "wrapping_", "<<", ">>", "^", "&")):
+        return None, "E_PROP_SPEC_MISSING_FORMULA"
 
     valid_cases: list[list[dict[str, Any]]] = []
     after_rust = cleaned[rm.end() :]
