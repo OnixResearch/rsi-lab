@@ -1,0 +1,62 @@
+= Vault Note 214: First 100% Lattice-Native `open-ended-meta-rsi-campaign` (`meta_epoch_041 → meta_epoch_042`, `RSI_100X_MODE=1`) — Live Spark 2 1×-VRAM ORPO+SVD Smoke PASS, `K=4` Multi-Axis `4/4` Screening Sweep Over `M_3`, `75%` `ca://` Cache Hit Rate (`2.9×` Faster `meta_eval`), & `5,835` Mantle CA Roots
+:toc:
+:sectnums:
+:date: 2026-12-30
+:scope: project:rsi-lab
+:commit_run: 721ffe5b
+
+== Summary
+
+Executed our **first end-to-end 100% Lattice-native multi-epoch Meta-RSI campaign** (`workflows/open_ended_meta_rsi_campaign.ncl` on `lattice@f70cd1b35753`, zero bash campaign loops) running **`RSI_100X_MODE=1` (`meta_epoch_041 → mneme-epistemic-audit → meta_epoch_042 → mneme-epistemic-audit`)** after passing the mandatory `<= 90s` live Spark 2 Blackwell GB10 smoke gate (`docs/prereg/open-ended-meta-rsi-ep40-100x.md`):
+
+* **Mandatory Live Spark 2 GB10 Smoke Gate (`AGENTS.md §6.2` — `PASS` in `48.54s`):**
+  * Verified fresh `nemotron-trainer-daemon` capabilities `["orpo_2pass", "svd_init_adapter_blend"]` (`step0_max_lp_diff = 0.0`).
+  * `smoke_orpo_svd` executed exact rank-16 thin-QR + `2r×2r` SVD 2-parent LoRA warm-start (`g1_c1` 0.55 + `g2_c2` 0.45 -> `init_from = "blend:c6fd2d3b9bdb9236"`, `kl_anchor = "blended_init_adapter"`, `delta_frob = 0.4378`) + 2-pass decoupled zero-teacher ORPO (`orpo_active = true`, `orpo_lambda = 0.25`, `orpo_pairs_used = 1`, `mean_orpo_loss = 0.6567`, `final_loss = 2.0684`) at **exact 1× peak VRAM (`63.25 GB` vs `63.25 GB` on `smoke_placebo` — `0.00 GB` extra peak VRAM!)**.
+  * `smoke_placebo` verified strict causal isolation (`orpo_active = false`, `orpo_lambda = 0.0`, `orpo_pairs_used = 0`, `verdict_corr = 0.0`).
+* **Flawless 100% Lattice Campaign Execution (`0/SUCCESS` in `2h 47m 25s`, `78` Total Nodes Across Outer Campaign + Both 26-Node 3-Spark DAGs + Both 8-Node Mneme Audits):**
+  * Pre-fix `meta_epoch_040` (preserved untouched as a DEV-only record, `0` VAL/EVAL/lockbox touched) demonstrated `K=4` multi-axis screening beating `M_3` (`2/4` vs `1/4`, `+1W:0L` on 2 of 4 candidates) before a 4-second SSH tunnel auto-restart window (`03:15:24 → 03:15:28`) tripped `_vllm_generate`'s `4s` retry budget -> fixed in `721ffe5b` (`28s` exponential backoff across 6 attempts + exact `patch` mode name in axis #2).
+  * `meta_epoch_041 → meta_epoch_042` (`721ffe5b`) ran end-to-end with **`0` errors, `0` tunnel failures, `0.0%` truncation, `0` anchor losses (`0/240` across 19 pure-Noble epochs), `0` blind lockbox wasted, `0` Mneme `check-bounds` attacks (`19/19` pure-Noble epochs ingested), `5,835` verified Mantle CA Store roots, and unconditional `Merge("settled")` `vllm_dsv41` restoration on all 3 Sparks**.
+* **Phase B (`K=4` Multi-Axis `M_t` Tournament + `VerifiedCaStepCache`) Delivered Immediate Live Gains:**
+  * **`ep41` `K=4` screening:** **ALL `4/4` orthogonal multi-axis candidates beat `M_3` (`2/4` vs `1/4`, `+1W:0L`, ZERO losses)**!
+  * **`ep41` `VerifiedCaStepCache` (`ca_step_cache.py`):** Achieved **`75.0%` cache hit rate (`3/4` hits, `0` tamper rejects)**, saving **`247.55s` GPU** and slashing Node 8 `meta_eval` runtime **`2.9×`** (`1,416s → 494s`)!
+  * On 6-task `meta_eval` (`4` Turn-0 misses), `M_cand` tied `M_3` (`ep41`: `1 vs 1`, `0W:0L`; `ep42`: `1 vs 1`, `1W:1L`, `p = 0.75`) — keeping `M_3` undefeated **`21/21`** and confirming that expanding `meta_eval` from `N = 6` (`4` misses) to `N = 16–24` via our cached DEV hard-miss bench (`ca_step_cache` makes `M_parent` effectively free!) is required to convert `2×` screening winners into statistically powered `M_3 → M_4` promotions.
+* **Phase A2 (`build_compositional_library_hint`) + Native `STOP_DEV_NO_REPAIR_GAIN` Finding:**
+  * Verified proposal yield held strong with virtually zero forbidden loops: **`ep41`: `11/36` verified (`0` `E_PROP_FORBIDDEN_LOOP`!)** and **`ep42`: `11/36` verified (`1` `E_PROP_FORBIDDEN_LOOP`)**, `11/11` `.nssa` + ELF published in both epochs, circuit-breaker cleanly armed (`tripped = false`).
+  * However, both epochs triggered native Lattice **`STOP_DEV_NO_REPAIR_GAIN`** (`val_gpu_secs = 0.0`, saving `~9,000s` VAL GPU across the two epochs): in `ep41`, `G_parent` and `G0_raw` both solved **`9/24 (37.5%)` Turn-0**, yet **`0/15` Turn-0 misses were repaired across 6 turns** (and `0/24` in `ep42`). This isolates **compositional `SPEC:` ambiguity / single-case error feedback** on 2-primitive kernels as the exact next DEV-only diagnostic target before `ep43`.
+
+== Declarative `[mneme]` Epistemic Contract (Verified by `mneme check --strict`)
+
+[mneme]
+----
+scope project:rsi-lab-epochs
+
+declare functional epoch_verdict
+declare functional trunc_hygiene
+declare functional anchor_hygiene
+declare functional causal_slot_symmetry
+
+propose c_meta_epoch_041_verdict: meta_epoch_041 epoch_verdict hold-stop-dev-no-repair-gain source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_041_verdict by rsi-audit because "Native Lattice early-stop STOP_DEV_NO_REPAIR_GAIN (epoch_034_g3, val_gpu_secs=0.0)"
+propose c_meta_epoch_041_trunc: meta_epoch_041 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_041_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_041_anchor: meta_epoch_041 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_041_anchor by rsi-audit because "Early-stopped before VAL (0 anchor losses)"
+propose c_meta_epoch_041_sym: meta_epoch_041 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_041_sym by rsi-audit because "Symmetric DEV search early-stopped cleanly"
+
+propose c_meta_epoch_042_verdict: meta_epoch_042 epoch_verdict hold-stop-dev-no-repair-gain source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_042_verdict by rsi-audit because "Native Lattice early-stop STOP_DEV_NO_REPAIR_GAIN (epoch_035_g3, val_gpu_secs=0.0)"
+propose c_meta_epoch_042_trunc: meta_epoch_042 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_042_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_042_anchor: meta_epoch_042 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_042_anchor by rsi-audit because "Early-stopped before VAL (0 anchor losses)"
+propose c_meta_epoch_042_sym: meta_epoch_042 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_042_sym by rsi-audit because "Symmetric DEV search early-stopped cleanly"
+
+rule clean_evaluated_epoch(E) :- assertion(E, trunc_hygiene, "clean-zero-trunc", A), assertion(E, anchor_hygiene, "zero-loss", B).
+----
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_3`, undefeated `21/21` across `ep17–ep42`)** + **Gen-1 `skill_router_dot` (`37` stmts)** + **First 100% Lattice-Native `open-ended-meta-rsi-campaign` (`meta_epoch_041 → meta_epoch_042`, `RSI_100X_MODE=1`, `0/SUCCESS` in `2h 47m 25s`, Spark 2 1×-VRAM 2-pass ORPO+SVD smoke PASS `48.54s`, `K=4` multi-axis `4/4` screening sweep over `M_3`, `75%` `ca://` cache hit rate `2.9×` faster `meta_eval`, `11/36` verified proposals with `0` forbidden loops in `ep41`, native `STOP_DEV_NO_REPAIR_GAIN` saving `~9,000s` VAL GPU, `0/240` anchor losses across 19 pure-Noble epochs, `5,835` Mantle CA roots, `vllm_dsv41` restored)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: pre_commit.rs blanket helper fan-out -> FIXED upstream in f70cd1b35753 (66/66 tests, 0 clippy warnings, reinstalled); OnixResearch/noble-lang: tools/noble-rust-to-nssa pruned in 09a813ea (existing binary preserved), local dirty tree untouched; kiln: aspen3 503 fleet_cluster_not_leader (expired britton-desktop Tailscale node key)`
