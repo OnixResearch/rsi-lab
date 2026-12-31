@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import hashlib
 import json
 import os
@@ -24,8 +25,9 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
@@ -46,6 +48,43 @@ DEFAULT_STATE_PATH = REPO_ROOT / "data" / "evidence" / "open_ended_rsi" / "champ
 DEFAULT_NOBLE_BIN = str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
 DEFAULT_META_MAX_TOKENS = 8192
 _RUST_BLOCK_RE = re.compile(r"```(?:rust|rs)\s*\n(.*?)```", re.S | re.I)
+_STREAM_EVAL_LOCK = threading.Lock()
+
+
+def _is_meta_failure_targeted_enabled() -> bool:
+    """Return True iff `RSI_100X_V3=1` or `RSI_META_FAILURE_TARGETED=1` / `RSI_META_UNSOLVED_SCREEN=1`."""
+    v3_on = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    default_v = "1" if v3_on else "0"
+    ft_raw = os.environ.get("RSI_META_FAILURE_TARGETED")
+    us_raw = os.environ.get("RSI_META_UNSOLVED_SCREEN")
+    if ft_raw is not None and ft_raw.strip() != "":
+        return ft_raw.strip() == "1"
+    if us_raw is not None and us_raw.strip() != "":
+        return us_raw.strip() == "1"
+    return default_v == "1"
+
+
+def _noble_verifier_digest(noble_bin: str) -> str:
+    noble_bin_p = Path(str(noble_bin))
+    return (
+        hashlib.sha256(noble_bin_p.read_bytes()).hexdigest()[:16]
+        if noble_bin_p.is_file()
+        else str(noble_bin)
+    )
+
+
+def _open_noble_stream_client(stack: contextlib.ExitStack, noble_bin: str) -> Any:
+    """Best-effort persistent auto-respawning `ThreadSafeNobleVerifierPool` (with subprocess fallback)."""
+    nb_path = Path(str(noble_bin))
+    if not nb_path.is_file():
+        return None
+    try:
+        import shift_left_verifier as slv
+
+        max_w = int(os.environ.get("RSI_NOBLE_VERIFIER_POOL_WORKERS", "4").strip() or "4")
+        return stack.enter_context(slv.ThreadSafeNobleVerifierPool(noble_bin=nb_path, max_workers=max(2, min(8, max_w))))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def resolve_meta_max_tokens(override: int | None = None) -> int:
@@ -223,6 +262,7 @@ def _run_scheduled_repair(
     budget_calls: int,
     turn1_temp: float,
     turn2_temp: float,
+    stream_client: Any = None,
 ) -> bool:
     """Execute `sb.plan_repair_schedule(...)` under a STRICT matched call budget (`budget_calls`).
 
@@ -258,7 +298,7 @@ def _run_scheduled_repair(
             max_tokens=resolve_meta_max_tokens(),
             seed=base_seed + step_idx * 7,
         )
-        ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=noble_bin)
+        ok_r, err_r = _eval_noble_task_code(task, gr.text, noble_bin=noble_bin, stream_client=stream_client)
         if ok_r:
             return True
         prev_code = _extract_rust_code(gr.text)[:4000]
@@ -278,82 +318,219 @@ def _screen_meta_candidates_on_dev(
     turn2_temp: float,
     budget_calls: int = 3,
     peer_endpoint: str = "",
+    evidence_root: Path | None = None,
+    exclude_ws: Path | None = None,
+    parent_digest: str | None = None,
+    unsolved_task_ids: Sequence[str] | None = None,
+    screening_meta_out: dict[str, Any] | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Screen K distinct valid `MetaImproverProgram` candidates on strictly disjoint DEV-Meta-Screen
     tasks (seed `2028970001 + (len(history)+1)*1009`, zero overlap with `eval-and-gate-meta`'s
-    `2028980001 + ...`) and return `(winner_idx, screening_rows)`."""
+    `2028980001 + ...`) and return `(winner_idx, screening_rows)`.
+
+    When `RSI_100X_V3=1` or `RSI_META_FAILURE_TARGETED=1` and curated DEV hard-miss tasks exist in
+    `evidence_root`, screens directly on `select_failure_targeted_screen_tasks(...)` while reusing
+    `VerifiedCaStepCache` for Turn-0 and `M_parent` (skipping redundant `M_parent` re-evaluation).
+    """
     screen_seed = 2028970001 + (len(st.history) + 1) * 1009
-    corpus = t4.build_routed_skill_v4_corpus(
-        base_seed=screen_seed,
-        prior_manifests=(),
-        tier1_families=nv3.NOBLE_T1_FAMILIES,
-        tier2_families=nv3.NOBLE_T2_FAMILIES,
-        g1_per_family=2,
-        g2_per_family=2,
-        cg1_per_family=1,
-        cg2_per_family=1,
-        guard_per_family=1,
-        eval_t2_per_family=1,
-    )
-    half = max(1, int(n_tasks) // 2)
-    screen_tasks = list(corpus.dev_search_g1_64[:half]) + list(corpus.dev_search_g2_40[: int(n_tasks) - half])
-    screen_tasks = screen_tasks[: max(2, int(n_tasks))]
+    use_failure_targeted = _is_meta_failure_targeted_enabled()
+    screening_source = "synthetic_v4"
+    screen_tasks: list[Any] = []
+    screen_ca_cache: Any = None
+    eff_parent_digest = str(parent_digest or hashlib.sha256(parent_sb.source.encode("utf-8")).hexdigest())
+    verifier_digest = _noble_verifier_digest(noble_bin)
+    b_calls = max(1, int(budget_calls))
+
+    if use_failure_targeted and evidence_root is not None:
+        import ca_step_cache as csc
+        import meta_tournament_bench as mtb
+
+        # Curate extra headroom (`24 + n_tasks`) so the `n_tasks` screening tasks can be strictly
+        # excluded from `eval-and-gate-meta`'s `N=24` gating bench (zero in-sample selection bias!).
+        curated_tasks, _bench_man = _build_dev_hard_miss_meta_tasks(
+            evidence_root=evidence_root,
+            exclude_ws=exclude_ws or (evidence_root / "__none__"),
+            max_tasks=max(24 + max(1, int(n_tasks)), 28),
+        )
+        if curated_tasks:
+            eff_unsolved: list[str]
+            if unsolved_task_ids is not None:
+                eff_unsolved = list(unsolved_task_ids)
+            else:
+                diag = mtb.extract_parent_unsolved_diagnostics(
+                    evidence_root / ".ca_meta_step_cache",
+                    parent_digest=eff_parent_digest,
+                    max_examples=8,
+                    tasks=curated_tasks,
+                    model_id=st.base_model_id,
+                    verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
+                    decode_cap=resolve_meta_max_tokens(),
+                    turn1_temp=float(turn1_temp),
+                    turn2_temp=float(turn2_temp),
+                    budget_calls=b_calls,
+                    task_seed_fn=_stable_task_seed,
+                )
+                eff_unsolved = list(diag.get("unsolved_task_ids") or [])
+            screen_tasks = mtb.select_failure_targeted_screen_tasks(
+                curated_tasks,
+                unsolved_task_ids=eff_unsolved,
+                max_tasks=max(1, int(n_tasks)),
+            )
+            if screen_tasks:
+                screening_source = "dev_unsolved_hard_miss"
+                screen_ca_cache = csc.VerifiedCaStepCache(evidence_root / ".ca_meta_step_cache")
+
+    if not screen_tasks:
+        corpus = t4.build_routed_skill_v4_corpus(
+            base_seed=screen_seed,
+            prior_manifests=(),
+            tier1_families=nv3.NOBLE_T1_FAMILIES,
+            tier2_families=nv3.NOBLE_T2_FAMILIES,
+            g1_per_family=2,
+            g2_per_family=2,
+            cg1_per_family=1,
+            cg2_per_family=1,
+            guard_per_family=1,
+            eval_t2_per_family=1,
+        )
+        half = max(1, int(n_tasks) // 2)
+        screen_tasks = list(corpus.dev_search_g1_64[:half]) + list(corpus.dev_search_g2_40[: int(n_tasks) - half])
+        screen_tasks = screen_tasks[: max(2, int(n_tasks))]
+
     cand_sbs = [mrc.MetaProgramSandbox(src) for src, _ in candidates]
     screen_eps = [str(endpoint)]
     if peer_endpoint and str(peer_endpoint).strip() != str(endpoint):
         screen_eps.append(str(peer_endpoint).strip())
 
-    def _run_screen_task(idx_task: tuple[int, Any]) -> tuple[bool, bool, list[bool]]:
-        idx, task = idx_task
-        ep_t = screen_eps[idx % len(screen_eps)]
-        prompt = task.format_prompt()
-        g0 = sss._vllm_generate(
-            ep_t,
-            st.base_model_id,
-            prompt,
-            temperature=0.0,
-            max_tokens=resolve_meta_max_tokens(),
-            seed=screen_seed + idx * 13,
-        )
-        ok0, err0 = _eval_noble_task_code(task, g0.text, noble_bin=noble_bin)
-        if ok0:
-            return False, False, [False] * len(cand_sbs)
+    with contextlib.ExitStack() as stack:
+        screen_stream_client = _open_noble_stream_client(stack, noble_bin) if use_failure_targeted else None
 
-        p_ok = _run_scheduled_repair(
-            sb=parent_sb,
-            task=task,
-            prompt=prompt,
-            g0_text=g0.text,
-            err0=err0,
-            endpoint=ep_t,
-            model_id=st.base_model_id,
-            noble_bin=noble_bin,
-            base_seed=screen_seed + idx * 100,
-            budget_calls=budget_calls,
-            turn1_temp=turn1_temp,
-            turn2_temp=turn2_temp,
-        )
-        c_oks = [
-            _run_scheduled_repair(
-                sb=csb,
-                task=task,
-                prompt=prompt,
-                g0_text=g0.text,
-                err0=err0,
-                endpoint=ep_t,
-                model_id=st.base_model_id,
-                noble_bin=noble_bin,
-                base_seed=screen_seed + idx * 100,
-                budget_calls=budget_calls,
-                turn1_temp=turn1_temp,
-                turn2_temp=turn2_temp,
-            )
-            for csb in cand_sbs
-        ]
-        return True, p_ok, c_oks
+        def _run_screen_task(idx_task: tuple[int, Any]) -> tuple[bool, bool, list[bool]]:
+            idx, task = idx_task
+            ep_t = screen_eps[idx % len(screen_eps)]
+            prompt = task.format_prompt()
+            tid_s = str(getattr(task, "task_id", f"screen_{idx}"))
+            is_frontier_task = isinstance(task, _DevFrontierMetaTask)
+            t0_seed = _stable_task_seed(tid_s) if is_frontier_task else (screen_seed + idx * 13)
+            rep_base_seed = (_stable_task_seed(tid_s) + 1000) if is_frontier_task else (screen_seed + idx * 100)
 
-    with ThreadPoolExecutor(max_workers=min(8, max(4, len(screen_eps) * 4))) as pool:
-        results = list(pool.map(_run_screen_task, list(enumerate(screen_tasks))))
+            g0_text: str | None = None
+            ok0: bool | None = None
+            err0: str = ""
+            t0_cache_key: str | None = None
+            if screen_ca_cache is not None and is_frontier_task:
+                import ca_step_cache as csc
+
+                t0_cache_key = csc.canonical_eval_cache_key(
+                    model_id=st.base_model_id,
+                    adapter_id="meta_turn0_base",
+                    adapter_sha256=st.base_model_id,
+                    task_id=tid_s,
+                    prompt_text=prompt,
+                    decode_cap=resolve_meta_max_tokens(),
+                    temperature=0.0,
+                    seed=t0_seed,
+                    verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
+                    extra_salt="turn0",
+                    split="dev",
+                )
+                t0_hit = screen_ca_cache.get(t0_cache_key)
+                if t0_hit is not None and "ok0" in t0_hit and "g0_code_fenced" in t0_hit:
+                    ok0 = bool(t0_hit["ok0"])
+                    g0_text = str(t0_hit["g0_code_fenced"])
+                    err0 = str(t0_hit.get("err0", ""))
+
+            if ok0 is None or g0_text is None:
+                t_t0 = time.perf_counter()
+                g0 = sss._vllm_generate(
+                    ep_t,
+                    st.base_model_id,
+                    prompt,
+                    temperature=0.0,
+                    max_tokens=resolve_meta_max_tokens(),
+                    seed=t0_seed,
+                )
+                ok0_raw, err0_raw = _eval_noble_task_code(
+                    task,
+                    g0.text,
+                    noble_bin=noble_bin,
+                    stream_client=screen_stream_client,
+                )
+                ok0 = bool(ok0_raw)
+                # STRICT READ-ONLY CA CACHE POLICY DURING CONCURRENT SCREENING (Stage-0 B3 fix):
+                # Never `.put()` from concurrent B>1 screening into `.ca_meta_step_cache`, so the
+                # strict B=1 prefix-cache-reset `M_parent` baseline cache cannot be contaminated.
+                if screen_ca_cache is not None and is_frontier_task:
+                    g0_code_only = _extract_rust_code(g0.text)[:4000]
+                    g0_text = f"```rust\n{g0_code_only}\n```" if g0_code_only else ""
+                    err0 = str(err0_raw)[:360]
+                else:
+                    g0_text = g0.text
+                    err0 = err0_raw
+            if ok0:
+                return False, False, [False] * len(cand_sbs)
+
+            p_ok: bool | None = None
+            p_cache_key: str | None = None
+            if screen_ca_cache is not None and is_frontier_task:
+                import ca_step_cache as csc
+
+                t0_state_sha = hashlib.sha256(f"{g0_text}\x00{err0}".encode("utf-8")).hexdigest()[:16]
+                p_cache_key = csc.canonical_eval_cache_key(
+                    model_id=st.base_model_id,
+                    adapter_id=f"meta_parent:{eff_parent_digest[:16]}",
+                    adapter_sha256=eff_parent_digest,
+                    task_id=tid_s,
+                    prompt_text=prompt,
+                    decode_cap=resolve_meta_max_tokens(),
+                    temperature=float(turn1_temp),
+                    seed=rep_base_seed,
+                    verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
+                    extra_salt=f"b={b_calls}:t2={float(turn2_temp):.3f}:t0={t0_state_sha}",
+                    split="dev",
+                )
+                p_hit = screen_ca_cache.get(p_cache_key)
+                if p_hit is not None and "solved" in p_hit:
+                    p_ok = bool(p_hit["solved"])
+
+            if p_ok is None:
+                p_ok = _run_scheduled_repair(
+                    sb=parent_sb,
+                    task=task,
+                    prompt=prompt,
+                    g0_text=g0_text,
+                    err0=err0,
+                    endpoint=ep_t,
+                    model_id=st.base_model_id,
+                    noble_bin=noble_bin,
+                    base_seed=rep_base_seed,
+                    budget_calls=b_calls,
+                    turn1_temp=turn1_temp,
+                    turn2_temp=turn2_temp,
+                    stream_client=screen_stream_client,
+                )
+            c_oks = [
+                _run_scheduled_repair(
+                    sb=csb,
+                    task=task,
+                    prompt=prompt,
+                    g0_text=g0_text,
+                    err0=err0,
+                    endpoint=ep_t,
+                    model_id=st.base_model_id,
+                    noble_bin=noble_bin,
+                    base_seed=rep_base_seed,
+                    budget_calls=b_calls,
+                    turn1_temp=turn1_temp,
+                    turn2_temp=turn2_temp,
+                    stream_client=screen_stream_client,
+                )
+                for csb in cand_sbs
+            ]
+            return True, p_ok, c_oks
+
+        with ThreadPoolExecutor(max_workers=min(8, max(4, len(screen_eps) * 4))) as pool:
+            results = list(pool.map(_run_screen_task, list(enumerate(screen_tasks))))
 
     rows: list[dict[str, Any]] = []
     for cidx in range(len(candidates)):
@@ -384,6 +561,12 @@ def _screen_meta_candidates_on_dev(
                 "wins": wins,
                 "losses": losses,
             }
+        )
+    if screening_meta_out is not None:
+        screening_meta_out["screening_source"] = screening_source
+        screening_meta_out["screen_task_ids"] = [str(getattr(t, "task_id", "")) for t in screen_tasks]
+        screening_meta_out["ca_step_cache"] = (
+            screen_ca_cache.stats.to_dict() if screen_ca_cache is not None else None
         )
     best_idx = mrc.select_best_meta_candidate(rows)
     return (0 if best_idx is None else best_idx), rows
@@ -452,6 +635,39 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
     except Exception:
         pass
 
+    # 100x RSI v3: Inject strictly DEV-only parent unsolved failure diagnostics from `.ca_meta_step_cache`
+    # so `M_t` mutations target `M_parent`'s actual unsolved failure modes (gated behind RSI_100X_V3 / RSI_META_FAILURE_TARGETED).
+    use_failure_targeted = _is_meta_failure_targeted_enabled()
+    parent_digest = str(parent_b3 or hashlib.sha256(parent_src.encode("utf-8")).hexdigest())
+    failure_targeted_diag: dict[str, Any] | None = None
+    curated_dev_tasks_for_v3: list[_DevFrontierMetaTask] = []
+    if use_failure_targeted:
+        import meta_tournament_bench as mtb
+
+        curated_dev_tasks_for_v3, _curated_man = _build_dev_hard_miss_meta_tasks(
+            evidence_root=state_path.parent,
+            exclude_ws=ws,
+            max_tasks=24,
+        )
+        verifier_digest = _noble_verifier_digest(str(args.noble_bin))
+        failure_targeted_diag = mtb.extract_parent_unsolved_diagnostics(
+            state_path.parent / ".ca_meta_step_cache",
+            parent_digest=parent_digest,
+            max_examples=8,
+            tasks=curated_dev_tasks_for_v3 or None,
+            model_id=st.base_model_id,
+            verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
+            decode_cap=resolve_meta_max_tokens(),
+            turn1_temp=float(args.turn1_temp),
+            turn2_temp=float(args.turn2_temp),
+            budget_calls=max(1, int(args.budget_calls)),
+            task_seed_fn=_stable_task_seed,
+        )
+        if failure_targeted_diag.get("error_histogram"):
+            dev_diag["parent_unsolved_error_histogram"] = dict(failure_targeted_diag["error_histogram"])
+        if failure_targeted_diag.get("top_error_samples"):
+            dev_diag["parent_unsolved_top_errors"] = list(failure_targeted_diag["top_error_samples"])
+
     target_k = str(args.target_kernel).strip() if args.target_kernel else None
     target_k_src, target_k_meta = load_incumbent_kernel_source(target_k, ca_state_dir=ca_sd) if target_k else (None, {})
     target_k_base_sha = _normalize_kernel_source_sha256(target_k_src) if target_k_src else None
@@ -476,11 +692,16 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         want_cands = max(1, int(args.meta_candidates))
         _mode_100x_meta = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
         _mode_100x_v2_meta = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+        _mode_100x_v3_meta = os.environ.get("RSI_100X_V3", "0").strip() == "1"
         _use_multi_axis = (
-            os.environ.get("RSI_META_MULTI_AXIS", "1" if (_mode_100x_meta or _mode_100x_v2_meta) else "0").strip() == "1"
+            os.environ.get(
+                "RSI_META_MULTI_AXIS",
+                "1" if (_mode_100x_meta or _mode_100x_v2_meta or _mode_100x_v3_meta) else "0",
+            ).strip()
+            == "1"
         )
         prop_peer_ep = str(getattr(args, "peer_endpoint", "") or "").strip()
-        if not prop_peer_ep and _mode_100x_v2_meta:
+        if not prop_peer_ep and (_mode_100x_v2_meta or _mode_100x_v3_meta):
             prop_peer_ep = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
         prop_eps = [str(args.endpoint)]
         if prop_peer_ep and prop_peer_ep != str(args.endpoint):
@@ -520,7 +741,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
             except Exception as exc:  # noqa: BLE001
                 return idx, None, None, f"E_VLLM:{type(exc).__name__}"
 
-        if len(prop_eps) >= 2 or _mode_100x_v2_meta:
+        if len(prop_eps) >= 2 or _mode_100x_v2_meta or _mode_100x_v3_meta:
             # Dual-Spark parallel proposal generation in deterministic index-ordered batches!
             batch_n = min(n_att, max(2, want_cands))
             for start_i in range(0, n_att, batch_n):
@@ -685,13 +906,20 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
     best_cand_smoke: dict[str, Any] | None = None
     screening_rows: list[dict[str, Any]] = []
     selected_idx: int | None = None
+    screening_meta_out: dict[str, Any] = {}
+    screening_source = (
+        "dev_unsolved_hard_miss" if (use_failure_targeted and bool(curated_dev_tasks_for_v3)) else "synthetic_v4"
+    )
     if len(valid_cands) == 1:
         selected_idx = 0
         best_cand_src, best_cand_smoke = valid_cands[0]
     elif len(valid_cands) > 1:
         if not args.dry_run and int(args.meta_screen_tasks) > 0:
             screen_peer_ep = str(getattr(args, "peer_endpoint", "") or "").strip()
-            if not screen_peer_ep and os.environ.get("RSI_100X_V2", "0").strip() == "1":
+            if not screen_peer_ep and (
+                os.environ.get("RSI_100X_V2", "0").strip() == "1"
+                or os.environ.get("RSI_100X_V3", "0").strip() == "1"
+            ):
                 screen_peer_ep = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
             selected_idx, screening_rows = _screen_meta_candidates_on_dev(
                 st=st,
@@ -704,7 +932,18 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 turn2_temp=float(args.turn2_temp),
                 budget_calls=int(args.budget_calls),
                 peer_endpoint=screen_peer_ep,
+                evidence_root=state_path.parent if use_failure_targeted else None,
+                exclude_ws=ws if use_failure_targeted else None,
+                parent_digest=parent_digest if use_failure_targeted else None,
+                unsolved_task_ids=(
+                    list(failure_targeted_diag.get("unsolved_task_ids") or [])
+                    if isinstance(failure_targeted_diag, dict)
+                    else None
+                ),
+                screening_meta_out=screening_meta_out,
             )
+            if screening_meta_out.get("screening_source"):
+                screening_source = str(screening_meta_out["screening_source"])
             best_cand_src, best_cand_smoke = valid_cands[selected_idx]
         else:
             selected_idx = 0
@@ -727,6 +966,9 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         "candidates_generated": len(valid_cands),
         "selected_candidate_idx": selected_idx,
         "candidate_screening": screening_rows,
+        "screening_source": screening_source,
+        "screen_task_ids": list(screening_meta_out.get("screen_task_ids") or []),
+        "failure_targeted_diag": failure_targeted_diag,
         "candidate_meta_blake3": cand_b3,
         "candidate_smoke": best_cand_smoke,
         "candidate_kernel_present": cand_kernel_rs is not None,
@@ -741,7 +983,13 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
     return 0
 
 
-def _eval_noble_task_code(task: Any, raw_text: str, *, noble_bin: str) -> tuple[bool, str]:
+def _eval_noble_task_code(
+    task: Any,
+    raw_text: str,
+    *,
+    noble_bin: str,
+    stream_client: Any = None,
+) -> tuple[bool, str]:
     code = _extract_rust_code(raw_text)
     spec = task.noble_spec
     req = {
@@ -755,25 +1003,53 @@ def _eval_noble_task_code(task: Any, raw_text: str, *, noble_bin: str) -> tuple[
     }
     if spec.require_ct:
         req["max_nssa_branches"] = 0
-    import subprocess
 
-    try:
-        cp = subprocess.run(
-            [noble_bin, "eval-json"],
-            input=json.dumps(req),
-            capture_output=True,
-            text=True,
-            timeout=12,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return False, f"E_COMPILER:{exc}"
-    out = (cp.stdout or "").strip()
-    if not out.startswith("{"):
-        return False, f"E_NON_JSON:{(cp.stderr or out)[:140]}"
-    try:
-        res = json.loads(out)
-    except json.JSONDecodeError:
+    res: dict[str, Any] | None = None
+    if stream_client is not None:
+        try:
+            # `ThreadSafeNobleVerifierPool` uses `(source, fn_name, ...)` -> `(ok, err, meta)` with its own
+            # bounded worker queue; legacy `NobleEvalStreamClient` uses `.eval_one(req)` behind `_STREAM_EVAL_LOCK`.
+            if hasattr(stream_client, "stats") and hasattr(stream_client, "max_workers"):
+                ok_p, err_p, meta_p = stream_client.eval_one(
+                    code,
+                    spec.fn_name,
+                    require_ct=bool(spec.require_ct),
+                    require_pre_count=int(spec.require_pre_count),
+                    cases=list(spec.cases_json),
+                )
+                resp_p = meta_p.get("response") if isinstance(meta_p, dict) else None
+                if isinstance(resp_p, dict):
+                    res = resp_p
+                else:
+                    return bool(ok_p), str(err_p)
+            else:
+                with _STREAM_EVAL_LOCK:
+                    res = stream_client.eval_one(req)
+        except Exception:  # noqa: BLE001
+            res = None
+
+    if res is None:
+        import subprocess
+
+        try:
+            cp = subprocess.run(
+                [noble_bin, "eval-json"],
+                input=json.dumps(req),
+                capture_output=True,
+                text=True,
+                timeout=12,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, f"E_COMPILER:{exc}"
+        out = (cp.stdout or "").strip()
+        if not out.startswith("{"):
+            return False, f"E_NON_JSON:{(cp.stderr or out)[:140]}"
+        try:
+            res = json.loads(out)
+        except json.JSONDecodeError:
+            return False, "E_BAD_JSON"
+    if not isinstance(res, dict):
         return False, "E_BAD_JSON"
     if bool(res.get("ok", False)) and int(res.get("cases_passed", 0)) == int(res.get("cases_total", -1)):
         return True, "OK"
@@ -1106,21 +1382,33 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         cand_sb = mrc.MetaProgramSandbox(cand_src)
         epoch_seed = 2028980001 + (len(st.history) + 1) * 1009
         _mode_100x_v2_ev = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+        _mode_100x_v3_ev = os.environ.get("RSI_100X_V3", "0").strip() == "1"
         _use_hard_miss_bench = (
-            os.environ.get("RSI_META_HARD_MISS_BENCH", "1" if _mode_100x_v2_ev else "0").strip() == "1"
+            os.environ.get("RSI_META_HARD_MISS_BENCH", "1" if (_mode_100x_v2_ev or _mode_100x_v3_ev) else "0").strip() == "1"
         )
         want_n = max(2, int(args.meta_val_tasks))
+        # Stage-0 B3 fix: strictly exclude any DEV tasks used during candidate screening from the
+        # paired `M_cand vs M_parent` gating tally to eliminate winner's-curse selection bias.
+        excluded_screen_ids = {str(x) for x in (prop.get("screen_task_ids") or []) if str(x).strip()}
         meta_tasks: list[Any] = []
         if _use_hard_miss_bench:
             curated_tasks, bench_man = _build_dev_hard_miss_meta_tasks(
                 evidence_root=state_path.parent,
                 exclude_ws=ws,
-                max_tasks=want_n,
+                max_tasks=want_n + len(excluded_screen_ids),
             )
             if curated_tasks:
-                meta_tasks.extend(curated_tasks)
-                meta_bench_source = "dev_hard_miss_bench"
-                meta_bench_manifest = bench_man
+                if excluded_screen_ids:
+                    curated_tasks = [
+                        t for t in curated_tasks if str(getattr(t, "task_id", "")) not in excluded_screen_ids
+                    ]
+                curated_tasks = curated_tasks[:want_n]
+                if curated_tasks:
+                    meta_tasks.extend(curated_tasks)
+                    meta_bench_source = "dev_hard_miss_bench"
+                    meta_bench_manifest = dict(bench_man)
+                    meta_bench_manifest["excluded_screen_task_ids"] = sorted(excluded_screen_ids)
+                    meta_bench_manifest["task_count"] = len(curated_tasks)
         if len(meta_tasks) < want_n:
             rem_n = want_n - len(meta_tasks)
             corpus = t4.build_routed_skill_v4_corpus(
@@ -1163,156 +1451,178 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
 
         _mode_100x_eval = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
         _use_ca_cache = (
-            os.environ.get("RSI_META_CA_CACHE", "1" if (_mode_100x_eval or _mode_100x_v2_ev) else "0").strip() == "1"
+            os.environ.get(
+                "RSI_META_CA_CACHE",
+                "1" if (_mode_100x_eval or _mode_100x_v2_ev or _mode_100x_v3_ev) else "0",
+            ).strip()
+            == "1"
         )
         parent_digest = str(
             prop.get("parent_meta_blake3")
             or hashlib.sha256(parent_src.encode("utf-8")).hexdigest()
         )
-        noble_bin_p = Path(str(args.noble_bin))
-        verifier_digest = (
-            hashlib.sha256(noble_bin_p.read_bytes()).hexdigest()[:16]
-            if noble_bin_p.is_file()
-            else str(args.noble_bin)
-        )
+        verifier_digest = _noble_verifier_digest(str(args.noble_bin))
         meta_ca_cache = None
         if _use_ca_cache:
             import ca_step_cache as csc
 
             meta_ca_cache = csc.VerifiedCaStepCache(state_path.parent / ".ca_meta_step_cache")
 
-        def _eval_one_meta_task(idx_task: tuple[int, Any]) -> tuple[int, bool, bool, bool, int]:
-            idx, task = idx_task
-            ep_task = endpoints[idx % len(endpoints)]
-            prompt = task.format_prompt()
-            tid_s = str(getattr(task, "task_id", f"meta_{idx}"))
-            # Stable per-task seed on DEV hard-miss bench unlocks ~100% cross-epoch Turn-0 & M_parent CA cache hits!
-            is_frontier_task = isinstance(task, _DevFrontierMetaTask)
-            t0_seed = _stable_task_seed(tid_s) if is_frontier_task else (epoch_seed + idx * 13)
-            rep_base_seed = (_stable_task_seed(tid_s) + 1000) if is_frontier_task else (epoch_seed + idx * 100)
-            with ep_locks[ep_task]:
-                g0_text: str | None = None
-                ok0: bool | None = None
-                err0: str = ""
-                t0_cache_key: str | None = None
-                if meta_ca_cache is not None and is_frontier_task:
-                    import ca_step_cache as csc
+        use_stream_eval = _is_meta_failure_targeted_enabled()
+        with contextlib.ExitStack() as eval_stack:
+            eval_stream_client = (
+                _open_noble_stream_client(eval_stack, str(args.noble_bin)) if use_stream_eval else None
+            )
 
-                    t0_cache_key = csc.canonical_eval_cache_key(
-                        model_id=st.base_model_id,
-                        adapter_id="meta_turn0_base",
-                        adapter_sha256=st.base_model_id,
-                        task_id=tid_s,
-                        prompt_text=prompt,
-                        decode_cap=resolve_meta_max_tokens(),
-                        temperature=0.0,
-                        seed=t0_seed,
-                        verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
-                        extra_salt="turn0",
-                        split="dev",
-                    )
-                    t0_hit = meta_ca_cache.get(t0_cache_key)
-                    if t0_hit is not None and "ok0" in t0_hit and "g0_code_fenced" in t0_hit:
-                        ok0 = bool(t0_hit["ok0"])
-                        g0_text = str(t0_hit["g0_code_fenced"])
-                        err0 = str(t0_hit.get("err0", ""))
-                if ok0 is None or g0_text is None:
-                    t_t0 = time.perf_counter()
-                    sss.reset_vllm_prefix_cache(ep_task)
-                    g0 = sss._vllm_generate(
-                        ep_task,
-                        st.base_model_id,
-                        prompt,
-                        temperature=0.0,
-                        max_tokens=resolve_meta_max_tokens(),
-                        seed=t0_seed,
-                    )
-                    ok0, err0_raw = _eval_noble_task_code(task, g0.text, noble_bin=str(args.noble_bin))
-                    # Normalize extracted Rust code & error BEFORE both cache put and `t0_state_sha` so
-                    # miss and hit paths produce byte-identical `(g0_text, err0, t0_state_sha)` without
-                    # ever chopping a ```rust block behind long `<think>` traces!
-                    g0_code_only = _extract_rust_code(g0.text)[:4000]
-                    g0_text = f"```rust\n{g0_code_only}\n```" if g0_code_only else ""
-                    err0 = str(err0_raw)[:360]
-                    if meta_ca_cache is not None and t0_cache_key is not None:
-                        meta_ca_cache.put(
-                            t0_cache_key,
-                            {
-                                "ok0": bool(ok0),
-                                "g0_code_fenced": g0_text,
-                                "err0": err0,
-                                "elapsed_secs": round(time.perf_counter() - t_t0, 3),
-                            },
-                        )
-                if ok0:
-                    return idx, False, False, False, 3
-
-                # Matched-budget algorithmic repair race: alternate arm order + reset prefix cache!
-                arm_solved: dict[str, bool] = {}
-                t1_temp = float(args.turn1_temp)
-                t2_temp = float(args.turn2_temp)
-                b_calls = max(1, int(args.budget_calls))
-                t0_state_sha = hashlib.sha256(f"{g0_text}\x00{err0}".encode("utf-8")).hexdigest()[:16]
-                arms_order = (
-                    (("parent", parent_sb), ("cand", cand_sb))
-                    if (idx % 2 == 0)
-                    else (("cand", cand_sb), ("parent", parent_sb))
-                )
-                for arm_name, sb in arms_order:
-                    cache_key = None
-                    if meta_ca_cache is not None and arm_name == "parent":
+            def _eval_one_meta_task(idx_task: tuple[int, Any]) -> tuple[int, bool, bool, bool, int]:
+                idx, task = idx_task
+                ep_task = endpoints[idx % len(endpoints)]
+                prompt = task.format_prompt()
+                tid_s = str(getattr(task, "task_id", f"meta_{idx}"))
+                # Stable per-task seed on DEV hard-miss bench unlocks ~100% cross-epoch Turn-0 & M_parent CA cache hits!
+                is_frontier_task = isinstance(task, _DevFrontierMetaTask)
+                t0_seed = _stable_task_seed(tid_s) if is_frontier_task else (epoch_seed + idx * 13)
+                rep_base_seed = (_stable_task_seed(tid_s) + 1000) if is_frontier_task else (epoch_seed + idx * 100)
+                with ep_locks[ep_task]:
+                    g0_text: str | None = None
+                    ok0: bool | None = None
+                    err0: str = ""
+                    t0_cache_key: str | None = None
+                    if meta_ca_cache is not None and is_frontier_task:
                         import ca_step_cache as csc
 
-                        cache_key = csc.canonical_eval_cache_key(
+                        t0_cache_key = csc.canonical_eval_cache_key(
                             model_id=st.base_model_id,
-                            adapter_id=f"meta_parent:{parent_digest[:16]}",
-                            adapter_sha256=parent_digest,
+                            adapter_id="meta_turn0_base",
+                            adapter_sha256=st.base_model_id,
                             task_id=tid_s,
                             prompt_text=prompt,
                             decode_cap=resolve_meta_max_tokens(),
-                            temperature=t1_temp,
-                            seed=rep_base_seed,
+                            temperature=0.0,
+                            seed=t0_seed,
                             verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
-                            extra_salt=f"b={b_calls}:t2={t2_temp:.3f}:t0={t0_state_sha}",
+                            extra_salt="turn0",
                             split="dev",
                         )
-                        hit = meta_ca_cache.get(cache_key)
-                        if hit is not None and "solved" in hit:
-                            arm_solved[arm_name] = bool(hit["solved"])
-                            continue
-                    sss.reset_vllm_prefix_cache(ep_task)
-                    t_arm = time.perf_counter()
-                    solved = _run_scheduled_repair(
-                        sb=sb,
-                        task=task,
-                        prompt=prompt,
-                        g0_text=g0_text,
-                        err0=err0,
-                        endpoint=ep_task,
-                        model_id=st.base_model_id,
-                        noble_bin=str(args.noble_bin),
-                        base_seed=rep_base_seed,
-                        budget_calls=b_calls,
-                        turn1_temp=t1_temp,
-                        turn2_temp=t2_temp,
-                    )
-                    arm_solved[arm_name] = solved
-                    if meta_ca_cache is not None and cache_key is not None:
-                        meta_ca_cache.put(
-                            cache_key,
-                            {"solved": bool(solved), "elapsed_secs": round(time.perf_counter() - t_arm, 3)},
+                        t0_hit = meta_ca_cache.get(t0_cache_key)
+                        if t0_hit is not None and "ok0" in t0_hit and "g0_code_fenced" in t0_hit:
+                            ok0 = bool(t0_hit["ok0"])
+                            g0_text = str(t0_hit["g0_code_fenced"])
+                            err0 = str(t0_hit.get("err0", ""))
+                    if ok0 is None or g0_text is None:
+                        t_t0 = time.perf_counter()
+                        sss.reset_vllm_prefix_cache(ep_task)
+                        g0 = sss._vllm_generate(
+                            ep_task,
+                            st.base_model_id,
+                            prompt,
+                            temperature=0.0,
+                            max_tokens=resolve_meta_max_tokens(),
+                            seed=t0_seed,
                         )
+                        ok0, err0_raw = _eval_noble_task_code(
+                            task,
+                            g0.text,
+                            noble_bin=str(args.noble_bin),
+                            stream_client=eval_stream_client,
+                        )
+                        # Normalize extracted Rust code & error BEFORE both cache put and `t0_state_sha` so
+                        # miss and hit paths produce byte-identical `(g0_text, err0, t0_state_sha)` without
+                        # ever chopping a ```rust block behind long `<think>` traces!
+                        g0_code_only = _extract_rust_code(g0.text)[:4000]
+                        g0_text = f"```rust\n{g0_code_only}\n```" if g0_code_only else ""
+                        err0 = str(err0_raw)[:360]
+                        if meta_ca_cache is not None and t0_cache_key is not None:
+                            meta_ca_cache.put(
+                                t0_cache_key,
+                                {
+                                    "ok0": bool(ok0),
+                                    "g0_code_fenced": g0_text,
+                                    "err0": err0,
+                                    "adapter_id": "meta_turn0_base",
+                                    "task_id": tid_s,
+                                    "split": "dev",
+                                    "elapsed_secs": round(time.perf_counter() - t_t0, 3),
+                                },
+                            )
+                    if ok0:
+                        return idx, False, False, False, 3
 
-            p_ok = arm_solved["parent"]
-            c_ok = arm_solved["cand"]
-            pcode = (1 if p_ok else 0) | ((1 if c_ok else 0) << 1)
-            return idx, True, p_ok, c_ok, pcode
+                    # Matched-budget algorithmic repair race: alternate arm order + reset prefix cache!
+                    arm_solved: dict[str, bool] = {}
+                    t1_temp = float(args.turn1_temp)
+                    t2_temp = float(args.turn2_temp)
+                    b_calls = max(1, int(args.budget_calls))
+                    t0_state_sha = hashlib.sha256(f"{g0_text}\x00{err0}".encode("utf-8")).hexdigest()[:16]
+                    arms_order = (
+                        (("parent", parent_sb), ("cand", cand_sb))
+                        if (idx % 2 == 0)
+                        else (("cand", cand_sb), ("parent", parent_sb))
+                    )
+                    for arm_name, sb in arms_order:
+                        cache_key = None
+                        if meta_ca_cache is not None and arm_name == "parent":
+                            import ca_step_cache as csc
 
-        with ThreadPoolExecutor(max_workers=len(endpoints)) as pool:
-            task_results = sorted(
-                pool.map(_eval_one_meta_task, list(enumerate(meta_tasks))),
-                key=lambda r: r[0],
-            )
+                            cache_key = csc.canonical_eval_cache_key(
+                                model_id=st.base_model_id,
+                                adapter_id=f"meta_parent:{parent_digest[:16]}",
+                                adapter_sha256=parent_digest,
+                                task_id=tid_s,
+                                prompt_text=prompt,
+                                decode_cap=resolve_meta_max_tokens(),
+                                temperature=t1_temp,
+                                seed=rep_base_seed,
+                                verifier_id=f"noble-rust-to-nssa:{verifier_digest}",
+                                extra_salt=f"b={b_calls}:t2={t2_temp:.3f}:t0={t0_state_sha}",
+                                split="dev",
+                            )
+                            hit = meta_ca_cache.get(cache_key)
+                            if hit is not None and "solved" in hit:
+                                arm_solved[arm_name] = bool(hit["solved"])
+                                continue
+                        sss.reset_vllm_prefix_cache(ep_task)
+                        t_arm = time.perf_counter()
+                        solved = _run_scheduled_repair(
+                            sb=sb,
+                            task=task,
+                            prompt=prompt,
+                            g0_text=g0_text,
+                            err0=err0,
+                            endpoint=ep_task,
+                            model_id=st.base_model_id,
+                            noble_bin=str(args.noble_bin),
+                            base_seed=rep_base_seed,
+                            budget_calls=b_calls,
+                            turn1_temp=t1_temp,
+                            turn2_temp=t2_temp,
+                            stream_client=eval_stream_client,
+                        )
+                        arm_solved[arm_name] = solved
+                        if meta_ca_cache is not None and cache_key is not None:
+                            meta_ca_cache.put(
+                                cache_key,
+                                {
+                                    "solved": bool(solved),
+                                    "adapter_id": f"meta_parent:{parent_digest[:16]}",
+                                    "adapter_sha256": parent_digest,
+                                    "task_id": tid_s,
+                                    "split": "dev",
+                                    "err0": err0,
+                                    "elapsed_secs": round(time.perf_counter() - t_arm, 3),
+                                },
+                            )
+
+                p_ok = arm_solved["parent"]
+                c_ok = arm_solved["cand"]
+                pcode = (1 if p_ok else 0) | ((1 if c_ok else 0) << 1)
+                return idx, True, p_ok, c_ok, pcode
+
+            with ThreadPoolExecutor(max_workers=len(endpoints)) as pool:
+                task_results = sorted(
+                    pool.map(_eval_one_meta_task, list(enumerate(meta_tasks))),
+                    key=lambda r: r[0],
+                )
         for _idx, missed0, p_ok, c_ok, pcode in task_results:
             pair_codes.append(pcode)
             if not missed0:

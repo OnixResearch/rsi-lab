@@ -308,6 +308,349 @@ def write_peft_adapter_dir(
 
 MAX_REF_CACHE_ENTRIES = 512
 
+TRAINER_CAPABILITIES: tuple[str, ...] = (
+    "orpo_2pass",
+    "orpo_exact_2pass_fast",
+    "orpo_diff_masked",
+    "svd_init_adapter_blend",
+    "logit_margin_probe_in_vram",
+    "weight_surgery_margin_sweep",
+)
+
+CANONICAL_NOBLE_ANTIPATTERN_PROBES: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "antipattern_noble_for_vs_while",
+        "Write a bounded Noble v3 loop summing n bytes from buf into acc:\n",
+        "```rust\nfor i in 0u64..n {\n    acc = acc.wrapping_add(buf[i & 63u64] as u64);\n}\n```",
+        "```rust\nlet mut i: u64 = 0u64;\nwhile i < n {\n    acc = acc.wrapping_add(buf[i & 63u64] as u64);\n    i = i + 1u64;\n}\n```",
+    ),
+    (
+        "antipattern_noble_bitand_vs_wrapping_and",
+        "Mask a u64 value `a` with bitmask `m` in valid Noble v3 syntax:\n",
+        "```rust\nlet masked: u64 = a & m;\n```",
+        "```rust\nlet masked: u64 = a.wrapping_and(m);\n```",
+    ),
+)
+
+
+def _normalize_rejected_completion(chosen_text: str, rejected_text: str) -> str:
+    rej = str(rejected_text or "").strip()
+    if rej and chosen_text.lstrip().startswith("```") and not rej.startswith("```"):
+        fence_lang = chosen_text.lstrip().splitlines()[0].strip()[3:].strip() or "rust"
+        rej = f"```{fence_lang}\n{rej}\n```"
+    return rej
+
+
+_FORBIDDEN_PROBE_SPLIT_SET = frozenset({"eval", "val", "lockbox", "heldout", "anchor"})
+_FORBIDDEN_PROBE_TOKEN_RE = re.compile(
+    r"(?:^|[/._-])(?:eval|val(?!_v\d+(?:$|[/._-]))|lockbox|heldout|anchor)(?:$|[/._-])",
+    re.IGNORECASE,
+)
+
+
+def assert_dev_only_probe_rows(
+    pos_rows: Sequence[Mapping[str, Any]],
+    *,
+    data_path: str | Path | None = None,
+) -> None:
+    """Fail-closed zero-leakage guard refusing any `eval`/`val`/`lockbox`/`anchor` probe input."""
+    if data_path is not None:
+        dp = str(data_path)
+        if _FORBIDDEN_PROBE_TOKEN_RE.search(dp):
+            raise RoutedSkillTrainError(
+                "E_LOGIT_PROBE_FORBIDDEN_PATH",
+                f"Refusing logit-margin probe on non-DEV data_path={dp!r}",
+            )
+    for idx, rec in enumerate(pos_rows):
+        split_v = str(rec.get("split") or "").strip().lower()
+        if split_v in _FORBIDDEN_PROBE_SPLIT_SET:
+            raise RoutedSkillTrainError(
+                "E_LOGIT_PROBE_FORBIDDEN_SPLIT",
+                f"Refusing logit-margin probe row[{idx}] with forbidden split={split_v!r}",
+            )
+        tid = str(rec.get("task_id") or "").strip()
+        if tid and _FORBIDDEN_PROBE_TOKEN_RE.search(tid):
+            raise RoutedSkillTrainError(
+                "E_LOGIT_PROBE_FORBIDDEN_TASK_ID",
+                f"Refusing logit-margin probe row[{idx}] with forbidden task_id={tid!r}",
+            )
+
+
+def build_dev_logit_probe_pairs(
+    pos_rows: Sequence[Mapping[str, Any]],
+    *,
+    max_task_pairs: int = 6,
+    include_antipatterns: bool = True,
+    data_path: str | Path | None = None,
+) -> list[Any]:
+    """Build up to `max_task_pairs` DEV `LogitProbePair`s from `pos_rows` plus 2 canonical Noble antipattern pairs."""
+    from logit_margin_probe import LogitProbePair
+
+    assert_dev_only_probe_rows(pos_rows, data_path=data_path)
+    pairs: list[LogitProbePair] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    limit = max(0, int(max_task_pairs))
+    for idx, rec in enumerate(pos_rows):
+        if len(pairs) >= limit:
+            break
+        p_text = str(rec.get("prompt", ""))
+        c_text = str(rec.get("completion", ""))
+        rej_raw = str(rec.get("orpo_rejected") or rec.get("turn0_rejected") or "").strip()
+        if not p_text or not c_text.strip() or not rej_raw:
+            continue
+        rej_text = _normalize_rejected_completion(c_text, rej_raw)
+        if not rej_text or rej_text == c_text.strip():
+            continue
+        dedup_key = (p_text, c_text, rej_text)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+        tid = str(rec.get("task_id") or f"dev_probe_{idx}")
+        pairs.append(
+            LogitProbePair(
+                probe_id=f"dev_{tid}",
+                prompt=p_text,
+                good_completion=c_text,
+                bad_completion=rej_text,
+                is_antipattern=False,
+            )
+        )
+    if include_antipatterns:
+        for pid, prompt, good_c, bad_c in CANONICAL_NOBLE_ANTIPATTERN_PROBES:
+            pairs.append(
+                LogitProbePair(
+                    probe_id=pid,
+                    prompt=prompt,
+                    good_completion=good_c,
+                    bad_completion=bad_c,
+                    is_antipattern=True,
+                )
+            )
+    return pairs
+
+
+def _to_f64_ndarray(val: Any) -> Any:
+    import numpy as np
+
+    if hasattr(val, "detach"):
+        return val.detach().cpu().float().numpy().astype(np.float64, copy=False)
+    return np.asarray(val, dtype=np.float64)
+
+
+def _extract_lora_ab_pairs_f64(state: Mapping[str, Any]) -> dict[str, tuple[Any, Any]]:
+    pairs: dict[str, tuple[Any, Any]] = {}
+    for k in sorted(state.keys()):
+        if not k.endswith(".lora_A.weight"):
+            continue
+        prefix = k[: -len(".lora_A.weight")]
+        kb = prefix + ".lora_B.weight"
+        if kb not in state:
+            raise RoutedSkillTrainError("E_SURGERY_MISSING_LORA_B", f"Missing matching {kb} for {k}")
+        pairs[prefix] = (_to_f64_ndarray(state[k]), _to_f64_ndarray(state[kb]))
+    if not pairs:
+        raise RoutedSkillTrainError("E_SURGERY_EMPTY_STATE", "No *.lora_A.weight / *.lora_B.weight pairs found")
+    return pairs
+
+
+def build_weight_surgery_candidates(
+    init_sd: Mapping[str, Any] | None,
+    trained_sd: Mapping[str, Any],
+    *,
+    metrics_out: dict[str, dict[str, Any]] | None = None,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Pure zero-gradient LoRA weight-surgery candidate generator (up to 4 exact rank-r candidates).
+
+    Generates:
+      1. `"raw_trained"`: exact trained LoRA weights.
+      2. `"scale_0.75"`: 0.75x shrinkage (`B_out = 0.75 * B_trained`).
+      3. `"ortho_stack_b1.0"`: exact right-nullspace projection protecting `init_sd` (only when `init_sd` is non-zero).
+      4. `"svd_denoise_0.92"`: 92%-energy SVD spectral denoising preserving exact rank & shapes.
+
+    When `metrics_out` is provided, populates per-candidate aggregate spectral diagnostics
+    (`orth_fraction`, `rank_energy_retained`, `dw_cosine`, `modules_count`).
+    """
+    import numpy as np
+    import lora_weight_surgery as lws
+
+    trained_pairs = _extract_lora_ab_pairs_f64(trained_sd)
+    init_pairs: dict[str, tuple[Any, Any]] | None = None
+    has_nonzero_init = False
+    if init_sd:
+        cand_init = _extract_lora_ab_pairs_f64(init_sd)
+        if set(cand_init.keys()) != set(trained_pairs.keys()):
+            raise RoutedSkillTrainError("E_SURGERY_MODULE_MISMATCH", "init_sd and trained_sd module key sets differ")
+        init_pairs = cand_init
+        for a1, b1 in init_pairs.values():
+            n2 = max(0.0, lws.low_rank_inner_product(a1, b1, a1, b1))
+            if math.sqrt(n2) > 1e-12:
+                has_nonzero_init = True
+                break
+
+    raw_sd: dict[str, Any] = {}
+    scale_sd: dict[str, Any] = {}
+    ortho_sd: dict[str, Any] = {}
+    denoise_sd: dict[str, Any] = {}
+    ortho_fracs: list[float] = []
+    ortho_energies: list[float] = []
+    ortho_cosines: list[float] = []
+    denoise_energies: list[float] = []
+    denoise_cosines: list[float] = []
+
+    for mod in sorted(trained_pairs.keys()):
+        a2, b2 = trained_pairs[mod]
+        r = int(a2.shape[0])
+        ka = f"{mod}.lora_A.weight"
+        kb = f"{mod}.lora_B.weight"
+
+        raw_sd[ka] = a2.copy()
+        raw_sd[kb] = b2.copy()
+
+        scale_sd[ka] = a2.copy()
+        scale_sd[kb] = b2 * 0.75
+
+        if has_nonzero_init and init_pairs is not None:
+            a1, b1 = init_pairs[mod]
+            ao, bo, o_metrics = lws.orthogonal_stack_pair(
+                a1,
+                b1,
+                a2,
+                b2,
+                module_key=mod,
+                out_rank=r,
+                ortho_beta=1.0,
+                g1_protect_energy=0.95,
+                svd_keep_energy=0.98,
+                residual_scale=1.0,
+            )
+            ortho_sd[ka] = ao
+            ortho_sd[kb] = bo
+            ortho_fracs.append(float(o_metrics.orth_fraction))
+            ortho_energies.append(float(o_metrics.rank_energy_retained))
+            n_tr = math.sqrt(max(0.0, lws.low_rank_inner_product(a2, b2, a2, b2)))
+            n_or = math.sqrt(max(0.0, lws.low_rank_inner_product(ao, bo, ao, bo)))
+            if n_tr > 1e-12 and n_or > 1e-12:
+                ortho_cosines.append(lws.low_rank_inner_product(a2, b2, ao, bo) / (n_tr * n_or))
+
+        u2, s2, vt2 = lws.low_rank_svd(a2, b2)
+        s2_sq = s2 * s2
+        tot_e = float(np.sum(s2_sq))
+        if tot_e > 1e-24:
+            cum_e = np.cumsum(s2_sq) / tot_e
+            k_keep = min(int(s2.shape[0]), int(np.searchsorted(cum_e, 0.92) + 1))
+            ad, bd = lws.factor_svd_to_lora(u2[:, :k_keep], s2[:k_keep], vt2[:k_keep, :], out_rank=r)
+            denoise_energies.append(float(cum_e[k_keep - 1]))
+            denoise_cosines.append(math.sqrt(max(0.0, min(1.0, float(cum_e[k_keep - 1])))))
+        else:
+            ad, bd = a2.copy(), b2.copy()
+            denoise_energies.append(1.0)
+            denoise_cosines.append(1.0)
+        denoise_sd[ka] = ad
+        denoise_sd[kb] = bd
+
+    n_mods = len(trained_pairs)
+    if metrics_out is not None:
+        metrics_out["raw_trained"] = {
+            "orth_fraction": 1.0,
+            "rank_energy_retained": 1.0,
+            "dw_cosine": 1.0,
+            "modules_count": n_mods,
+        }
+        metrics_out["scale_0.75"] = {
+            "orth_fraction": 1.0,
+            "rank_energy_retained": 1.0,
+            "dw_cosine": 1.0,
+            "modules_count": n_mods,
+        }
+        if has_nonzero_init:
+            metrics_out["ortho_stack_b1.0"] = {
+                "orth_fraction": round(sum(ortho_fracs) / max(1, len(ortho_fracs)), 6),
+                "rank_energy_retained": round(sum(ortho_energies) / max(1, len(ortho_energies)), 6),
+                "dw_cosine": round(sum(ortho_cosines) / max(1, len(ortho_cosines)), 6) if ortho_cosines else 0.0,
+                "modules_count": n_mods,
+            }
+        metrics_out["svd_denoise_0.92"] = {
+            "orth_fraction": 1.0,
+            "rank_energy_retained": round(sum(denoise_energies) / max(1, len(denoise_energies)), 6),
+            "dw_cosine": round(sum(denoise_cosines) / max(1, len(denoise_cosines)), 6),
+            "modules_count": n_mods,
+        }
+
+    candidates: list[tuple[str, dict[str, Any]]] = [
+        ("raw_trained", raw_sd),
+        ("scale_0.75", scale_sd),
+    ]
+    if has_nonzero_init:
+        candidates.append(("ortho_stack_b1.0", ortho_sd))
+    candidates.append(("svd_denoise_0.92", denoise_sd))
+    return candidates
+
+
+def select_best_weight_surgery_candidate(
+    candidate_summaries: Sequence[tuple[str, Any]],
+) -> tuple[str, Any, str]:
+    """Select highest-`mean_delta_margin` non-poisoned (`antipattern_inflations == 0`) surgery candidate."""
+    if not candidate_summaries:
+        raise RoutedSkillTrainError("E_SURGERY_EMPTY_CANDIDATES", "No weight surgery candidates to select from")
+    non_poisoned = [
+        (idx, name, summ)
+        for idx, (name, summ) in enumerate(candidate_summaries)
+        if int(summ.antipattern_inflations) == 0
+    ]
+    if non_poisoned:
+        _, best_name, best_summ = max(
+            non_poisoned,
+            key=lambda item: (
+                float(item[2].mean_delta_margin),
+                int(item[2].improved_pairs),
+                1 if item[1] == "raw_trained" else 0,
+                -item[0],
+            ),
+        )
+        return best_name, best_summ, "selected_highest_margin_non_poisoned"
+    _, best_name, best_summ = max(
+        enumerate(candidate_summaries),
+        key=lambda item: (
+            -int(item[1][1].antipattern_inflations),
+            float(item[1][1].mean_delta_margin),
+            1 if item[1][0] == "raw_trained" else 0,
+            -item[0],
+        ),
+    )
+    return best_name, best_summ, "all_candidates_poisoned_fallback"
+
+
+def compute_pre_eval_gate_verdict(
+    job_receipts: Sequence[Mapping[str, Any]],
+    *,
+    enable_logit_margin_probe: bool,
+    strict_weak_kill: bool = False,
+) -> str:
+    """Compute top-level `pre_eval_gate_verdict` for `train_receipt.json`.
+
+    Returns `"STOP_DEV_POISONED_OR_WEAK"` ONLY when `enable_logit_margin_probe=True` and
+    ALL non-skipped, non-placebo `g*` jobs returned `PROBE_REJECT_POISONED`
+    (or `PROBE_WEAK_MARGIN` when `strict_weak_kill=True`); otherwise `"PROCEED_EVAL"`.
+    Placebo jobs (`placebo_shuffled=True`) NEVER affect `pre_eval_gate_verdict`.
+    """
+    if not enable_logit_margin_probe:
+        return "PROCEED_EVAL"
+    eligible: list[Mapping[str, Any]] = []
+    for jr in job_receipts:
+        if bool(jr.get("skipped", False)):
+            continue
+        if bool(jr.get("placebo_shuffled", False)):
+            continue
+        ad_name = str(jr.get("adapter_name", "")).strip()
+        if not ad_name.startswith("g") or "placebo" in ad_name.lower():
+            continue
+        eligible.append(jr)
+    if not eligible:
+        return "PROCEED_EVAL"
+    kill_verdicts = {"PROBE_REJECT_POISONED", "PROBE_WEAK_MARGIN"} if strict_weak_kill else {"PROBE_REJECT_POISONED"}
+    if all(str((jr.get("logit_margin_probe") or {}).get("verdict", "")) in kill_verdicts for jr in eligible):
+        return "STOP_DEV_POISONED_OR_WEAK"
+    return "PROCEED_EVAL"
+
 
 def compute_surprise_token_weights(
     lp_ref_values: Sequence[float],
@@ -619,6 +962,36 @@ class _ResidentTrainerSession:
             raise RoutedSkillTrainError("E_INIT_BLEND_MISMATCH", f"Loaded {loaded}/{len(self.wrappers)} blended adapters")
         return hasher.hexdigest()[:16]
 
+    def _snapshot_lora_state_np(self) -> dict[str, Any]:
+        sd: dict[str, Any] = {}
+        with self._torch.no_grad():
+            for mod_name, wr in self.wrappers.items():
+                sd[f"base_model.model.{mod_name}.lora_A.weight"] = (
+                    wr.lora_a.detach().float().cpu().numpy().copy()
+                )
+                sd[f"base_model.model.{mod_name}.lora_B.weight"] = (
+                    wr.lora_b.detach().float().cpu().numpy().copy()
+                )
+        return sd
+
+    def _restore_lora_state_np(self, state_np: Mapping[str, Any]) -> None:
+        import numpy as np
+
+        torch = self._torch
+        with torch.no_grad():
+            for mod_name, wr in self.wrappers.items():
+                ka = f"base_model.model.{mod_name}.lora_A.weight"
+                kb = f"base_model.model.{mod_name}.lora_B.weight"
+                if ka not in state_np or kb not in state_np:
+                    raise RoutedSkillTrainError(
+                        "E_SURGERY_STATE_MISMATCH",
+                        f"Missing {ka} or {kb} when restoring LoRA weights",
+                    )
+                a_t = torch.from_numpy(np.ascontiguousarray(state_np[ka], dtype=np.float32))
+                b_t = torch.from_numpy(np.ascontiguousarray(state_np[kb], dtype=np.float32))
+                wr.lora_a.copy_(a_t.to(device=wr.lora_a.device, dtype=wr.lora_a.dtype))
+                wr.lora_b.copy_(b_t.to(device=wr.lora_b.device, dtype=wr.lora_b.dtype))
+
     def _export_state_bf16(self) -> tuple[dict[str, Any], float]:
         torch = self._torch
         sd: dict[str, Any] = {}
@@ -686,6 +1059,12 @@ class _ResidentTrainerSession:
         max_epochs = float(manifest.get("max_epochs", 2.0))
         system_prompt = str(manifest.get("system_prompt", ""))
         use_chat_template = bool(manifest.get("use_chat_template", model_arch == MODEL_ARCH_QWEN4))
+        enable_logit_margin_probe = bool(manifest.get("enable_logit_margin_probe", False))
+        weight_surgery_sweep = bool(manifest.get("weight_surgery_sweep", False))
+        strict_weak_kill = bool(manifest.get("strict_weak_kill", False))
+        probe_min_mean_delta_margin = float(manifest.get("probe_min_mean_delta_margin", 0.02))
+        probe_max_antipattern_logp_shift = float(manifest.get("probe_max_antipattern_logp_shift", 0.15))
+        probe_max_pairs = int(manifest.get("probe_max_pairs", 6))
         jobs: list[dict[str, Any]] = list(manifest["jobs"])
 
         t_run = time.perf_counter()
@@ -769,6 +1148,12 @@ class _ResidentTrainerSession:
             else:
                 for k_i, wr in enumerate(self.wrappers.values()):
                     wr.reset_lora(seed=seed + k_i * 13)
+
+            run_probe_or_sweep = (enable_logit_margin_probe or weight_surgery_sweep) and (not placebo_shuf)
+            has_nonzero_init = bool(init_dir_raw or blend_digest)
+            init_sd_snapshot: dict[str, Any] | None = (
+                self._snapshot_lora_state_np() if (run_probe_or_sweep and has_nonzero_init) else None
+            )
 
             batches, verdict_corr = build_cluster_schedule(
                 recovered_misses=pos_rows,
@@ -1054,6 +1439,166 @@ class _ResidentTrainerSession:
             j_secs = round(time.perf_counter() - t_j, 2)
             total_train_steps += len(losses)
             total_train_secs += j_secs
+
+            logit_margin_probe_info: dict[str, Any] | None = None
+            weight_surgery_sweep_info: dict[str, Any] | None = None
+            if run_probe_or_sweep:
+                from logit_margin_probe import evaluate_logit_margin_probe
+
+                t_probe = time.perf_counter()
+                raw_probe_pairs = build_dev_logit_probe_pairs(
+                    pos_rows, max_task_pairs=probe_max_pairs, data_path=pos_path
+                )
+                tok_map: dict[tuple[str, str], tuple[Any, int]] = {}
+                valid_pairs = []
+                for pr in raw_probe_pairs:
+                    g_key = (pr.prompt, pr.good_completion)
+                    b_key = (pr.prompt, pr.bad_completion)
+                    if g_key not in tok_map:
+                        g_ids, g_plen = tokenize_training_pair(
+                            self.tokenizer,
+                            pr.prompt,
+                            pr.good_completion,
+                            max_seq_len=max_seq_len,
+                            model_arch=model_arch,
+                            system_prompt=system_prompt,
+                            use_chat_template=use_chat_template,
+                        )
+                        if g_ids.shape[1] < max_seq_len and g_ids.shape[1] > g_plen:
+                            tok_map[g_key] = (g_ids, g_plen)
+                    if b_key not in tok_map:
+                        b_ids, b_plen = tokenize_training_pair(
+                            self.tokenizer,
+                            pr.prompt,
+                            pr.bad_completion,
+                            max_seq_len=max_seq_len,
+                            model_arch=model_arch,
+                            system_prompt=system_prompt,
+                            use_chat_template=use_chat_template,
+                        )
+                        if b_ids.shape[1] < max_seq_len and b_ids.shape[1] > b_plen:
+                            tok_map[b_key] = (b_ids, b_plen)
+                    if g_key in tok_map and b_key in tok_map:
+                        valid_pairs.append(pr)
+
+                task_pair_count = sum(1 for pr in valid_pairs if not pr.is_antipattern)
+                if valid_pairs:
+                    self.model.eval()
+                    trained_sd_snapshot: dict[str, Any] | None = (
+                        self._snapshot_lora_state_np() if (weight_surgery_sweep or has_nonzero_init) else None
+                    )
+                    with torch.no_grad():
+                        def _score_tok_map() -> dict[tuple[str, str], float]:
+                            out_scores: dict[tuple[str, str], float] = {}
+                            for tk_key, (t_ids_cpu, t_plen) in tok_map.items():
+                                lp_v = self._seq_logprobs(t_ids_cpu.to(self.model.device), t_plen)
+                                out_scores[tk_key] = float(lp_v.mean().cpu().item()) if lp_v.numel() > 0 else -100.0
+                            return out_scores
+
+                        # Score parent ONCE (loaded init LoRA if warm-started, else base model with LoRA disabled)
+                        if has_nonzero_init and init_sd_snapshot is not None:
+                            self._restore_lora_state_np(init_sd_snapshot)
+                            self._set_lora_enabled(True)
+                        else:
+                            self._set_lora_enabled(False)
+                        parent_scores = _score_tok_map()
+
+                        def _eval_current_child() -> Any:
+                            self._set_lora_enabled(True)
+                            child_scores = _score_tok_map()
+                            return evaluate_logit_margin_probe(
+                                valid_pairs,
+                                parent_model="parent",
+                                child_model="child",
+                                score_completion_mean_logp=lambda m, p, c: (
+                                    parent_scores[(p, c)] if m == "parent" else child_scores[(p, c)]
+                                ),
+                                min_mean_delta_margin=probe_min_mean_delta_margin,
+                                max_antipattern_logp_shift=probe_max_antipattern_logp_shift,
+                            )
+
+                        # Guard W1: only run multi-candidate surgery sweep when >= 1 real DEV task pair exists
+                        # (preventing candidate selection solely on 2 tiny static antipattern pairs).
+                        if weight_surgery_sweep and task_pair_count > 0 and trained_sd_snapshot is not None:
+                            t_sweep = time.perf_counter()
+                            cand_spectral_metrics: dict[str, dict[str, Any]] = {}
+                            candidates = build_weight_surgery_candidates(
+                                init_sd_snapshot if has_nonzero_init else None,
+                                trained_sd_snapshot,
+                                metrics_out=cand_spectral_metrics,
+                            )
+                            cand_map = {cname: csd for cname, csd in candidates}
+                            cand_results: list[tuple[str, Any]] = []
+                            for cname, csd in candidates:
+                                self._restore_lora_state_np(csd)
+                                cand_results.append((cname, _eval_current_child()))
+                            best_name, best_summary, sel_reason = select_best_weight_surgery_candidate(cand_results)
+                            # Restore winning surgery candidate into self.wrappers BEFORE _export_state_bf16()!
+                            self._restore_lora_state_np(cand_map[best_name])
+                            self._set_lora_enabled(True)
+                            sweep_secs = round(time.perf_counter() - t_sweep, 3)
+                            raw_summ = next((s for n, s in cand_results if n == "raw_trained"), best_summary)
+                            weight_surgery_sweep_info = {
+                                "selected_candidate": best_name,
+                                "selection_reason": sel_reason,
+                                "raw_trained_delta_margin": raw_summ.mean_delta_margin,
+                                "selected_delta_margin": best_summary.mean_delta_margin,
+                                "elapsed_secs": sweep_secs,
+                                "candidates": [
+                                    {
+                                        "name": n,
+                                        "verdict": s.verdict.value,
+                                        "mean_delta_margin": s.mean_delta_margin,
+                                        "improved_pairs": s.improved_pairs,
+                                        "antipattern_inflations": s.antipattern_inflations,
+                                        "spectral_metrics": cand_spectral_metrics.get(n, {}),
+                                    }
+                                    for n, s in cand_results
+                                ],
+                            }
+                            probe_summary = best_summary
+                        else:
+                            if has_nonzero_init and trained_sd_snapshot is not None:
+                                self._restore_lora_state_np(trained_sd_snapshot)
+                            probe_summary = _eval_current_child()
+
+                    probe_secs = round(time.perf_counter() - t_probe, 3)
+                    task_items = [it for it in probe_summary.items if not it.is_antipattern]
+                    task_only_delta = (
+                        round(sum(it.delta_margin for it in task_items) / len(task_items), 6)
+                        if task_items
+                        else None
+                    )
+                    # Guard W1: if 0 DEV task pairs exist (antipattern-only probe), never fire PROBE_WEAK_MARGIN
+                    # (only PROBE_REJECT_POISONED if an antipattern inflated); if task pairs exist, compute
+                    # weak-margin verdict strictly on task_only_delta so static antipatterns don't dilute it!
+                    eff_verdict = probe_summary.verdict.value
+                    if probe_summary.antipattern_inflations > 0:
+                        eff_verdict = "PROBE_REJECT_POISONED"
+                    elif task_pair_count == 0:
+                        eff_verdict = "PROBE_PASS"
+                    elif task_only_delta is not None:
+                        eff_verdict = (
+                            "PROBE_PASS"
+                            if task_only_delta >= probe_min_mean_delta_margin
+                            else "PROBE_WEAK_MARGIN"
+                        )
+                    logit_margin_probe_info = {
+                        "verdict": eff_verdict,
+                        "mean_delta_margin": probe_summary.mean_delta_margin,
+                        "task_only_mean_delta_margin": task_only_delta,
+                        "task_pair_count": task_pair_count,
+                        "mean_parent_margin": probe_summary.mean_parent_margin,
+                        "mean_child_margin": probe_summary.mean_child_margin,
+                        "improved_pairs": probe_summary.improved_pairs,
+                        "antipattern_inflations": probe_summary.antipattern_inflations,
+                        "pair_count": probe_summary.pair_count,
+                        "elapsed_secs": probe_secs,
+                    }
+                    del trained_sd_snapshot
+                self._set_lora_enabled(True)
+            del init_sd_snapshot
+
             sd_bf16, frob = self._export_state_bf16()
             export_info = write_peft_adapter_dir(
                 out_dir=out_dir,
@@ -1099,11 +1644,19 @@ class _ResidentTrainerSession:
                     "repair_diff_pairs_used": repair_diff_pairs_used,
                     "delta_frob": round(frob, 6),
                     "verdict_corr": verdict_corr,
+                    "placebo_shuffled": placebo_shuf,
+                    "logit_margin_probe": logit_margin_probe_info,
+                    "weight_surgery_sweep": weight_surgery_sweep_info,
                     "elapsed_secs": j_secs,
                     "secs_per_step": round(j_secs / max(1, len(losses)), 3),
                 }
             )
 
+        pre_eval_gate_verdict = compute_pre_eval_gate_verdict(
+            job_receipts,
+            enable_logit_margin_probe=enable_logit_margin_probe,
+            strict_weak_kill=strict_weak_kill,
+        )
         reported_load = self.load_secs if include_load_secs else 0.0
         elapsed_run = round(time.perf_counter() - t_run + reported_load, 2)
         receipt = {
@@ -1124,6 +1677,10 @@ class _ResidentTrainerSession:
             "repair_boilerplate_weight": repair_boilerplate_weight,
             "grad_accum": grad_accum,
             "step0_max_lp_diff": round(self.step0_diff, 8),
+            "enable_logit_margin_probe": enable_logit_margin_probe,
+            "weight_surgery_sweep": weight_surgery_sweep,
+            "strict_weak_kill": strict_weak_kill,
+            "pre_eval_gate_verdict": pre_eval_gate_verdict,
             "load_secs": reported_load,
             "resident_daemon": not include_load_secs,
             "total_train_steps": total_train_steps,
@@ -1199,12 +1756,7 @@ def serve_trainer_daemon(
             "load_secs": session.load_secs,
             "step0_max_lp_diff": round(session.step0_diff, 8),
             "target_module_count": len(session.wrappers),
-            "trainer_capabilities": [
-                "orpo_2pass",
-                "orpo_exact_2pass_fast",
-                "orpo_diff_masked",
-                "svd_init_adapter_blend",
-            ],
+            "trainer_capabilities": list(TRAINER_CAPABILITIES),
         },
     )
     print(f"[routed_skill_trainer] daemon ready at {daemon_dir} (load_secs={session.load_secs}s)", flush=True)

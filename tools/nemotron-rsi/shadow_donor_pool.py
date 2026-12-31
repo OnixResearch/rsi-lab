@@ -1,0 +1,436 @@
+"""100x RSI v3 (Shift-Left Edition): Pure-FCIS Read-Only Shadow DEV Skill Donor Pool.
+
+Strictly separates a read-only **Shadow DEV Skill Donor Pool** from Hard-Ratchet
+`ChampionState.generation` promotion:
+  - A candidate adapter that clears paired DEV/EVAL safety (`anchor_losses == 0`,
+    `max_trunc_rate <= 0.05`, `vs_parent_wins > vs_parent_losses`, `vs_parent_p1 < 0.10`)
+    may be admitted into the read-only shadow donor pool as a warm-start ingredient for
+    future `G_next` exact SVD (`A + B -> AB`) blends.
+  - Admission NEVER mutates `ChampionState.generation`, NEVER claims a promoted `G3`
+    champion, and NEVER admits `lockbox` or `placebo` adapters (fail-closed).
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import json
+import math
+import os
+from pathlib import Path
+import re
+from typing import Any, Mapping, Sequence
+
+from compositional_skill_lib import (
+    extract_noble_structural_features,
+    structural_jaccard_similarity,
+)
+
+SHADOW_DONOR_POOL_SCHEMA = "rsi-lab.shadow-donor-pool.v1"
+MAX_SHADOW_DONORS = 12
+SHADOW_MAX_TRUNC_RATE = 0.05
+SHADOW_MAX_P1 = 0.10
+
+_FORBIDDEN_DONOR_NAME_RE = re.compile(r"(?:lockbox|placebo)", re.IGNORECASE)
+_FORBIDDEN_DONOR_PATH_RE = re.compile(
+    r"(?:^|[/._-])(?:eval|val(?!_v\d+(?:$|[/._-]))|lockbox|heldout|anchor|placebo)(?:$|[/._-])",
+    re.IGNORECASE,
+)
+
+
+class ShadowDonorPoolError(RuntimeError):
+    """Typed fail-closed error for the read-only Shadow DEV Skill Donor Pool."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"[{code}] {message}")
+        self.code = code
+        self.message = message
+
+
+def validate_donor_adapter_name(adapter_name: str) -> str:
+    """Fail-closed validation refusing empty, `lockbox`, or `placebo` adapter names."""
+    cleaned = str(adapter_name or "").strip()
+    if not cleaned:
+        raise ShadowDonorPoolError("E_SHADOW_DONOR_EMPTY_NAME", "Shadow donor adapter_name must be non-empty")
+    if _FORBIDDEN_DONOR_NAME_RE.search(cleaned):
+        raise ShadowDonorPoolError(
+            "E_SHADOW_DONOR_FORBIDDEN_NAME",
+            f"Refusing forbidden shadow donor adapter_name={cleaned!r} (lockbox/placebo disallowed)",
+        )
+    return cleaned
+
+
+def validate_donor_remote_path(remote_path: str, *, adapter_name: str = "") -> str:
+    """Fail-closed validation checking the FULL `remote_path` string (not only basename)."""
+    cleaned = str(remote_path or "").strip()
+    if not cleaned:
+        raise ShadowDonorPoolError(
+            "E_SHADOW_DONOR_EMPTY_PATH",
+            f"Shadow donor {adapter_name!r} has empty remote_path",
+        )
+    if _FORBIDDEN_DONOR_PATH_RE.search(cleaned):
+        raise ShadowDonorPoolError(
+            "E_SHADOW_DONOR_FORBIDDEN_PATH",
+            f"Refusing forbidden shadow donor remote_path={cleaned!r}",
+        )
+    return cleaned
+
+
+@dataclass(frozen=True)
+class ShadowDonorEntry:
+    """Immutable record of a verified read-only DEV shadow donor specialist."""
+
+    adapter_name: str
+    remote_path: str
+    source_epoch: str
+    domain: str
+    vs_parent_wins: int
+    vs_parent_losses: int
+    vs_parent_p1: float
+    anchor_losses: int
+    weights_sha256: str
+    structural_features: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["structural_features"] = list(self.structural_features)
+        return d
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ShadowDonorEntry":
+        adapter_name = validate_donor_adapter_name(str(data.get("adapter_name", "")))
+        remote_path = validate_donor_remote_path(str(data.get("remote_path", "")), adapter_name=adapter_name)
+        raw_feats = data.get("structural_features") or ()
+        feats = tuple(sorted({str(f).strip() for f in raw_feats if str(f).strip()}))
+        return cls(
+            adapter_name=adapter_name,
+            remote_path=remote_path,
+            source_epoch=str(data.get("source_epoch", "")).strip(),
+            domain=str(data.get("domain", "")).strip(),
+            vs_parent_wins=int(data.get("vs_parent_wins", 0)),
+            vs_parent_losses=int(data.get("vs_parent_losses", 0)),
+            vs_parent_p1=float(data.get("vs_parent_p1", 1.0)),
+            anchor_losses=int(data.get("anchor_losses", 0)),
+            weights_sha256=str(data.get("weights_sha256", "")).strip(),
+            structural_features=feats,
+        )
+
+
+def evaluate_shadow_donor_admission(
+    *,
+    vs_parent_wins: int,
+    vs_parent_losses: int,
+    vs_parent_p1: float,
+    anchor_losses: int,
+    max_trunc_rate: float,
+) -> tuple[bool, str]:
+    """Pure admission gate for the read-only Shadow DEV Skill Donor Pool.
+
+    Admits ONLY when:
+      - `anchor_losses == 0`
+      - `max_trunc_rate <= 0.05`
+      - `vs_parent_wins > vs_parent_losses`
+      - `vs_parent_p1 < 0.10`
+
+    Strictly read-only candidate warm-start donor for future `G_next` SVD blends —
+    NEVER mutates `ChampionState.generation` or claims `G3` promotion.
+    """
+    wins = int(vs_parent_wins)
+    losses = int(vs_parent_losses)
+    anchors = int(anchor_losses)
+    p1 = float(vs_parent_p1)
+    trunc = float(max_trunc_rate)
+
+    if not math.isfinite(p1) or p1 < 0.0 or not math.isfinite(trunc) or trunc < 0.0:
+        return False, "REJECT_INVALID_METRIC"
+    if wins < 0 or losses < 0 or anchors < 0:
+        return False, "REJECT_NEGATIVE_COUNT"
+    if anchors != 0:
+        return False, "REJECT_ANCHOR_LOSS"
+    if trunc > SHADOW_MAX_TRUNC_RATE:
+        return False, "REJECT_TRUNCATION_CAP"
+    if wins <= losses:
+        return False, "REJECT_NON_POSITIVE_PAIR_DELTA"
+    if p1 >= SHADOW_MAX_P1:
+        return False, "REJECT_P1_THRESHOLD"
+    return True, "ADMIT_SHADOW_DEV_DONOR"
+
+
+def _dedup_and_cap_entries(
+    entries: Sequence[ShadowDonorEntry],
+    *,
+    max_entries: int = MAX_SHADOW_DONORS,
+) -> list[ShadowDonorEntry]:
+    """Validate all entries fail-closed, deduplicate keeping newest, and cap to `max_entries`."""
+    cap = max(1, int(max_entries))
+    validated: list[ShadowDonorEntry] = []
+    for entry in entries:
+        validate_donor_adapter_name(entry.adapter_name)
+        validate_donor_remote_path(entry.remote_path, adapter_name=entry.adapter_name)
+        validated.append(entry)
+
+    # Deduplicate by adapter_name, keeping the newest (last-seen) occurrence in chronological order
+    by_name_order: dict[str, ShadowDonorEntry] = {}
+    for entry in validated:
+        if entry.adapter_name in by_name_order:
+            del by_name_order[entry.adapter_name]
+        by_name_order[entry.adapter_name] = entry
+    deduped = list(by_name_order.values())
+    if len(deduped) > cap:
+        deduped = deduped[-cap:]
+    return deduped
+
+
+def load_shadow_donor_pool(pool_path: Path | str) -> list[ShadowDonorEntry]:
+    """Load and fail-closed validate the Shadow DEV Skill Donor Pool JSON file."""
+    path = Path(pool_path)
+    if not path.is_file():
+        return []
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        items = raw.get("entries", [])
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise ShadowDonorPoolError(
+            "E_SHADOW_DONOR_SCHEMA",
+            f"Unexpected shadow donor pool payload type: {type(raw).__name__}",
+        )
+    parsed = [ShadowDonorEntry.from_dict(item) for item in items]
+    return _dedup_and_cap_entries(parsed, max_entries=MAX_SHADOW_DONORS)
+
+
+def save_shadow_donor_pool(
+    pool_path: Path | str,
+    entries: Sequence[ShadowDonorEntry],
+    *,
+    max_entries: int = MAX_SHADOW_DONORS,
+) -> Path:
+    """Atomically persist up to `max_entries` (default 12) newest distinct verified shadow donors."""
+    capped = _dedup_and_cap_entries(entries, max_entries=max_entries)
+    path = Path(pool_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema": SHADOW_DONOR_POOL_SCHEMA,
+        "read_only_warmstart_only": True,
+        "never_mutates_champion_generation": True,
+        "max_entries": int(max(1, max_entries)),
+        "entry_count": len(capped),
+        "entries": [e.to_dict() for e in capped],
+    }
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o644)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    return path
+
+
+def merge_donor_candidates_for_warmstart(
+    base_avail_map: Mapping[str, str],
+    base_slot_feats: Mapping[int, frozenset[str] | Sequence[str]],
+    donors: Sequence[ShadowDonorEntry],
+    *,
+    prior_k: int,
+    base_parent_adapter_names: Mapping[int, str] | None = None,
+) -> tuple[dict[str, str], dict[int, str], dict[int, frozenset[str]], int]:
+    """Append verified shadow donors as virtual prior slots `[prior_k .. prior_k + added - 1]`.
+
+    Returns `(merged_avail_map, merged_parent_adapter_names, merged_slot_feats, extended_prior_k)`
+    so `plan_hierarchical_warmstart_blend` can compose base champion specialists + shadow donors
+    via exact SVD `A + B -> AB` blending without altering `ChampionState.generation`.
+    """
+    merged_avail: dict[str, str] = {str(k): str(v) for k, v in base_avail_map.items()}
+    merged_parent_names: dict[int, str] = (
+        {int(k): str(v) for k, v in base_parent_adapter_names.items()}
+        if base_parent_adapter_names is not None
+        else {}
+    )
+    merged_slot_feats: dict[int, frozenset[str]] = {
+        int(k): frozenset(str(f) for f in v if str(f).strip())
+        for k, v in base_slot_feats.items()
+    }
+    next_slot = max(0, int(prior_k))
+    seen_names: set[str] = set(merged_avail.keys())
+
+    for donor in donors:
+        ad_name = validate_donor_adapter_name(donor.adapter_name)
+        if not str(donor.remote_path or "").strip():
+            continue
+        rem_path = validate_donor_remote_path(donor.remote_path, adapter_name=ad_name)
+        if ad_name in seen_names:
+            continue
+        seen_names.add(ad_name)
+        merged_avail[ad_name] = rem_path
+        merged_parent_names[next_slot] = ad_name
+        feats = frozenset(str(f).strip() for f in donor.structural_features if str(f).strip())
+        if not feats and donor.domain:
+            feats = extract_noble_structural_features(donor.domain)
+        merged_slot_feats[next_slot] = feats
+        next_slot += 1
+
+    return merged_avail, merged_parent_names, merged_slot_feats, next_slot
+
+
+class DonorExtendedRouter:
+    """Read-only router view appending virtual shadow-donor slots `[prior_k ..]` for SVD blending."""
+
+    def __init__(
+        self,
+        base_router: Any,
+        donors: Sequence[ShadowDonorEntry],
+        *,
+        prior_k: int | None = None,
+        skip_adapter_names: frozenset[str] | set[str] = frozenset(),
+    ) -> None:
+        self._base_router = base_router
+        self._prior_k = max(0, int(prior_k if prior_k is not None else getattr(base_router, "k", 0)))
+        self._donor_centroids: list[dict[str, float]] = []
+        seen = set(skip_adapter_names)
+        for donor in donors:
+            ad_name = validate_donor_adapter_name(donor.adapter_name)
+            if not str(donor.remote_path or "").strip() or ad_name in seen:
+                continue
+            seen.add(ad_name)
+            text = " ".join([donor.domain, *donor.structural_features])
+            if hasattr(base_router, "embed"):
+                self._donor_centroids.append(dict(base_router.embed(text)))
+            else:
+                self._donor_centroids.append({})
+        self.k = self._prior_k + len(self._donor_centroids)
+        base_centroids = [dict(c) for c in list(getattr(base_router, "centroids", []))[: self._prior_k]]
+        while len(base_centroids) < self._prior_k:
+            base_centroids.append({})
+        self.centroids = base_centroids + self._donor_centroids
+
+    def raw_scores(self, prompt: str) -> tuple[float, ...]:
+        base_scores = tuple(float(x) for x in self._base_router.raw_scores(prompt))[: self._prior_k]
+        if len(base_scores) < self._prior_k:
+            base_scores = base_scores + (0.0,) * (self._prior_k - len(base_scores))
+        if not self._donor_centroids:
+            return base_scores
+        vec = self._base_router.embed(prompt) if hasattr(self._base_router, "embed") else {}
+        extra: list[float] = []
+        for centroid in self._donor_centroids:
+            if not vec or not centroid:
+                extra.append(0.0)
+            else:
+                small, large = (vec, centroid) if len(vec) <= len(centroid) else (centroid, vec)
+                extra.append(round(float(sum(v * large[k] for k, v in small.items() if k in large)), 6))
+        return base_scores + tuple(extra)
+
+
+def build_warmstart_view_with_donors(
+    base_router: Any,
+    base_avail_map: Mapping[str, str],
+    base_slot_feats: Mapping[int, frozenset[str] | Sequence[str]],
+    donors: Sequence[ShadowDonorEntry],
+    *,
+    prior_k: int,
+    base_parent_adapter_names: Mapping[int, str] | None = None,
+) -> tuple[dict[str, str], dict[int, str], dict[int, frozenset[str]], int, DonorExtendedRouter]:
+    """Atomically construct aligned `(avail_map, parent_names, slot_feats, ext_prior_k, ext_router)`.
+
+    Guarantees virtual slot indices in `DonorExtendedRouter` and `merge_donor_candidates_for_warmstart`
+    always skip the exact same `base_avail_map.keys()` and can never shift off-by-one.
+    """
+    skip_names = frozenset(str(k) for k in base_avail_map.keys())
+    merged_avail, merged_parent_names, merged_slot_feats, ext_prior_k = merge_donor_candidates_for_warmstart(
+        base_avail_map,
+        base_slot_feats,
+        donors,
+        prior_k=prior_k,
+        base_parent_adapter_names=base_parent_adapter_names,
+    )
+    ext_router = DonorExtendedRouter(
+        base_router,
+        donors,
+        prior_k=prior_k,
+        skip_adapter_names=skip_names,
+    )
+    return merged_avail, merged_parent_names, merged_slot_feats, ext_prior_k, ext_router
+
+
+def compute_ranked_parent_cosines(
+    cluster_rows: Sequence[Mapping[str, Any]],
+    *,
+    exp_router: Any,
+    prior_k: int,
+    parent_adapter_names: Mapping[int, str],
+    avail_map: Mapping[str, str],
+    raw_prompt_by_tid: Mapping[str, str] | None = None,
+    use_structural_sim: bool = True,
+    prior_slot_features: Mapping[int, frozenset[str] | Sequence[str]] | None = None,
+    structural_weight: float = 0.40,
+    top_k: int = 3,
+) -> list[dict[str, Any]]:
+    """Return top-`top_k` (default 3) parent similarity diagnostics for warm-start calibration.
+
+    Each returned item carries `adapter`, `score`, `lexical_cos`, and `structural_jaccard`.
+    """
+    if not cluster_rows or prior_k <= 0 or not avail_map:
+        return []
+
+    w_struct = max(0.0, min(0.8, float(structural_weight))) if use_structural_sim else 0.0
+    slot_feats_map: dict[int, frozenset[str]] = {}
+    if use_structural_sim:
+        if prior_slot_features:
+            slot_feats_map = {
+                int(k): frozenset(str(f) for f in v if str(f).strip())
+                for k, v in prior_slot_features.items()
+            }
+        elif exp_router is not None and hasattr(exp_router, "centroids"):
+            for ps in range(min(int(prior_k), len(exp_router.centroids))):
+                c_terms = " ".join(str(k) for k in exp_router.centroids[ps].keys())
+                slot_feats_map[ps] = extract_noble_structural_features(c_terms)
+
+    score_sums: dict[int, float] = {}
+    lex_sums: dict[int, float] = {}
+    struct_sums: dict[int, float] = {}
+    slot_counts: dict[int, int] = {}
+
+    for row in cluster_rows:
+        tid = str(row.get("task_id", ""))
+        prompt = (raw_prompt_by_tid or {}).get(tid, str(row.get("prompt", "")))
+        scores = tuple(float(x) for x in exp_router.raw_scores(prompt)) if exp_router is not None else ()
+        row_feats = (
+            extract_noble_structural_features(prompt + "\n" + str(row.get("completion", "")))
+            if use_structural_sim
+            else frozenset()
+        )
+        for ps in range(int(prior_k)):
+            ad_name = parent_adapter_names.get(ps)
+            if not ad_name or ad_name == "base_model" or ad_name not in avail_map:
+                continue
+            lex = float(scores[ps]) if ps < len(scores) else 0.0
+            s_sim = structural_jaccard_similarity(row_feats, slot_feats_map.get(ps, frozenset())) if use_structural_sim else 0.0
+            combined = ((1.0 - w_struct) * lex + w_struct * s_sim) if (use_structural_sim and w_struct > 0.0) else lex
+            score_sums[ps] = score_sums.get(ps, 0.0) + combined
+            lex_sums[ps] = lex_sums.get(ps, 0.0) + lex
+            struct_sums[ps] = struct_sums.get(ps, 0.0) + s_sim
+            slot_counts[ps] = slot_counts.get(ps, 0) + 1
+
+    best_by_ad: dict[str, tuple[float, float, float]] = {}
+    for ps, cnt in slot_counts.items():
+        if cnt <= 0:
+            continue
+        ad_name = parent_adapter_names[ps]
+        mean_score = score_sums[ps] / float(cnt)
+        mean_lex = lex_sums[ps] / float(cnt)
+        mean_struct = struct_sums[ps] / float(cnt)
+        prev = best_by_ad.get(ad_name)
+        if prev is None or mean_score > prev[0]:
+            best_by_ad[ad_name] = (mean_score, mean_lex, mean_struct)
+
+    ranked = sorted(best_by_ad.items(), key=lambda kv: (-kv[1][0], kv[0]))
+    limit = max(0, int(top_k))
+    return [
+        {
+            "adapter": ad_name,
+            "score": round(sc, 6),
+            "lexical_cos": round(lx, 6),
+            "structural_jaccard": round(st, 6),
+        }
+        for ad_name, (sc, lx, st) in ranked[:limit]
+    ]

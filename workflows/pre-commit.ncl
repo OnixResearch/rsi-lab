@@ -9,6 +9,7 @@
 #   - `*.nssa`                               -> `noble guard-nssa --stdin --file <rel> --fastvc` (when `noble` is installed)
 #   - `docs/architecture.mneme`, `.cairn/**` -> `cairn validate --mneme-check` + `.cairn/claim-units.ncl` Nickel check
 #   - `docs/vault/*.adoc`, `AGENTS.md`       -> `AGENTS.md` 22 KB size-cap/mandate check + Mneme vault AsciiDoc hygiene
+#   - `tools/nemotron-rsi/*.py`              -> shift-left Python syntax/compile gate on staged blobs
 #
 # Validate:  lattice import --check workflows/pre-commit.ncl
 # Lint:      lattice lint --strict workflows/pre-commit.ncl
@@ -165,19 +166,21 @@ let route_rust = 3 in
 let route_nssa = 4 in
 let route_contracts = 5 in
 let route_vault_agents = 6 in
+let route_nemotron_py = 7 in
 let check_rust = 10 in
 let check_nssa = 11 in
 let check_contracts = 12 in
 let check_vault_agents = 13 in
+let check_nemotron_py = 14 in
 let merge_settled = 20 in
 
 (
   {
     meta = {
       name = "rsi-lab-pre-commit",
-      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: hygiene shield, Rust vein pre-commit + fail-closed Octet guard, optional staged-blob .nssa FastVC guard, Cairn + Mneme architecture contract validation, and AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene.",
+      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: hygiene shield, Rust vein pre-commit + fail-closed Octet guard, optional staged-blob .nssa FastVC guard, Cairn + Mneme architecture contract validation, AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene, and shift-left Python syntax/compile gate for tools/nemotron-rsi/*.py.",
       created = "2026-12-29T00:00:00Z",
-      modified = "2026-12-29T00:00:00Z",
+      modified = "2026-12-31T05:55:00Z",
     },
     nodes = [
       root_shell_node classify "classify-staged" 0 200,
@@ -186,10 +189,12 @@ let merge_settled = 20 in
       route_node route_nssa "route-nssa" 220 220 "run_nssa",
       route_node route_contracts "route-contracts" 220 320 "run_contracts",
       route_node route_vault_agents "route-vault-agents" 220 420 "run_vault_agents",
+      route_node route_nemotron_py "route-nemotron-py" 220 520 "run_nemotron_py",
       routed_shell_node check_rust "vein-and-octet-rust-gate" 480 120,
       routed_shell_node check_nssa "guard-nssa-fastvc-gate" 480 220,
       routed_shell_node check_contracts "cairn-mneme-contract-gate" 480 320,
       routed_shell_node check_vault_agents "vault-and-agents-hygiene-gate" 480 420,
+      routed_shell_node check_nemotron_py "nemotron-py-shift-left-gate" 480 520,
       {
         id = merge_settled,
         label = "merge-pre-commit-settled",
@@ -201,6 +206,7 @@ let merge_settled = 20 in
           { id = 202, label = "nssa", type_tag = "string" },
           { id = 203, label = "contracts", type_tag = "string" },
           { id = 204, label = "vault_agents", type_tag = "string" },
+          { id = 205, label = "nemotron_py", type_tag = "string" },
         ],
         output_ports = [
           { id = 209, label = "merged", type_tag = "string" },
@@ -212,22 +218,25 @@ let merge_settled = 20 in
       { source = classify * 10 + 1, target = route_nssa * 10 },
       { source = classify * 10 + 1, target = route_contracts * 10 },
       { source = classify * 10 + 1, target = route_vault_agents * 10 },
+      { source = classify * 10 + 1, target = route_nemotron_py * 10 },
       { source = route_rust * 10 + 1, target = check_rust * 10 },
       { source = route_nssa * 10 + 1, target = check_nssa * 10 },
       { source = route_contracts * 10 + 1, target = check_contracts * 10 },
       { source = route_vault_agents * 10 + 1, target = check_vault_agents * 10 },
+      { source = route_nemotron_py * 10 + 1, target = check_nemotron_py * 10 },
       { source = hygiene * 10 + 1, target = 200 },
       { source = check_rust * 10 + 1, target = 201 },
       { source = check_nssa * 10 + 1, target = 202 },
       { source = check_contracts * 10 + 1, target = 203 },
       { source = check_vault_agents * 10 + 1, target = 204 },
+      { source = check_nemotron_py * 10 + 1, target = 205 },
     ],
     configs = [
       shell_config
         classify
         30
         []
-        "lattice pre-commit classify --rule rust=*.rs --rule nssa=*.nssa --rule contracts=docs/architecture.mneme,.cairn/** --rule vault_agents=docs/vault/*.adoc,AGENTS.md --json",
+        "lattice pre-commit classify --rule rust=*.rs --rule nssa=*.nssa --rule contracts=docs/architecture.mneme,.cairn/** --rule vault_agents=docs/vault/*.adoc,AGENTS.md --rule nemotron_py=tools/nemotron-rsi/*.py --json",
       shell_config
         hygiene
         30
@@ -237,6 +246,7 @@ let merge_settled = 20 in
       route_config route_nssa "run_nssa" "json_eq:/has_nssa=true",
       route_config route_contracts "run_contracts" "json_eq:/has_contracts=true",
       route_config route_vault_agents "run_vault_agents" "json_eq:/has_vault_agents=true",
+      route_config route_nemotron_py "run_nemotron_py" "json_eq:/has_nemotron_py=true",
       shell_config
         check_rust
         180
@@ -362,6 +372,46 @@ if [ -s "$tmp_dir/vault_files.nul" ]; then
   echo "vault-hygiene: PASS"
 fi
 "%,
+      shell_config
+        check_nemotron_py
+        60
+        staged_worktree_env
+        m%"
+set -eu
+PY_BIN=""
+if [ -n "${RSI_PYTHON_BIN:-}" ] && [ -x "${RSI_PYTHON_BIN:-}" ]; then
+  PY_BIN="$RSI_PYTHON_BIN"
+elif command -v python3 >/dev/null 2>&1; then
+  PY_BIN="$(command -v python3)"
+else
+  for cand in /nix/store/*python3-3.*-env/bin/python3 /nix/store/*python3-3.*/bin/python3; do
+    if [ -x "$cand" ]; then
+      PY_BIN="$cand"
+      break
+    fi
+  done
+fi
+if [ -z "$PY_BIN" ]; then
+  echo "nemotron-py-gate: python3 not installed on PATH (set RSI_PYTHON_BIN); skipping syntax pre-check"
+  exit 0
+fi
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+export RSI_PY_TMP="$tmp_dir"
+export RSI_PY_BIN="$PY_BIN"
+git -c core.quotepath=false -c diff.renames=false diff --cached --name-only --no-renames --diff-filter=ACMT -z -- 'tools/nemotron-rsi/*.py' > "$tmp_dir/py_files.nul"
+if [ ! -s "$tmp_dir/py_files.nul" ]; then
+  echo "nemotron-py-gate: 0 staged tools/nemotron-rsi/*.py files"
+  exit 0
+fi
+xargs -0 -r -n 1 sh -eu -c '
+  rel="$1"
+  blob="$RSI_PY_TMP/blob.py"
+  git show ":$rel" > "$blob"
+  "$RSI_PY_BIN" -c "import sys; src = open(sys.argv[1], \"rb\").read(); compile(src, sys.argv[2], \"exec\")" "$blob" "$rel"
+' _ < "$tmp_dir/py_files.nul"
+echo "nemotron-py-gate: PASS (shift-left syntax/compile check)"
+"%,
       {
         node_id = merge_settled,
         kind = "merge",
@@ -388,6 +438,7 @@ fi
           "nssa",
           "contracts",
           "vault_agents",
+          "nemotron_py",
         ],
       },
     ],

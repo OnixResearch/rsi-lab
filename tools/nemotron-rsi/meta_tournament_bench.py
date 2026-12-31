@@ -27,6 +27,11 @@ _FORBIDDEN_BENCH_TASK_ID_RE = re.compile(
     re.I,
 )
 ALLOWED_NOBLE_MODALITIES: frozenset[str] = frozenset({"noble", "noble_v3"})
+CA_STEP_CACHE_SCHEMA = "rsi-lab.ca-step-cache.v1"
+_CA_KEY_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_ERR_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+_ANON_FN_ID_RE = re.compile(r"\bnoble_ep\d+_[a-zA-Z0-9_]+\b")
+_UNIX_PATH_RE = re.compile(r"(?:^|(?<=[\s(\"'=]))/(?:home|tmp|var|nix|usr|etc|opt|workspace|root|Users)/[^\s:,;\"')]+")
 
 EVOLUTIONARY_AXES: tuple[dict[str, str], ...] = (
     {
@@ -243,3 +248,294 @@ def should_trip_proposer_circuit_breaker(
         return False
     rate = float(verified_count) / float(max(1, int(attempts_done)))
     return rate < float(min_yield_rate)
+
+
+def _ca_payload_sha256(value: Mapping[str, Any]) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _extract_error_code(err_str: str) -> str:
+    text = (err_str or "").strip()
+    if not text:
+        return "E_UNKNOWN"
+    head = text.split(":", 1)[0].strip()
+    return head if _ERR_CODE_RE.match(head) else "E_UNKNOWN"
+
+
+def _anonymize_error_snippet(err_str: str, *, max_len: int = 180) -> str:
+    compact = " ".join((err_str or "").strip().split())
+    if not compact:
+        return "E_UNKNOWN"
+    compact = _ANON_FN_ID_RE.sub("<noble_fn>", compact)
+    compact = _UNIX_PATH_RE.sub("<path>", compact)
+    return compact[: max(16, int(max_len))]
+
+
+def _validate_dev_only_split(raw_split: Any) -> None:
+    if raw_split is None:
+        return
+    s = str(raw_split).strip().lower()
+    if not s:
+        return
+    if s not in ("dev", "dev_search", "train") or any(tok in s for tok in FORBIDDEN_BENCH_PATH_TOKENS):
+        raise RuntimeError(f"E_META_DIAG_FORBIDDEN_SPLIT: {raw_split!r}")
+
+
+def _task_id_of(task: Any) -> str:
+    if isinstance(task, Mapping):
+        return str(task.get("task_id") or "").strip()
+    return str(getattr(task, "task_id", "") or "").strip()
+
+
+def _default_stable_task_seed(task_id: str) -> int:
+    return 2029000000 + int(hashlib.sha256(task_id.encode("utf-8")).hexdigest()[:6], 16)
+
+
+def extract_parent_unsolved_diagnostics(
+    ca_cache_dir: Path,
+    *,
+    parent_digest: str,
+    max_examples: int = 8,
+    tasks: Sequence[Any] | None = None,
+    model_id: str | None = None,
+    verifier_id: str | None = None,
+    decode_cap: int = 8192,
+    turn1_temp: float = 0.0,
+    turn2_temp: float = 0.35,
+    budget_calls: int = 3,
+    task_seed_fn: Any = None,
+) -> dict[str, Any]:
+    """Pure-FCIS DEV-only failure diagnostics from `.ca_meta_step_cache`.
+
+    Scans integrity-verified (`value_sha256`) CA step-cache JSON entries, strictly refusing any
+    `lockbox`/`eval`/`val`/`heldout`/`anchor` path, split, or task_id. Identifies
+    `meta_parent:{parent_digest[:16]}` entries where `solved == False` (supporting both
+    self-describing cache entries and deterministic key reconstruction when `tasks` + `model_id`
+    + `verifier_id` are supplied for legacy entries) and cross-references cached
+    `meta_turn0_base` `err0` strings for those `task_id`s.
+    """
+    root = Path(ca_cache_dir)
+    resolved_parts = [part.lower() for part in root.resolve().parts]
+    if any(tok in part for part in resolved_parts for tok in FORBIDDEN_BENCH_PATH_TOKENS):
+        raise RuntimeError(f"E_META_DIAG_FORBIDDEN_PATH: {root}")
+
+    p_digest = str(parent_digest or "").strip()
+    parent_tag = f"meta_parent:{p_digest[:16]}" if p_digest else ""
+    empty = {
+        "source_split": "DEV_ONLY",
+        "parent_tag": parent_tag,
+        "unsolved_task_ids": [],
+        "solved_task_ids": [],
+        "error_histogram": {},
+        "top_error_samples": [],
+        "entries_scanned": 0,
+        "tamper_rejects": 0,
+    }
+    if not p_digest or not root.is_dir():
+        return empty
+
+    verified_by_key: dict[str, dict[str, Any]] = {}
+    turn0_err_by_tid: dict[str, str] = {}
+    solved_set: set[str] = set()
+    unsolved_set: set[str] = set()
+    entries_scanned = 0
+    tamper_rejects = 0
+
+    for entry_path in sorted(root.rglob("*.json")):
+        if not entry_path.is_file():
+            continue
+        entries_scanned += 1
+        try:
+            doc = json.loads(entry_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, ValueError):
+            tamper_rejects += 1
+            continue
+        if (
+            not isinstance(doc, dict)
+            or doc.get("schema") != CA_STEP_CACHE_SCHEMA
+            or not isinstance(doc.get("value"), dict)
+        ):
+            tamper_rejects += 1
+            continue
+        key = str(doc.get("key") or "")
+        if not _CA_KEY_HEX_RE.match(key) or key != entry_path.stem:
+            tamper_rejects += 1
+            continue
+        val = doc["value"]
+        expected_sha = str(doc.get("value_sha256") or "")
+        if expected_sha != _ca_payload_sha256(val):
+            tamper_rejects += 1
+            continue
+
+        # Strictly fail closed on any non-DEV split or forbidden task_id!
+        _validate_dev_only_split(doc.get("split"))
+        _validate_dev_only_split(val.get("split"))
+        tid = str(val.get("task_id") or doc.get("task_id") or "").strip()
+        if tid and _FORBIDDEN_BENCH_TASK_ID_RE.search(tid):
+            raise RuntimeError(f"E_META_DIAG_FORBIDDEN_TASK_ID: {tid!r}")
+
+        verified_by_key[key] = val
+
+        adapter_id = str(val.get("adapter_id") or doc.get("adapter_id") or "").strip()
+        if adapter_id == "meta_turn0_base" or (not adapter_id and "ok0" in val and "err0" in val):
+            if tid:
+                turn0_err_by_tid[tid] = str(val.get("err0") or "").strip()
+        elif adapter_id == parent_tag:
+            val_sha = str(val.get("adapter_sha256") or doc.get("adapter_sha256") or "").strip()
+            if val_sha and len(p_digest) >= 16 and not (val_sha == p_digest or val_sha.startswith(p_digest[:16])):
+                continue
+            if tid and "solved" in val:
+                if bool(val["solved"]):
+                    solved_set.add(tid)
+                else:
+                    unsolved_set.add(tid)
+                    if val.get("err0") and tid not in turn0_err_by_tid:
+                        turn0_err_by_tid[tid] = str(val.get("err0") or "").strip()
+
+    # Optional legacy key-reconstruction path: unlocks pre-v3 `.ca_meta_step_cache` entries whose
+    # `value` payload did not yet embed `adapter_id` / `task_id` metadata.
+    if tasks and model_id and verifier_id:
+        import ca_step_cache as csc
+
+        seed_fn = task_seed_fn or _default_stable_task_seed
+        b_calls = max(1, int(budget_calls))
+        for task in tasks:
+            tid = _task_id_of(task)
+            if not tid:
+                continue
+            if _FORBIDDEN_BENCH_TASK_ID_RE.search(tid):
+                raise RuntimeError(f"E_META_DIAG_FORBIDDEN_TASK_ID: {tid!r}")
+            if callable(getattr(task, "format_prompt", None)):
+                prompt = str(task.format_prompt())
+            elif isinstance(task, Mapping):
+                prompt = str(task.get("prompt") or "")
+            else:
+                continue
+            t0_seed = int(seed_fn(tid))
+            rep_base_seed = t0_seed + 1000
+            t0_key = csc.canonical_eval_cache_key(
+                model_id=str(model_id),
+                adapter_id="meta_turn0_base",
+                adapter_sha256=str(model_id),
+                task_id=tid,
+                prompt_text=prompt,
+                decode_cap=int(decode_cap),
+                temperature=0.0,
+                seed=t0_seed,
+                verifier_id=str(verifier_id),
+                extra_salt="turn0",
+                split="dev",
+            )
+            t0_val = verified_by_key.get(t0_key)
+            if t0_val is None or bool(t0_val.get("ok0", False)):
+                continue
+            err0 = str(t0_val.get("err0") or "").strip()
+            g0_text = str(t0_val.get("g0_code_fenced") or "")
+            turn0_err_by_tid.setdefault(tid, err0)
+            t0_state_sha = hashlib.sha256(f"{g0_text}\x00{err0}".encode("utf-8")).hexdigest()[:16]
+            p_key = csc.canonical_eval_cache_key(
+                model_id=str(model_id),
+                adapter_id=parent_tag,
+                adapter_sha256=p_digest,
+                task_id=tid,
+                prompt_text=prompt,
+                decode_cap=int(decode_cap),
+                temperature=float(turn1_temp),
+                seed=rep_base_seed,
+                verifier_id=str(verifier_id),
+                extra_salt=f"b={b_calls}:t2={float(turn2_temp):.3f}:t0={t0_state_sha}",
+                split="dev",
+            )
+            p_val = verified_by_key.get(p_key)
+            if p_val is not None and "solved" in p_val:
+                if bool(p_val["solved"]):
+                    solved_set.add(tid)
+                else:
+                    unsolved_set.add(tid)
+
+    # Guarantee disjoint solved vs unsolved sets deterministically.
+    unsolved_set.difference_update(solved_set)
+    unsolved_task_ids = sorted(unsolved_set)
+    solved_task_ids = sorted(solved_set)
+
+    raw_hist: dict[str, int] = {}
+    snippets_by_code: dict[str, list[str]] = {}
+    for tid in unsolved_task_ids:
+        err_raw = turn0_err_by_tid.get(tid, "")
+        code = _extract_error_code(err_raw)
+        raw_hist[code] = raw_hist.get(code, 0) + 1
+        snip = _anonymize_error_snippet(err_raw)
+        bucket = snippets_by_code.setdefault(code, [])
+        if snip not in bucket:
+            bucket.append(snip)
+
+    ordered_codes = sorted(raw_hist.keys(), key=lambda c: (-raw_hist[c], c))
+    error_histogram = {c: raw_hist[c] for c in ordered_codes}
+
+    # Round-robin across error codes (highest frequency first) so every failure class is represented.
+    cap_ex = max(0, int(max_examples))
+    top_error_samples: list[dict[str, Any]] = []
+    if cap_ex > 0 and ordered_codes:
+        round_idx = 0
+        while len(top_error_samples) < cap_ex:
+            added_any = False
+            for code in ordered_codes:
+                snips = snippets_by_code.get(code) or []
+                if round_idx < len(snips):
+                    top_error_samples.append(
+                        {
+                            "error_code": code,
+                            "count": int(error_histogram[code]),
+                            "snippet": snips[round_idx],
+                        }
+                    )
+                    added_any = True
+                    if len(top_error_samples) >= cap_ex:
+                        break
+            if not added_any:
+                break
+            round_idx += 1
+
+    return {
+        "source_split": "DEV_ONLY",
+        "parent_tag": parent_tag,
+        "unsolved_task_ids": unsolved_task_ids,
+        "solved_task_ids": solved_task_ids,
+        "error_histogram": error_histogram,
+        "top_error_samples": top_error_samples,
+        "entries_scanned": entries_scanned,
+        "tamper_rejects": tamper_rejects,
+    }
+
+
+def select_failure_targeted_screen_tasks(
+    all_dev_tasks: Sequence[Any],
+    *,
+    unsolved_task_ids: Sequence[str] | set[str] | frozenset[str],
+    max_tasks: int = 4,
+) -> list[Any]:
+    """Deterministically prioritize DEV tasks where `M_parent` is KNOWN to fail (`0/N`).
+
+    Ensures up to 100% of `K=4` screening GPU hunts for genuine NEW recoveries instead of
+    re-testing tasks `M_parent` already solves. Preserves deterministic input order within
+    prioritized and fallback tiers and deduplicates by `task_id`.
+    """
+    cap = max(0, int(max_tasks))
+    if cap == 0 or not all_dev_tasks:
+        return []
+    unsolved_set = {str(t).strip() for t in unsolved_task_ids if str(t).strip()}
+    prioritized: list[Any] = []
+    fallback: list[Any] = []
+    seen_ids: set[str] = set()
+    for task in all_dev_tasks:
+        tid = _task_id_of(task)
+        if tid:
+            if tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+        if tid and tid in unsolved_set:
+            prioritized.append(task)
+        else:
+            fallback.append(task)
+    return (prioritized + fallback)[:cap]

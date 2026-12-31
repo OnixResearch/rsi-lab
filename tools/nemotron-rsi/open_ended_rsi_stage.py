@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import random
+import shlex
 import subprocess
 import sys
 import time
@@ -350,7 +351,11 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     multidomain = bool(getattr(args, "multidomain", False))
     seed = int(args.seed) + epoch_idx * 9973
     meta_sb = _load_active_meta_sandbox(
-        ws, prefer_epoch_start=(os.environ.get("RSI_100X_V2", "0").strip() == "1")
+        ws,
+        prefer_epoch_start=(
+            os.environ.get("RSI_100X_V2", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V3", "0").strip() == "1"
+        ),
     )
     strategy_plan = meta_sb.propose_frontier_strategy(
         {
@@ -367,7 +372,8 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     t0 = time.perf_counter()
     target_verified = max(int(args.min_verified) + 12, 20) if n_attempts >= 40 else max(int(args.min_verified) + 4, 12)
     ca_avail = bool(nca.discover_rsi_noble_ca_bin())
-    _mode_100x_v2_prop = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+    _mode_100x_v3_prop = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    _mode_100x_v2_prop = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_prop
     _bs_raw = os.environ.get("RSI_PROPOSE_BATCH_SIZE", "").strip()
     batch_size = max(2, min(24, int(_bs_raw))) if _bs_raw.isdigit() else (12 if _mode_100x_v2_prop else 6)
 
@@ -400,7 +406,12 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     except Exception:  # noqa: BLE001
         pass
 
-    propose_max_tok = resolve_open_ended_max_tokens()
+    if _mode_100x_v3_prop or os.environ.get("RSI_PROPOSE_MAX_TOKENS", "").strip():
+        import shift_left_verifier as slv
+
+        propose_max_tok = slv.resolve_proposal_max_tokens()
+    else:
+        propose_max_tok = resolve_open_ended_max_tokens()
     propose_endpoints = [str(args.endpoint)]
     peer_ep_env = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
     if peer_ep_env and peer_ep_env != str(args.endpoint):
@@ -707,75 +718,216 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         if req_max_noble > 0
         else (4 if has_py_candidates else 8)
     )
-    _mode_100x_v2_exp = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+    _mode_100x_v3_exp = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    _mode_100x_v2_exp = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_exp
     _use_gold_prefilter = (
         os.environ.get("RSI_GOLDILOCKS_PREFILTER", "1" if _mode_100x_v2_exp else "0").strip() == "1"
     )
     prefilter_ep = str(getattr(args, "endpoint", "") or os.environ.get("RSI_PARENT_ENDPOINT", "")).strip()
-    _probe_fams_raw = os.environ.get("RSI_GOLDILOCKS_PROBE_FAMILIES", "6").strip()
+    _probe_fams_raw = os.environ.get("RSI_GOLDILOCKS_PROBE_FAMILIES", "12" if _mode_100x_v3_exp else "6").strip()
+    _max_probe_cap = 12 if _mode_100x_v3_exp else 8
     probe_noble_limit = (
-        max(max_noble_fams, min(8, int(_probe_fams_raw) if _probe_fams_raw.isdigit() else 6))
+        max(max_noble_fams, min(_max_probe_cap, int(_probe_fams_raw) if _probe_fams_raw.isdigit() else (12 if _mode_100x_v3_exp else 6)))
         if (_use_gold_prefilter and prefilter_ep)
         else max_noble_fams
     )
-    for row in novel:
-        mod = str(row.get("modality", "noble_v3"))
-        if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= total_variants_needed:
-            if py_fam_count < 4:
-                expanded_families.append([dict(v) for v in row["family_variants"][:total_variants_needed]])
-                py_fam_count += 1
-            continue
-        ref_src = str(row.get("ref_code_source") or "")
-        if mod == "noble_v3" and ref_src and noble_fam_count < probe_noble_limit:
-            pair_target = total_variants_needed + 4
-            pairs = [(rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31)) for _ in range(pair_target)]
-            # Deduplicate pairs (oversampled +4 so 1 edge case never drops a valid family)
-            uniq_pairs: list[tuple[int, int]] = []
-            for p in pairs:
-                if p not in uniq_pairs:
-                    uniq_pairs.append(p)
-            while len(uniq_pairs) < pair_target:
-                cand_p = (rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31))
-                if cand_p not in uniq_pairs:
-                    uniq_pairs.append(cand_p)
-            n_vars = oem.expand_noble_family_variants(
-                base_spec=str(row["spec"]),
-                base_source=ref_src,
-                base_fn_name=str(row["fn_name"]),
-                param_pairs=uniq_pairs,
+
+    def _compile_family_variants(
+        row_f: Mapping[str, Any],
+        param_pairs: Sequence[tuple[int, int]],
+        *,
+        target_count: int,
+        start_idx: int = 0,
+    ) -> list[dict[str, Any]]:
+        n_vars = oem.expand_noble_family_variants(
+            base_spec=str(row_f["spec"]),
+            base_source=str(row_f["ref_code_source"]),
+            base_fn_name=str(row_f["fn_name"]),
+            param_pairs=list(param_pairs),
+        )
+        out_vars: list[dict[str, Any]] = []
+        for vi, nv in enumerate(n_vars):
+            if len(out_vars) >= target_count:
+                break
+            raw_syn = f"SPEC: {nv['spec']}\n```rust\n{nv['source']}\n```"
+            p_obj, _perr = oef.parse_noble_proposal(
+                raw_syn, domain=str(row_f["domain"]), seed=20286100 + epoch_idx * 97 + (start_idx + vi) * 17
             )
-            verified_n_vars: list[dict[str, Any]] = []
-            if len(n_vars) >= total_variants_needed:
-                for vi, nv in enumerate(n_vars):
-                    if len(verified_n_vars) >= total_variants_needed:
-                        break
-                    raw_syn = f"SPEC: {nv['spec']}\n```rust\n{nv['source']}\n```"
-                    p_obj, _perr = oef.parse_noble_proposal(
-                        raw_syn, domain=str(row["domain"]), seed=20286100 + epoch_idx * 97 + vi * 17
-                    )
-                    if p_obj is None:
-                        continue
-                    vt_v, _verr = oef.verify_noble_proposal_with_compiler(
-                        p_obj,
-                        task_id=f"{row['task_id']}_v{len(verified_n_vars):02d}",
-                        epoch_index=epoch_idx,
-                        noble_bin=noble_bin,
-                    )
-                    if vt_v is not None:
-                        vd = vt_v.to_dict()
-                        vd["modality"] = "noble_v3"
-                        vd["family_id"] = str(row.get("family_id") or row["task_id"])
-                        verified_n_vars.append(vd)
-            if len(verified_n_vars) >= total_variants_needed:
-                expanded_families.append(verified_n_vars[:total_variants_needed])
-                noble_fam_count += 1
+            if p_obj is None:
                 continue
-        singleton_rows.append(row)
+            vt_v, _verr = oef.verify_noble_proposal_with_compiler(
+                p_obj,
+                task_id=f"{row_f['task_id']}_v{start_idx + len(out_vars):02d}",
+                epoch_index=epoch_idx,
+                noble_bin=noble_bin,
+            )
+            if vt_v is not None:
+                vd = vt_v.to_dict()
+                vd["modality"] = "noble_v3"
+                vd["family_id"] = str(row_f.get("family_id") or row_f["task_id"])
+                out_vars.append(vd)
+        return out_vars
+
+    def _alloc_unique_pairs(n_needed: int) -> list[tuple[int, int]]:
+        uniq_pairs: list[tuple[int, int]] = []
+        while len(uniq_pairs) < n_needed:
+            cand_p = (rng_fam.randint(7, 63) | 1, rng_fam.randint(3, 31))
+            if cand_p not in uniq_pairs:
+                uniq_pairs.append(cand_p)
+        return uniq_pairs
 
     goldilocks_prefilter_summary: dict[str, Any] | None = None
+    if _mode_100x_v3_exp and _use_gold_prefilter and prefilter_ep:
+        # Shift-Left Pre-Expansion Goldilocks Triage (S2): compile ONLY `probe_tasks_n` (2) DEV variants
+        # across up to 12 novel Noble families first, Turn-0 probe them in ~35s, and ONLY compile the full
+        # 22-variant (DEV+EVAL+ANCHOR) splits for the top `max_noble_fams` (3) Goldilocks winners!
+        import shift_left_verifier as slv
+
+        t_pf = time.perf_counter()
+        probe_tasks_n = max(
+            2,
+            min(dev_per_family, int(os.environ.get("RSI_GOLDILOCKS_PROBE_TASKS", "2").strip() or "2")),
+        )
+        triage_plan = slv.build_pre_expansion_probe_plan(
+            novel,
+            max_probe_families=probe_noble_limit,
+            probe_variants_per_family=probe_tasks_n,
+            max_select=max_noble_fams,
+        )
+        for row in novel:
+            mod = str(row.get("modality", "noble_v3"))
+            if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= total_variants_needed:
+                if py_fam_count < 4:
+                    expanded_families.append([dict(v) for v in row["family_variants"][:total_variants_needed]])
+                    py_fam_count += 1
+        staged_probes: list[tuple[Mapping[str, Any], list[tuple[int, int]], list[dict[str, Any]]]] = []
+        for prow in triage_plan:
+            raw_row = prow.get("row") if isinstance(prow.get("row"), Mapping) else prow
+            all_pairs = _alloc_unique_pairs(total_variants_needed + 6)
+            probe_vars = _compile_family_variants(raw_row, all_pairs[: probe_tasks_n + 2], target_count=probe_tasks_n, start_idx=0)
+            if len(probe_vars) >= probe_tasks_n:
+                staged_probes.append((raw_row, all_pairs[probe_tasks_n + 2 :], probe_vars))
+            else:
+                singleton_rows.append(dict(raw_row))
+
+        pf_endpoints = [prefilter_ep]
+        peer_pf = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
+        if peer_pf and peer_pf != prefilter_ep:
+            pf_endpoints.append(peer_pf)
+        base_mid_pf = str(plan["base_model_id"])
+        vpool_pf = slv.ThreadSafeNobleVerifierPool(noble_bin=Path(noble_bin), max_workers=min(8, max(2, len(staged_probes))))
+        try:
+            probe_jobs: list[tuple[int, int, Mapping[str, Any]]] = [
+                (f_i, v_i, vt_row)
+                for f_i, (_prow, _rem, pvars) in enumerate(staged_probes)
+                for v_i, vt_row in enumerate(pvars[:probe_tasks_n])
+            ]
+
+            def _probe_pre_exp(job: tuple[int, int, Mapping[str, Any]]) -> tuple[int, bool, bool]:
+                f_i, v_i, vt_row = job
+                ep_p = pf_endpoints[(f_i * probe_tasks_n + v_i) % len(pf_endpoints)]
+                try:
+                    g0 = _run_routed_or_base_generate(
+                        endpoint=ep_p,
+                        base_model_id=base_mid_pf,
+                        router=None,
+                        wrong_route=False,
+                        prompt=str(vt_row["prompt"]),
+                        temperature=0.0,
+                        seed=20286500 + epoch_idx * 101 + f_i * 19 + v_i,
+                        modality="noble_v3",
+                    )
+                    ok0, err0 = _eval_frontier_task_code(
+                        vt_row, g0.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=vpool_pf
+                    )
+                    compiled = ok0 or str(err0).startswith("E_EVAL_")
+                    return f_i, ok0, compiled
+                except Exception:  # noqa: BLE001
+                    return f_i, False, False
+
+            with ThreadPoolExecutor(max_workers=min(12, max(2, len(probe_jobs)))) as pool:
+                probe_results = list(pool.map(_probe_pre_exp, probe_jobs))
+        finally:
+            vpool_pf.close()
+
+        hits_by_f = {i: 0 for i in range(len(staged_probes))}
+        comp_by_f = {i: 0 for i in range(len(staged_probes))}
+        for f_i, ok0, compiled in probe_results:
+            if ok0:
+                hits_by_f[f_i] += 1
+            if compiled:
+                comp_by_f[f_i] += 1
+        probe_records = [
+            {
+                "probe_index": i,
+                "family_id": str(staged_probes[i][0].get("family_id") or staged_probes[i][0].get("task_id", "")),
+                "domain": str(staged_probes[i][0].get("domain") or "unknown"),
+                "probe_total": probe_tasks_n,
+                "turn0_hits": hits_by_f[i],
+                "compile_ok_count": comp_by_f[i],
+            }
+            for i in range(len(staged_probes))
+        ]
+        ranked_all, triage_meta = slv.select_post_triage_families(probe_records, max_select=len(probe_records))
+        selected_final_ids: list[str] = []
+        selected_probe_indices: set[int] = set()
+        for rec in ranked_all:
+            if noble_fam_count >= max_noble_fams:
+                break
+            f_i = int(rec["probe_index"])
+            raw_row, rem_pairs, init_vars = staged_probes[f_i]
+            need_more = max(0, total_variants_needed - len(init_vars))
+            more_vars = _compile_family_variants(raw_row, rem_pairs, target_count=need_more, start_idx=len(init_vars))
+            full_vars = list(init_vars) + more_vars
+            if len(full_vars) >= total_variants_needed:
+                expanded_families.append(full_vars[:total_variants_needed])
+                noble_fam_count += 1
+                selected_final_ids.append(str(rec["family_id"]))
+                selected_probe_indices.add(f_i)
+        saturated_dropped_final = sum(
+            1
+            for rec in probe_records
+            if int(rec["probe_index"]) not in selected_probe_indices
+            and int(rec["turn0_hits"]) >= int(rec["probe_total"])
+        )
+        dead_dropped_final = sum(
+            1
+            for rec in probe_records
+            if int(rec["probe_index"]) not in selected_probe_indices and int(rec["turn0_hits"]) == 0
+        )
+        goldilocks_prefilter_summary = {
+            "enabled": True,
+            "pre_expansion_triage": True,
+            "probed_families": len(probe_records),
+            "probe_tasks_per_family": probe_tasks_n,
+            "goldilocks_hits_count": int(triage_meta.get("goldilocks_hits_count", 0)),
+            "saturated_dropped": saturated_dropped_final,
+            "dead_dropped": dead_dropped_final,
+            "selected_family_ids": selected_final_ids,
+            "probes": probe_records,
+            "elapsed_secs": round(time.perf_counter() - t_pf, 2),
+        }
+    else:
+        for row in novel:
+            mod = str(row.get("modality", "noble_v3"))
+            if mod == "python_algo_verified" and isinstance(row.get("family_variants"), list) and len(row["family_variants"]) >= total_variants_needed:
+                if py_fam_count < 4:
+                    expanded_families.append([dict(v) for v in row["family_variants"][:total_variants_needed]])
+                    py_fam_count += 1
+                continue
+            ref_src = str(row.get("ref_code_source") or "")
+            if mod == "noble_v3" and ref_src and noble_fam_count < probe_noble_limit:
+                uniq_pairs = _alloc_unique_pairs(total_variants_needed + 4)
+                verified_n_vars = _compile_family_variants(row, uniq_pairs, target_count=total_variants_needed, start_idx=0)
+                if len(verified_n_vars) >= total_variants_needed:
+                    expanded_families.append(verified_n_vars[:total_variants_needed])
+                    noble_fam_count += 1
+                    continue
+            singleton_rows.append(row)
+
     noble_expanded = [f for f in expanded_families if f and str(f[0].get("modality", "noble_v3")) == "noble_v3"]
     py_expanded = [f for f in expanded_families if f and str(f[0].get("modality", "noble_v3")) != "noble_v3"]
-    if _use_gold_prefilter and prefilter_ep and len(noble_expanded) > max_noble_fams:
+    if goldilocks_prefilter_summary is None and _use_gold_prefilter and prefilter_ep and len(noble_expanded) > max_noble_fams:
         import compositional_skill_lib as csl
 
         t_pf = time.perf_counter()
@@ -966,6 +1118,7 @@ def _eval_frontier_task_code(
     *,
     noble_bin: str,
     use_hidden: bool = True,
+    verifier_pool: Any = None,
 ) -> tuple[bool, str]:
     mod = str(task.get("modality", "noble_v3"))
     if mod == "python_algo_verified":
@@ -989,6 +1142,15 @@ def _eval_frontier_task_code(
     if not code:
         return False, "E_EMPTY_CODE"
     cases = list(task.get("hidden_cases" if use_hidden else "public_cases") or [])
+    if verifier_pool is not None:
+        ok, err_str, _meta = verifier_pool.eval_one(
+            code,
+            str(task["fn_name"]),
+            require_ct=bool(task.get("require_ct", False)),
+            require_pre_count=int(task.get("require_pre_count", 1)),
+            cases=cases,
+        )
+        return ok, err_str
     res, err = oef._run_noble_eval_json(
         noble_bin=noble_bin,
         source=code,
@@ -1099,7 +1261,11 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     meta_repair_min_gen = int(meta_repair_min_gen_env) if meta_repair_min_gen_env.isdigit() else 4
 
     meta_sb = _load_active_meta_sandbox(
-        ws, prefer_epoch_start=(os.environ.get("RSI_100X_V2", "0").strip() == "1")
+        ws,
+        prefer_epoch_start=(
+            os.environ.get("RSI_100X_V2", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V3", "0").strip() == "1"
+        ),
     )
     search_endpoints = [ep]
     rcfg_s = json.loads((ws / "run_config.json").read_text(encoding="utf-8")) if (ws / "run_config.json").is_file() else {}
@@ -1107,6 +1273,16 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     if peer_ep_s and peer_ep_s != ep:
         search_endpoints.append(peer_ep_s)
     t0 = time.perf_counter()
+    _mode_100x_v3_s = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    _mode_100x_v2_s = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_s
+    _sw_raw = os.environ.get("RSI_SEARCH_WORKERS", "").strip()
+    search_workers = max(2, min(24, int(_sw_raw))) if _sw_raw.isdigit() else (12 if _mode_100x_v2_s else 4)
+    search_vpool = None
+    if _mode_100x_v3_s:
+        import shift_left_verifier as slv
+
+        _vp_w = max(2, min(8, int(os.environ.get("RSI_NOBLE_VERIFIER_POOL_WORKERS", "8").strip() or "8")))
+        search_vpool = slv.ThreadSafeNobleVerifierPool(noble_bin=Path(noble_bin), max_workers=_vp_w)
 
     def _search_arm(
         arm_name: str,
@@ -1132,7 +1308,9 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 seed=seed_base + idx * 17,
                 modality=mod,
             )
-            ok0, err0 = _eval_frontier_task_code(task, g0.text, noble_bin=noble_bin, use_hidden=True)
+            ok0, err0 = _eval_frontier_task_code(
+                task, g0.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
+            )
             if ok0:
                 raw0 = _extract_task_code(task, g0.text)
                 code0 = raw0 if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(raw0)
@@ -1221,13 +1399,15 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     seed=seed_base + idx * 17 + turn * 97,
                     modality=mod,
                 )
-                okr, errr = _eval_frontier_task_code(task, gr.text, noble_bin=noble_bin, use_hidden=True)
+                okr, errr = _eval_frontier_task_code(
+                    task, gr.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
+                )
                 if okr:
                     rawr = _extract_task_code(task, gr.text)
                     coder = rawr if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(rawr)
                     best_orpo_rej = turn0_code
                     if rejected_attempts and (
-                        os.environ.get("RSI_100X_V2", "0").strip() == "1"
+                        _mode_100x_v2_s
                         or os.environ.get("RSI_CONTRASTIVE_MINER", "0").strip() == "1"
                     ):
                         try:
@@ -1286,9 +1466,6 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
         t0_ok: dict[str, bool] = {}
         rep_ok: dict[str, bool] = {}
         sft_rows: list[dict[str, Any]] = []
-        _mode_100x_v2_s = os.environ.get("RSI_100X_V2", "0").strip() == "1"
-        _sw_raw = os.environ.get("RSI_SEARCH_WORKERS", "").strip()
-        search_workers = max(2, min(24, int(_sw_raw))) if _sw_raw.isdigit() else (12 if _mode_100x_v2_s else 4)
         with ThreadPoolExecutor(max_workers=search_workers) as pool:
             results = sorted(pool.map(_solve_one, list(enumerate(dev_rows))), key=lambda r: r[0])
         for _idx, tid, ok0, okr, row in results:
@@ -1298,22 +1475,26 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 sft_rows.append(row)
         return t0_ok, rep_ok, sft_rows
 
-    g_t0, g_rep, g_sft_raw = _search_arm("g_next", parent_router, use_meta=True)
-    # Apply `MetaImproverProgram.select_and_weight_sft` (strictly preserving verified input rows!)
-    g_fix_rows = [r for r in g_sft_raw if r.get("is_fix")]
-    g_t0_rows = [r for r in g_sft_raw if not r.get("is_fix")]
-    g_by_tid = {str(r["task_id"]): r for r in g_sft_raw}
-    curated = meta_sb.select_and_weight_sft(
-        g_fix_rows,
-        g_t0_rows,
-        {"repair_diff_weight": policy.repair_diff_weight, "turn0_weight": 1.0},
-    )
-    g_sft: list[dict[str, Any]] = []
-    for item in curated:
-        base_row = dict(g_by_tid[str(item["task_id"])])
-        base_row["sample_weight"] = float(item["sample_weight"])
-        g_sft.append(base_row)
-    f_t0, f_rep, f_sft = _search_arm("frozen_g0", None, use_meta=False)
+    try:
+        g_t0, g_rep, g_sft_raw = _search_arm("g_next", parent_router, use_meta=True)
+        # Apply `MetaImproverProgram.select_and_weight_sft` (strictly preserving verified input rows!)
+        g_fix_rows = [r for r in g_sft_raw if r.get("is_fix")]
+        g_t0_rows = [r for r in g_sft_raw if not r.get("is_fix")]
+        g_by_tid = {str(r["task_id"]): r for r in g_sft_raw}
+        curated = meta_sb.select_and_weight_sft(
+            g_fix_rows,
+            g_t0_rows,
+            {"repair_diff_weight": policy.repair_diff_weight, "turn0_weight": 1.0},
+        )
+        g_sft: list[dict[str, Any]] = []
+        for item in curated:
+            base_row = dict(g_by_tid[str(item["task_id"])])
+            base_row["sample_weight"] = float(item["sample_weight"])
+            g_sft.append(base_row)
+        f_t0, f_rep, f_sft = _search_arm("frozen_g0", None, use_meta=False)
+    finally:
+        if search_vpool is not None:
+            search_vpool.close()
 
     # Strictly cross-family deranged shuffled placebo targets (ZERO same-family variant leakage,
     # even when only 1 of 3 deep families solves on DEV, using other proposed DEV families as donors!)
@@ -1459,7 +1640,11 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
 
     # Warm-start `G_{t+1}` via active `MetaImproverProgram.select_warmstart_parent`
     meta_sb = _load_active_meta_sandbox(
-        ws, prefer_epoch_start=(os.environ.get("RSI_100X_V2", "0").strip() == "1")
+        ws,
+        prefer_epoch_start=(
+            os.environ.get("RSI_100X_V2", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V3", "0").strip() == "1"
+        ),
     )
     avail_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
     slot_to_ad = {
@@ -1529,7 +1714,20 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     slot_warmstart_diagnostics: dict[str, dict[str, Any]] = {}
     slot_warmstart_blends: dict[str, list[dict[str, Any]]] = {}
     _mode_100x_train = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
-    _mode_100x_v2_train = os.environ.get("RSI_100X_V2", "0").strip() == "1"
+    _mode_100x_v3_train = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    _mode_100x_v2_train = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_train
+    _use_shadow_donors = (
+        os.environ.get("RSI_SHADOW_DONOR_POOL", "1" if _mode_100x_v3_train else "0").strip() == "1"
+    )
+    _lmp_env = os.environ.get("RSI_LOGIT_MARGIN_PROBE_ENABLE")
+    if _lmp_env is None or _lmp_env.strip() == "":
+        _lmp_env = os.environ.get("RSI_LOGIT_MARGIN_PROBE", "1" if _mode_100x_v3_train else "0")
+    _use_logit_margin_probe = _lmp_env.strip() == "1"
+    _use_weight_surgery_sweep = (
+        os.environ.get("RSI_WEIGHT_SURGERY_SWEEP", "1" if _mode_100x_v3_train else "0").strip() == "1"
+    )
+    _verified_shadow_donors_cache: list[Any] | None = None
+    _skipped_missing_shadow_donors: list[str] = []
     _use_hier_merge = (
         os.environ.get("RSI_HIERARCHICAL_LORA_MERGE", "1" if (_mode_100x_train or _mode_100x_v2_train) else "0").strip() == "1"
     )
@@ -1627,18 +1825,72 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
                 if _use_hier_merge:
                     import compositional_skill_lib as csl
 
+                    eff_router_ws: Any = exp_rtr
+                    eff_prior_k_ws = prior_k_val
+                    eff_parent_map_ws = dict(parent_slot_adapter_map)
+                    eff_avail_map_ws = dict(avail_map)
+                    eff_prior_feats_ws = dict(prior_slot_feats) if prior_slot_feats is not None else {}
+                    if _use_shadow_donors:
+                        import shadow_donor_pool as sdp
+
+                        if _verified_shadow_donors_cache is None:
+                            loaded_donors = sdp.load_shadow_donor_pool(state_path.parent / "shadow_donor_pool.json")
+                            if loaded_donors and not bool(args.dry_run):
+                                # Stage-0 B4 fix: verify every shadow donor safetensors exists on Spark 2 before warm-start
+                                check_cmd = " && ".join(
+                                    f"if [ -f {shlex.quote(str(d.remote_path) + '/adapter_model.safetensors')} ]; then echo OK:{i}; else echo MISS:{i}; fi"
+                                    for i, d in enumerate(loaded_donors)
+                                )
+                                try:
+                                    chk_out = lfr._ssh(lfr.FORK_HOST, check_cmd)
+                                    ok_idxs = {
+                                        int(line.split(":", 1)[1])
+                                        for line in chk_out.splitlines()
+                                        if line.startswith("OK:") and line.split(":", 1)[1].isdigit()
+                                    }
+                                    _verified_shadow_donors_cache = [
+                                        d for i, d in enumerate(loaded_donors) if i in ok_idxs
+                                    ]
+                                    _skipped_missing_shadow_donors.extend(
+                                        d.adapter_name for i, d in enumerate(loaded_donors) if i not in ok_idxs
+                                    )
+                                except Exception as exc:  # noqa: BLE001
+                                    print(
+                                        f"[WARN] shadow_donor_pool Spark-2 path verification failed ({exc}); skipping shadow donors for this epoch",
+                                        file=sys.stderr,
+                                    )
+                                    _verified_shadow_donors_cache = []
+                            else:
+                                _verified_shadow_donors_cache = loaded_donors
+                        shadow_donors = _verified_shadow_donors_cache
+                        if shadow_donors:
+                            (
+                                eff_avail_map_ws,
+                                eff_parent_map_ws,
+                                eff_prior_feats_ws,
+                                eff_prior_k_ws,
+                                eff_router_ws,
+                            ) = sdp.build_warmstart_view_with_donors(
+                                exp_rtr,
+                                eff_avail_map_ws,
+                                eff_prior_feats_ws,
+                                shadow_donors,
+                                prior_k=prior_k_val,
+                                base_parent_adapter_names=eff_parent_map_ws,
+                            )
+
                     hplan = csl.plan_hierarchical_warmstart_blend(
                         g_slot_buckets[slot_id],
-                        exp_router=exp_rtr,
-                        prior_k=prior_k_val,
-                        parent_adapter_names=parent_slot_adapter_map,
-                        avail_map=avail_map,
+                        exp_router=eff_router_ws,
+                        prior_k=eff_prior_k_ws,
+                        parent_adapter_names=eff_parent_map_ws,
+                        avail_map=eff_avail_map_ws,
                         raw_prompt_by_tid=raw_prompt_by_tid,
                         min_cos=warmstart_min_cos,
                         second_min_cos=second_min_cos,
                         max_parents=2,
                         use_structural_sim=_use_ast_sim,
-                        prior_slot_features=prior_slot_feats,
+                        prior_slot_features=eff_prior_feats_ws if _use_ast_sim else None,
                     )
                     eff_parent_name = hplan.parents[0][0] if hplan.parents else None
                     sp_parent_path = hplan.parents[0][1] if hplan.parents else None
@@ -1646,10 +1898,26 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
                         slot_warmstart_blends[tag_name] = [
                             {"adapter": ad, "path": p, "weight": w} for ad, p, w, _ in hplan.parents
                         ]
+                    top3_cos: list[dict[str, Any]] | None = None
+                    if _mode_100x_v3_train or _use_shadow_donors:
+                        import shadow_donor_pool as sdp
+
+                        top3_cos = sdp.compute_ranked_parent_cosines(
+                            g_slot_buckets[slot_id],
+                            exp_router=eff_router_ws,
+                            prior_k=eff_prior_k_ws,
+                            parent_adapter_names=eff_parent_map_ws,
+                            avail_map=eff_avail_map_ws,
+                            raw_prompt_by_tid=raw_prompt_by_tid,
+                            use_structural_sim=_use_ast_sim,
+                            prior_slot_features=eff_prior_feats_ws if _use_ast_sim else None,
+                            top_k=3,
+                        )
                     slot_warmstart_diagnostics[str(slot_id)] = hplan.to_dict() | {
                         "selected_parent": eff_parent_name or "G0_raw",
                         "best_prior_cos": hplan.top_cosine,
                         "min_cos_threshold": warmstart_min_cos,
+                        "top_3_parent_cosines": top3_cos,
                     }
                 else:
                     sim_ad, sim_path, sim_cos = select_similarity_gated_warmstart_parent(
@@ -1802,6 +2070,16 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             "skill_replay_enabled": _use_skill_replay,
         },
         "model_arch": "nemotron_moe_surgical",
+        "enable_logit_margin_probe": _use_logit_margin_probe,
+        "probe_min_mean_delta_margin": float(os.environ.get("RSI_LOGIT_MARGIN_MIN_DELTA", "0.02").strip() or "0.02"),
+        "probe_max_antipattern_logp_shift": float(
+            os.environ.get("RSI_LOGIT_MARGIN_MAX_ANTIPATTERN_SHIFT", "0.15").strip() or "0.15"
+        ),
+        "strict_weak_kill": (
+            os.environ.get("RSI_STRICT_WEAK_KILL", "1" if _mode_100x_v3_train else "0").strip() == "1"
+        ),
+        "weight_surgery_sweep": _use_weight_surgery_sweep,
+        "skipped_missing_shadow_donors": _skipped_missing_shadow_donors,
         "orpo_beta": eff_orpo_beta,
         "orpo_diff_mask": _use_orpo_diff_mask,
         "orpo_fast_2pass": _mode_100x_v2_train,
@@ -2495,20 +2773,26 @@ def cmd_eval_t3_lockbox(args: argparse.Namespace) -> int:
 
 
 def cmd_skip_train_no_repair_gain(args: argparse.Namespace) -> int:
-    """Emit a clean fail-closed zero-VAL receipt when DEV search yields zero new repaired solutions."""
+    """Emit a clean fail-closed zero-VAL receipt (`STOP_DEV_NO_REPAIR_GAIN` or `STOP_DEV_POISONED_OR_WEAK`)."""
     ws = Path(args.ws).resolve()
     plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
-    # Clear any stale receipts from an aborted prior attempt in this workspace
-    for stale in (ws / "blind_t3_lockbox_receipt.json", ws / "train_epoch_receipt.json"):
+    reason = str(getattr(args, "reason", "STOP_DEV_NO_REPAIR_GAIN") or "STOP_DEV_NO_REPAIR_GAIN").strip()
+    if not reason.startswith("STOP_DEV_"):
+        reason = "STOP_DEV_NO_REPAIR_GAIN"
+    # Clear stale receipts; preserve `train_epoch_receipt.json` when early-stopping AFTER training (`STOP_DEV_POISONED_OR_WEAK`)!
+    stale_list = [ws / "blind_t3_lockbox_receipt.json"]
+    if reason == "STOP_DEV_NO_REPAIR_GAIN":
+        stale_list.append(ws / "train_epoch_receipt.json")
+    for stale in stale_list:
         if stale.is_file():
             stale.unlink()
     zero_wl = {"wins": 0, "losses": 0}
     rcpt = {
         "epoch_id": str(plan["epoch_id"]),
-        "early_stop_reason": "STOP_DEV_NO_REPAIR_GAIN",
+        "early_stop_reason": reason,
         "ready_for_lockbox": False,
         "pre_lockbox_verdict": "HOLD",
-        "pre_lockbox_hold_reason": "STOP_DEV_NO_REPAIR_GAIN",
+        "pre_lockbox_hold_reason": reason,
         "cluster_specialist": False,
         "dual_specialist": False,
         "admitted_new_slots": [],
@@ -2548,7 +2832,8 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     st = oel.ChampionState.load(state_path, verify_files=True)
     plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
     eval_rcpt = json.loads((ws / "epoch_eval_receipt.json").read_text(encoding="utf-8"))
-    early_stop = str(eval_rcpt.get("early_stop_reason") or "") == "STOP_DEV_NO_REPAIR_GAIN"
+    early_stop_reason = str(eval_rcpt.get("early_stop_reason") or "").strip()
+    early_stop = early_stop_reason.startswith("STOP_DEV_")
     lb_path = ws / "blind_t3_lockbox_receipt.json"
     lb_rcpt = (
         None
@@ -2571,7 +2856,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     if early_stop:
         summary = oel.CrossRunPromotionSummary(
             verdict="HOLD",
-            hold_reason="STOP_DEV_NO_REPAIR_GAIN",
+            hold_reason=early_stop_reason,
             frontier_all_5_pass=False,
             anchor_all_pass=True,
             retention_all_pass=True,
@@ -2581,7 +2866,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                 "contrast_pass": {k: False for k in ("vs_parent", "vs_g0", "vs_frozen", "vs_pl_shuf", "vs_pl_wrong")},
                 "failing_anchors": [],
                 "instrument_ok": True,
-                "early_stop_reason": "STOP_DEV_NO_REPAIR_GAIN",
+                "early_stop_reason": early_stop_reason,
                 "eval_skipped": True,
                 "anchors_evaluated": 0,
             },
@@ -2619,14 +2904,20 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
             ws / "meta_mutation_proposal.json",
             ws / "meta_eval_receipt.json",
             ws / "propose_frontier_summary.json",
+            ws / "expand_router_summary.json",
             ws / "search_frontier_summary.json",
         ]
-        if not early_stop:
+        if early_stop_reason != "STOP_DEV_NO_REPAIR_GAIN":
             dev_stage_files.append(ws / "train_epoch_receipt.json")
         for df in dev_stage_files:
             if df.is_file():
                 try:
-                    dev_gpu_secs_total += float(json.loads(df.read_text(encoding="utf-8")).get("elapsed_secs", 0.0))
+                    d_obj = json.loads(df.read_text(encoding="utf-8"))
+                    if df.name == "expand_router_summary.json":
+                        gp = d_obj.get("goldilocks_prefilter") or {}
+                        dev_gpu_secs_total += float(gp.get("elapsed_secs", 0.0))
+                    else:
+                        dev_gpu_secs_total += float(d_obj.get("elapsed_secs", 0.0))
                 except Exception:  # noqa: BLE001
                     pass
         kdir_f = ws / "kernel_proposals"
@@ -2839,6 +3130,89 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
         except Exception:  # noqa: BLE001
             pass
 
+    # Shift-Left Shadow DEV Skill Donor Pool admission (strictly read-only candidate warm-start donor pool;
+    # NEVER mutates `ChampionState.generation` or claims `G2 -> G3` promotion!).
+    # Prior-epoch safety gate uses completed-epoch aggregate receipt (whose scenarios are 100% excluded from
+    # all future epochs), while donor domain & AST structural features are extracted strictly from each
+    # specialist's own DEV rows (`sft_g_next_s{slot}.jsonl`) — zero held-out VAL/EVAL labels or trajectories!
+    shadow_donor_warning: str | None = None
+    if (
+        not early_stop
+        and (
+            os.environ.get("RSI_100X_V3", "0").strip() == "1"
+            or os.environ.get("RSI_SHADOW_DONOR_POOL", "0").strip() == "1"
+        )
+        and eval_rcpt.get("new_adapters")
+    ):
+        try:
+            import compositional_skill_lib as csl
+            import shadow_donor_pool as sdp
+
+            anc_losses = sum(int(a.paired_losses) for a in anchors)
+            vp_w = int(c["vs_parent"]["wins"])
+            vp_l = int(c["vs_parent"]["losses"])
+            vp_p1 = float(summary.details["p_values"]["vs_parent"])
+            admitted_shadow, _sreason = sdp.evaluate_shadow_donor_admission(
+                vs_parent_wins=vp_w,
+                vs_parent_losses=vp_l,
+                vs_parent_p1=vp_p1,
+                anchor_losses=anc_losses,
+                max_trunc_rate=float(eval_rcpt.get("max_trunc_rate", 0.0)),
+            )
+            if admitted_shadow:
+                pool_path = state_path.parent / "shadow_donor_pool.json"
+                existing = sdp.load_shadow_donor_pool(pool_path)
+                dev_rows_all = _read_jsonl(ws / "frontier_dev.jsonl")
+                dev_by_tid = {str(r.get("task_id", "")): r for r in dev_rows_all}
+                for nad in eval_rcpt["new_adapters"]:
+                    ad_name = str(nad.get("adapter_name") or "").strip()
+                    rem_p = str(nad.get("remote_path") or "").strip()
+                    if not ad_name or not rem_p:
+                        continue
+                    slot_ids = list(nad.get("slot_ids") or [])
+                    slot_dev_rows: list[dict[str, Any]] = []
+                    for s_i in slot_ids:
+                        sp_f = ws / f"sft_g_next_s{int(s_i)}.jsonl"
+                        if sp_f.is_file():
+                            slot_dev_rows.extend(_read_jsonl(sp_f))
+                    if not slot_dev_rows:
+                        slot_dev_rows = dev_rows_all[:24]
+                    slot_blob = "\n".join(
+                        str(dev_by_tid.get(str(r.get("task_id", "")), {}).get("prompt") or r.get("prompt") or "")
+                        + "\n"
+                        + str(r.get("completion") or "")
+                        for r in slot_dev_rows
+                    )
+                    feats = tuple(sorted(csl.extract_noble_structural_features(slot_blob)))
+                    dom_counts: dict[str, int] = {}
+                    for r in slot_dev_rows:
+                        d_val = str(
+                            dev_by_tid.get(str(r.get("task_id", "")), {}).get("domain")
+                            or r.get("domain")
+                            or ""
+                        ).strip()
+                        if d_val:
+                            dom_counts[d_val] = dom_counts.get(d_val, 0) + 1
+                    dom_label = max(dom_counts.items(), key=lambda kv: kv[1])[0] if dom_counts else "noble_v3"
+                    existing.append(
+                        sdp.ShadowDonorEntry(
+                            adapter_name=ad_name,
+                            remote_path=rem_p,
+                            source_epoch=str(ws.name),
+                            domain=dom_label,
+                            vs_parent_wins=vp_w,
+                            vs_parent_losses=vp_l,
+                            vs_parent_p1=round(vp_p1, 6),
+                            anchor_losses=anc_losses,
+                            weights_sha256=str(nad.get("weights_sha256") or ""),
+                            structural_features=feats,
+                        )
+                    )
+                sdp.save_shadow_donor_pool(pool_path, existing)
+        except Exception as exc:  # noqa: BLE001
+            shadow_donor_warning = f"{type(exc).__name__}: {exc}"
+            print(f"[WARN] shadow_donor_pool update failed: {shadow_donor_warning}", file=sys.stderr)
+
     out = {
         "verdict": summary.verdict,
         "hold_reason": summary.hold_reason,
@@ -2847,6 +3221,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
         "next_lockbox_epoch": saved.lockbox_epoch_next,
         "next_policy_genome": saved.policy_genome.to_dict(),
         "noble_ca_store": ca_summary,
+        "shadow_donor_warning": shadow_donor_warning,
         "details": summary.details,
     }
     verdict_path = ws / "epoch_final_verdict.json"
@@ -2898,8 +3273,9 @@ def build_parser() -> argparse.ArgumentParser:
     sf.add_argument("--endpoint", required=True)
     sf.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
 
-    sk = sub.add_parser("skip-train-no-repair-gain", help="Emit zero-VAL STOP_DEV_NO_REPAIR_GAIN receipt when DEV search yields 0 new fixes")
+    sk = sub.add_parser("skip-train-no-repair-gain", help="Emit zero-VAL STOP_DEV_* receipt when DEV search or margin gate short-circuits")
     sk.add_argument("--ws", required=True)
+    sk.add_argument("--reason", default="STOP_DEV_NO_REPAIR_GAIN")
 
     tr = sub.add_parser("train-epoch", help="Consolidate G_{t+1}, frozen_G0, and placebo_shuffled on trainer daemon")
     tr.add_argument("--state-path", default=str(DEFAULT_STATE_PATH))
