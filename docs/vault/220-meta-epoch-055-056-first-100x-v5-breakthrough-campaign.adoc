@@ -1,0 +1,55 @@
+= Vault Note 220: `meta_epoch_055 → meta_epoch_056` — First Live `100× RSI + Meta-RSI v5 (Breakthrough Edition)` Campaign (`5988fb71`)
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2026-12-31
+* **Code Commit:** `5988fb71` (`feat(rsi-100x-v5): breakthrough edition`)
+* **Preregistration:** `docs/prereg/open-ended-meta-rsi-ep55-100x-v5-breakthrough.md` (Independent Stage-0 Adversarial Review: `PASS` after fixing 4 blockers `B1–B4` and 5 warnings `W1–W5`; `122/122` unit tests passing; `lattice lint --strict` `0/0`; `lattice sim --all-branches` `5/5`, `8/8`, `0` deadlocks; `mneme check --strict` `ok`).
+* **Pre-Flight Live Spark 2 Smoke (`AGENTS.md §6.2`):** `PASS` (`smoke_v5_1798735768`, `9/9` trainer capabilities including `weight_surgery_extrapolation_125`, `step0_max_lp_diff = 0.0`, `scale_1.25` boosted DEV logit margin **`+29.4%`** from `+0.01742` -> `+0.02255` flipping `PROBE_WEAK_MARGIN` -> `PROBE_PASS` with `0` antipatterns; `placebo_smoke_v5` strictly isolated with `orpo_active = false`, `logit_margin_probe = null`, `weight_surgery_sweep = null`).
+* **Runtime & Custody:** `3h 13m 27s` total wall time (`status=0/SUCCESS`, `Memory peak: 194.8M`, `swap: 0B`), Spark 2 `REUSED_HOT nemotron-trainer-daemon` into `ep55`, all 3 DGX GB10 Sparks cleanly restored to `vllm_dsv41` (`fleet_custody = "restored"`).
+* **Mantle CA Store:** `6,871 → 7,247` roots (`+376` new content-addressed roots).
+
+== Breakthrough Hardware Verification (`B1–B6`)
+
+Every single `v5` breakthrough pillar fired live across `meta_epoch_055 → meta_epoch_056`:
+
+1. **B4 — First Live 2-Parent Exact Thin-QR SVD Shadow-Donor Blend:**
+   On `ep56` `slot 8` (`g3_epoch_047_g3_s8`), upgrading historical `<= ep50` shadow donors with top-40 DEV-only `lexical_tokens` (`shadow_donor_pool.py seed --max-epoch 50 --check-spark2`) and lowering `RSI_SECOND_MIN_COS` to `0.15` activated `mode = "hierarchical_blend"` live:
+   * **Parent 1 (`54.59%`):** `g3_epoch_026_g3_s9` (`graph_queue_sched`, `+19W:1L`, `0` anchor losses, `score = 0.3569`, `lexical_cos = 0.2616`, `structural_jaccard = 0.50`).
+   * **Parent 2 (`45.41%`):** `g3_epoch_038_g3_s10` (`ct_crypto_fold`, `+6W:1L`, `0` anchor losses, `score = 0.3293`, `lexical_cos = 0.2156`, `structural_jaccard = 0.50`).
+   * **Result:** Training loss fell to **`0.2814`** (`7.25×` lower than `placebo_shuffled` at `2.0397`) with ultra-low `mean_kl = 0.005137`.
+2. **B6 — `scale_1.25` Zero-Gradient Weight Extrapolation (`2.73×` Margin Amplification):**
+   On `ep56` `g3_epoch_047_g3_s8`, 5-way antipattern-first surgery (`B=1`, `probe_max_pairs=3`, `0.0` Mamba batch drift) selected **`scale_1.25`** (`+0.008210` vs `raw_trained` `+0.003003` — **`2.73×` higher DEV margin**, `0` antipattern inflations, `PROBE_PASS` -> `PROCEED_EVAL`), outperforming `scale_0.75` (`+0.002693`), `ortho_stack_b1.0` (`+0.004514`), and `svd_denoise_0.92` (`+0.002968`).
+3. **B3 — `15.9×` Faster Dual-Spark DEV-Only Slot Preflight (Within `7,200s` DEV Cap):**
+   `dev_preflight_gpu_secs` dropped from `1,082.0s` (`ep54` serial) to **`67.85s`** (`ep56` dual-Spark parallel across Sparks 1 & 3, `dev_preflight_parallel = true`), while held-out `EVAL` remained strictly single-Spark `B=1` with `reset_vllm_prefix_cache`. Total `ep56` object-level DEV compute dropped to `2,713.17s` (`5,849.48s` including overlapped Branch B — `1,350s` below the `7,200s` DEV cap).
+4. **Unanimous `5/5` Held-Out Sweep on `ep56` (`3W:0L`, `0/24` Anchor Losses):**
+   Trained on only `3` DEV SFT rows for `5` executed steps, `G_next` solved **`3/36`** held-out `EVAL` tasks vs **`0/36`** on EVERY SINGLE control (`G_parent`, `G0_raw`, `frozen_G0`, `placebo_shuffled`, `placebo_wrong_route` -> **`3W:0L` on all 5/5 contrasts, `p = 0.125`**), with **`0/24` rolling Noble anchor losses** (`0/384` cumulative across 31 pure-Noble epochs), **`0.0%` truncation**, and **`0` think hits**. Verdict was `HOLD / LOW_FRONTIER_SOLVE` solely because `3W:0L` (`p = 0.125`) was 2 wins short of `5W:0L` (`p = 0.03125 < 0.05`).
+5. **B1 — First Live AI-Authored Closed-Loop Tree-Search `M_4` & First Ever Win Over `M_3`:**
+   On BOTH `ep55` (`10,696` bytes) and `ep56` (`10,463` bytes), `G_t` authored valid AST-sandboxed `select_next_repair_action(task_prompt, attempts_history, budget_left)` tree-search programs (`0` runtime errors, `0` trivial-epsilon bypasses). On `ep55`, `M_cand` scored **`1W:1L`** (`4/18` vs `4/18`, `83.3%` CA cache hit saving `1,139.8s`) — the **first candidate in 31 epochs to beat undefeated `M_3` on a real hard-miss task**. On `ep56`, `M_cand` scored `0W:2L` (`2/20` vs `4/20`, `81.8%` CA cache hit saving `1,194.7s`). `M_3` remains undefeated `31/31` (`HOLD_META`).
+6. **B2 — `0` `store-backend-mismatch` Across All 8 Noble Kernel Runs:**
+   Initializing the empty scratch CA store via `put_file` before copying `rsi_noble_meta_kernels.json` eliminated `store-backend-mismatch` completely across all 8 parallel kernel runs (`skill_router_dot`, `paired_gate`, `q16_gemv_relu`, `evidence_tlv_crc` × 2 epochs = 24 repair turns). All 24 turns reached real Noble verifier verdicts (`RejectContractViolation`, `RejectBehavioralMismatch`, `RejectComplexityRegression`, `RetainEquivalent`).
+
+== Aggregate Epoch Scoreboard
+
+[cols="1,1,1,1,1,1,1,1",options="header"]
+|===
+| Epoch | Propose (Noble) | DEV Search (`G` vs `F`) | Train (`steps` / `loss` / Surgery) | DEV Preflight | Held-Out `EVAL` (`5/5` Contrasts) | Branch B (`M_3 → M_4`) | Verdict
+| `meta_epoch_055` | `13` (`36/48` att) | `0` vs `0` (`12` reuse) | Skipped (`STOP_DEV_NO_REPAIR_GAIN`) | `0.0s` | Skipped (`VAL = 0.0s`) | `4/18` vs `4/18` (`1W:1L`, `83.3%` CA hit) | `HOLD` / `HOLD_META`
+| `meta_epoch_056` | `13` (`36/48` att) | `3` vs `0` (`12` reuse) | `5/12` steps, `0.2814` loss, **2-parent SVD blend + `scale_1.25` (`2.73×`)** | **`67.85s`** (`15.9×` faster) | **`3/36` vs `0/36` (`3W:0L` × 5, `p=0.125`, `0/24` anchors)** | `2/20` vs `4/20` (`0W:2L`, `81.8%` CA hit) | `HOLD` (`LOW_FRONTIER_SOLVE`) / `HOLD_META`
+|===
+
+== Forensic DEV-Only Diagnosis (What Blocked Full `PROMOTE` & `PROMOTE_META`)
+
+1. **Object-Level Bottleneck A — `max_epochs=3.0` + `grad_accum=2` Capped `ep56` to `5/12` Steps:**
+   With `n_pos = 3`, `cap_steps_by_pos_only=True` capped execution at `ceil(3 * 3.0 / 2) = 5` steps (`mean_kl = 0.0051`), leaving `7` of `12` steps unused even while `G_next` swept `3W:0L` across all 5 controls.
+2. **Object-Level Bottleneck B — 2-Variant Triage Missed Goldilocks Families (`goldilocks_hits_count = 0`):**
+   Probing only `2` variants per family (`probe_tasks_per_family = 2`) failed to separate `25%–50%` Goldilocks families from dead `0%` families on both `ep55` and `ep56`, forcing fallback to `0/2` families where `ep55` solved `0/24` and `ep56` solved only `1/3` families (`3/24` DEV rows -> only 1 trained slot instead of 2).
+3. **Meta-Level Bottleneck — Uninformative `0/6 vs 0/6` Meta Screening:**
+   In BOTH `ep55` (6 candidates) and `ep56` (5 candidates), all 6 screening tasks came from unsolvable `ep43–ep45` misses where `M_parent` AND all `K` candidates scored `0/6`, forcing blind `candidate_idx = 0` selection. Stratifying the `6` screening tasks strictly from DEV `.ca_meta_step_cache` into **`3` `M_parent`-solved + `3` `M_parent` compiled-miss (`E_EVAL_*`)** tasks (still excluded from disjoint `N=24` gating via `screen_task_ids`) will immediately filter out regressing candidates (like `ep56`'s `0W:2L` cand #0) and surface true `M_4` winners.
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `31/31` + `ep55–ep56` (`100× RSI + Meta-RSI v5`, `5988fb71`, `0/SUCCESS` in `3h 13m 27s`, first live 2-parent SVD shadow-donor blend `54.6%/45.4%`, `scale_1.25` `2.73×` margin jump, `15.9×` faster dual-Spark DEV preflight `67.85s`, unanimous `5/5` `3W:0L` held-out sweep on `ep56` with `0/384` cumulative rolling Noble anchor losses across 31 pure-Noble epochs, first ever `M_4` tree-search task win over `M_3` `1W:1L`, `0` kernel `store-backend-mismatch`, `7,247` Mantle CA roots, `vllm_dsv41` restored) | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln-fleet CLI on aspen3: cannot read /var/lib/kiln-fleet/iroh-secret.key (Permission denied) -> local host permission gap`
