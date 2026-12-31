@@ -1,0 +1,46 @@
+= Vault Note 221: `meta_epoch_057 → meta_epoch_058` — `100× RSI v5.1` Validation & LoRA Extrapolation KL Law (`d20ecae9`)
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2026-12-31
+* **Code Commit:** `d20ecae9` (`feat(rsi-100x-v5.1): stratified discriminative meta screen, 4-variant Goldilocks probe & sparse-slot 12-step uncapping`)
+* **Runtime & Custody:** `3h 11m 9s` total wall time (`status=0/SUCCESS`, `Memory peak: 192.4M`, `swap: 0B`), all 3 DGX GB10 Sparks cleanly restored to `vllm_dsv41` (`fleet_custody = "restored"`).
+* **Mantle CA Store:** `7,247 → 7,644` roots (`+397` new content-addressed roots).
+* **Safety:** `0/48` rolling Noble anchor losses across `ep57–ep58` (`0/432` cumulative across 33 pure-Noble epochs), `0.0%` truncation, `0` think hits.
+
+== Key Hardware Validations (`v5.1`)
+
+1. **4-Variant Goldilocks Triage (`2/2` Epochs Hit `gold_hits = 1`, `100%` Search Clearance):**
+   * `ep57`: `8×4` probes in `80.6s`, `gold_hits = 1`, dropped `5` dead families -> `g_sft = 8` (`2 t0 + 6 fix`), `20` free S2 Turn-0 cache hits!
+   * `ep58`: `16` verified Noble proposals (`36/48` att in `273s`), `8×4` probes in `67.0s`, `gold_hits = 1`, dropped `2` saturated + `3` dead -> `g_sft = 7` (`5 t0 + 2 fix`), `16` free S2 Turn-0 cache hits!
+2. **2-Parent Exact Thin-QR SVD Blends Fired `2/2` (`100%`) & Beat `frozen_G0` on DEV Margin & KL Every Time:**
+   * `ep57` `slot 10`: `50.8% g1_c3 + 49.2% ep46_s10` -> `12/12` steps, `loss = 0.423`, `KL = 0.0184` (`36%` lower than `frozen_G0` `0.0288`), DEV margin `+0.0437` vs `frozen_G0` `+0.0390`.
+   * `ep58` `slot 9`: `54.6% ep29_s9 + 45.4% ep29_s10` -> `12/12` steps, `loss = 0.267`, `KL = 0.0616` (`3.15×` lower than `frozen_G0` `0.1942`), DEV margin **`+0.0429` (`2.19×` higher than `frozen_G0` `+0.0196`)**!
+3. **Stratified Discriminative Meta Screening (`dev_stratified_discriminative`) Caught & Killed 3 Regressing/Crashing `M_4` Candidates on First Flight (`ep58`):**
+   * On `ep58`, stratified screening (`2/2` `M_parent` baseline) cleanly separated all `5` candidates: `cand #0, #1` (`0W:0L, 2/2, 0 err`) beat `cand #2, #3` (`0W:1L, 1/2`) and `cand #4` (`0W:2L, 0/2, 3 runtime errors` safely contained by Stage-0 B3 without aborting the epoch!).
+4. **Dual-Spark DEV Preflight Held at `45.7s` (`ep58`) & `86.9s` (`ep57`)** (`12–24×` faster than `ep54`'s `1,082s`) — AND functioned as a critical safety net!
+
+== Crucial Scientific Discovery: The LoRA Over-Extrapolation KL Law
+
+Inspecting `ep56`, `ep57`, and `ep58` `dev_slot_preflight` side by side uncovered a clear, quantitative failure mode of naive total-adapter `1.25×` scaling (`B_out = 1.25 * B_trained`) on warm-started 2-parent SVD blends:
+
+[cols="1,1,1,1,1,1",options="header"]
+|===
+| Epoch | Warm-Start Blend | Steps / `mean_kl` | Surgery Selected | DEV Preflight (`parent -> cand`) | Outcome
+| `ep56` | 2-parent SVD (`ep29_s9 + ep46_s10`) | `5/12`, `KL = 0.0051` | `scale_1.25` (`+0.0082`) | Admitted (`3W:0L` on `EVAL`) | Clean boost (undertrained regime)
+| `ep57` | 2-parent SVD (`g1_c3 + ep46_s10`) | `12/12`, `KL = 0.0184` | `scale_1.25` (`+0.0437`) | `5/8 -> 4/8` (`0W:1L`, rejected) | Mild over-extrapolation
+| `ep58` | 2-parent SVD (`ep29_s9 + ep29_s10`) | `12/12`, `KL = 0.0616` | `scale_1.25` (`+0.0429`) | **`6/8 -> 0/8` (`0W:6L`, rejected)** | **Severe collapse (while `frozen_G0` `scale_0.75` kept `6/8`!)**
+|===
+
+* **Root Cause:** `scale_1.25` multiplied total `B_trained = B_init + dB_train` by `1.25×`, scaling the already-converged 2-parent SVD norm `W_init` by `1.25×` (`~1.56×` effective KL blowup). Teacher-forced next-token logit margin still rose, while free-running autoregressive Noble code generation collapsed (`6/8 -> 0/8`). `dev_slot_preflight` caught it cleanly before `EVAL` and prevented any anchor regression.
+* **Three Companion Fixes Promoted Immediately into `v6` (`ep59–ep60`):**
+  1. **KL-Guarded Extrapolation (`routed_skill_trainer.py`):** Disable `scale_1.25` automatically whenever `mean_kl > 0.025` (so converged 12-step 2-parent blends select cleanly among `raw_trained`, `scale_0.75`, `ortho_stack_b1.0`, `svd_denoise_0.92`, reserving `scale_1.25` strictly for low-KL undertrained steps like `ep56`).
+  2. **Unadmitted-Slot Parent Fallback (`open_ended_rsi_stage.py`):** When `admitted_new_slots == []`, fall back directly to `parent_router` so `G_next === G_parent` (`0W:0L`) instead of routing unadmitted new clusters to `base_model` (`ep57` `0W:4L`).
+  3. **Meta Sandbox `reversed` Builtin & Solved-Task Reserve (`meta_rsi_core.py`, `meta_tournament_bench.py`):** Add `"reversed"` to `_SAFE_BUILTINS` (preventing `NameError: name 'reversed'` kills seen in both `ep57` & `ep58`), and reserve `>= 50%` of `M_parent`-solved tasks for the disjoint `N=24` gating bench (curing `ep58`'s `0/20 vs 0/20` empty baseline).
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `33/33` + `ep57–ep58` (`v5.1` `d20ecae9`, `0/SUCCESS` in `3h 11m 9s`, `2/2` Goldilocks hits, `2/2` 2-parent SVD blends, `2/2` `PROBE_PASS`, `ep58` stratified screening caught 3 regressing/crashing `M_4` candidates, `dev_slot_preflight` caught `scale_1.25` high-KL over-extrapolation safely with `0/432` cumulative anchor losses across 33 pure-Noble epochs, `7,644` Mantle CA roots, `vllm_dsv41` restored) | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: Merge(All) deadlocks in sim on transitively Skipped branch (blocked by kiln-fleet iroh-secret.key permission gap on coordinator host); kiln-fleet CLI on coordinator host: cannot read iroh-secret.key (Permission denied) -> local host permission gap`

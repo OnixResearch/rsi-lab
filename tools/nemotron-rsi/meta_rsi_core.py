@@ -133,6 +133,7 @@ _SAFE_BUILTINS: Mapping[str, Any] = {
     "max": max,
     "min": min,
     "range": range,
+    "reversed": reversed,
     "round": round,
     "set": set,
     "sorted": sorted,

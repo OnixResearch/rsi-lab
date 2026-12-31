@@ -563,7 +563,12 @@ def select_failure_targeted_screen_tasks(
         fallback_bucket = [
             t for tid, t in deduped if not (tid and (tid in solved_set or tid in unsolved_set))
         ]
-        want_solved = min(cap // 2, len(solved_bucket))
+        # Reserve >= 50% of M_parent-solved tasks for the disjoint N=24 gating bench (Vault Note 221)
+        want_solved = (
+            min(cap // 2, max(1, len(solved_bucket) // 2))
+            if len(solved_bucket) >= 2
+            else 0
+        )
         picked_solved = solved_bucket[:want_solved]
         rem = cap - len(picked_solved)
         picked_unsolved = (compiled_unsolved_bucket + other_unsolved_bucket + fallback_bucket + solved_bucket[want_solved:])[:rem]

@@ -3286,7 +3286,11 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         if slot in prelim_fr_names:
             fr_names[slot] = prelim_fr_names[slot]
 
-    r_g_next = exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
+    r_g_next = (
+        exp_router.with_admitted(admitted_clusters=sorted(g_next_names.keys()), adapter_names=g_next_names)
+        if admitted_new_slots
+        else parent_router
+    )
     r_frozen = exp_router.with_admitted(admitted_clusters=sorted(fr_names.keys()), adapter_names=fr_names)
     r_pl_shuf = exp_router.with_admitted(admitted_clusters=sorted(pl_names.keys()), adapter_names=pl_names)
     r_pl_wrong = exp_router.with_admitted(admitted_clusters=sorted(pl_wrong_names.keys()), adapter_names=pl_wrong_names)

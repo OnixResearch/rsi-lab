@@ -327,7 +327,8 @@ class TestV5CapabilitiesManifestWiringAndStaticHygiene(unittest.TestCase):
     def test_run_manifest_wires_surgery_extrapolation_and_keeps_placebo_isolated(self) -> None:
         rm_src = inspect.getsource(rst._ResidentTrainerSession.run_manifest)
         self.assertIn('surgery_include_extrapolation = bool(manifest.get("surgery_include_extrapolation", False))', rm_src)
-        self.assertIn("include_extrapolation=surgery_include_extrapolation", rm_src)
+        self.assertIn("eff_include_extrap = bool(surgery_include_extrapolation)", rm_src)
+        self.assertIn("include_extrapolation=eff_include_extrap", rm_src)
         self.assertIn('"surgery_include_extrapolation": surgery_include_extrapolation', rm_src)
         self.assertIn("run_probe_or_sweep = (enable_logit_margin_probe or weight_surgery_sweep) and (not placebo_shuf)", rm_src)
 

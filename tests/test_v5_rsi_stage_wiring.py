@@ -279,7 +279,8 @@ class TestV5RsiStageWiring(unittest.TestCase):
         legacy = mtb.select_failure_targeted_screen_tasks(tasks, unsolved_task_ids=unsolved, max_tasks=6)
         self.assertEqual([t["task_id"] for t in legacy], ["t_00", "t_02", "t_04", "t_06", "t_08", "t_10"])
 
-        # v5.1 stratified discriminative: 3 M_parent-solved + 3 compiled E_EVAL unsolved
+        # v5.1/v6 stratified discriminative: reserves >=50% of M_parent-solved for N=24 gating
+        # (2 of 4 solved in screen) + 3 compiled E_EVAL unsolved + 1 other unsolved = 6 tasks!
         strat = mtb.select_failure_targeted_screen_tasks(
             tasks,
             unsolved_task_ids=unsolved,
@@ -288,7 +289,7 @@ class TestV5RsiStageWiring(unittest.TestCase):
             stratified_discriminative=True,
             max_tasks=6,
         )
-        self.assertEqual([t["task_id"] for t in strat], ["t_01", "t_03", "t_05", "t_04", "t_08", "t_10"])
+        self.assertEqual([t["task_id"] for t in strat], ["t_01", "t_03", "t_04", "t_08", "t_10", "t_00"])
 
     def test_v51_probe_tasks_and_sparse_slot_step_uncapping(self) -> None:
         src = (TOOLS_DIR / "open_ended_rsi_stage.py").read_text(encoding="utf-8")

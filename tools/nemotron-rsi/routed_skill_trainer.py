@@ -1850,11 +1850,19 @@ class _ResidentTrainerSession:
                         if weight_surgery_sweep and task_pair_count > 0 and trained_sd_snapshot is not None:
                             t_sweep = time.perf_counter()
                             cand_spectral_metrics: dict[str, dict[str, Any]] = {}
+                            job_mean_kl_for_extrap = (
+                                float(sum(kls) / max(1, len(kls))) if kls else 0.0
+                            )
+                            # Vault Note 221 KL Law: only allow 1.25x extrapolation when mean_kl <= 0.025
+                            # (prevents high-KL over-extrapolation collapse on converged 12-step SVD blends).
+                            eff_include_extrap = bool(surgery_include_extrapolation) and (
+                                job_mean_kl_for_extrap <= 0.025
+                            )
                             candidates = build_weight_surgery_candidates(
                                 init_sd_snapshot if has_nonzero_init else None,
                                 trained_sd_snapshot,
                                 metrics_out=cand_spectral_metrics,
-                                include_extrapolation=surgery_include_extrapolation,
+                                include_extrapolation=eff_include_extrap,
                             )
                             cand_map = {cname: csd for cname, csd in candidates}
                             cand_names = [cname for cname, _ in candidates]
