@@ -1,4 +1,4 @@
-"""Shift-Left Verifier & Proposal Engineer (`100x RSI v3 — Shift-Left Edition`).
+"""Shift-Left Verifier & Proposal Engineer (`100x RSI v3 / v4 — Shift-Left Edition`).
 
 Functional Core / Imperative Shell (`AGENTS.md §8`) module providing:
   1. `resolve_proposal_max_tokens`: cures `E_PROP_NO_RUST_BLOCK` `<think>` exhaustion via
@@ -10,15 +10,25 @@ Functional Core / Imperative Shell (`AGENTS.md §8`) module providing:
   3. Pure-FCIS Pre-Expansion Goldilocks Triage Planner (`build_pre_expansion_probe_plan` and
      `select_post_triage_families`): domain-diverse 2-variant DEV-only triage BEFORE expanding
      full 22-variant `(DEV + EVAL + ANCHOR)` splits.
+  4. `100x RSI v4` Frontier & Search Accelerators (pure FCIS):
+     - V1: `resolve_target_noble_verified` + `should_stop_propose_loop` (pure-Noble `12`-family
+       propose early-stop guard immune to Python-family inflation).
+     - V2: `evaluate_post_triage_goldilocks_gate` (fail-fast `STOP_DEV_DEAD_FRONTIER` gate).
+     - V4: `triage_turn0_cache_key` / `build_triage_turn0_cache` / `lookup_triage_turn0_hit`
+       (causally isolated DEV-only greedy Turn-0 reuse cache), `resolve_search_endpoints`
+       (guaranteed dual-Spark endpoint deduplication + env fallback), and
+       `resolve_meta_repair_min_gen` (symmetric `M_3` activation under v4).
 """
 
 from __future__ import annotations
 
 from enum import Enum
+import hashlib
 import json
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -39,6 +49,19 @@ PROPOSE_MAX_TOKENS_MAX = 8192
 DEFAULT_PROPOSE_MAX_TOKENS_V3 = 3072
 DEFAULT_PROPOSE_MAX_TOKENS_LEGACY = 8192
 
+TARGET_NOBLE_VERIFIED_MIN = 3
+TARGET_NOBLE_VERIFIED_MAX = 24
+DEFAULT_TARGET_NOBLE_VERIFIED = 12
+
+DEFAULT_META_REPAIR_MIN_GEN_V4 = 3
+DEFAULT_META_REPAIR_MIN_GEN_LEGACY = 4
+
+_FORBIDDEN_TRIAGE_SUBSTRINGS = ("lockbox", "heldout", "held_out")
+_FORBIDDEN_TRIAGE_TOKEN_RE = re.compile(r"^(?:eval|val|lockbox|anchor|heldout)\d*$")
+_TASK_ID_SPLIT_RE = re.compile(r"[^a-zA-Z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
+_ALLOWED_TRIAGE_SPLITS = frozenset({"dev", "dev_only", "triage", "triage_dev", "train"})
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
 
 class EvalMode(str, Enum):
     """Execution mode recorded in `ThreadSafeNobleVerifierPool.eval_one` metadata."""
@@ -46,6 +69,13 @@ class EvalMode(str, Enum):
     STREAM = "stream"
     SUBPROCESS = "subprocess"
     FASTVC_REJECT = "fastvc_reject"
+
+
+class PostTriageGateDecision(str, Enum):
+    """Decision returned by `evaluate_post_triage_goldilocks_gate`."""
+
+    RUN_SEARCH = "RUN_SEARCH"
+    STOP_DEV_DEAD_FRONTIER = "STOP_DEV_DEAD_FRONTIER"
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +104,10 @@ def resolve_proposal_max_tokens(
             return max(PROPOSE_MAX_TOKENS_MIN, min(PROPOSE_MAX_TOKENS_MAX, parsed))
         except ValueError:
             pass
-    if str(source_env.get("RSI_100X_V3", "0")).strip() == "1":
+    if (
+        str(source_env.get("RSI_100X_V3", "0")).strip() == "1"
+        or str(source_env.get("RSI_100X_V4", "0")).strip() == "1"
+    ):
         return max(PROPOSE_MAX_TOKENS_MIN, min(PROPOSE_MAX_TOKENS_MAX, int(default_v3)))
     return max(PROPOSE_MAX_TOKENS_MIN, min(PROPOSE_MAX_TOKENS_MAX, int(default_legacy)))
 
@@ -303,6 +336,414 @@ def select_post_triage_families(
         "selected_family_ids": selected_family_ids,
     }
     return selected, telemetry
+
+
+# ---------------------------------------------------------------------------
+# 100x RSI v4 Pure-FCIS Frontier & Search Accelerators (Tracks V1, V2, V4)
+# ---------------------------------------------------------------------------
+
+
+def resolve_target_noble_verified(
+    *,
+    v4_enabled: bool,
+    env_val: str | None = None,
+    default_legacy: int = DEFAULT_TARGET_NOBLE_VERIFIED,
+) -> int:
+    """Resolve target verified Noble family count for the propose loop (`Track V1`).
+
+    Reads `env_val` if provided (else `os.environ.get("RSI_TARGET_NOBLE_VERIFIED")`),
+    clamped strictly to `[3, 24]`. Defaults to `12` under v4 or `default_legacy`
+    (clamped to `[3, 24]`) when unset or invalid.
+    """
+    raw = (
+        str(os.environ.get("RSI_TARGET_NOBLE_VERIFIED", "")).strip()
+        if env_val is None
+        else str(env_val).strip()
+    )
+    if raw:
+        try:
+            parsed = int(raw)
+            return max(TARGET_NOBLE_VERIFIED_MIN, min(TARGET_NOBLE_VERIFIED_MAX, parsed))
+        except ValueError:
+            pass
+    fallback = DEFAULT_TARGET_NOBLE_VERIFIED if v4_enabled else int(default_legacy)
+    return max(TARGET_NOBLE_VERIFIED_MIN, min(TARGET_NOBLE_VERIFIED_MAX, fallback))
+
+
+def should_stop_propose_loop(
+    verified_rows: Sequence[Mapping[str, Any]],
+    *,
+    target_noble: int,
+    target_total: int,
+    multidomain: bool,
+    v4_enabled: bool = False,
+) -> bool:
+    """Decide whether the frontier propose loop has reached its verified quota (`Track V1`).
+
+    - When `v4_enabled` or `not multidomain`: return `True` ONLY when the pure-Noble count
+      (`modality == "noble_v3"`, defaulting missing modality to `"noble_v3"`) reaches
+      `target_noble`. Python families can never trigger premature early-stop!
+    - When `not v4_enabled and multidomain`: preserve exact legacy behavior
+      (`len(verified_rows) >= target_total`).
+    """
+    if v4_enabled or not multidomain:
+        noble_count = sum(
+            1
+            for r in verified_rows
+            if str(r.get("modality", "noble_v3") or "noble_v3") == "noble_v3"
+        )
+        return noble_count >= int(target_noble)
+    return len(verified_rows) >= int(target_total)
+
+
+def evaluate_post_triage_goldilocks_gate(
+    goldilocks_summary: Mapping[str, Any] | None,
+    *,
+    min_goldilocks_hits: int = 1,
+    min_total_compile_ok: int = 2,
+    allow_dead_search: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Fail-fast post-triage dead-frontier gate (`Track V2`).
+
+    Inspects the DEV-only `goldilocks_prefilter_summary` emitted by triage and returns
+    `(decision, details)` where `decision` is `"RUN_SEARCH"` or `"STOP_DEV_DEAD_FRONTIER"`.
+    """
+    min_gold = int(min_goldilocks_hits)
+    min_comp = int(min_total_compile_ok)
+    triage_enabled = bool(
+        isinstance(goldilocks_summary, Mapping) and goldilocks_summary.get("enabled", False)
+    )
+    probes = (
+        list(goldilocks_summary.get("probes") or [])
+        if isinstance(goldilocks_summary, Mapping)
+        else []
+    )
+    gold_hits = (
+        int(goldilocks_summary.get("goldilocks_hits_count", 0))
+        if isinstance(goldilocks_summary, Mapping)
+        else 0
+    )
+    total_compile_ok = sum(
+        int(p.get("compile_ok_count", 0))
+        for p in probes
+        if isinstance(p, Mapping)
+    )
+
+    if allow_dead_search or not goldilocks_summary or not triage_enabled:
+        decision = PostTriageGateDecision.RUN_SEARCH.value
+        return decision, {
+            "decision": decision,
+            "reason": "gate_bypassed_or_disabled",
+            "allow_dead_search": bool(allow_dead_search),
+            "triage_enabled": triage_enabled,
+            "goldilocks_hits_count": gold_hits,
+            "total_compile_ok": total_compile_ok,
+            "probed_families": len(probes),
+            "min_goldilocks_hits": min_gold,
+            "min_total_compile_ok": min_comp,
+        }
+
+    gold_ok = gold_hits >= min_gold
+    comp_ok = total_compile_ok >= min_comp
+    if gold_ok or comp_ok:
+        if gold_ok and comp_ok:
+            reason = "goldilocks_and_compile_viable"
+        elif gold_ok:
+            reason = "goldilocks_hits_viable"
+        else:
+            reason = "compile_ok_viable"
+        decision = PostTriageGateDecision.RUN_SEARCH.value
+        return decision, {
+            "decision": decision,
+            "reason": reason,
+            "allow_dead_search": False,
+            "triage_enabled": True,
+            "goldilocks_hits_count": gold_hits,
+            "total_compile_ok": total_compile_ok,
+            "probed_families": len(probes),
+            "min_goldilocks_hits": min_gold,
+            "min_total_compile_ok": min_comp,
+        }
+
+    decision = PostTriageGateDecision.STOP_DEV_DEAD_FRONTIER.value
+    return decision, {
+        "decision": decision,
+        "reason": "zero_goldilocks_and_low_compile",
+        "allow_dead_search": False,
+        "triage_enabled": True,
+        "goldilocks_hits_count": gold_hits,
+        "total_compile_ok": total_compile_ok,
+        "probed_families": len(probes),
+        "min_goldilocks_hits": min_gold,
+        "min_total_compile_ok": min_comp,
+    }
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+
+
+def _normalize_temperature(temperature: float) -> float:
+    temp_q = round(float(temperature), 4)
+    return 0.0 if temp_q == 0.0 else temp_q
+
+
+def _is_forbidden_triage_task_id(task_id: str) -> bool:
+    """Return True if `task_id` is empty or denotes a non-DEV split (`eval`/`val`/`lockbox`/`anchor`)."""
+    tid = str(task_id or "").strip()
+    if not tid:
+        return True
+    low = tid.lower()
+    if any(sub in low for sub in _FORBIDDEN_TRIAGE_SUBSTRINGS):
+        return True
+    tokens = [tok.lower() for tok in _TASK_ID_SPLIT_RE.split(tid) if tok]
+    return any(_FORBIDDEN_TRIAGE_TOKEN_RE.match(tok) is not None for tok in tokens)
+
+
+def _is_forbidden_triage_split(split: Any) -> bool:
+    """Return True when an explicit `split` tag is present and not a DEV/triage split."""
+    if split is None:
+        return False
+    norm = str(split).strip().lower()
+    if not norm:
+        return False
+    return norm not in _ALLOWED_TRIAGE_SPLITS
+
+
+def _triage_turn0_cache_key_from_prompt_sha(
+    *,
+    task_id: str,
+    model_name: str,
+    prompt_sha256: str,
+    seed: int,
+    temperature: float,
+) -> str:
+    payload = json.dumps(
+        [
+            str(task_id),
+            str(model_name),
+            str(prompt_sha256),
+            int(seed),
+            _normalize_temperature(temperature),
+        ],
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def triage_turn0_cache_key(
+    *,
+    task_id: str,
+    model_name: str,
+    prompt_text: str,
+    seed: int,
+    temperature: float,
+) -> str:
+    """Canonical SHA-256 key over `(task_id, model_name, prompt_sha256, seed, round(temperature, 4))`."""
+    return _triage_turn0_cache_key_from_prompt_sha(
+        task_id=str(task_id),
+        model_name=str(model_name),
+        prompt_sha256=_sha256_text(prompt_text),
+        seed=int(seed),
+        temperature=float(temperature),
+    )
+
+
+def build_triage_turn0_cache(
+    records: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Build a causally safe DEV-only greedy Turn-0 reuse cache from S2 triage records (`Track V4`).
+
+    Fails closed by skipping any record that:
+      - has an empty or non-DEV (`eval`/`val`/`lockbox`/`anchor`/`heldout`) `task_id` or `split`,
+      - has missing `model_name`, missing prompt/hash, non-integer `seed`, or non-zero `temperature`,
+      - or has a conflicting `prompt_sha256` vs `prompt_text`.
+    """
+    cache: dict[str, dict[str, Any]] = {}
+    for rec in records:
+        if not isinstance(rec, Mapping):
+            continue
+        task_id = str(rec.get("task_id") or "").strip()
+        model_name = str(rec.get("model_name") or "").strip()
+        if not task_id or not model_name:
+            continue
+        if _is_forbidden_triage_task_id(task_id):
+            continue
+        if _is_forbidden_triage_split(rec.get("split")):
+            continue
+
+        try:
+            temp_q = _normalize_temperature(float(rec.get("temperature", 0.0)))
+            seed_int = int(rec["seed"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if temp_q != 0.0:
+            continue
+
+        has_prompt_text = "prompt_text" in rec or "prompt" in rec
+        prompt_text_val = rec.get("prompt_text") if "prompt_text" in rec else rec.get("prompt")
+        explicit_sha = str(rec.get("prompt_sha256") or "").strip().lower()
+        if has_prompt_text and prompt_text_val is not None:
+            computed_sha = _sha256_text(str(prompt_text_val))
+            if explicit_sha and explicit_sha != computed_sha:
+                continue
+            prompt_sha256 = computed_sha
+        elif _SHA256_HEX_RE.match(explicit_sha):
+            prompt_sha256 = explicit_sha
+        else:
+            continue
+
+        raw_text_val = rec.get("raw_text") if "raw_text" in rec else rec.get("text", "")
+        key = _triage_turn0_cache_key_from_prompt_sha(
+            task_id=task_id,
+            model_name=model_name,
+            prompt_sha256=prompt_sha256,
+            seed=seed_int,
+            temperature=0.0,
+        )
+        cache[key] = {
+            "ok0": bool(rec.get("ok0", False)),
+            "err0": str(rec.get("err0", "")),
+            "raw_text": str("" if raw_text_val is None else raw_text_val),
+            "model_name": model_name,
+            "task_id": task_id,
+            "seed": seed_int,
+            "prompt_sha256": prompt_sha256,
+        }
+    return cache
+
+
+def lookup_triage_turn0_hit(
+    cache: Mapping[str, Mapping[str, Any]],
+    *,
+    task_id: str,
+    model_name: str,
+    prompt_text: str,
+    seed: int,
+    temperature: float,
+) -> dict[str, Any] | None:
+    """Return a cached DEV Turn-0 entry ONLY on exact `(task_id, model_name, prompt_sha256, seed, temp==0.0)` match.
+
+    Guarantees causal isolation:
+      - Refuses non-greedy (`temperature != 0.0`) lookups.
+      - Refuses non-DEV (`eval`/`val`/`lockbox`/`anchor`/`heldout`) `task_id`s even if present in `cache`.
+      - Refuses adapter/model mismatches (e.g. `G0_raw` triage hit NEVER leaks into a `G2`-routed `G_next` arm).
+    """
+    if not cache:
+        return None
+    if _normalize_temperature(temperature) != 0.0:
+        return None
+
+    tid = str(task_id or "").strip()
+    mname = str(model_name or "").strip()
+    if not tid or not mname or _is_forbidden_triage_task_id(tid):
+        return None
+
+    seed_int = int(seed)
+    prompt_sha256 = _sha256_text(prompt_text)
+    key = _triage_turn0_cache_key_from_prompt_sha(
+        task_id=tid,
+        model_name=mname,
+        prompt_sha256=prompt_sha256,
+        seed=seed_int,
+        temperature=0.0,
+    )
+    entry = cache.get(key)
+    if not isinstance(entry, Mapping):
+        return None
+
+    try:
+        entry_seed = int(entry.get("seed"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if (
+        str(entry.get("task_id", "")) != tid
+        or str(entry.get("model_name", "")) != mname
+        or str(entry.get("prompt_sha256", "")) != prompt_sha256
+        or entry_seed != seed_int
+    ):
+        return None
+
+    return {
+        "ok0": bool(entry.get("ok0", False)),
+        "err0": str(entry.get("err0", "")),
+        "raw_text": str(entry.get("raw_text", "")),
+        "model_name": mname,
+        "task_id": tid,
+        "seed": seed_int,
+        "prompt_sha256": prompt_sha256,
+    }
+
+
+def resolve_search_endpoints(
+    primary_endpoint: str,
+    run_config: Mapping[str, Any] | None = None,
+    *,
+    env_peer_endpoint: str | None = None,
+) -> list[str]:
+    """Resolve and deduplicate `[primary, peer]` dual-Spark search endpoints (`Track V4`).
+
+    Checks `run_config["peer_endpoint"]` (when `run_config.get("peer_host")` is present)
+    and falls back to `env_peer_endpoint` (or `os.environ.get("RSI_PEER_ENDPOINT")`) when
+    `run_config` lacks a distinct peer endpoint.
+    """
+    endpoints: list[str] = []
+    seen_norm: set[str] = set()
+
+    def _add(raw_ep: Any) -> bool:
+        ep = str(raw_ep or "").strip()
+        if not ep:
+            return False
+        norm = ep.rstrip("/")
+        if norm in seen_norm:
+            return False
+        seen_norm.add(norm)
+        endpoints.append(ep)
+        return True
+
+    _add(primary_endpoint)
+
+    peer_added = False
+    if isinstance(run_config, Mapping) and str(run_config.get("peer_host") or "").strip():
+        peer_added = _add(run_config.get("peer_endpoint"))
+
+    if not peer_added:
+        fallback_peer = (
+            os.environ.get("RSI_PEER_ENDPOINT", "")
+            if env_peer_endpoint is None
+            else env_peer_endpoint
+        )
+        _add(fallback_peer)
+
+    return endpoints
+
+
+def resolve_meta_repair_min_gen(
+    *,
+    v4_enabled: bool,
+    env_val: str | None = None,
+) -> int:
+    """Resolve minimum meta-generation required to activate live `plan_repair_schedule` (`Track V4`).
+
+    - Returns `int(env_val)` (or `os.environ["RSI_META_REPAIR_MIN_GEN"]` when `env_val is None`)
+      if it parses as a strictly positive integer (`> 0`).
+    - Otherwise returns `3` when `v4_enabled=True` (activating undefeated `M_3` symmetrically on
+      both `G_next` and `frozen_G0`), else `4` (preserving `v1`/`v2`/`v3` exact parity).
+    """
+    raw = (
+        str(os.environ.get("RSI_META_REPAIR_MIN_GEN", "")).strip()
+        if env_val is None
+        else str(env_val).strip()
+    )
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
+    return DEFAULT_META_REPAIR_MIN_GEN_V4 if v4_enabled else DEFAULT_META_REPAIR_MIN_GEN_LEGACY
 
 
 # ---------------------------------------------------------------------------
@@ -698,17 +1139,31 @@ class ThreadSafeNobleVerifierPool:
 
 
 __all__ = [
+    "DEFAULT_META_REPAIR_MIN_GEN_LEGACY",
+    "DEFAULT_META_REPAIR_MIN_GEN_V4",
     "DEFAULT_PROPOSE_MAX_TOKENS_LEGACY",
     "DEFAULT_PROPOSE_MAX_TOKENS_V3",
+    "DEFAULT_TARGET_NOBLE_VERIFIED",
     "EvalMode",
     "PROPOSE_MAX_TOKENS_MAX",
     "PROPOSE_MAX_TOKENS_MIN",
+    "PostTriageGateDecision",
+    "TARGET_NOBLE_VERIFIED_MAX",
+    "TARGET_NOBLE_VERIFIED_MIN",
     "ThreadSafeNobleVerifierPool",
     "build_noble_eval_request",
     "build_pre_expansion_probe_plan",
+    "build_triage_turn0_cache",
+    "evaluate_post_triage_goldilocks_gate",
     "format_noble_eval_outcome",
+    "lookup_triage_turn0_hit",
     "parse_fastvc_guard_report",
+    "resolve_meta_repair_min_gen",
     "resolve_proposal_max_tokens",
+    "resolve_search_endpoints",
+    "resolve_target_noble_verified",
     "run_fastvc_guard_if_available",
     "select_post_triage_families",
+    "should_stop_propose_loop",
+    "triage_turn0_cache_key",
 ]

@@ -342,6 +342,12 @@ def _python_variant_to_frontier_row(v: oem.PythonAlgoTask, *, epoch_index: int) 
     return d
 
 
+def _triage_greedy_seed(epoch_idx: int, task_id: str) -> int:
+    """Deterministic per-task greedy Turn-0 seed shared by S2 triage and V4 search reuse."""
+    digest = hashlib.sha256(f"t0:{int(epoch_idx)}:{str(task_id)}".encode("utf-8")).hexdigest()
+    return int(digest[:8], 16) % 2_000_000_000
+
+
 def cmd_propose_frontier(args: argparse.Namespace) -> int:
     ws = Path(args.ws).resolve()
     plan = json.loads((ws / "epoch_plan.json").read_text(encoding="utf-8"))
@@ -350,13 +356,10 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     n_attempts = int(args.attempts)
     multidomain = bool(getattr(args, "multidomain", False))
     seed = int(args.seed) + epoch_idx * 9973
-    meta_sb = _load_active_meta_sandbox(
-        ws,
-        prefer_epoch_start=(
-            os.environ.get("RSI_100X_V2", "0").strip() == "1"
-            or os.environ.get("RSI_100X_V3", "0").strip() == "1"
-        ),
-    )
+    _mode_100x_v4_prop = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v3_prop = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_prop
+    _mode_100x_v2_prop = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_prop
+    meta_sb = _load_active_meta_sandbox(ws, prefer_epoch_start=_mode_100x_v2_prop)
     strategy_plan = meta_sb.propose_frontier_strategy(
         {
             "domains": [d for d, _ in policy.domain_weights],
@@ -372,8 +375,6 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     t0 = time.perf_counter()
     target_verified = max(int(args.min_verified) + 12, 20) if n_attempts >= 40 else max(int(args.min_verified) + 4, 12)
     ca_avail = bool(nca.discover_rsi_noble_ca_bin())
-    _mode_100x_v3_prop = os.environ.get("RSI_100X_V3", "0").strip() == "1"
-    _mode_100x_v2_prop = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_prop
     _bs_raw = os.environ.get("RSI_PROPOSE_BATCH_SIZE", "").strip()
     batch_size = max(2, min(24, int(_bs_raw))) if _bs_raw.isdigit() else (12 if _mode_100x_v2_prop else 6)
 
@@ -592,10 +593,21 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 row["noble_ca_store"] = {"error": exc.message[:200]}
         return idx, row, None
 
+    import shift_left_verifier as slv_prop
+
+    target_noble_verified = slv_prop.resolve_target_noble_verified(
+        v4_enabled=_mode_100x_v4_prop, default_legacy=target_verified
+    )
     scheduled = list(enumerate(strategy_plan[:n_attempts]))
     attempts_executed = 0
     for start in range(0, len(scheduled), batch_size):
-        if len(verified) >= target_verified:
+        if slv_prop.should_stop_propose_loop(
+            verified,
+            target_noble=target_noble_verified,
+            target_total=target_verified,
+            multidomain=multidomain,
+            v4_enabled=_mode_100x_v4_prop,
+        ):
             break
         batch = scheduled[start : start + batch_size]
         attempts_executed += len(batch)
@@ -718,7 +730,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         if req_max_noble > 0
         else (4 if has_py_candidates else 8)
     )
-    _mode_100x_v3_exp = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    _mode_100x_v4_exp = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v3_exp = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_exp
     _mode_100x_v2_exp = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_exp
     _use_gold_prefilter = (
         os.environ.get("RSI_GOLDILOCKS_PREFILTER", "1" if _mode_100x_v2_exp else "0").strip() == "1"
@@ -815,6 +828,9 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         if peer_pf and peer_pf != prefilter_ep:
             pf_endpoints.append(peer_pf)
         base_mid_pf = str(plan["base_model_id"])
+        _use_s2_turn0_cache_write = (
+            os.environ.get("RSI_REUSE_S2_TURN0", "1" if _mode_100x_v4_exp else "0").strip() == "1"
+        )
         vpool_pf = slv.ThreadSafeNobleVerifierPool(noble_bin=Path(noble_bin), max_workers=min(8, max(2, len(staged_probes))))
         try:
             probe_jobs: list[tuple[int, int, Mapping[str, Any]]] = [
@@ -823,27 +839,51 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 for v_i, vt_row in enumerate(pvars[:probe_tasks_n])
             ]
 
-            def _probe_pre_exp(job: tuple[int, int, Mapping[str, Any]]) -> tuple[int, bool, bool]:
+            def _probe_pre_exp(
+                job: tuple[int, int, Mapping[str, Any]],
+            ) -> tuple[int, bool, bool, dict[str, Any] | None]:
                 f_i, v_i, vt_row = job
                 ep_p = pf_endpoints[(f_i * probe_tasks_n + v_i) % len(pf_endpoints)]
+                tid_p = str(vt_row.get("task_id") or "")
+                prompt_p = str(vt_row["prompt"])
+                seed_p = (
+                    _triage_greedy_seed(epoch_idx, tid_p)
+                    if _use_s2_turn0_cache_write
+                    else (20286500 + epoch_idx * 101 + f_i * 19 + v_i)
+                )
                 try:
                     g0 = _run_routed_or_base_generate(
                         endpoint=ep_p,
                         base_model_id=base_mid_pf,
                         router=None,
                         wrong_route=False,
-                        prompt=str(vt_row["prompt"]),
+                        prompt=prompt_p,
                         temperature=0.0,
-                        seed=20286500 + epoch_idx * 101 + f_i * 19 + v_i,
+                        seed=seed_p,
                         modality="noble_v3",
                     )
                     ok0, err0 = _eval_frontier_task_code(
                         vt_row, g0.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=vpool_pf
                     )
                     compiled = ok0 or str(err0).startswith("E_EVAL_")
-                    return f_i, ok0, compiled
+                    t0_rec = (
+                        {
+                            "task_id": tid_p,
+                            "model_name": base_mid_pf,
+                            "prompt": prompt_p,
+                            "seed": seed_p,
+                            "temperature": 0.0,
+                            "ok0": bool(ok0),
+                            "err0": str(err0),
+                            "raw_text": g0.text,
+                            "split": "dev",
+                        }
+                        if _use_s2_turn0_cache_write and tid_p
+                        else None
+                    )
+                    return f_i, ok0, compiled, t0_rec
                 except Exception:  # noqa: BLE001
-                    return f_i, False, False
+                    return f_i, False, False, None
 
             with ThreadPoolExecutor(max_workers=min(12, max(2, len(probe_jobs)))) as pool:
                 probe_results = list(pool.map(_probe_pre_exp, probe_jobs))
@@ -852,11 +892,19 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
 
         hits_by_f = {i: 0 for i in range(len(staged_probes))}
         comp_by_f = {i: 0 for i in range(len(staged_probes))}
-        for f_i, ok0, compiled in probe_results:
+        triage_t0_records: list[dict[str, Any]] = []
+        for f_i, ok0, compiled, t0_rec in probe_results:
             if ok0:
                 hits_by_f[f_i] += 1
             if compiled:
                 comp_by_f[f_i] += 1
+            if t0_rec is not None:
+                triage_t0_records.append(t0_rec)
+        triage_t0_path = ws / "triage_turn0_cache.json"
+        if triage_t0_path.is_file():
+            triage_t0_path.unlink()
+        if _use_s2_turn0_cache_write and triage_t0_records:
+            _write_json(triage_t0_path, slv.build_triage_turn0_cache(triage_t0_records))
         probe_records = [
             {
                 "probe_index": i,
@@ -1257,62 +1305,95 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             )
         except (OSError, ValueError, TypeError, AttributeError):
             pass
-    meta_repair_min_gen_env = os.environ.get("RSI_META_REPAIR_MIN_GEN", "4").strip()
-    meta_repair_min_gen = int(meta_repair_min_gen_env) if meta_repair_min_gen_env.isdigit() else 4
+    import shift_left_verifier as slv_s
 
-    meta_sb = _load_active_meta_sandbox(
-        ws,
-        prefer_epoch_start=(
-            os.environ.get("RSI_100X_V2", "0").strip() == "1"
-            or os.environ.get("RSI_100X_V3", "0").strip() == "1"
-        ),
-    )
-    search_endpoints = [ep]
-    rcfg_s = json.loads((ws / "run_config.json").read_text(encoding="utf-8")) if (ws / "run_config.json").is_file() else {}
-    peer_ep_s = str(rcfg_s.get("peer_endpoint") or "").strip() if rcfg_s.get("peer_host") else ""
-    if peer_ep_s and peer_ep_s != ep:
-        search_endpoints.append(peer_ep_s)
-    t0 = time.perf_counter()
-    _mode_100x_v3_s = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    _mode_100x_v4_s = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v3_s = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_s
     _mode_100x_v2_s = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_s
+    meta_repair_min_gen = slv_s.resolve_meta_repair_min_gen(v4_enabled=_mode_100x_v4_s)
+
+    meta_sb = _load_active_meta_sandbox(ws, prefer_epoch_start=_mode_100x_v2_s)
+    rcfg_s = json.loads((ws / "run_config.json").read_text(encoding="utf-8")) if (ws / "run_config.json").is_file() else {}
+    search_endpoints = slv_s.resolve_search_endpoints(
+        ep,
+        rcfg_s,
+        env_peer_endpoint=os.environ.get("RSI_PEER_ENDPOINT"),
+    )
+    t0 = time.perf_counter()
     _sw_raw = os.environ.get("RSI_SEARCH_WORKERS", "").strip()
     search_workers = max(2, min(24, int(_sw_raw))) if _sw_raw.isdigit() else (12 if _mode_100x_v2_s else 4)
     search_vpool = None
     if _mode_100x_v3_s:
-        import shift_left_verifier as slv
-
         _vp_w = max(2, min(8, int(os.environ.get("RSI_NOBLE_VERIFIER_POOL_WORKERS", "8").strip() or "8")))
-        search_vpool = slv.ThreadSafeNobleVerifierPool(noble_bin=Path(noble_bin), max_workers=_vp_w)
+        search_vpool = slv_s.ThreadSafeNobleVerifierPool(noble_bin=Path(noble_bin), max_workers=_vp_w)
+    _use_s2_turn0_reuse = (
+        os.environ.get("RSI_REUSE_S2_TURN0", "1" if _mode_100x_v4_s else "0").strip() == "1"
+    )
+    triage_t0_cache: dict[str, dict[str, Any]] = {}
+    if _use_s2_turn0_reuse and (ws / "triage_turn0_cache.json").is_file():
+        try:
+            loaded_t0 = json.loads((ws / "triage_turn0_cache.json").read_text(encoding="utf-8"))
+            if isinstance(loaded_t0, dict):
+                triage_t0_cache = loaded_t0
+        except Exception:  # noqa: BLE001
+            triage_t0_cache = {}
+    triage_turn0_reuse_hits = 0
+    epoch_idx_s = int(plan["epoch_index"])
 
     def _search_arm(
         arm_name: str,
         router: rsr.UnsupervisedSkillRouter | None,
         *,
         use_meta: bool,
-    ) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]]]:
-        def _solve_one(idx_task: tuple[int, Mapping[str, Any]]) -> tuple[int, str, bool, bool, dict[str, Any] | None]:
+    ) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]], int]:
+        def _solve_one(idx_task: tuple[int, Mapping[str, Any]]) -> tuple[int, str, bool, bool, dict[str, Any] | None, bool]:
             idx, task = idx_task
             ep_task = search_endpoints[idx % len(search_endpoints)]
             tid = str(task["task_id"])
             prompt = str(task["prompt"])
             mod = str(task.get("modality", "noble_v3"))
             fence = "python" if mod == "python_algo_verified" else "rust"
-            # Turn 0 (greedy)
-            g0 = _run_routed_or_base_generate(
-                endpoint=ep_task,
-                base_model_id=base_mid,
-                router=router,
-                wrong_route=False,
-                prompt=prompt,
-                temperature=0.0,
-                seed=seed_base + idx * 17,
-                modality=mod,
+            # Turn 0 (greedy): causally-safe S2 triage reuse ONLY on exact `(task_id, model_name, prompt_sha256, seed, temp=0.0)`
+            t0_seed = _triage_greedy_seed(epoch_idx_s, tid) if _use_s2_turn0_reuse else (seed_base + idx * 17)
+            resolved_model = base_mid
+            if router is not None:
+                dec0 = router.route(prompt, cyclic_shift_admitted=False)
+                if dec0.adapter_name and dec0.adapter_name != "base_model":
+                    resolved_model = dec0.adapter_name
+            cached_t0 = (
+                slv_s.lookup_triage_turn0_hit(
+                    triage_t0_cache,
+                    task_id=tid,
+                    model_name=resolved_model,
+                    prompt_text=prompt,
+                    seed=t0_seed,
+                    temperature=0.0,
+                )
+                if (_use_s2_turn0_reuse and triage_t0_cache)
+                else None
             )
-            ok0, err0 = _eval_frontier_task_code(
-                task, g0.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
-            )
+            reused_t0 = cached_t0 is not None
+            if cached_t0 is not None:
+                g0_text = str(cached_t0["raw_text"])
+                ok0 = bool(cached_t0["ok0"])
+                err0 = str(cached_t0["err0"])
+            else:
+                g0 = _run_routed_or_base_generate(
+                    endpoint=ep_task,
+                    base_model_id=base_mid,
+                    router=router,
+                    wrong_route=False,
+                    prompt=prompt,
+                    temperature=0.0,
+                    seed=t0_seed,
+                    modality=mod,
+                )
+                g0_text = g0.text
+                ok0, err0 = _eval_frontier_task_code(
+                    task, g0_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
+                )
             if ok0:
-                raw0 = _extract_task_code(task, g0.text)
+                raw0 = _extract_task_code(task, g0_text)
                 code0 = raw0 if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(raw0)
                 return (
                     idx,
@@ -1330,13 +1411,14 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         "is_fix": False,
                         "repair_turns_used": 0,
                     },
+                    reused_t0,
                 )
 
             # Execute live self-hosted `meta_sb.plan_repair_schedule` once `active_meta_gen >= meta_repair_min_gen`
             # (defaults to 4 after Mneme ALBI falsified M_3's 3-turn-overfit flat 0.95 rewrite schedule on 6-turn
             # deep Noble repair; automatically activates live as soon as M_4 wins the 6-turn meta_eval gate!).
             last_err = err0
-            turn0_code = _extract_task_code(task, g0.text)[:4000]
+            turn0_code = _extract_task_code(task, g0_text)[:4000]
             last_code = turn0_code
             rejected_attempts: list[dict[str, Any]] = []
             if turn0_code.strip():
@@ -1448,6 +1530,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "is_fix": True,
                             "repair_turns_used": turn,
                         },
+                        reused_t0,
                     )
                 last_code = _extract_task_code(task, gr.text)[:4000]
                 last_err = errr
@@ -1461,22 +1544,25 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "error_detail": str(errr)[:240],
                         }
                     )
-            return idx, tid, False, False, None
+            return idx, tid, False, False, None, reused_t0
 
         t0_ok: dict[str, bool] = {}
         rep_ok: dict[str, bool] = {}
         sft_rows: list[dict[str, Any]] = []
+        arm_reuse_hits = 0
         with ThreadPoolExecutor(max_workers=search_workers) as pool:
             results = sorted(pool.map(_solve_one, list(enumerate(dev_rows))), key=lambda r: r[0])
-        for _idx, tid, ok0, okr, row in results:
+        for _idx, tid, ok0, okr, row, r_hit in results:
             t0_ok[tid] = ok0
             rep_ok[tid] = okr
+            if r_hit:
+                arm_reuse_hits += 1
             if row is not None:
                 sft_rows.append(row)
-        return t0_ok, rep_ok, sft_rows
+        return t0_ok, rep_ok, sft_rows, arm_reuse_hits
 
     try:
-        g_t0, g_rep, g_sft_raw = _search_arm("g_next", parent_router, use_meta=True)
+        g_t0, g_rep, g_sft_raw, g_reuse = _search_arm("g_next", parent_router, use_meta=True)
         # Apply `MetaImproverProgram.select_and_weight_sft` (strictly preserving verified input rows!)
         g_fix_rows = [r for r in g_sft_raw if r.get("is_fix")]
         g_t0_rows = [r for r in g_sft_raw if not r.get("is_fix")]
@@ -1491,7 +1577,9 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             base_row = dict(g_by_tid[str(item["task_id"])])
             base_row["sample_weight"] = float(item["sample_weight"])
             g_sft.append(base_row)
-        f_t0, f_rep, f_sft = _search_arm("frozen_g0", None, use_meta=False)
+        # Stage-0 B1 fix: activate M_3 symmetrically on BOTH G_next and frozen_G0 under RSI_100X_V4=1!
+        f_t0, f_rep, f_sft, f_reuse = _search_arm("frozen_g0", None, use_meta=_mode_100x_v4_s)
+        triage_turn0_reuse_hits = g_reuse + f_reuse
     finally:
         if search_vpool is not None:
             search_vpool.close()
@@ -1542,6 +1630,9 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     ]
     _kept, band = oef.filter_goldilocks_frontier(vt_objs, turn0_passed=g_t0, repair_passed=g_rep)
     summary = {
+        "triage_turn0_reuse_hits": triage_turn0_reuse_hits,
+        "meta_repair_min_gen": meta_repair_min_gen,
+        "search_endpoints_count": len(search_endpoints),
         "elapsed_secs": round(time.perf_counter() - t0, 2),
         "goldilocks": band,
         "g_next_sft_rows": len(g_sft),
@@ -1644,6 +1735,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         prefer_epoch_start=(
             os.environ.get("RSI_100X_V2", "0").strip() == "1"
             or os.environ.get("RSI_100X_V3", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V4", "0").strip() == "1"
         ),
     )
     avail_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
@@ -1714,7 +1806,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     slot_warmstart_diagnostics: dict[str, dict[str, Any]] = {}
     slot_warmstart_blends: dict[str, list[dict[str, Any]]] = {}
     _mode_100x_train = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
-    _mode_100x_v3_train = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    _mode_100x_v4_train = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v3_train = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_train
     _mode_100x_v2_train = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_train
     _use_shadow_donors = (
         os.environ.get("RSI_SHADOW_DONOR_POOL", "1" if _mode_100x_v3_train else "0").strip() == "1"
@@ -2071,6 +2164,17 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         },
         "model_arch": "nemotron_moe_surgical",
         "enable_logit_margin_probe": _use_logit_margin_probe,
+        "probe_batch_size": max(
+            1,
+            int(os.environ.get("RSI_PROBE_BATCH_SIZE", "4" if _mode_100x_v4_train else "1").strip() or ("4" if _mode_100x_v4_train else "1")),
+        ),
+        "probe_max_pairs": max(
+            1,
+            min(
+                8,
+                int(os.environ.get("RSI_PROBE_MAX_PAIRS", "4" if _mode_100x_v4_train else "6").strip() or ("4" if _mode_100x_v4_train else "6")),
+            ),
+        ),
         "probe_min_mean_delta_margin": float(os.environ.get("RSI_LOGIT_MARGIN_MIN_DELTA", "0.02").strip() or "0.02"),
         "probe_max_antipattern_logp_shift": float(
             os.environ.get("RSI_LOGIT_MARGIN_MAX_ANTIPATTERN_SHIFT", "0.15").strip() or "0.15"
@@ -2781,8 +2885,10 @@ def cmd_skip_train_no_repair_gain(args: argparse.Namespace) -> int:
         reason = "STOP_DEV_NO_REPAIR_GAIN"
     # Clear stale receipts; preserve `train_epoch_receipt.json` when early-stopping AFTER training (`STOP_DEV_POISONED_OR_WEAK`)!
     stale_list = [ws / "blind_t3_lockbox_receipt.json"]
-    if reason == "STOP_DEV_NO_REPAIR_GAIN":
+    if reason in ("STOP_DEV_NO_REPAIR_GAIN", "STOP_DEV_DEAD_FRONTIER"):
         stale_list.append(ws / "train_epoch_receipt.json")
+    if reason == "STOP_DEV_DEAD_FRONTIER":
+        stale_list.append(ws / "search_frontier_summary.json")
     for stale in stale_list:
         if stale.is_file():
             stale.unlink()
@@ -2904,16 +3010,18 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
             ws / "meta_mutation_proposal.json",
             ws / "meta_eval_receipt.json",
             ws / "propose_frontier_summary.json",
+            ws / "frontier_split_summary.json",
             ws / "expand_router_summary.json",
-            ws / "search_frontier_summary.json",
         ]
-        if early_stop_reason != "STOP_DEV_NO_REPAIR_GAIN":
+        if early_stop_reason != "STOP_DEV_DEAD_FRONTIER":
+            dev_stage_files.append(ws / "search_frontier_summary.json")
+        if early_stop_reason not in ("STOP_DEV_NO_REPAIR_GAIN", "STOP_DEV_DEAD_FRONTIER"):
             dev_stage_files.append(ws / "train_epoch_receipt.json")
         for df in dev_stage_files:
             if df.is_file():
                 try:
                     d_obj = json.loads(df.read_text(encoding="utf-8"))
-                    if df.name == "expand_router_summary.json":
+                    if df.name in ("frontier_split_summary.json", "expand_router_summary.json"):
                         gp = d_obj.get("goldilocks_prefilter") or {}
                         dev_gpu_secs_total += float(gp.get("elapsed_secs", 0.0))
                     else:
@@ -2927,13 +3035,6 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                     dev_gpu_secs_total += float(json.loads(kp.read_text(encoding="utf-8")).get("elapsed_secs", 0.0))
                 except Exception:  # noqa: BLE001
                     pass
-        split_sum_p = ws / "frontier_split_summary.json"
-        if split_sum_p.is_file():
-            try:
-                gp_d = json.loads(split_sum_p.read_text(encoding="utf-8")).get("goldilocks_prefilter") or {}
-                dev_gpu_secs_total += float(gp_d.get("elapsed_secs", 0.0) or 0.0)
-            except Exception:  # noqa: BLE001
-                pass
         dev_gpu_secs_total = round(dev_gpu_secs_total, 2)
 
     val_gpu_secs_total = round(
@@ -3139,7 +3240,8 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     if (
         not early_stop
         and (
-            os.environ.get("RSI_100X_V3", "0").strip() == "1"
+            os.environ.get("RSI_100X_V4", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V3", "0").strip() == "1"
             or os.environ.get("RSI_SHADOW_DONOR_POOL", "0").strip() == "1"
         )
         and eval_rcpt.get("new_adapters")

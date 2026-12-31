@@ -13,12 +13,15 @@ Strictly separates a read-only **Shadow DEV Skill Donor Pool** from Hard-Ratchet
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import argparse
 import json
 import math
 import os
 from pathlib import Path
 import re
-from typing import Any, Mapping, Sequence
+import shlex
+import subprocess
+from typing import Any, Callable, Mapping, Sequence
 
 from compositional_skill_lib import (
     extract_noble_structural_features,
@@ -29,7 +32,10 @@ SHADOW_DONOR_POOL_SCHEMA = "rsi-lab.shadow-donor-pool.v1"
 MAX_SHADOW_DONORS = 12
 SHADOW_MAX_TRUNC_RATE = 0.05
 SHADOW_MAX_P1 = 0.10
+DEFAULT_FORK_HOST = "brittonr@192.168.1.234"
+DEFAULT_SSH_PROXY_JUMP = "brittonr@100.91.82.77"
 
+_META_EPOCH_DIR_RE = re.compile(r"^meta_epoch_(\d+)$")
 _FORBIDDEN_DONOR_NAME_RE = re.compile(r"(?:lockbox|placebo)", re.IGNORECASE)
 _FORBIDDEN_DONOR_PATH_RE = re.compile(
     r"(?:^|[/._-])(?:eval|val(?!_v\d+(?:$|[/._-]))|lockbox|heldout|anchor|placebo)(?:$|[/._-])",
@@ -434,3 +440,421 @@ def compute_ranked_parent_cosines(
         }
         for ad_name, (sc, lx, st) in ranked[:limit]
     ]
+
+
+def _exact_one_sided_binomial_p(wins: int, losses: int) -> float:
+    """Exact one-sided sign-test p-value P(Binomial(wins + losses, 0.5) >= wins)."""
+    w = int(wins)
+    l = int(losses)
+    if w < 0 or l < 0:
+        return 1.0
+    n = w + l
+    if n <= 0 or w <= 0:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(w, n + 1))
+    return float(tail) / float(1 << n)
+
+
+def _read_jsonl_rows(path: Path) -> list[dict[str, Any]]:
+    """Read newline-delimited JSON objects from a DEV-only artifact file."""
+    rows: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            s = line.strip()
+            if not s:
+                continue
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                rows.append(obj)
+    return rows
+
+
+def _is_dev_early_stop(eval_rcpt: Mapping[str, Any], verdict: Mapping[str, Any]) -> bool:
+    """Return True if an epoch stopped early on DEV (`STOP_DEV_*`)."""
+    details = verdict.get("details")
+    detail_reason = details.get("early_stop_reason") if isinstance(details, Mapping) else None
+    candidates = (
+        eval_rcpt.get("early_stop_reason"),
+        eval_rcpt.get("pre_lockbox_hold_reason"),
+        verdict.get("early_stop_reason"),
+        verdict.get("hold_reason"),
+        detail_reason,
+    )
+    return any(isinstance(val, str) and val.startswith("STOP_DEV_") for val in candidates)
+
+
+def _extract_dev_slot_features_and_domain(
+    ep_dir: Path,
+    slot_ids: Sequence[Any],
+    dev_rows_all: Sequence[Mapping[str, Any]],
+    dev_by_tid: Mapping[str, Mapping[str, Any]],
+    dev_by_fid: Mapping[str, Mapping[str, Any]],
+) -> tuple[tuple[str, ...], str]:
+    """Extract DEV-only structural AST features and domain label strictly from slot SFT / frontier_dev.
+
+    NEVER inspects `winning_domains` or any VAL/EVAL/lockbox/anchor trajectory files.
+    """
+    slot_dev_rows: list[dict[str, Any]] = []
+    for raw_slot in slot_ids:
+        try:
+            slot_int = int(raw_slot)
+        except (TypeError, ValueError):
+            continue
+        if slot_int < 0:
+            continue
+        slot_file = ep_dir / f"sft_g_next_s{slot_int}.jsonl"
+        if slot_file.is_file():
+            slot_dev_rows.extend(_read_jsonl_rows(slot_file))
+
+    if not slot_dev_rows and dev_rows_all:
+        slot_dev_rows = [dict(r) for r in dev_rows_all[:24]]
+
+    blob_parts: list[str] = []
+    dom_counts: dict[str, int] = {}
+    for row in slot_dev_rows:
+        tid = str(row.get("task_id") or "").strip()
+        fid = str(row.get("family_id") or "").strip()
+        dev_ref = dev_by_tid.get(tid) or dev_by_fid.get(fid) or {}
+        prompt_text = str(row.get("prompt") or dev_ref.get("prompt") or "")
+        comp_text = str(row.get("completion") or row.get("code") or "")
+        blob_parts.append(prompt_text + "\n" + comp_text)
+
+        dom_val = str(row.get("domain") or dev_ref.get("domain") or "").strip()
+        if dom_val:
+            dom_counts[dom_val] = dom_counts.get(dom_val, 0) + 1
+
+    feats = tuple(sorted(extract_noble_structural_features("\n".join(blob_parts))))
+    if dom_counts:
+        dom_label = min(dom_counts.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+    else:
+        dom_label = "noble_v3"
+    return feats, dom_label
+
+
+def scan_historical_shadow_donors(
+    evidence_root: Path | str,
+    *,
+    max_epoch_num: int | None = None,
+    verify_remote_fn: Callable[[str], bool] | None = None,
+) -> tuple[list[ShadowDonorEntry], dict[str, Any]]:
+    """Pure-FCIS historical scanner seeding read-only DEV Shadow Donors from prior meta-epochs.
+
+    Scans `meta_epoch_*` directories strictly up to `max_epoch_num`, applies
+    `evaluate_shadow_donor_admission` on aggregate receipts, validates every adapter name and
+    full `remote_path` fail-closed, and extracts structural features & domain labels strictly
+    from DEV-only `sft_g_next_s{slot}.jsonl` (falling back to `frontier_dev.jsonl` only when
+    the slot SFT file does not exist).
+    """
+    root = Path(evidence_root)
+    epoch_dirs: list[tuple[int, Path]] = []
+    if root.is_dir():
+        for ep_dir in sorted(root.glob("meta_epoch_*")):
+            if not ep_dir.is_dir():
+                continue
+            match = _META_EPOCH_DIR_RE.match(ep_dir.name)
+            if not match:
+                continue
+            ep_num = int(match.group(1))
+            if max_epoch_num is not None and ep_num > int(max_epoch_num):
+                continue
+            epoch_dirs.append((ep_num, ep_dir))
+    epoch_dirs.sort(key=lambda item: (item[0], item[1].name))
+
+    scanned_epochs = 0
+    qualifying_epochs = 0
+    skipped_missing_remote = 0
+    rejected_forbidden = 0
+    rejected_gate_reasons: dict[str, int] = {}
+    raw_entries: list[ShadowDonorEntry] = []
+
+    for _ep_num, ep_dir in epoch_dirs:
+        scanned_epochs += 1
+        eval_rcpt_path = ep_dir / "epoch_eval_receipt.json"
+        verdict_path = ep_dir / "epoch_final_verdict.json"
+        if not eval_rcpt_path.is_file() or not verdict_path.is_file():
+            rejected_gate_reasons["SKIP_MISSING_RECEIPT"] = (
+                rejected_gate_reasons.get("SKIP_MISSING_RECEIPT", 0) + 1
+            )
+            continue
+
+        try:
+            eval_rcpt = json.loads(eval_rcpt_path.read_text(encoding="utf-8"))
+            verdict = json.loads(verdict_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            rejected_gate_reasons["SKIP_INVALID_RECEIPT"] = (
+                rejected_gate_reasons.get("SKIP_INVALID_RECEIPT", 0) + 1
+            )
+            continue
+        if not isinstance(eval_rcpt, Mapping) or not isinstance(verdict, Mapping):
+            rejected_gate_reasons["SKIP_INVALID_RECEIPT"] = (
+                rejected_gate_reasons.get("SKIP_INVALID_RECEIPT", 0) + 1
+            )
+            continue
+
+        if _is_dev_early_stop(eval_rcpt, verdict):
+            rejected_gate_reasons["SKIP_EARLY_STOP_DEV"] = (
+                rejected_gate_reasons.get("SKIP_EARLY_STOP_DEV", 0) + 1
+            )
+            continue
+
+        contrasts = eval_rcpt.get("contrasts")
+        vs_parent = contrasts.get("vs_parent") if isinstance(contrasts, Mapping) else None
+        if not isinstance(vs_parent, Mapping):
+            vs_parent = {}
+        vs_parent_wins = int(vs_parent.get("wins", 0))
+        vs_parent_losses = int(vs_parent.get("losses", 0))
+
+        verdict_details = verdict.get("details")
+        p_values = verdict_details.get("p_values") if isinstance(verdict_details, Mapping) else None
+        raw_p1 = p_values.get("vs_parent") if isinstance(p_values, Mapping) else None
+        if raw_p1 is None:
+            vs_parent_p1 = _exact_one_sided_binomial_p(vs_parent_wins, vs_parent_losses)
+        else:
+            vs_parent_p1 = float(raw_p1)
+
+        anchor_results = eval_rcpt.get("anchor_results") or []
+        anchor_losses = sum(
+            int(a.get("paired_losses", 0))
+            for a in anchor_results
+            if isinstance(a, Mapping)
+        )
+        max_trunc_rate = float(eval_rcpt.get("max_trunc_rate", 0.0))
+
+        admitted, gate_reason = evaluate_shadow_donor_admission(
+            vs_parent_wins=vs_parent_wins,
+            vs_parent_losses=vs_parent_losses,
+            vs_parent_p1=vs_parent_p1,
+            anchor_losses=anchor_losses,
+            max_trunc_rate=max_trunc_rate,
+        )
+        if not admitted:
+            rejected_gate_reasons[gate_reason] = rejected_gate_reasons.get(gate_reason, 0) + 1
+            continue
+
+        qualifying_epochs += 1
+        dev_path = ep_dir / "frontier_dev.jsonl"
+        dev_rows_all = _read_jsonl_rows(dev_path) if dev_path.is_file() else []
+        dev_by_tid = {
+            str(r.get("task_id", "")).strip(): r
+            for r in dev_rows_all
+            if str(r.get("task_id", "")).strip()
+        }
+        dev_by_fid = {
+            str(r.get("family_id", "")).strip(): r
+            for r in dev_rows_all
+            if str(r.get("family_id", "")).strip()
+        }
+
+        for nad in eval_rcpt.get("new_adapters") or []:
+            if not isinstance(nad, Mapping):
+                continue
+            try:
+                ad_name = validate_donor_adapter_name(str(nad.get("adapter_name") or ""))
+                rem_path = validate_donor_remote_path(
+                    str(nad.get("remote_path") or ""),
+                    adapter_name=ad_name,
+                )
+            except ShadowDonorPoolError:
+                rejected_forbidden += 1
+                continue
+
+            if verify_remote_fn is not None and not bool(verify_remote_fn(rem_path)):
+                skipped_missing_remote += 1
+                continue
+
+            slot_ids = list(nad.get("slot_ids") or [])
+            feats, dom_label = _extract_dev_slot_features_and_domain(
+                ep_dir,
+                slot_ids,
+                dev_rows_all,
+                dev_by_tid,
+                dev_by_fid,
+            )
+            raw_entries.append(
+                ShadowDonorEntry(
+                    adapter_name=ad_name,
+                    remote_path=rem_path,
+                    source_epoch=ep_dir.name,
+                    domain=dom_label,
+                    vs_parent_wins=vs_parent_wins,
+                    vs_parent_losses=vs_parent_losses,
+                    vs_parent_p1=round(float(vs_parent_p1), 6),
+                    anchor_losses=anchor_losses,
+                    weights_sha256=str(nad.get("weights_sha256") or "").strip(),
+                    structural_features=feats,
+                )
+            )
+
+    deduped_entries = _dedup_and_cap_entries(raw_entries, max_entries=MAX_SHADOW_DONORS)
+    donors_summary = [
+        {
+            "adapter_name": entry.adapter_name,
+            "source_epoch": entry.source_epoch,
+            "domain": entry.domain,
+            "vs_parent_wins": entry.vs_parent_wins,
+            "vs_parent_losses": entry.vs_parent_losses,
+            "vs_parent_p1": entry.vs_parent_p1,
+            "anchor_losses": entry.anchor_losses,
+            "weights_sha256": entry.weights_sha256,
+            "structural_features": list(entry.structural_features),
+        }
+        for entry in deduped_entries
+    ]
+    audit_summary: dict[str, Any] = {
+        "scanned_epochs": scanned_epochs,
+        "qualifying_epochs": qualifying_epochs,
+        "admitted_count": len(deduped_entries),
+        "skipped_missing_remote": skipped_missing_remote,
+        "rejected_forbidden": rejected_forbidden,
+        "rejected_gate_reasons": dict(sorted(rejected_gate_reasons.items())),
+        "donors": donors_summary,
+    }
+    return deduped_entries, audit_summary
+
+
+def build_batched_remote_check_command(remote_paths: Sequence[str]) -> str:
+    """Build a single POSIX shell command checking `adapter_model.safetensors` for every path."""
+    checks = [
+        f"if [ -f {shlex.quote(str(p).rstrip('/') + '/adapter_model.safetensors')} ]; "
+        f"then echo OK:{idx}; else echo MISS:{idx}; fi"
+        for idx, p in enumerate(remote_paths)
+    ]
+    return "; ".join(checks)
+
+
+def batch_verify_remote_adapters(
+    remote_paths: Sequence[str],
+    *,
+    host: str | None = None,
+    proxy_jump: str | None = None,
+    timeout: int = 60,
+) -> dict[str, bool]:
+    """Verify `adapter_model.safetensors` existence for all candidate paths in ONE SSH round-trip."""
+    unique_paths = list(dict.fromkeys(str(p).strip() for p in remote_paths if str(p).strip()))
+    if not unique_paths:
+        return {}
+    target_host = (
+        host if host is not None else os.environ.get("RSI_FORK_HOST", DEFAULT_FORK_HOST)
+    ).strip()
+    jump_raw = (
+        proxy_jump
+        if proxy_jump is not None
+        else os.environ.get("RSI_SSH_PROXY_JUMP", DEFAULT_SSH_PROXY_JUMP)
+    )
+    jump = str(jump_raw or "").strip()
+    cmd_str = build_batched_remote_check_command(unique_paths)
+    ssh_cmd = [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=10",
+    ]
+    if jump:
+        ssh_cmd.extend(["-J", jump])
+    ssh_cmd.extend([target_host, cmd_str])
+
+    proc = subprocess.run(
+        ssh_cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise ShadowDonorPoolError(
+            "E_SHADOW_DONOR_SSH_CHECK",
+            f"Batched Spark-2 adapter verification failed (rc={proc.returncode}): "
+            f"{proc.stderr.strip()[-500:]}",
+        )
+    ok_idxs = {
+        int(line.split(":", 1)[1])
+        for line in proc.stdout.splitlines()
+        if line.startswith("OK:") and line.split(":", 1)[1].isdigit()
+    }
+    return {path: (idx in ok_idxs) for idx, path in enumerate(unique_paths)}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint for seeding the read-only Shadow DEV Skill Donor Pool."""
+    parser = argparse.ArgumentParser(
+        prog="shadow_donor_pool",
+        description="Read-only historical Shadow DEV Skill Donor Pool utilities.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    seed_p = sub.add_parser(
+        "seed",
+        help="Scan historical meta_epoch_* receipts and seed shadow_donor_pool.json.",
+    )
+    seed_p.add_argument(
+        "--evidence-root",
+        required=True,
+        help="Directory containing historical meta_epoch_* directories.",
+    )
+    seed_p.add_argument(
+        "--pool-path",
+        default=None,
+        help="Target shadow_donor_pool.json path (default: <evidence-root>/shadow_donor_pool.json).",
+    )
+    seed_p.add_argument(
+        "--max-epoch",
+        type=int,
+        default=None,
+        help="Maximum meta_epoch number to scan (inclusive).",
+    )
+    seed_p.add_argument(
+        "--check-spark2",
+        action="store_true",
+        help="Verify candidate adapter_model.safetensors existence on Spark-2 in one batched SSH call.",
+    )
+    seed_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Scan and print audit summary without writing shadow_donor_pool.json.",
+    )
+
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.command == "seed":
+        evidence_root = Path(args.evidence_root)
+        pool_path = (
+            Path(args.pool_path)
+            if args.pool_path
+            else evidence_root / "shadow_donor_pool.json"
+        )
+        verify_fn: Callable[[str], bool] | None = None
+        if bool(args.check_spark2):
+            candidate_paths: list[str] = []
+
+            def _collect_candidate(rem_path: str) -> bool:
+                candidate_paths.append(rem_path)
+                return True
+
+            scan_historical_shadow_donors(
+                evidence_root,
+                max_epoch_num=args.max_epoch,
+                verify_remote_fn=_collect_candidate,
+            )
+            remote_status = batch_verify_remote_adapters(candidate_paths)
+            verify_fn = lambda rem_path: remote_status.get(rem_path, False)
+
+        entries, audit_summary = scan_historical_shadow_donors(
+            evidence_root,
+            max_epoch_num=args.max_epoch,
+            verify_remote_fn=verify_fn,
+        )
+        wrote_pool = False
+        if not bool(args.dry_run):
+            save_shadow_donor_pool(pool_path, entries)
+            wrote_pool = True
+
+        output = dict(audit_summary)
+        output["dry_run"] = bool(args.dry_run)
+        output["checked_spark2"] = bool(args.check_spark2)
+        output["wrote_pool"] = wrote_pool
+        print(json.dumps(output, indent=2, sort_keys=True))
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -25,7 +25,7 @@ from pathlib import Path
 import random
 import re
 import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 
 class RoutedSkillTrainError(RuntimeError):
@@ -315,6 +315,8 @@ TRAINER_CAPABILITIES: tuple[str, ...] = (
     "svd_init_adapter_blend",
     "logit_margin_probe_in_vram",
     "weight_surgery_margin_sweep",
+    "batched_logit_margin_probe",
+    "antipattern_early_prune_surgery",
 )
 
 CANONICAL_NOBLE_ANTIPATTERN_PROBES: tuple[tuple[str, str, str, str], ...] = (
@@ -607,7 +609,7 @@ def select_best_weight_surgery_candidate(
             ),
         )
         return best_name, best_summ, "selected_highest_margin_non_poisoned"
-    _, best_name, best_summ = max(
+    _, (best_name, best_summ) = max(
         enumerate(candidate_summaries),
         key=lambda item: (
             -int(item[1][1].antipattern_inflations),
@@ -617,6 +619,205 @@ def select_best_weight_surgery_candidate(
         ),
     )
     return best_name, best_summ, "all_candidates_poisoned_fallback"
+
+
+def compute_batched_completion_mean_logprobs(
+    logits_b_t_v: Any,
+    input_ids_b_t: Any,
+    seq_lens: Sequence[int],
+    prompt_lens: Sequence[int],
+    *,
+    empty_fallback: float = -100.0,
+) -> list[float]:
+    """Compute exact per-sequence mean completion log-prob from right-padded batched logits.
+
+    Slices strictly over real completion positions `[max(0, plen - 1) .. seq_len - 2]` predicting
+    target tokens `[max(0, plen - 1) + 1 .. seq_len - 1]`, matching `_seq_logprobs` bit-for-bit
+    while ignoring all right-padding positions `>= seq_len`. Supports both PyTorch tensors and
+    NumPy arrays so unit tests run identically without a GPU.
+    """
+    batch_n = len(seq_lens)
+    if len(prompt_lens) != batch_n:
+        raise ValueError(f"seq_lens ({batch_n}) and prompt_lens ({len(prompt_lens)}) length mismatch")
+    if batch_n == 0:
+        return []
+
+    if hasattr(logits_b_t_v, "detach") and hasattr(logits_b_t_v, "device"):
+        import torch.nn.functional as F
+
+        if int(logits_b_t_v.ndim) != 3:
+            raise ValueError(f"Expected 3D logits (B, T, V), got shape {tuple(logits_b_t_v.shape)}")
+        if int(input_ids_b_t.ndim) != 2:
+            raise ValueError(f"Expected 2D input_ids (B, T), got shape {tuple(input_ids_b_t.shape)}")
+        if int(logits_b_t_v.shape[0]) != batch_n or int(input_ids_b_t.shape[0]) != batch_n:
+            raise ValueError(
+                f"Batch size mismatch: seq_lens={batch_n}, logits={int(logits_b_t_v.shape[0])}, "
+                f"input_ids={int(input_ids_b_t.shape[0])}"
+            )
+        max_t = min(int(logits_b_t_v.shape[1]), int(input_ids_b_t.shape[1]))
+        out: list[float] = []
+        chunk_sz = 256
+        for i in range(batch_n):
+            s_len = min(int(seq_lens[i]), max_t)
+            p_len = int(prompt_lens[i])
+            start_idx = max(0, p_len - 1)
+            if s_len - 1 <= start_idx:
+                out.append(float(empty_fallback))
+                continue
+            comp_logits = logits_b_t_v[i, start_idx : s_len - 1, :]
+            comp_targets = input_ids_b_t[i, start_idx + 1 : s_len].long()
+            t_len = int(comp_targets.shape[0])
+            lp_sum = 0.0
+            for s in range(0, t_len, chunk_sz):
+                e = min(t_len, s + chunk_sz)
+                c_logits = comp_logits[s:e, :].float()
+                c_targs = comp_targets[s:e]
+                lp_sum -= float(F.cross_entropy(c_logits, c_targs, reduction="sum").detach().cpu().item())
+            out.append(lp_sum / float(t_len))
+        return out
+
+    import numpy as np
+
+    logits_np = np.asarray(logits_b_t_v, dtype=np.float32)
+    ids_np = np.asarray(input_ids_b_t, dtype=np.int64)
+    if logits_np.ndim != 3:
+        raise ValueError(f"Expected 3D logits (B, T, V), got shape {logits_np.shape}")
+    if ids_np.ndim != 2:
+        raise ValueError(f"Expected 2D input_ids (B, T), got shape {ids_np.shape}")
+    if logits_np.shape[0] != batch_n or ids_np.shape[0] != batch_n:
+        raise ValueError(
+            f"Batch size mismatch: seq_lens={batch_n}, logits={logits_np.shape[0]}, input_ids={ids_np.shape[0]}"
+        )
+    max_t = min(int(logits_np.shape[1]), int(ids_np.shape[1]))
+    out = []
+    for i in range(batch_n):
+        s_len = min(int(seq_lens[i]), max_t)
+        p_len = int(prompt_lens[i])
+        start_idx = max(0, p_len - 1)
+        if s_len - 1 <= start_idx:
+            out.append(float(empty_fallback))
+            continue
+        row_logits = logits_np[i, start_idx : s_len - 1, :]
+        row_targets = ids_np[i, start_idx + 1 : s_len]
+        max_l = np.max(row_logits, axis=-1, keepdims=True)
+        shifted = row_logits - max_l
+        lse = max_l[:, 0] + np.log(np.sum(np.exp(shifted), axis=-1))
+        chosen = row_logits[np.arange(row_targets.shape[0]), row_targets]
+        token_lps = chosen - lse
+        out.append(float(np.mean(token_lps)))
+    return out
+
+
+@dataclass(frozen=True)
+class SurgerySweepResult:
+    best_name: str
+    best_summary: Any
+    selection_reason: str
+    candidate_results: tuple[tuple[str, Any, bool], ...]
+    all_early_pruned_fallback: bool
+
+
+def _unique_probe_pair_keys(pairs: Sequence[Any]) -> list[tuple[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    keys: list[tuple[str, str]] = []
+    for pr in pairs:
+        for key in ((pr.prompt, pr.good_completion), (pr.prompt, pr.bad_completion)):
+            if key not in seen:
+                seen.add(key)
+                keys.append(key)
+    return keys
+
+
+def evaluate_surgery_candidates_antipattern_first(
+    candidate_names: Sequence[str],
+    valid_pairs: Sequence[Any],
+    parent_scores: Mapping[tuple[str, str], float],
+    score_candidate_keys: Callable[[str, Sequence[tuple[str, str]]], Mapping[tuple[str, str], float]],
+    *,
+    min_mean_delta_margin: float = 0.02,
+    max_antipattern_logp_shift: float = 0.15,
+) -> SurgerySweepResult:
+    """Pure FCIS antipattern-first early-prune surgery evaluator.
+
+    Scores tiny `anti_pairs` first for each candidate; any candidate inflating an antipattern
+    (`c_bad - p_bad > max_antipattern_logp_shift`) is marked `early_pruned=True` and SKIPS
+    scoring the expensive long `task_pairs`. Only if ALL candidates are early-pruned does it
+    score `task_pairs` on the minimum-inflation fallback candidate(s) so
+    `select_best_weight_surgery_candidate` has valid task margins.
+    """
+    from logit_margin_probe import evaluate_logit_margin_probe
+
+    if not candidate_names:
+        raise RoutedSkillTrainError("E_SURGERY_EMPTY_CANDIDATES", "No weight surgery candidates to evaluate")
+    if not valid_pairs:
+        raise RoutedSkillTrainError("E_SURGERY_EMPTY_PAIRS", "No valid DEV probe pairs to evaluate")
+
+    anti_pairs = [pr for pr in valid_pairs if pr.is_antipattern]
+    task_pairs = [pr for pr in valid_pairs if not pr.is_antipattern]
+    anti_keys = _unique_probe_pair_keys(anti_pairs)
+    anti_key_set = set(anti_keys)
+    task_keys = [k for k in _unique_probe_pair_keys(task_pairs) if k not in anti_key_set]
+
+    def _eval_pairs(pairs_subset: Sequence[Any], child_scores: Mapping[tuple[str, str], float]) -> Any:
+        return evaluate_logit_margin_probe(
+            pairs_subset,
+            parent_model="parent",
+            child_model="child",
+            score_completion_mean_logp=lambda m, p, c: (
+                float(parent_scores[(p, c)]) if m == "parent" else float(child_scores[(p, c)])
+            ),
+            min_mean_delta_margin=min_mean_delta_margin,
+            max_antipattern_logp_shift=max_antipattern_logp_shift,
+        )
+
+    cand_summaries: list[tuple[str, Any, bool]] = []
+    anti_scores_cache: dict[str, dict[tuple[str, str], float]] = {}
+
+    for cname in candidate_names:
+        child_scores: dict[tuple[str, str], float] = {}
+        anti_inflations = 0
+        if anti_keys:
+            child_scores.update(score_candidate_keys(cname, anti_keys))
+            for pr in anti_pairs:
+                p_bad = float(parent_scores[(pr.prompt, pr.bad_completion)])
+                c_bad = float(child_scores[(pr.prompt, pr.bad_completion)])
+                if (c_bad - p_bad) > max_antipattern_logp_shift:
+                    anti_inflations += 1
+        if anti_inflations > 0 and task_pairs:
+            anti_scores_cache[cname] = child_scores
+            anti_summ = _eval_pairs(anti_pairs, child_scores)
+            cand_summaries.append((cname, anti_summ, True))
+        else:
+            if task_keys:
+                child_scores.update(score_candidate_keys(cname, task_keys))
+            full_summ = _eval_pairs(valid_pairs, child_scores)
+            cand_summaries.append((cname, full_summ, False))
+
+    all_early_pruned_fallback = bool(cand_summaries) and all(ep for _, _, ep in cand_summaries)
+    if all_early_pruned_fallback:
+        min_infl = min(int(summ.antipattern_inflations) for _, summ, _ in cand_summaries)
+        updated: list[tuple[str, Any, bool]] = []
+        for cname, summ, ep in cand_summaries:
+            if int(summ.antipattern_inflations) == min_infl:
+                child_scores = dict(anti_scores_cache[cname])
+                if task_keys:
+                    child_scores.update(score_candidate_keys(cname, task_keys))
+                full_summ = _eval_pairs(valid_pairs, child_scores)
+                updated.append((cname, full_summ, False))
+            else:
+                updated.append((cname, summ, ep))
+        cand_summaries = updated
+
+    best_name, best_summary, sel_reason = select_best_weight_surgery_candidate(
+        [(cname, summ) for cname, summ, _ in cand_summaries]
+    )
+    return SurgerySweepResult(
+        best_name=best_name,
+        best_summary=best_summary,
+        selection_reason=sel_reason,
+        candidate_results=tuple(cand_summaries),
+        all_early_pruned_fallback=all_early_pruned_fallback,
+    )
 
 
 def compute_pre_eval_gate_verdict(
@@ -901,6 +1102,100 @@ class _ResidentTrainerSession:
             return self._chunked_ce_from_hidden(comp_hidden, comp_targets)
         return self._seq_logprobs_full(input_ids, comp_start)
 
+    def _resolve_pad_token_id(self) -> int:
+        pad_id = getattr(self.tokenizer, "pad_token_id", None)
+        if pad_id is None:
+            pad_id = getattr(self.tokenizer, "eos_token_id", None)
+        if isinstance(pad_id, (list, tuple)):
+            pad_id = pad_id[0] if pad_id else 0
+        return int(pad_id) if pad_id is not None else 0
+
+    def _seq_logprobs_single_mean(self, input_ids_cpu: Any, comp_start: int) -> float:
+        lp_v = self._seq_logprobs(input_ids_cpu.to(self.model.device), comp_start)
+        return float(lp_v.mean().cpu().item()) if lp_v.numel() > 0 else -100.0
+
+    def _score_batch_chunk(
+        self,
+        chunk: Sequence[tuple[int, Any, int, int]],
+        pad_id: int,
+    ) -> list[float]:
+        torch = self._torch
+        seq_lens = [rec[2] for rec in chunk]
+        prompt_lens = [rec[3] for rec in chunk]
+        max_len = max(seq_lens)
+        first_dtype = chunk[0][1].dtype
+        dev = self.model.device
+        padded_ids = torch.full((len(chunk), max_len), pad_id, dtype=first_dtype, device=dev)
+        attn_mask = torch.zeros((len(chunk), max_len), dtype=torch.long, device=dev)
+        for bi, (_oi, ids_cpu, slen, _plen) in enumerate(chunk):
+            padded_ids[bi, :slen] = ids_cpu.reshape(-1).to(dev)
+            attn_mask[bi, :slen] = 1
+
+        if self._use_chunked_backbone:
+            bb_out = self.backbone(input_ids=padded_ids, attention_mask=attn_mask, use_cache=False)
+            hidden = bb_out.last_hidden_state if hasattr(bb_out, "last_hidden_state") else bb_out[0]
+            chunk_scores: list[float] = []
+            for bi, (_oi, _ids_cpu, slen, plen) in enumerate(chunk):
+                start_idx = max(0, plen - 1)
+                if slen - 1 <= start_idx:
+                    chunk_scores.append(-100.0)
+                    continue
+                comp_hidden = hidden[bi : bi + 1, start_idx : slen - 1, :]
+                comp_targets = padded_ids[bi : bi + 1, start_idx + 1 : slen]
+                lp_v = self._chunked_ce_from_hidden(comp_hidden, comp_targets)
+                chunk_scores.append(float(lp_v.mean().cpu().item()) if lp_v.numel() > 0 else -100.0)
+            return chunk_scores
+
+        out = self.model(input_ids=padded_ids, attention_mask=attn_mask, use_cache=False)
+        return compute_batched_completion_mean_logprobs(out.logits, padded_ids, seq_lens, prompt_lens)
+
+    def _seq_logprobs_batch(
+        self,
+        items: Sequence[tuple[Any, int]],
+        *,
+        batch_size: int = 4,
+    ) -> list[float]:
+        """Right-padded batched mean completion log-prob scoring with clean sequential fallback."""
+        n = len(items)
+        if n == 0:
+            return []
+        torch = self._torch
+        eff_bs = max(1, int(batch_size))
+        with torch.no_grad():
+            if eff_bs <= 1 or n == 1:
+                return [self._seq_logprobs_single_mean(ids_cpu, plen) for ids_cpu, plen in items]
+
+            pad_id = self._resolve_pad_token_id()
+            indexed = [
+                (orig_idx, ids_cpu, int(ids_cpu.reshape(-1).shape[0]), int(plen))
+                for orig_idx, (ids_cpu, plen) in enumerate(items)
+            ]
+            indexed.sort(key=lambda rec: rec[2])
+            results: list[float] = [-100.0] * n
+
+            for start in range(0, n, eff_bs):
+                chunk = indexed[start : start + eff_bs]
+                if len(chunk) == 1:
+                    orig_idx, ids_cpu, _slen, plen = chunk[0]
+                    results[orig_idx] = self._seq_logprobs_single_mean(ids_cpu, plen)
+                    continue
+                try:
+                    chunk_scores = self._score_batch_chunk(chunk, pad_id)
+                    for (orig_idx, _ids_cpu, _slen, _plen), score in zip(chunk, chunk_scores):
+                        results[orig_idx] = float(score)
+                except RuntimeError as exc:
+                    max_len = max(rec[2] for rec in chunk)
+                    print(
+                        f"[routed_skill_trainer] batched probe forward fallback to sequential "
+                        f"(chunk={len(chunk)}, max_len={max_len}): {exc}",
+                        flush=True,
+                    )
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    for orig_idx, ids_cpu, _slen, plen in chunk:
+                        results[orig_idx] = self._seq_logprobs_single_mean(ids_cpu, plen)
+            return results
+
     def _load_init_adapter(self, init_dir: Path) -> None:
         sd = self._load_file(str(init_dir / "adapter_model.safetensors"), device="cpu")
         loaded = 0
@@ -1064,7 +1359,8 @@ class _ResidentTrainerSession:
         strict_weak_kill = bool(manifest.get("strict_weak_kill", False))
         probe_min_mean_delta_margin = float(manifest.get("probe_min_mean_delta_margin", 0.02))
         probe_max_antipattern_logp_shift = float(manifest.get("probe_max_antipattern_logp_shift", 0.15))
-        probe_max_pairs = int(manifest.get("probe_max_pairs", 6))
+        probe_max_pairs = max(1, min(8, int(manifest.get("probe_max_pairs", 6))))
+        probe_batch_size = max(1, int(manifest.get("probe_batch_size", 1)))
         jobs: list[dict[str, Any]] = list(manifest["jobs"])
 
         t_run = time.perf_counter()
@@ -1487,25 +1783,39 @@ class _ResidentTrainerSession:
                     trained_sd_snapshot: dict[str, Any] | None = (
                         self._snapshot_lora_state_np() if (weight_surgery_sweep or has_nonzero_init) else None
                     )
-                    with torch.no_grad():
-                        def _score_tok_map() -> dict[tuple[str, str], float]:
-                            out_scores: dict[tuple[str, str], float] = {}
-                            for tk_key, (t_ids_cpu, t_plen) in tok_map.items():
-                                lp_v = self._seq_logprobs(t_ids_cpu.to(self.model.device), t_plen)
-                                out_scores[tk_key] = float(lp_v.mean().cpu().item()) if lp_v.numel() > 0 else -100.0
-                            return out_scores
+                    anti_pairs = [pr for pr in valid_pairs if pr.is_antipattern]
+                    task_pairs = [pr for pr in valid_pairs if not pr.is_antipattern]
+                    anti_tok_keys = _unique_probe_pair_keys(anti_pairs)
+                    anti_tok_key_set = set(anti_tok_keys)
+                    task_tok_keys = [k for k in _unique_probe_pair_keys(task_pairs) if k not in anti_tok_key_set]
 
-                        # Score parent ONCE (loaded init LoRA if warm-started, else base model with LoRA disabled)
+                    with torch.no_grad():
+                        def _score_tok_keys(keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], float]:
+                            if not keys:
+                                return {}
+                            items = [tok_map[k] for k in keys]
+                            scores = self._seq_logprobs_batch(items, batch_size=probe_batch_size)
+                            return {k: sc for k, sc in zip(keys, scores)}
+
+                        # Score parent ONCE using batched scoring (loaded init LoRA if warm-started, else base model)
                         if has_nonzero_init and init_sd_snapshot is not None:
                             self._restore_lora_state_np(init_sd_snapshot)
                             self._set_lora_enabled(True)
                         else:
                             self._set_lora_enabled(False)
-                        parent_scores = _score_tok_map()
+                        parent_scores: dict[tuple[str, str], float] = {}
+                        if anti_tok_keys:
+                            parent_scores.update(_score_tok_keys(anti_tok_keys))
+                        if task_tok_keys:
+                            parent_scores.update(_score_tok_keys(task_tok_keys))
 
                         def _eval_current_child() -> Any:
                             self._set_lora_enabled(True)
-                            child_scores = _score_tok_map()
+                            child_scores: dict[tuple[str, str], float] = {}
+                            if anti_tok_keys:
+                                child_scores.update(_score_tok_keys(anti_tok_keys))
+                            if task_tok_keys:
+                                child_scores.update(_score_tok_keys(task_tok_keys))
                             return evaluate_logit_margin_probe(
                                 valid_pairs,
                                 parent_model="parent",
@@ -1528,21 +1838,50 @@ class _ResidentTrainerSession:
                                 metrics_out=cand_spectral_metrics,
                             )
                             cand_map = {cname: csd for cname, csd in candidates}
-                            cand_results: list[tuple[str, Any]] = []
-                            for cname, csd in candidates:
-                                self._restore_lora_state_np(csd)
-                                cand_results.append((cname, _eval_current_child()))
-                            best_name, best_summary, sel_reason = select_best_weight_surgery_candidate(cand_results)
+                            cand_names = [cname for cname, _ in candidates]
+                            active_cand: list[str | None] = [None]
+
+                            def _score_cand_keys(
+                                cname: str,
+                                keys: Sequence[tuple[str, str]],
+                            ) -> dict[tuple[str, str], float]:
+                                if active_cand[0] != cname:
+                                    self._restore_lora_state_np(cand_map[cname])
+                                    self._set_lora_enabled(True)
+                                    active_cand[0] = cname
+                                return _score_tok_keys(keys)
+
+                            sweep_res = evaluate_surgery_candidates_antipattern_first(
+                                cand_names,
+                                valid_pairs,
+                                parent_scores,
+                                _score_cand_keys,
+                                min_mean_delta_margin=probe_min_mean_delta_margin,
+                                max_antipattern_logp_shift=probe_max_antipattern_logp_shift,
+                            )
+                            best_name = sweep_res.best_name
+                            best_summary = sweep_res.best_summary
+                            sel_reason = sweep_res.selection_reason
                             # Restore winning surgery candidate into self.wrappers BEFORE _export_state_bf16()!
-                            self._restore_lora_state_np(cand_map[best_name])
+                            if active_cand[0] != best_name:
+                                self._restore_lora_state_np(cand_map[best_name])
                             self._set_lora_enabled(True)
                             sweep_secs = round(time.perf_counter() - t_sweep, 3)
-                            raw_summ = next((s for n, s in cand_results if n == "raw_trained"), best_summary)
+                            raw_summ, raw_ep = next(
+                                ((s, ep) for n, s, ep in sweep_res.candidate_results if n == "raw_trained"),
+                                (best_summary, False),
+                            )
                             weight_surgery_sweep_info = {
                                 "selected_candidate": best_name,
                                 "selection_reason": sel_reason,
-                                "raw_trained_delta_margin": raw_summ.mean_delta_margin,
+                                "raw_trained_delta_margin": None if raw_ep else raw_summ.mean_delta_margin,
+                                "raw_trained_pair_count": raw_summ.pair_count,
+                                "raw_trained_early_pruned": raw_ep,
                                 "selected_delta_margin": best_summary.mean_delta_margin,
+                                "probe_batch_size": probe_batch_size,
+                                "probe_max_pairs": probe_max_pairs,
+                                "early_pruned_count": sum(1 for _, _, ep in sweep_res.candidate_results if ep),
+                                "all_early_pruned_fallback": sweep_res.all_early_pruned_fallback,
                                 "elapsed_secs": sweep_secs,
                                 "candidates": [
                                     {
@@ -1551,9 +1890,10 @@ class _ResidentTrainerSession:
                                         "mean_delta_margin": s.mean_delta_margin,
                                         "improved_pairs": s.improved_pairs,
                                         "antipattern_inflations": s.antipattern_inflations,
+                                        "early_pruned": ep,
                                         "spectral_metrics": cand_spectral_metrics.get(n, {}),
                                     }
-                                    for n, s in cand_results
+                                    for n, s, ep in sweep_res.candidate_results
                                 ],
                             }
                             probe_summary = best_summary
@@ -1593,6 +1933,8 @@ class _ResidentTrainerSession:
                         "improved_pairs": probe_summary.improved_pairs,
                         "antipattern_inflations": probe_summary.antipattern_inflations,
                         "pair_count": probe_summary.pair_count,
+                        "probe_batch_size": probe_batch_size,
+                        "probe_max_pairs": probe_max_pairs,
                         "elapsed_secs": probe_secs,
                     }
                     del trained_sd_snapshot

@@ -52,8 +52,11 @@ _STREAM_EVAL_LOCK = threading.Lock()
 
 
 def _is_meta_failure_targeted_enabled() -> bool:
-    """Return True iff `RSI_100X_V3=1` or `RSI_META_FAILURE_TARGETED=1` / `RSI_META_UNSOLVED_SCREEN=1`."""
-    v3_on = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+    """Return True iff `RSI_100X_V4=1` / `RSI_100X_V3=1` or `RSI_META_FAILURE_TARGETED=1` / `RSI_META_UNSOLVED_SCREEN=1`."""
+    v3_on = (
+        os.environ.get("RSI_100X_V3", "0").strip() == "1"
+        or os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    )
     default_v = "1" if v3_on else "0"
     ft_raw = os.environ.get("RSI_META_FAILURE_TARGETED")
     us_raw = os.environ.get("RSI_META_UNSOLVED_SCREEN")
@@ -692,7 +695,10 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         want_cands = max(1, int(args.meta_candidates))
         _mode_100x_meta = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
         _mode_100x_v2_meta = os.environ.get("RSI_100X_V2", "0").strip() == "1"
-        _mode_100x_v3_meta = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+        _mode_100x_v3_meta = (
+            os.environ.get("RSI_100X_V3", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V4", "0").strip() == "1"
+        )
         _use_multi_axis = (
             os.environ.get(
                 "RSI_META_MULTI_AXIS",
@@ -919,6 +925,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
             if not screen_peer_ep and (
                 os.environ.get("RSI_100X_V2", "0").strip() == "1"
                 or os.environ.get("RSI_100X_V3", "0").strip() == "1"
+                or os.environ.get("RSI_100X_V4", "0").strip() == "1"
             ):
                 screen_peer_ep = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
             selected_idx, screening_rows = _screen_meta_candidates_on_dev(
@@ -1382,7 +1389,10 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         cand_sb = mrc.MetaProgramSandbox(cand_src)
         epoch_seed = 2028980001 + (len(st.history) + 1) * 1009
         _mode_100x_v2_ev = os.environ.get("RSI_100X_V2", "0").strip() == "1"
-        _mode_100x_v3_ev = os.environ.get("RSI_100X_V3", "0").strip() == "1"
+        _mode_100x_v3_ev = (
+            os.environ.get("RSI_100X_V3", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V4", "0").strip() == "1"
+        )
         _use_hard_miss_bench = (
             os.environ.get("RSI_META_HARD_MISS_BENCH", "1" if (_mode_100x_v2_ev or _mode_100x_v3_ev) else "0").strip() == "1"
         )

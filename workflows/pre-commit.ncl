@@ -9,7 +9,7 @@
 #   - `*.nssa`                               -> `noble guard-nssa --stdin --file <rel> --fastvc` (when `noble` is installed)
 #   - `docs/architecture.mneme`, `.cairn/**` -> `cairn validate --mneme-check` + `.cairn/claim-units.ncl` Nickel check
 #   - `docs/vault/*.adoc`, `AGENTS.md`       -> `AGENTS.md` 22 KB size-cap/mandate check + Mneme vault AsciiDoc hygiene
-#   - `tools/nemotron-rsi/*.py`              -> shift-left Python syntax/compile gate on staged blobs
+#   - `tools/nemotron-rsi/*.py`              -> shift-left Python compile + AST undefined-name (`NameError`) gate on staged blobs
 #
 # Validate:  lattice import --check workflows/pre-commit.ncl
 # Lint:      lattice lint --strict workflows/pre-commit.ncl
@@ -178,9 +178,9 @@ let merge_settled = 20 in
   {
     meta = {
       name = "rsi-lab-pre-commit",
-      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: hygiene shield, Rust vein pre-commit + fail-closed Octet guard, optional staged-blob .nssa FastVC guard, Cairn + Mneme architecture contract validation, AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene, and shift-left Python syntax/compile gate for tools/nemotron-rsi/*.py.",
+      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: hygiene shield, Rust vein pre-commit + fail-closed Octet guard, optional staged-blob .nssa FastVC guard, Cairn + Mneme architecture contract validation, AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene, and shift-left Python compile + AST undefined-name gate for tools/nemotron-rsi/*.py.",
       created = "2026-12-29T00:00:00Z",
-      modified = "2026-12-31T05:55:00Z",
+      modified = "2026-12-31T11:50:00Z",
     },
     nodes = [
       root_shell_node classify "classify-staged" 0 200,
@@ -397,20 +397,333 @@ if [ -z "$PY_BIN" ]; then
 fi
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
-export RSI_PY_TMP="$tmp_dir"
-export RSI_PY_BIN="$PY_BIN"
 git -c core.quotepath=false -c diff.renames=false diff --cached --name-only --no-renames --diff-filter=ACMT -z -- 'tools/nemotron-rsi/*.py' > "$tmp_dir/py_files.nul"
 if [ ! -s "$tmp_dir/py_files.nul" ]; then
   echo "nemotron-py-gate: 0 staged tools/nemotron-rsi/*.py files"
   exit 0
 fi
-xargs -0 -r -n 1 sh -eu -c '
-  rel="$1"
-  blob="$RSI_PY_TMP/blob.py"
-  git show ":$rel" > "$blob"
-  "$RSI_PY_BIN" -c "import sys; src = open(sys.argv[1], \"rb\").read(); compile(src, sys.argv[2], \"exec\")" "$blob" "$rel"
-' _ < "$tmp_dir/py_files.nul"
-echo "nemotron-py-gate: PASS (shift-left syntax/compile check)"
+cat <<'EOF_AST_CHECK' > "$tmp_dir/check_nemotron_py.py"
+import ast
+import builtins
+import os
+import subprocess
+import sys
+
+BUILTINS = frozenset(dir(builtins)) | frozenset({
+    "__name__", "__file__", "__doc__", "__package__", "__spec__",
+    "__loader__", "__cached__", "__builtins__", "__annotations__",
+    "__all__", "__path__", "__class__",
+})
+AGY_WORKFLOW_GLOBALS = frozenset({
+    "args", "agent", "parallel", "pipeline", "phase", "log", "call_tool", "result",
+})
+
+
+def _target_names(node):
+    if node is None:
+        return set()
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, (ast.Tuple, ast.List)):
+        out = set()
+        for elt in node.elts:
+            out |= _target_names(elt)
+        return out
+    if isinstance(node, ast.Starred):
+        return _target_names(node.value)
+    return set()
+
+
+def _pattern_names(pat):
+    if pat is None:
+        return set()
+    out = set()
+    if isinstance(pat, ast.MatchAs) and pat.name:
+        out.add(pat.name)
+    if isinstance(pat, ast.MatchStar) and pat.name:
+        out.add(pat.name)
+    if isinstance(pat, ast.MatchMapping) and pat.rest:
+        out.add(pat.rest)
+    for child in ast.iter_child_nodes(pat):
+        if isinstance(child, ast.pattern):
+            out |= _pattern_names(child)
+    return out
+
+
+def _arg_names(args):
+    out = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+    if args.vararg:
+        out.add(args.vararg.arg)
+    if args.kwarg:
+        out.add(args.kwarg.arg)
+    return out
+
+
+def _type_param_names(node):
+    return {tp.name for tp in (getattr(node, "type_params", ()) or ()) if getattr(tp, "name", None)}
+
+
+def _collect_walrus_in_comp(node):
+    return {
+        child.target.id
+        for child in ast.walk(node)
+        if isinstance(child, ast.NamedExpr) and isinstance(child.target, ast.Name)
+    }
+
+
+def _collect_scope_bindings(stmts, is_class=False):
+    bound = set()
+    has_star = False
+    stack = list(stmts)
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(n.name)
+            stack.extend(n.decorator_list)
+            continue
+        if isinstance(n, ast.Lambda):
+            stack.extend(n.args.defaults)
+            stack.extend(x for x in n.args.kw_defaults if x is not None)
+            continue
+        if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            bound |= _collect_walrus_in_comp(n)
+            continue
+        if isinstance(n, ast.Import):
+            for al in n.names:
+                bound.add(al.asname or al.name.split(".")[0])
+            continue
+        if isinstance(n, ast.ImportFrom):
+            for al in n.names:
+                if al.name == "*":
+                    has_star = True
+                else:
+                    bound.add(al.asname or al.name)
+            continue
+        if isinstance(n, (ast.Global, ast.Nonlocal)):
+            continue
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                bound |= _target_names(t)
+            stack.append(n.value)
+            continue
+        if isinstance(n, ast.AugAssign):
+            stack.append(n.value)
+            continue
+        if isinstance(n, ast.AnnAssign):
+            if n.value is not None or is_class:
+                bound |= _target_names(n.target)
+            if n.value is not None:
+                stack.append(n.value)
+            continue
+        if isinstance(n, (ast.For, ast.AsyncFor)):
+            bound |= _target_names(n.target)
+            stack.append(n.iter)
+            stack.extend(n.body)
+            stack.extend(n.orelse)
+            continue
+        if isinstance(n, (ast.With, ast.AsyncWith)):
+            for item in n.items:
+                stack.append(item.context_expr)
+                if item.optional_vars is not None:
+                    bound |= _target_names(item.optional_vars)
+            stack.extend(n.body)
+            continue
+        if isinstance(n, ast.ExceptHandler):
+            if n.type is not None:
+                stack.append(n.type)
+            stack.extend(n.body)
+            continue
+        if isinstance(n, ast.NamedExpr):
+            bound |= _target_names(n.target)
+            stack.append(n.value)
+            continue
+        if isinstance(n, ast.match_case):
+            bound |= _pattern_names(n.pattern)
+            if n.guard is not None:
+                stack.append(n.guard)
+            stack.extend(n.body)
+            continue
+        for child in ast.iter_child_nodes(n):
+            stack.append(child)
+    return bound, has_star
+
+
+def check_source(raw, rel):
+    is_agy_wf = os.path.basename(rel).startswith("agy_") and rel.endswith("_workflow.py")
+    flags = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT if is_agy_wf else 0
+    compile(raw, rel, "exec", flags=flags)
+    tree = ast.parse(raw, filename=rel)
+    future_ann = any(
+        isinstance(s, ast.ImportFrom)
+        and s.module == "__future__"
+        and any(a.name == "annotations" for a in s.names)
+        for s in tree.body
+    )
+    mod_globals, mod_star = _collect_scope_bindings(tree.body)
+    if is_agy_wf:
+        mod_globals |= AGY_WORKFLOW_GLOBALS
+    for child in ast.walk(tree):
+        if isinstance(child, ast.Global):
+            mod_globals.update(child.names)
+    errors = []
+
+    def visit_expr(node, env, class_env, has_star):
+        if node is None:
+            return
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load):
+                if not has_star and node.id not in env and node.id not in class_env and node.id not in BUILTINS:
+                    errors.append(f"{rel}:{node.lineno}: undefined name '{node.id}'")
+            return
+        if isinstance(node, ast.Lambda):
+            for d in node.args.defaults:
+                visit_expr(d, env, class_env, has_star)
+            for d in node.args.kw_defaults:
+                visit_expr(d, env, class_env, has_star)
+            visit_expr(node.body, env | _arg_names(node.args), set(), has_star)
+            return
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            visit_expr(node.generators[0].iter, env, class_env, has_star)
+            c_env = env | _target_names(node.generators[0].target) | _collect_walrus_in_comp(node)
+            for cond in node.generators[0].ifs:
+                visit_expr(cond, c_env, set(), has_star)
+            for gen in node.generators[1:]:
+                visit_expr(gen.iter, c_env, set(), has_star)
+                c_env = c_env | _target_names(gen.target)
+                for cond in gen.ifs:
+                    visit_expr(cond, c_env, set(), has_star)
+            if isinstance(node, ast.DictComp):
+                visit_expr(node.key, c_env, set(), has_star)
+                visit_expr(node.value, c_env, set(), has_star)
+            else:
+                visit_expr(node.elt, c_env, set(), has_star)
+            return
+        if isinstance(node, ast.NamedExpr):
+            visit_expr(node.value, env, class_env, has_star)
+            return
+        if isinstance(node, ast.Attribute):
+            visit_expr(node.value, env, class_env, has_star)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit_expr(child, env, class_env, has_star)
+
+    def visit_stmts(stmts, env, class_env, has_star):
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in stmt.decorator_list:
+                    visit_expr(dec, env, class_env, has_star)
+                sig_env = env | _type_param_names(stmt)
+                for d in stmt.args.defaults:
+                    visit_expr(d, sig_env, class_env, has_star)
+                for d in stmt.args.kw_defaults:
+                    visit_expr(d, sig_env, class_env, has_star)
+                if not future_ann:
+                    for a in (*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs):
+                        visit_expr(a.annotation, sig_env, class_env, has_star)
+                    if stmt.args.vararg:
+                        visit_expr(stmt.args.vararg.annotation, sig_env, class_env, has_star)
+                    if stmt.args.kwarg:
+                        visit_expr(stmt.args.kwarg.annotation, sig_env, class_env, has_star)
+                    visit_expr(stmt.returns, sig_env, class_env, has_star)
+                f_bound, f_star = _collect_scope_bindings(stmt.body)
+                f_env = sig_env | _arg_names(stmt.args) | f_bound
+                visit_stmts(stmt.body, f_env, set(), has_star or f_star)
+            elif isinstance(stmt, ast.ClassDef):
+                for dec in stmt.decorator_list:
+                    visit_expr(dec, env, class_env, has_star)
+                cls_outer = env | _type_param_names(stmt)
+                for b in stmt.bases:
+                    visit_expr(b, cls_outer, class_env, has_star)
+                for kw in stmt.keywords:
+                    visit_expr(kw.value, cls_outer, class_env, has_star)
+                c_bound, c_star = _collect_scope_bindings(stmt.body, is_class=True)
+                c_bound |= {"__module__", "__qualname__", "__class__"}
+                visit_stmts(stmt.body, cls_outer, c_bound, has_star or c_star)
+            elif isinstance(stmt, ast.AnnAssign):
+                if not isinstance(stmt.target, ast.Name):
+                    visit_expr(stmt.target, env, class_env, has_star)
+                if not future_ann:
+                    visit_expr(stmt.annotation, env, class_env, has_star)
+                visit_expr(stmt.value, env, class_env, has_star)
+            elif isinstance(stmt, ast.Assign):
+                for t in stmt.targets:
+                    if not isinstance(t, ast.Name):
+                        visit_expr(t, env, class_env, has_star)
+                visit_expr(stmt.value, env, class_env, has_star)
+            elif isinstance(stmt, ast.AugAssign):
+                if isinstance(stmt.target, ast.Name):
+                    if not has_star and stmt.target.id not in env and stmt.target.id not in class_env and stmt.target.id not in BUILTINS:
+                        errors.append(f"{rel}:{stmt.target.lineno}: undefined name '{stmt.target.id}'")
+                else:
+                    visit_expr(stmt.target, env, class_env, has_star)
+                visit_expr(stmt.value, env, class_env, has_star)
+            elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+                if not isinstance(stmt.target, ast.Name):
+                    visit_expr(stmt.target, env, class_env, has_star)
+                visit_expr(stmt.iter, env, class_env, has_star)
+                visit_stmts(stmt.body, env, class_env, has_star)
+                visit_stmts(stmt.orelse, env, class_env, has_star)
+            elif isinstance(stmt, ast.While):
+                visit_expr(stmt.test, env, class_env, has_star)
+                visit_stmts(stmt.body, env, class_env, has_star)
+                visit_stmts(stmt.orelse, env, class_env, has_star)
+            elif isinstance(stmt, ast.If):
+                visit_expr(stmt.test, env, class_env, has_star)
+                visit_stmts(stmt.body, env, class_env, has_star)
+                visit_stmts(stmt.orelse, env, class_env, has_star)
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                for item in stmt.items:
+                    visit_expr(item.context_expr, env, class_env, has_star)
+                    if item.optional_vars is not None and not isinstance(item.optional_vars, ast.Name):
+                        visit_expr(item.optional_vars, env, class_env, has_star)
+                visit_stmts(stmt.body, env, class_env, has_star)
+            elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+                visit_stmts(stmt.body, env, class_env, has_star)
+                for h in stmt.handlers:
+                    visit_expr(h.type, env, class_env, has_star)
+                    h_env = env | ({h.name} if h.name else set())
+                    visit_stmts(h.body, h_env, class_env, has_star)
+                visit_stmts(stmt.orelse, env, class_env, has_star)
+                visit_stmts(stmt.finalbody, env, class_env, has_star)
+            elif isinstance(stmt, ast.Match):
+                visit_expr(stmt.subject, env, class_env, has_star)
+                for c in stmt.cases:
+                    visit_expr(c.pattern, env, class_env, has_star)
+                    visit_expr(c.guard, env, class_env, has_star)
+                    visit_stmts(c.body, env, class_env, has_star)
+            elif isinstance(stmt, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal, ast.Pass, ast.Break, ast.Continue)):
+                pass
+            else:
+                for child in ast.iter_child_nodes(stmt):
+                    visit_expr(child, env, class_env, has_star)
+
+    visit_stmts(tree.body, mod_globals, set(), mod_star)
+    return errors
+
+
+def main(argv):
+    all_errors = []
+    if len(argv) >= 2 and argv[0] == "--nul":
+        raw_list = open(argv[1], "rb").read()
+        rels = [p.decode("utf-8", errors="surrogateescape") for p in raw_list.split(b"\x00") if p]
+        for rel in rels:
+            blob = subprocess.check_output(["git", "show", f":{rel}"])
+            all_errors.extend(check_source(blob, rel))
+    else:
+        for path in argv:
+            blob = open(path, "rb").read()
+            all_errors.extend(check_source(blob, path))
+    if all_errors:
+        for err in all_errors:
+            print(err, file=sys.stderr)
+        return 1
+    return 0
+
+
+raise SystemExit(main(sys.argv[1:]))
+EOF_AST_CHECK
+"$PY_BIN" "$tmp_dir/check_nemotron_py.py" --nul "$tmp_dir/py_files.nul"
+echo "nemotron-py-gate: PASS (shift-left compile + AST undefined-name check)"
 "%,
       {
         node_id = merge_settled,
