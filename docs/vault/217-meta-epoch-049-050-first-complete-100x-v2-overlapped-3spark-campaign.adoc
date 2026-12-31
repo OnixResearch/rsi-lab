@@ -1,0 +1,69 @@
+= Vault Note 217: First Complete Live `100× RSI v2` Overlapped 3-Spark Campaign (`meta_epoch_049 → meta_epoch_050`) — `3h 10m 53s` (`1.79×` Faster), `4.87×` Faster Search (`442.7s`), `95%` 3-Spark Train+Meta Overlap, `1,793s` Saved by `ca://` Cache, `DEV <= 5,310s`, & `6,463` Mantle CA Roots
+:toc:
+:sectnums:
+:date: 2026-12-31
+:scope: project:rsi-lab
+:commit_run: 0eb49784
+
+== Summary
+
+Completed our first full end-to-end **`100× RSI v2` overlapped 3-Spark Lattice campaign (`meta_epoch_049 → mneme-epistemic-audit → meta_epoch_050 → mneme-epistemic-audit`, `RSI_100X_V2=1`, `0eb49784`, `workflows/open_ended_meta_rsi_3spark_v2.ncl`, `0/SUCCESS` in `3h 10m 53s`)** with **`0` crashes, `0.0%` truncation on both epochs, `0` anchor losses (`0/336` across 25 pure-Noble epochs), `6,463` verified Mantle CA Store roots, `M_3` undefeated `27/27`, and clean `Merge("settled")` `vllm_dsv41` restoration on all 3 Sparks**:
+
+* **Overlapped 3-Spark Velocity & Compute-Cap Breakthrough (`<= 5,310s` DEV per epoch vs `8,148–10,006s` in `100× v1`):**
+  * Full 2-epoch campaign runtime dropped from **`5h 40m 17s` (`ep44–ep45`)** to **`3h 10m 53s` (`1.79×` faster wall-clock)** including cold 3-Spark boot, 2 full Mneme audits, and `vllm_dsv41` custody restore.
+  * Both epochs stayed comfortably under the preregistered `7,200s` DEV cap: **`ep49` `DEV = 5,309.6s` (`VAL = 779.3s`)**, **`ep50` `DEV = 5,287.1s` (`VAL = 2,449.4s`)**.
+  * **Stage-by-stage live Blackwell GB10 speedups vs `ep46` (`100× v1`):**
+    * `propose-frontier` (dual-Spark, `batch_size=12`): **`364.0s`** vs `653.4s` (**`1.80×` faster**; circuit-breaker tripped @12 & rescued `10/36` verified).
+    * DEV-only Goldilocks Turn-0 Pre-Filter (`6 → top 3`): **`51.8s`** (`ep49`), dropping dead `0/4` (`compile_ok=0`) and selecting `bitvec_19_sca` (`1/4` Goldilocks) + two `4/4`-compiling families.
+    * `search-frontier` (dual-Spark, `max_workers=12`): **`442.7s`** vs `2,156.6s` (**`4.87×` faster!** `ep49` hit `GOLDILOCKS_OK` with `5` verified `G_next` fixes vs `3` `frozen_G0` fixes).
+    * Fast 2-pass LoRA-Grad-Buffer Diff-Masked ORPO (`orpo_fast_2pass=true`, `orpo_diff_mask=true`): **`65.1s/step`** mean in `ep49` (`68.2s–76.1s` on ORPO arms vs `91.8–146.7s/step` in `ep44–ep46`, **`1.4×–2.2×` faster**), with ultra-clean KL (`mean_kl = 0.0412` in `ep49`, `0.0108` in `ep50` — `>10×` below `0.50` rollback limit!).
+    * **True 3-Spark Hardware Overlap (`Merge("all")`):** In `ep49`, Spark 2 `train-epoch` (`1,904.2s`) ran **simultaneously** with Sparks 1 & 3 `meta_propose` (`732.7s`) + `meta_eval` (`1,083.6s` = `1,816.3s` total) — **95% overlap, hiding ~30 minutes of meta-RSI completely behind training!**
+* **`N=16` `ca://`-Cached DEV Hard-Miss Meta-Bench (`1,793.1s` GPU Saved, `0` Tamper Rejects):**
+  * `ep49`: **`22/30 (73.3%)` cache hit rate (`1,045.28s` saved)** on `14` real Turn-0 misses (`M_3` defended `4 vs 4`, `0W:0L`).
+  * `ep50`: **`16/29 (55.2%)` cache hit rate (`747.83s` saved, `646.8s` total vs `2,102s` uncached in `ep45` — `3.25×` faster at `2×` power!)** on `13` real Turn-0 misses (`M_3` defended `5 vs 5`, `0W:0L`; undefeated **`27/27`**).
+* **Live Causal Evaluation (`ep49` & `ep50`):**
+  * **`ep49` (`epoch_040_g3`, `HOLD / LOW_FRONTIER_SOLVE`, `bitvec_index_scan`, `n_replay = 4` from `ep45`, exact matched `9` steps vs `frozen_G0`):**
+    * DEV slot preflight: **`G_next = 8/8 (+7W:0L)`** beat `frozen_G0 (6/8, +5W:0L)`.
+    * Held-out `EVAL` (`n = 36`, `1` active slot): **`G_next = 9/36`** beat `placebo_wrong_route (4/36)` **`+5W:0L` (`p = 0.03125` PASS)**, beat `placebo_shuffled (5/36)` **`+4W:0L` (`p = 0.0625`)**, beat `G_parent (5/36)` & `G0_raw (5/36)` **`+6W:2L` (`p = 0.145`)**, and trailed `frozen_G0 (10/36)` by 1 (`2W:3L`). `0/16` anchor losses (`8/8 + 4/8`).
+  * **`ep50` (`epoch_041_g3`, `HOLD / LOW_FRONTIER_SOLVE`):** Ultra-hard frontier (`1` repair fix on DEV -> `3` matched steps; `0/36` across all 6 arms on EVAL, `0/16` anchor losses `8/8 + 4/8`, `0.0%` truncation).
+* **Pre-`ep49` Diagnostic Catch Preserved (`meta_epoch_048`, DEV-Only, `0` VAL Touched):**
+  * `meta_epoch_048` validated `3.94×` search speedup (`547.8s`) and caught two clean fixes landed in `0eb49784`: refining the `_val_` task-ID regex so truncated `validate` function names (`..._val_v00`) inside DEV files pass while real `_val_001`/`_eval_001` splits still fail closed, and raising Node 15 `meta_eval` timeout `3,000s → 4,200s` (with `77` warm cache entries carried directly into `ep49`).
+* **Next Bottleneck Identified Directly from `ep49–ep50` Receipts:**
+  * Both `ep49` (`bitvec_19_sca` only, `24/36` `0W:0L`) and `ep50` (`0/36`) still had `2–3` families with `0/4` Turn-0 hits because the proposer only generated `1/6` families with `0 < turn0_hits < 4`, AND `init_adapter_blend` still logged `null` (`g1_c3` single-parent in `ep49`). Next step: calibrate proposer difficulty / probe pool size (`8–10` families) so `>= 2–3` families clear `0 < turn0_hits < 4` simultaneously AND inspect `slot_warmstart_diagnostics` cosines to tune structural SVD blend activation.
+
+== Declarative `[mneme]` Epistemic Contract (Verified by `mneme check --strict`)
+
+[mneme]
+----
+scope project:rsi-lab-epochs
+
+declare functional epoch_verdict
+declare functional trunc_hygiene
+declare functional anchor_hygiene
+declare functional causal_slot_symmetry
+
+propose c_meta_epoch_049_verdict: meta_epoch_049 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_049_verdict by rsi-audit because "100x v2 overlapped 3-Spark campaign PASS (DEV=5310s, 4.87x search, 73.3% CA cache); +5W:0L p=0.031 vs pl_wrong, +6W:2L vs parent/g0, 2W:3L vs frozen"
+propose c_meta_epoch_049_trunc: meta_epoch_049 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_049_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_049_anchor: meta_epoch_049 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_049_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_049_sym: meta_epoch_049 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_049_sym by rsi-audit because "Admitted new=1 vs frozen=1, matched 9 steps via cap_steps_by_pos_only, symmetric diff-masked ORPO"
+
+propose c_meta_epoch_050_verdict: meta_epoch_050 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_050_verdict by rsi-audit because "100x v2 DEV=5287s <= 7200s, 55.2% CA cache (748s saved), ultra-hard 0/36 frontier"
+propose c_meta_epoch_050_trunc: meta_epoch_050 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_050_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_050_anchor: meta_epoch_050 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_050_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_050_sym: meta_epoch_050 causal_slot_symmetry matched-steps source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_050_sym by rsi-audit because "Matched 3 steps and symmetric diff-masked ORPO on G_next and frozen_G0"
+
+rule clean_evaluated_epoch(E) :- assertion(E, anchor_hygiene, "zero-loss", B).
+----
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_3`, undefeated `27/27`)** + **Gen-1 `skill_router_dot` (`37` stmts)** + **`meta_epoch_049 → meta_epoch_050` (`100× RSI v2`, `0eb49784`, `0/SUCCESS` in `3h 10m 53s`, `DEV = 5,310s / 5,287s <= 7,200s`, `4.87×` search speedup, `95%` 3-Spark train+meta overlap, `1,793s` saved by `ca://` cache, `0.0%` trunc, `0/336` anchor losses across 25 pure-Noble epochs, `6,463` Mantle CA roots, `vllm_dsv41` restored)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln-fleet CLI on aspen3: cannot read /var/lib/kiln-fleet/iroh-secret.key (Permission denied) -> local host permission gap`
