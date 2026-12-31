@@ -317,6 +317,7 @@ TRAINER_CAPABILITIES: tuple[str, ...] = (
     "weight_surgery_margin_sweep",
     "batched_logit_margin_probe",
     "antipattern_early_prune_surgery",
+    "weight_surgery_extrapolation_125",
 )
 
 CANONICAL_NOBLE_ANTIPATTERN_PROBES: tuple[tuple[str, str, str, str], ...] = (
@@ -459,14 +460,16 @@ def build_weight_surgery_candidates(
     trained_sd: Mapping[str, Any],
     *,
     metrics_out: dict[str, dict[str, Any]] | None = None,
+    include_extrapolation: bool = False,
 ) -> list[tuple[str, dict[str, Any]]]:
-    """Pure zero-gradient LoRA weight-surgery candidate generator (up to 4 exact rank-r candidates).
+    """Pure zero-gradient LoRA weight-surgery candidate generator (up to 4, or 5 with extrapolation, exact rank-r candidates).
 
     Generates:
       1. `"raw_trained"`: exact trained LoRA weights.
       2. `"scale_0.75"`: 0.75x shrinkage (`B_out = 0.75 * B_trained`).
-      3. `"ortho_stack_b1.0"`: exact right-nullspace projection protecting `init_sd` (only when `init_sd` is non-zero).
-      4. `"svd_denoise_0.92"`: 92%-energy SVD spectral denoising preserving exact rank & shapes.
+      3. `"scale_1.25"`: 1.25x extrapolation (`B_out = 1.25 * B_trained`, only when `include_extrapolation=True`).
+      4. `"ortho_stack_b1.0"`: exact right-nullspace projection protecting `init_sd` (only when `init_sd` is non-zero).
+      5. `"svd_denoise_0.92"`: 92%-energy SVD spectral denoising preserving exact rank & shapes.
 
     When `metrics_out` is provided, populates per-candidate aggregate spectral diagnostics
     (`orth_fraction`, `rank_energy_retained`, `dw_cosine`, `modules_count`).
@@ -490,6 +493,7 @@ def build_weight_surgery_candidates(
 
     raw_sd: dict[str, Any] = {}
     scale_sd: dict[str, Any] = {}
+    scale_125_sd: dict[str, Any] = {}
     ortho_sd: dict[str, Any] = {}
     denoise_sd: dict[str, Any] = {}
     ortho_fracs: list[float] = []
@@ -509,6 +513,10 @@ def build_weight_surgery_candidates(
 
         scale_sd[ka] = a2.copy()
         scale_sd[kb] = b2 * 0.75
+
+        if include_extrapolation:
+            scale_125_sd[ka] = a2.copy()
+            scale_125_sd[kb] = b2 * 1.25
 
         if has_nonzero_init and init_pairs is not None:
             a1, b1 = init_pairs[mod]
@@ -563,6 +571,13 @@ def build_weight_surgery_candidates(
             "dw_cosine": 1.0,
             "modules_count": n_mods,
         }
+        if include_extrapolation:
+            metrics_out["scale_1.25"] = {
+                "orth_fraction": 1.0,
+                "rank_energy_retained": 1.0,
+                "dw_cosine": 1.0,
+                "modules_count": n_mods,
+            }
         if has_nonzero_init:
             metrics_out["ortho_stack_b1.0"] = {
                 "orth_fraction": round(sum(ortho_fracs) / max(1, len(ortho_fracs)), 6),
@@ -581,6 +596,8 @@ def build_weight_surgery_candidates(
         ("raw_trained", raw_sd),
         ("scale_0.75", scale_sd),
     ]
+    if include_extrapolation:
+        candidates.append(("scale_1.25", scale_125_sd))
     if has_nonzero_init:
         candidates.append(("ortho_stack_b1.0", ortho_sd))
     candidates.append(("svd_denoise_0.92", denoise_sd))
@@ -1356,6 +1373,7 @@ class _ResidentTrainerSession:
         use_chat_template = bool(manifest.get("use_chat_template", model_arch == MODEL_ARCH_QWEN4))
         enable_logit_margin_probe = bool(manifest.get("enable_logit_margin_probe", False))
         weight_surgery_sweep = bool(manifest.get("weight_surgery_sweep", False))
+        surgery_include_extrapolation = bool(manifest.get("surgery_include_extrapolation", False))
         strict_weak_kill = bool(manifest.get("strict_weak_kill", False))
         probe_min_mean_delta_margin = float(manifest.get("probe_min_mean_delta_margin", 0.02))
         probe_max_antipattern_logp_shift = float(manifest.get("probe_max_antipattern_logp_shift", 0.15))
@@ -1836,6 +1854,7 @@ class _ResidentTrainerSession:
                                 init_sd_snapshot if has_nonzero_init else None,
                                 trained_sd_snapshot,
                                 metrics_out=cand_spectral_metrics,
+                                include_extrapolation=surgery_include_extrapolation,
                             )
                             cand_map = {cname: csd for cname, csd in candidates}
                             cand_names = [cname for cname, _ in candidates]
@@ -1874,6 +1893,7 @@ class _ResidentTrainerSession:
                             weight_surgery_sweep_info = {
                                 "selected_candidate": best_name,
                                 "selection_reason": sel_reason,
+                                "surgery_include_extrapolation": surgery_include_extrapolation,
                                 "raw_trained_delta_margin": None if raw_ep else raw_summ.mean_delta_margin,
                                 "raw_trained_pair_count": raw_summ.pair_count,
                                 "raw_trained_early_pruned": raw_ep,
@@ -2021,6 +2041,7 @@ class _ResidentTrainerSession:
             "step0_max_lp_diff": round(self.step0_diff, 8),
             "enable_logit_margin_probe": enable_logit_margin_probe,
             "weight_surgery_sweep": weight_surgery_sweep,
+            "surgery_include_extrapolation": surgery_include_extrapolation,
             "strict_weak_kill": strict_weak_kill,
             "pre_eval_gate_verdict": pre_eval_gate_verdict,
             "load_secs": reported_load,

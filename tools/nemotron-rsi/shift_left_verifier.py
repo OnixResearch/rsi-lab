@@ -47,6 +47,7 @@ from noble_eval_batch import DEFAULT_NOBLE_BIN, NobleEvalStreamClient  # noqa: E
 PROPOSE_MAX_TOKENS_MIN = 1024
 PROPOSE_MAX_TOKENS_MAX = 8192
 DEFAULT_PROPOSE_MAX_TOKENS_V3 = 3072
+DEFAULT_PROPOSE_MAX_TOKENS_V5 = 4096
 DEFAULT_PROPOSE_MAX_TOKENS_LEGACY = 8192
 
 TARGET_NOBLE_VERIFIED_MIN = 3
@@ -87,14 +88,16 @@ def resolve_proposal_max_tokens(
     default_v3: int = DEFAULT_PROPOSE_MAX_TOKENS_V3,
     default_legacy: int = DEFAULT_PROPOSE_MAX_TOKENS_LEGACY,
     *,
+    default_v5: int = DEFAULT_PROPOSE_MAX_TOKENS_V5,
     env: Mapping[str, str] | None = None,
 ) -> int:
-    """Resolve proposer decode token cap for `100x RSI v3`.
+    """Resolve proposer decode token cap for `100x RSI v3 / v4 / v5`.
 
     Priority:
       1. `RSI_PROPOSE_MAX_TOKENS` if set to a valid integer, clamped to `[1024, 8192]`.
-      2. `default_v3` (3072) when `RSI_100X_V3=1` (cures `<think>` exhaustion).
-      3. `default_legacy` (8192) otherwise.
+      2. `default_v5` (4096) when `RSI_100X_V5=1` (cures complex Noble proposal truncation).
+      3. `default_v3` (3072) when `RSI_100X_V3=1` or `RSI_100X_V4=1` (cures `<think>` exhaustion).
+      4. `default_legacy` (8192) otherwise.
     """
     source_env = os.environ if env is None else env
     raw_override = str(source_env.get("RSI_PROPOSE_MAX_TOKENS", "")).strip()
@@ -104,6 +107,8 @@ def resolve_proposal_max_tokens(
             return max(PROPOSE_MAX_TOKENS_MIN, min(PROPOSE_MAX_TOKENS_MAX, parsed))
         except ValueError:
             pass
+    if str(source_env.get("RSI_100X_V5", "0")).strip() == "1":
+        return max(PROPOSE_MAX_TOKENS_MIN, min(PROPOSE_MAX_TOKENS_MAX, int(default_v5)))
     if (
         str(source_env.get("RSI_100X_V3", "0")).strip() == "1"
         or str(source_env.get("RSI_100X_V4", "0")).strip() == "1"
@@ -602,7 +607,7 @@ def build_triage_turn0_cache(
             seed=seed_int,
             temperature=0.0,
         )
-        cache[key] = {
+        entry: dict[str, Any] = {
             "ok0": bool(rec.get("ok0", False)),
             "err0": str(rec.get("err0", "")),
             "raw_text": str("" if raw_text_val is None else raw_text_val),
@@ -611,6 +616,17 @@ def build_triage_turn0_cache(
             "seed": seed_int,
             "prompt_sha256": prompt_sha256,
         }
+        if "cases_passed" in rec and rec["cases_passed"] is not None:
+            try:
+                entry["cases_passed"] = max(0, int(rec["cases_passed"]))
+            except (TypeError, ValueError):
+                pass
+        if "cases_total" in rec and rec["cases_total"] is not None:
+            try:
+                entry["cases_total"] = max(0, int(rec["cases_total"]))
+            except (TypeError, ValueError):
+                pass
+        cache[key] = entry
     return cache
 
 
@@ -665,7 +681,7 @@ def lookup_triage_turn0_hit(
     ):
         return None
 
-    return {
+    out: dict[str, Any] = {
         "ok0": bool(entry.get("ok0", False)),
         "err0": str(entry.get("err0", "")),
         "raw_text": str(entry.get("raw_text", "")),
@@ -674,6 +690,17 @@ def lookup_triage_turn0_hit(
         "seed": seed_int,
         "prompt_sha256": prompt_sha256,
     }
+    if "cases_passed" in entry and entry["cases_passed"] is not None:
+        try:
+            out["cases_passed"] = max(0, int(entry["cases_passed"]))
+        except (TypeError, ValueError):
+            pass
+    if "cases_total" in entry and entry["cases_total"] is not None:
+        try:
+            out["cases_total"] = max(0, int(entry["cases_total"]))
+        except (TypeError, ValueError):
+            pass
+    return out
 
 
 def resolve_search_endpoints(

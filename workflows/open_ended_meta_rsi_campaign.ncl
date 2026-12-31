@@ -25,7 +25,7 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
     name = "open-ended-meta-rsi-campaign",
     description = "100% Lattice-native multi-epoch Open-Ended Meta-RSI + live Mneme Epistemic Audit campaign orchestrator with conditional Epoch-B gating and unconditional Merge(settled) 3-Spark vllm_dsv41 custody restoration.",
     created = "2026-12-30T04:45:00Z",
-    modified = "2026-12-30T04:45:00Z",
+    modified = "2026-12-31T16:25:00Z",
   },
   nodes = [
     L.shell_node 0 "campaign-preflight" 0 0 1,
@@ -65,13 +65,17 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
       ++ "EP_B=\"${RSI_CAMPAIGN_EPOCH_B:-}\"; "
       ++ "EV=\"${RSI_EVIDENCE_ROOT:-$ROOT/data/evidence/open_ended_rsi_v58}\"; "
       ++ "WF_NCL=\"open_ended_meta_rsi_3spark.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark\"; "
-      ++ "if [ \"${RSI_100X_V4:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v4.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v4\"; "
+      ++ "if [ \"${RSI_100X_V5:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v5.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v5\"; "
+      ++ "elif [ \"${RSI_100X_V4:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v4.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v4\"; "
       ++ "elif [ \"${RSI_100X_V3:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v3.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v3\"; "
       ++ "elif [ \"${RSI_100X_V2:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v2.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v2\"; fi; "
       ++ "\"$LATTICE\" lint --strict \"$ROOT/workflows/$WF_NCL\" > \"$W/logs/00-lint-3spark.out\" 2> \"$W/logs/00-lint-3spark.err\"; "
       ++ "\"$LATTICE\" lint --strict \"$ROOT/workflows/mneme-epistemic-audit.ncl\" > \"$W/logs/00-lint-mneme.out\" 2> \"$W/logs/00-lint-mneme.err\"; "
       ++ "if [ \"$DRY\" != \"1\" ]; then "
-      ++ "  if [ \"${RSI_100X_V4:-0}\" = \"1\" ] || [ \"${RSI_100X_V3:-0}\" = \"1\" ]; then "
+      ++ "  RUN_PRE_SIM=0; "
+      ++ "  if [ \"${RSI_100X_V4:-0}\" = \"1\" ] || [ \"${RSI_100X_V3:-0}\" = \"1\" ]; then RUN_PRE_SIM=1; fi; "
+      ++ "  if [ \"${RSI_100X_V5:-0}\" = \"1\" ]; then RUN_PRE_SIM=1; fi; "
+      ++ "  if [ \"$RUN_PRE_SIM\" = \"1\" ]; then "
       ++ "    MNEME_CMD=\"${MNEME_BIN:-}\"; "
       ++ "    if [ -z \"$MNEME_CMD\" ]; then MNEME_CMD=\"$(command -v mneme 2>/dev/null || true)\"; fi; "
       ++ "    if [ -z \"$MNEME_CMD\" ] && [ -x \"$HOME/.local/bin/mneme\" ]; then MNEME_CMD=\"$HOME/.local/bin/mneme\"; fi; "
@@ -83,8 +87,8 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
       ++ "  ST=\"${RSI_CHAMPION_STATE_PATH:-$EV/champion_state.json}\"; "
       ++ "  [ -f \"$ST\" ] || { echo \"E_MISSING_CHAMPION_STATE: $ST\" >&2; exit 2; }; "
       ++ "fi; "
-      ++ "printf '{\"schema\":\"rsi-lab.meta-rsi-campaign.preflight.v1\",\"campaign_ws\":\"%s\",\"epoch_a\":\"%s\",\"epoch_b\":\"%s\",\"workflow_ncl\":\"%s\",\"workflow_name\":\"%s\",\"dry_run\":%s,\"mode_100x\":%s,\"mode_100x_v3\":%s,\"mode_100x_v4\":%s}\\n' "
-      ++ "  \"$W\" \"$EP_A\" \"$EP_B\" \"$WF_NCL\" \"$WF_NAME\" \"$([ \"$DRY\" = \"1\" ] && echo true || echo false)\" \"$([ \"${RSI_100X_MODE:-0}\" = \"1\" ] && echo true || echo false)\" \"$([ \"${RSI_100X_V3:-0}\" = \"1\" ] && echo true || echo false)\" \"$([ \"${RSI_100X_V4:-0}\" = \"1\" ] && echo true || echo false)\" > \"$W/preflight.json\"; "
+      ++ "printf '{\"schema\":\"rsi-lab.meta-rsi-campaign.preflight.v1\",\"campaign_ws\":\"%s\",\"epoch_a\":\"%s\",\"epoch_b\":\"%s\",\"workflow_ncl\":\"%s\",\"workflow_name\":\"%s\",\"dry_run\":%s,\"mode_100x\":%s,\"mode_100x_v3\":%s,\"mode_100x_v4\":%s,\"mode_100x_v5\":%s}\\n' "
+      ++ "  \"$W\" \"$EP_A\" \"$EP_B\" \"$WF_NCL\" \"$WF_NAME\" \"$([ \"$DRY\" = \"1\" ] && echo true || echo false)\" \"$([ \"${RSI_100X_MODE:-0}\" = \"1\" ] && echo true || echo false)\" \"$([ \"${RSI_100X_V3:-0}\" = \"1\" ] && echo true || echo false)\" \"$([ \"${RSI_100X_V4:-0}\" = \"1\" ] && echo true || echo false)\" \"$([ \"${RSI_100X_V5:-0}\" = \"1\" ] && echo true || echo false)\" > \"$W/preflight.json\"; "
       ++ "printf '%s' \"$W\""
     ),
     # Node 1: Execute Epoch A via Lattice (`open-ended-meta-rsi-3spark`).
@@ -104,7 +108,8 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
       ++ "  mkdir -p \"$WS_A\"; "
       ++ "  KEEP_WARM=0; if [ -n \"$EP_B\" ]; then KEEP_WARM=1; fi; "
       ++ "  WF_NCL=\"open_ended_meta_rsi_3spark.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark\"; "
-      ++ "  if [ \"${RSI_100X_V4:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v4.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v4\"; "
+      ++ "  if [ \"${RSI_100X_V5:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v5.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v5\"; "
+      ++ "  elif [ \"${RSI_100X_V4:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v4.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v4\"; "
       ++ "  elif [ \"${RSI_100X_V3:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v3.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v3\"; "
       ++ "  elif [ \"${RSI_100X_V2:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v2.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v2\"; fi; "
       ++ "  RSI_OPEN_ENDED_WS_DIR=\"$WS_A\" RSI_KEEP_FLEET_WARM=\"$KEEP_WARM\" "
@@ -169,7 +174,8 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
         ++ "else "
         ++ "  mkdir -p \"$WS_B\"; "
         ++ "  WF_NCL=\"open_ended_meta_rsi_3spark.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark\"; "
-        ++ "  if [ \"${RSI_100X_V4:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v4.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v4\"; "
+        ++ "  if [ \"${RSI_100X_V5:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v5.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v5\"; "
+        ++ "  elif [ \"${RSI_100X_V4:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v4.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v4\"; "
         ++ "  elif [ \"${RSI_100X_V3:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v3.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v3\"; "
         ++ "  elif [ \"${RSI_100X_V2:-0}\" = \"1\" ]; then WF_NCL=\"open_ended_meta_rsi_3spark_v2.ncl\"; WF_NAME=\"open-ended-meta-rsi-3spark-v2\"; fi; "
         ++ "  RSI_OPEN_ENDED_WS_DIR=\"$WS_B\" RSI_KEEP_FLEET_WARM=0 "

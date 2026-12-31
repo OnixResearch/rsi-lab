@@ -1,14 +1,20 @@
 """Real Code-Level Open-Ended Meta-RSI Core (`M_0 -> M_1 -> M_2 -> ... -> M_t`).
 
 Pure functional core (zero GPU/network/file-I/O dependencies) implementing:
-  - AI-authored, AST-sandboxed executable `MetaImproverProgram` defining 4 real hooks
-    that directly govern how the RSI loop discovers, repairs, curates, and transfers skills:
+  - AI-authored, AST-sandboxed executable `MetaImproverProgram` defining 4 required hooks
+    plus 3 optional algorithmic hooks that directly govern how the RSI loop discovers,
+    repairs, curates, consolidates, and transfers skills:
       1. `propose_frontier_strategy(epoch_ctx)`
       2. `build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)`
       3. `select_and_weight_sft(solved_rows, turn0_rows, policy_ctx)`
       4. `select_warmstart_parent(cluster_id, lineage_ctx)`
+      5. (optional) `plan_repair_schedule(task_prompt, prev_code, compiler_error, budget_calls)`
+      6. (optional) `plan_training_recipe(train_ctx)`
+      7. (optional) `select_next_repair_action(task_prompt, attempts_history, budget_left)`
   - Fail-closed AST security validator (zero imports, zero `while` loops, zero dunder access,
     zero I/O or reflection builtins, bounded AST size, anti-fabrication output invariants).
+  - Structural mutation diversity gate (`audit_meta_mutation_substantiveness`) rejecting
+    trivial epsilon/temperature-only tweaks (`E_META_TRIVIAL_EPSILON_TWEAK`).
   - Causal Meta-Promotion Gate (`M_candidate` vs `M_parent` on matched-compute disjoint DEV-Meta
     tasks with exact paired sign testing and zero anchor regression).
   - Autonomous prompt builder & parser letting `G_t` mutate its own `MetaImproverProgram`
@@ -20,6 +26,7 @@ from __future__ import annotations
 import ast
 import copy
 from dataclasses import dataclass
+import difflib
 import hashlib
 import math
 import re
@@ -27,8 +34,8 @@ from typing import Any, Mapping, Sequence
 
 
 META_PROGRAM_SCHEMA = "rsi-lab.meta-improver-program.v1"
-MAX_META_SOURCE_BYTES = 16_384
-MAX_META_AST_NODES = 1_600
+MAX_META_SOURCE_BYTES = 24_576
+MAX_META_AST_NODES = 2_400
 MAX_FEEDBACK_CHARS = 4_000
 REQUIRED_META_HOOKS: Mapping[str, int] = {
     "propose_frontier_strategy": 1,
@@ -36,6 +43,24 @@ REQUIRED_META_HOOKS: Mapping[str, int] = {
     "select_and_weight_sft": 3,
     "select_warmstart_parent": 2,
 }
+OPTIONAL_META_HOOKS: Mapping[str, int] = {
+    "plan_repair_schedule": 4,
+    "plan_training_recipe": 1,
+    "select_next_repair_action": 3,
+}
+REPAIR_META_HOOKS: tuple[str, ...] = (
+    "build_repair_feedback",
+    "plan_repair_schedule",
+    "select_next_repair_action",
+)
+ALLOWED_REPAIR_ACTION_MODES: frozenset[str] = frozenset(
+    {
+        "patch_last",
+        "patch_best",
+        "rewrite_from_spec",
+        "verify_and_fix_case",
+    }
+)
 
 FORBIDDEN_CALL_NAMES: frozenset[str] = frozenset(
     {
@@ -393,7 +418,126 @@ def validate_meta_program_ast(source: str) -> MetaAstAudit:
                 tuple(sorted(hooks_found.keys())),
             )
 
+    for hname, expected_arity in OPTIONAL_META_HOOKS.items():
+        if hname in hooks_found and hooks_found[hname] != expected_arity:
+            return MetaAstAudit(
+                False,
+                "E_META_HOOK_ARITY",
+                f"Optional hook `{hname}` expected {expected_arity} args, got {hooks_found[hname]}",
+                len(nodes),
+                digest,
+                tuple(sorted(hooks_found.keys())),
+            )
+
     return MetaAstAudit(True, "OK", "AST validated", len(nodes), digest, tuple(sorted(hooks_found.keys())))
+
+
+class _AstSkeletonCollector(ast.NodeTransformer):
+    """Replace numeric constants with `NUM` and string constants with `STR`, recording values."""
+
+    def __init__(self) -> None:
+        self.numbers: list[float] = []
+        self.strings: list[str] = []
+
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:
+        val = node.value
+        if not isinstance(val, bool) and isinstance(val, (int, float)):
+            self.numbers.append(float(val))
+            return ast.copy_location(ast.Name(id="NUM", ctx=ast.Load()), node)
+        if isinstance(val, str):
+            self.strings.append(val)
+            return ast.copy_location(ast.Name(id="STR", ctx=ast.Load()), node)
+        return node
+
+
+def _extract_repair_hook_signature(fn_node: ast.FunctionDef) -> tuple[str, list[float], list[str]]:
+    fn_copy = copy.deepcopy(fn_node)
+    if (
+        fn_copy.body
+        and isinstance(fn_copy.body[0], ast.Expr)
+        and isinstance(fn_copy.body[0].value, ast.Constant)
+        and isinstance(fn_copy.body[0].value.value, str)
+    ):
+        fn_copy.body = fn_copy.body[1:]
+    collector = _AstSkeletonCollector()
+    transformed = collector.visit(fn_copy)
+    return ast.dump(transformed, include_attributes=False), collector.numbers, collector.strings
+
+
+def _numeric_delta(a: float, b: float) -> float:
+    if a == b:
+        return 0.0
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return float("inf")
+    return round(abs(a - b), 12)
+
+
+def _string_symmetric_diff_chars(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    matched = sum(
+        block.size
+        for block in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    )
+    return (len(a) - matched) + (len(b) - matched)
+
+
+def audit_meta_mutation_substantiveness(
+    parent_source: str,
+    candidate_source: str,
+    *,
+    min_numeric_delta: float = 0.08,
+) -> tuple[bool, str]:
+    """Structural mutation diversity gate rejecting trivial epsilon tweaks (e.g. `0.95 -> 0.97`).
+
+    - Immediately accepts (`OK_NEW_HOOK_ADDED`) if candidate adds an optional hook
+      (`select_next_repair_action`, `plan_repair_schedule`, `plan_training_recipe`) absent in parent.
+    - Otherwise compares structural AST skeletons (normalizing numeric constants -> `NUM`,
+      string constants -> `STR`) of the repair hooks (`build_repair_feedback`,
+      `plan_repair_schedule`, `select_next_repair_action`).
+    - Rejects (`E_META_TRIVIAL_EPSILON_TWEAK`) if all repair hook skeletons match AND every
+      numeric constant change is `<= min_numeric_delta` AND total string symmetric diff is `< 40` chars.
+    """
+    try:
+        parent_tree = ast.parse(parent_source, mode="exec")
+        cand_tree = ast.parse(candidate_source, mode="exec")
+    except SyntaxError:
+        return False, "E_META_SYNTAX"
+
+    parent_funcs: dict[str, ast.FunctionDef] = {
+        stmt.name: stmt for stmt in parent_tree.body if isinstance(stmt, ast.FunctionDef)
+    }
+    cand_funcs: dict[str, ast.FunctionDef] = {
+        stmt.name: stmt for stmt in cand_tree.body if isinstance(stmt, ast.FunctionDef)
+    }
+
+    for opt_hook in OPTIONAL_META_HOOKS:
+        if opt_hook in cand_funcs and opt_hook not in parent_funcs:
+            return True, "OK_NEW_HOOK_ADDED"
+
+    max_num_delta = 0.0
+    total_str_sym_diff = 0
+    for hook_name in REPAIR_META_HOOKS:
+        p_fn = parent_funcs.get(hook_name)
+        c_fn = cand_funcs.get(hook_name)
+        if (p_fn is None) != (c_fn is None):
+            return True, "OK_SUBSTANTIVE_MUTATION"
+        if p_fn is None or c_fn is None:
+            continue
+        p_skel, p_nums, p_strs = _extract_repair_hook_signature(p_fn)
+        c_skel, c_nums, c_strs = _extract_repair_hook_signature(c_fn)
+        if p_skel != c_skel or len(p_nums) != len(c_nums) or len(p_strs) != len(c_strs):
+            return True, "OK_SUBSTANTIVE_MUTATION"
+        for pn, cn in zip(p_nums, c_nums):
+            delta = _numeric_delta(pn, cn)
+            if delta > max_num_delta:
+                max_num_delta = delta
+        for ps, cs in zip(p_strs, c_strs):
+            total_str_sym_diff += _string_symmetric_diff_chars(ps, cs)
+
+    if max_num_delta <= float(min_numeric_delta) and total_str_sym_diff < 40:
+        return False, "E_META_TRIVIAL_EPSILON_TWEAK"
+    return True, "OK_SUBSTANTIVE_MUTATION"
 
 
 class MetaProgramSandbox:
@@ -410,6 +554,11 @@ class MetaProgramSandbox:
         code = compile(ast.parse(source, mode="exec"), "<meta_improver_program>", "exec")
         exec(code, ns, ns)  # noqa: S102 — strictly AST-validated zero-import zero-dunder pure sandbox
         self._ns = ns
+
+    def has_hook(self, name: str) -> bool:
+        """Return True iff the sandboxed `MetaImproverProgram` defines top-level hook `name`."""
+        key = str(name)
+        return key in self.audit.hooks_found and callable(self._ns.get(key))
 
     def propose_frontier_strategy(self, epoch_ctx: Mapping[str, Any]) -> list[dict[str, Any]]:
         res = self._ns["propose_frontier_strategy"](copy.deepcopy(dict(epoch_ctx)))
@@ -626,6 +775,136 @@ class MetaProgramSandbox:
             "custom_recipe": False,
         }
 
+    def select_next_repair_action(
+        self,
+        task_prompt: str,
+        attempts_history: Sequence[Mapping[str, Any]],
+        budget_left: int,
+        *,
+        default_temp: float = 0.65,
+    ) -> dict[str, Any]:
+        """Optional 7th algorithmic hook: closed-loop tree-search repair action selector.
+
+        Passes a deep-copied sanitized `attempts_history` (each entry containing strictly
+        `turn`, `code`, `error`, `error_code`, `cases_passed`, `cases_total`) to
+        `select_next_repair_action(task_prompt, attempts_history, budget_left)` if defined,
+        and validates the returned dict fail-closed:
+          - `mode` in `ALLOWED_REPAIR_ACTION_MODES` (`E_META_INVALID_ACTION_MODE` otherwise)
+          - `temperature` finite float in `[0.0, 1.15]`
+          - `anchor_idx` optional int (default `-1`), validated `0 <= anchor_idx < len(attempts_history)` when `>= 0`
+          - `feedback` non-empty `str` (`<= MAX_FEEDBACK_CHARS`)
+        Falls back deterministically to `patch_last` via `build_repair_feedback` when absent.
+        """
+        sanitized: list[dict[str, Any]] = []
+        for idx, entry in enumerate(attempts_history):
+            if not isinstance(entry, Mapping):
+                raise MetaRsiError("E_META_CONTRACT", f"attempts_history[{idx}] must be a mapping")
+            sanitized.append(
+                {
+                    "turn": int(entry.get("turn", idx)),
+                    "code": str(entry.get("code", "")),
+                    "error": str(entry.get("error", "")),
+                    "error_code": str(entry.get("error_code", "")),
+                    "cases_passed": int(entry.get("cases_passed", 0)),
+                    "cases_total": int(entry.get("cases_total", 0)),
+                }
+            )
+        rem_budget = max(0, int(budget_left))
+        if isinstance(default_temp, bool) or not isinstance(default_temp, (int, float)):
+            raise MetaRsiError("E_META_CONTRACT", f"default_temp must be numeric, got {default_temp!r}")
+        def_temp_f = float(default_temp)
+        if not math.isfinite(def_temp_f):
+            raise MetaRsiError("E_META_CONTRACT", f"default_temp must be finite, got {default_temp!r}")
+
+        if self.has_hook("select_next_repair_action"):
+            fn = self._ns["select_next_repair_action"]
+            try:
+                raw = fn(str(task_prompt), copy.deepcopy(sanitized), rem_budget)
+            except MetaRsiError:
+                raise
+            except Exception as exc:
+                raise MetaRsiError(
+                    "E_META_RUNTIME",
+                    f"select_next_repair_action raised {type(exc).__name__}: {exc}",
+                ) from exc
+            if not isinstance(raw, Mapping):
+                raise MetaRsiError("E_META_CONTRACT", "select_next_repair_action must return a dict")
+
+            raw_mode = raw.get("mode")
+            if not isinstance(raw_mode, str) or raw_mode not in ALLOWED_REPAIR_ACTION_MODES:
+                raise MetaRsiError(
+                    "E_META_INVALID_ACTION_MODE",
+                    f"invalid repair action mode `{raw_mode!r}` (allowed: {sorted(ALLOWED_REPAIR_ACTION_MODES)})",
+                )
+
+            raw_temp = raw.get("temperature", def_temp_f)
+            if isinstance(raw_temp, bool) or not isinstance(raw_temp, (int, float)):
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action temperature must be numeric (not bool), got {raw_temp!r}",
+                )
+            temp = float(raw_temp)
+            if not math.isfinite(temp) or not (0.0 <= temp <= 1.15):
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action temperature {temp} out of [0.0, 1.15]",
+                )
+
+            raw_anchor = raw.get("anchor_idx", -1)
+            if raw_anchor is None:
+                anchor_idx = -1
+            elif isinstance(raw_anchor, bool) or not isinstance(raw_anchor, int):
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action anchor_idx must be an int (not bool/float), got {raw_anchor!r}",
+                )
+            else:
+                anchor_idx = int(raw_anchor)
+            if anchor_idx < -1:
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action anchor_idx {anchor_idx} must be -1 or in [0, {len(sanitized) - 1}]",
+                )
+            if anchor_idx >= 0 and anchor_idx >= len(sanitized):
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action anchor_idx {anchor_idx} out of bounds for attempts_history len {len(sanitized)}",
+                )
+
+            raw_fb = raw.get("feedback")
+            if not isinstance(raw_fb, str) or not raw_fb.strip():
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    "select_next_repair_action feedback must be a non-empty string",
+                )
+            fb = raw_fb.strip()[:MAX_FEEDBACK_CHARS]
+            return {
+                "mode": raw_mode,
+                "temperature": round(temp, 4),
+                "anchor_idx": anchor_idx,
+                "feedback": fb,
+                "custom_action": True,
+            }
+
+        if sanitized:
+            last = sanitized[-1]
+            prev_code = last["code"]
+            compiler_error = last["error"] or last["error_code"]
+            turn_idx = last["turn"] + 1
+        else:
+            prev_code = ""
+            compiler_error = ""
+            turn_idx = 1
+        fb = self.build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)
+        clamped_temp = max(0.0, min(1.15, def_temp_f))
+        return {
+            "mode": "patch_last",
+            "temperature": round(clamped_temp, 4),
+            "anchor_idx": -1,
+            "feedback": fb[:MAX_FEEDBACK_CHARS],
+            "custom_action": False,
+        }
+
     def run_self_test_battery(self) -> dict[str, Any]:
         """Verify determinism + output contracts on synthetic DEV smoke fixtures."""
         ctx = {
@@ -648,6 +927,70 @@ class MetaProgramSandbox:
         sched2 = self.plan_repair_schedule("Spec", "pub fn f() -> i64 { buf.len() as i64 }", "E_NOBLE_LEN", 3)
         if sched1 != sched2:
             raise MetaRsiError("E_META_NONDETERMINISTIC", "plan_repair_schedule is non-deterministic")
+
+        has_action_hook = self.has_hook("select_next_repair_action")
+        smoke_action: dict[str, Any] | None = None
+        if has_action_hook:
+            smoke_hist_1 = [
+                {
+                    "turn": 0,
+                    "code": "pub fn f(buf: &[u8], n: u64) -> i64 { buf.len() as i64 }",
+                    "error": "E_R2N_PARSE: method `.len()` unsupported in Noble subset",
+                    "error_code": "E_R2N_PARSE",
+                    "cases_passed": 0,
+                    "cases_total": 6,
+                }
+            ]
+            self.select_next_repair_action("Spec: fold u8 buffer", smoke_hist_1, 5)
+            smoke_hist_multi = [
+                {
+                    "turn": 0,
+                    "code": "pub fn f(buf: &[u8], n: u64) -> i64 { let mut acc: u64 = 0u64; acc as i64 }",
+                    "error": "E_EVAL_WRONG_RETURN: case 4 expected 19 got 17",
+                    "error_code": "E_EVAL_WRONG_RETURN",
+                    "cases_passed": 4,
+                    "cases_total": 6,
+                },
+                {
+                    "turn": 1,
+                    "code": "pub fn f(buf: &[u8], n: u64) -> i64 { broken syntax ",
+                    "error": "E_R2N_PARSE: unexpected EOF while parsing block",
+                    "error_code": "E_R2N_PARSE",
+                    "cases_passed": 0,
+                    "cases_total": 6,
+                },
+            ]
+            act1 = self.select_next_repair_action("Spec: fold u8 buffer", smoke_hist_multi, 4)
+            act2 = self.select_next_repair_action("Spec: fold u8 buffer", smoke_hist_multi, 4)
+            if act1 != act2:
+                raise MetaRsiError("E_META_NONDETERMINISTIC", "select_next_repair_action is non-deterministic")
+            # Edge-case smoke fixtures (Stage-0 B3): cases_total == 0 (guards zero-division) and
+            # deep 6-turn history with budget_left == 1 (guards late-turn anchor_idx / indexing bugs).
+            smoke_hist_zero_cases = [
+                {
+                    "turn": 0,
+                    "code": "",
+                    "error": "E_EMPTY_CODE",
+                    "error_code": "E_EMPTY_CODE",
+                    "cases_passed": 0,
+                    "cases_total": 0,
+                }
+            ]
+            self.select_next_repair_action("Spec: empty draft edge case", smoke_hist_zero_cases, 3)
+            smoke_hist_deep = [
+                {
+                    "turn": t_i,
+                    "code": f"pub fn f(x: u64) -> u64 {{ x.wrapping_add({t_i}u64) }}",
+                    "error": f"E_EVAL_WRONG_RETURN: case {t_i % 4}: expected 99, got {t_i}",
+                    "error_code": "E_EVAL_WRONG_RETURN",
+                    "cases_passed": min(5, t_i),
+                    "cases_total": 6,
+                }
+                for t_i in range(6)
+            ]
+            self.select_next_repair_action("Spec: deep 6-turn history", smoke_hist_deep, 1)
+            self.select_next_repair_action("Spec: fold u8 buffer", smoke_hist_multi, 1)
+            smoke_action = act1
 
         train_ctx_smoke = {
             "default_lr": 1.8e-4,
@@ -694,6 +1037,8 @@ class MetaProgramSandbox:
             "smoke_schedule_len": len(sched1),
             "smoke_has_custom_schedule": callable(self._ns.get("plan_repair_schedule")),
             "smoke_has_custom_training_recipe": callable(self._ns.get("plan_training_recipe")),
+            "smoke_has_custom_action_selector": has_action_hook,
+            "smoke_next_repair_action": smoke_action,
             "smoke_training_recipe": tr1,
             "smoke_sft_len": len(sft),
             "smoke_warmstart": ws,
@@ -819,30 +1164,37 @@ def build_meta_mutation_prompt(
         )
     emit_tail = (
         "\n\nEmit your SUBSTANTIVELY IMPROVED `M_{t+1}` inside ONE ```python block (complete file with all 4 required functions "
-        "plus optional `plan_repair_schedule` and `plan_training_recipe`), followed by your optimized Noble loop kernel inside ONE ```rust block."
+        "plus optional `plan_repair_schedule`, `plan_training_recipe`, and `select_next_repair_action`), followed by your optimized Noble loop kernel inside ONE ```rust block."
         if kernel_part
         else "\n\nEmit your SUBSTANTIVELY IMPROVED `M_{t+1}` inside ONE ```python block (complete file with all 4 required functions "
-        "plus optional `plan_repair_schedule` and `plan_training_recipe`)."
+        "plus optional `plan_repair_schedule`, `plan_training_recipe`, and `select_next_repair_action`)."
     )
     return (
         "You are performing REAL CODE-LEVEL META-RSI: improving the executable Python code of your own "
         "learning loop (`MetaImproverProgram`) based strictly on DEV-only failure diagnostics.\n\n"
-        "CRITICAL REQUIREMENT: Do NOT return `M_t` unchanged — identical programs are rejected fail-closed "
-        "(`E_META_IDENTICAL_TO_PARENT`). You MUST make substantive, concrete algorithmic improvements to "
-        "`build_repair_feedback` and `plan_repair_schedule` (and optionally `propose_frontier_strategy`, `select_and_weight_sft`, "
-        "`select_warmstart_parent`, `plan_training_recipe`) targeting real Noble v3 compiler/verifier traps:\n"
+        "CRITICAL REQUIREMENT: Do NOT return `M_t` unchanged (`E_META_IDENTICAL_TO_PARENT`) AND do NOT submit "
+        "trivial temperature-only or numeric epsilon nudges (`<= 0.08`), which are rejected fail-closed "
+        "(`E_META_TRIVIAL_EPSILON_TWEAK`)! You MUST make substantive, structural algorithmic improvements.\n\n"
+        "MEASURED FORENSIC CEILING OF `M_3` (WHY PREVIOUS EPSILON CANDIDATES TIED 0W:0L):\n"
+        "  1. `M_3` runs a static open-loop schedule (`plan_repair_schedule` called ONCE on `err0`) at a flat `temp=0.95` across all 6 turns.\n"
+        "  2. When a later turn introduces a syntax/type regression (`E_R2N_PARSE`), `M_3` discards earlier high-`cases_passed` drafts instead of backtracking to the best attempt.\n"
+        "  3. On `E_EVAL_WRONG_RETURN` near-misses (`cases_passed > 0`), `M_3` keeps rewriting at high temperature instead of isolating the exact failing input/expected/actual case and patching the best draft at low temperature.\n\n"
+        "HIGHEST-IMPACT ALGORITHMIC UPGRADE: Implement the 7th hook `select_next_repair_action(task_prompt, attempts_history, budget_left)` "
+        "for closed-loop tree-search repair (backtracking via `patch_best`, targeted case-debugging via `verify_and_fix_case`, "
+        "clean restarts via `rewrite_from_spec` when `cases_passed == 0`, and temperature annealing as `budget_left` shrinks), "
+        "AND/OR structurally upgrade `build_repair_feedback` and `plan_repair_schedule` targeting real Noble v3 compiler/verifier traps:\n"
         "  - `E_TYPE_MISMATCH` / `i64` vs `u64` mixing -> explicit `as u64` / `as i64`, suffixed literals (`0u64`, `1i64`)\n"
         "  - Signed shift `i64 >> k` forbidden -> cast to `u64` first + sign-extend mask (`0xFFFF_0000_0000_0000u64`)\n"
         "  - Hallucinated `.wrapping_xor`/`.wrapping_and`/`.wrapping_or` -> use `^`, `&`, `|`\n"
         "  - Uninitialized `let x: u64;` or `match` or `/` or `%` -> always initialize `let`, use `if`/`else` & masks\n"
         "  - Buffer helper errors -> `read_u16_be(buf, off)`, `read_u64_le(buf, off)`, `write_u64_le(buf, off, val)` with masked u64 offset\n"
-        "  - `E_EVAL_WRONG_RETURN` -> inspect bit-order (LE vs BE), accumulator init, final `return rc;`, and public examples\n"
+        "  - `E_EVAL_WRONG_RETURN` -> isolate the exact failing input/expected/actual case, inspect bit-order (LE vs BE), accumulator init, final `return rc;`, and anchor on the highest-`cases_passed` draft\n"
         "  - Turn-aware escalation (`turn_idx >= 2`): explicitly instruct the model to rewrite from scratch following the exact `@pre`/`@ct` signature.\n\n"
         "Strict Sandbox Constraints (fail-closed AST validator):\n"
         "- Pure Python ONLY: ZERO `import` statements, ZERO `while` loops (bounded `for` loops only), "
         "ZERO `try`/`except`, ZERO `class`, ZERO dunder attributes (`__*`), ZERO I/O/eval/exec.\n"
         "- Available safe helpers: `clamp(x, lo, hi)`, `floor`, `ceil`, `sqrt`, `log`, `exp`, plus basic builtins.\n"
-        "- MUST define all 4 top-level functions with exact arities (and MAY define optional 5th & 6th algorithmic hooks):\n"
+        "- MUST define all 4 top-level functions with exact arities (and MAY define optional 5th, 6th & 7th algorithmic hooks):\n"
         "  1. `propose_frontier_strategy(epoch_ctx)` -> list of `{domain, addendum, temperature}`\n"
         "  2. `build_repair_feedback(task_prompt, prev_code, compiler_error, turn_idx)` -> non-empty str\n"
         "  3. `select_and_weight_sft(solved_rows, turn0_rows, policy_ctx)` -> list of `{task_id, sample_weight, priority}` (strict subset of input task_ids, weight in [0.25, 4.0])\n"
@@ -852,7 +1204,14 @@ def build_meta_mutation_prompt(
         "  6. OPTIONAL TRAINING-RECIPE LEVER: `plan_training_recipe(train_ctx)` -> dict `{learning_rate in [5e-5, 3e-4], "
         "max_steps in [4, 16], kl_beta in [0.01, 0.15], lora_rank: 16, grad_accum in {1, 2, 4}, max_epochs in [1.0, 4.0]}` "
         "adapting consolidation hyperparameters to `n_sft_rows` (typically 6–24 rows per epoch!), `n_noble_rows`, `n_python_rows`, "
-        "and `candidate_generation` (note: proven convergence on 6–24 rows uses lr ~ 1.8e-4..2.4e-4, max_steps 7–10, max_epochs 3.0, grad_accum 2, kl_beta 0.03–0.05)!\n\n"
+        "and `candidate_generation` (note: proven convergence on 6–24 rows uses lr ~ 1.8e-4..2.4e-4, max_steps 7–10, max_epochs 3.0, grad_accum 2, kl_beta 0.03–0.05)!\n"
+        "  7. OPTIONAL CLOSED-LOOP TREE-SEARCH LEVER: `select_next_repair_action(task_prompt, attempts_history, budget_left)` -> "
+        "dict `{mode: 'patch_last' | 'patch_best' | 'rewrite_from_spec' | 'verify_and_fix_case', temperature: float in [0.0, 1.15], "
+        "anchor_idx: int, feedback: str}`. Each element of `attempts_history` is `{turn: int, code: str, error: str, error_code: str, "
+        "cases_passed: int, cases_total: int}`; `anchor_idx` may be `-1` (mode default) or an explicit `0 <= anchor_idx < len(attempts_history)` "
+        "to backtrack to the highest-`cases_passed` draft. Use `patch_best` when a recent turn regressed (`cases_passed` dropped), "
+        "`verify_and_fix_case` at low temperature (`0.0–0.45`) on `E_EVAL_WRONG_RETURN` near-misses to isolate the failing input/expected/actual case, "
+        "`rewrite_from_spec` when stuck at `0` cases passed, and `patch_last` for direct local fixes!\n\n"
         "Prior Epoch DEV-Only Failure Diagnostics:\n"
         + "\n".join(diag_lines)
         + "\n\nCurrent Parent `MetaImproverProgram` (`M_t`):\n```python\n"

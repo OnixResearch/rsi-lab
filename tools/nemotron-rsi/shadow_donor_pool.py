@@ -12,6 +12,7 @@ Strictly separates a read-only **Shadow DEV Skill Donor Pool** from Hard-Ratchet
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass
 import argparse
 import json
@@ -30,6 +31,7 @@ from compositional_skill_lib import (
 
 SHADOW_DONOR_POOL_SCHEMA = "rsi-lab.shadow-donor-pool.v1"
 MAX_SHADOW_DONORS = 12
+MAX_DONOR_LEXICAL_TOKENS = 40
 SHADOW_MAX_TRUNC_RATE = 0.05
 SHADOW_MAX_P1 = 0.10
 DEFAULT_FORK_HOST = "brittonr@192.168.1.234"
@@ -41,6 +43,99 @@ _FORBIDDEN_DONOR_PATH_RE = re.compile(
     r"(?:^|[/._-])(?:eval|val(?!_v\d+(?:$|[/._-]))|lockbox|heldout|anchor|placebo)(?:$|[/._-])",
     re.IGNORECASE,
 )
+_DEV_LEXICAL_TOKEN_RE = re.compile(r"(?<![a-z0-9_])[a-z][a-z0-9_]{2,}(?![a-z0-9_])")
+_DEV_LEXICAL_SINGLE_TOKEN_RE = re.compile(r"^[a-z][a-z0-9_]{2,}$")
+_EPOCH_FUNCTION_ID_RE = re.compile(r"^(?:noble_ep\d+|sp_ep\d+)(?:_|$)")
+_DEV_LEXICAL_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "return",
+        "let",
+        "mut",
+        "pub",
+        "fn",
+        "u64",
+        "i64",
+        "const",
+        "spec",
+        "noble",
+        "rust",
+        "code",
+        "function",
+        "implement",
+        "must",
+        "use",
+        "with",
+        "from",
+        "that",
+        "this",
+        "only",
+        "block",
+        "fenced",
+        "pre",
+        "post",
+    }
+)
+
+
+def extract_dev_lexical_tokens(
+    texts: Sequence[str],
+    *,
+    max_tokens: int = MAX_DONOR_LEXICAL_TOKENS,
+) -> tuple[str, ...]:
+    """Pure-FCIS DEV lexical token extractor for shadow-donor virtual router centroids.
+
+    Tokenizes strictly lowercase `[a-z][a-z0-9_]{2,}` tokens from DEV prompt/code texts,
+    filters generic boilerplate stopwords and epoch/function-specific IDs (`noble_ep\\d+_*`,
+    `sp_ep\\d+_*`), and returns the top-`max_tokens` (default 40) domain-discriminating
+    tokens ordered by descending frequency with alphabetical tie-breaking.
+    """
+    limit = max(0, int(max_tokens))
+    if limit <= 0 or not texts:
+        return ()
+    items: Sequence[str] = (texts,) if isinstance(texts, str) else texts
+    counts: Counter[str] = Counter()
+    for raw_text in items:
+        if not raw_text:
+            continue
+        for tok in _DEV_LEXICAL_TOKEN_RE.findall(str(raw_text).lower()):
+            if tok in _DEV_LEXICAL_STOPWORDS or _EPOCH_FUNCTION_ID_RE.match(tok):
+                continue
+            counts[tok] += 1
+    if not counts:
+        return ()
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return tuple(tok for tok, _ in ranked[:limit])
+
+
+def _sanitize_lexical_tokens(
+    raw_tokens: Any,
+    *,
+    max_tokens: int = MAX_DONOR_LEXICAL_TOKENS,
+) -> tuple[str, ...]:
+    """Sanitize, deduplicate (order-preserving), and cap serialized `lexical_tokens`."""
+    limit = max(0, int(max_tokens))
+    if limit <= 0 or not raw_tokens or isinstance(raw_tokens, (str, bytes)):
+        return ()
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw_tokens:
+        tok = str(item or "").strip().lower()
+        if (
+            not tok
+            or tok in seen
+            or tok in _DEV_LEXICAL_STOPWORDS
+            or not _DEV_LEXICAL_SINGLE_TOKEN_RE.match(tok)
+            or _EPOCH_FUNCTION_ID_RE.match(tok)
+        ):
+            continue
+        seen.add(tok)
+        cleaned.append(tok)
+        if len(cleaned) >= limit:
+            break
+    return tuple(cleaned)
 
 
 class ShadowDonorPoolError(RuntimeError):
@@ -95,10 +190,12 @@ class ShadowDonorEntry:
     anchor_losses: int
     weights_sha256: str
     structural_features: tuple[str, ...] = ()
+    lexical_tokens: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["structural_features"] = list(self.structural_features)
+        d["lexical_tokens"] = list(_sanitize_lexical_tokens(self.lexical_tokens))
         return d
 
     @classmethod
@@ -107,6 +204,10 @@ class ShadowDonorEntry:
         remote_path = validate_donor_remote_path(str(data.get("remote_path", "")), adapter_name=adapter_name)
         raw_feats = data.get("structural_features") or ()
         feats = tuple(sorted({str(f).strip() for f in raw_feats if str(f).strip()}))
+        lex_tokens = _sanitize_lexical_tokens(
+            data.get("lexical_tokens"),
+            max_tokens=MAX_DONOR_LEXICAL_TOKENS,
+        )
         return cls(
             adapter_name=adapter_name,
             remote_path=remote_path,
@@ -118,6 +219,7 @@ class ShadowDonorEntry:
             anchor_losses=int(data.get("anchor_losses", 0)),
             weights_sha256=str(data.get("weights_sha256", "")).strip(),
             structural_features=feats,
+            lexical_tokens=lex_tokens,
         )
 
 
@@ -271,8 +373,8 @@ def merge_donor_candidates_for_warmstart(
         merged_avail[ad_name] = rem_path
         merged_parent_names[next_slot] = ad_name
         feats = frozenset(str(f).strip() for f in donor.structural_features if str(f).strip())
-        if not feats and donor.domain:
-            feats = extract_noble_structural_features(donor.domain)
+        if not feats and (donor.domain or donor.lexical_tokens):
+            feats = extract_noble_structural_features(" ".join([donor.domain, *donor.lexical_tokens]))
         merged_slot_feats[next_slot] = feats
         next_slot += 1
 
@@ -299,7 +401,17 @@ class DonorExtendedRouter:
             if not str(donor.remote_path or "").strip() or ad_name in seen:
                 continue
             seen.add(ad_name)
-            text = " ".join([donor.domain, *donor.structural_features])
+            centroid_parts = [
+                str(part).strip()
+                for part in (
+                    donor.domain,
+                    donor.domain,
+                    *donor.structural_features,
+                    *donor.lexical_tokens,
+                )
+                if str(part).strip()
+            ]
+            text = " ".join(centroid_parts)
             if hasattr(base_router, "embed"):
                 self._donor_centroids.append(dict(base_router.embed(text)))
             else:
@@ -489,8 +601,8 @@ def _extract_dev_slot_features_and_domain(
     dev_rows_all: Sequence[Mapping[str, Any]],
     dev_by_tid: Mapping[str, Mapping[str, Any]],
     dev_by_fid: Mapping[str, Mapping[str, Any]],
-) -> tuple[tuple[str, ...], str]:
-    """Extract DEV-only structural AST features and domain label strictly from slot SFT / frontier_dev.
+) -> tuple[tuple[str, ...], str, tuple[str, ...]]:
+    """Extract DEV-only structural AST features, domain label, and lexical tokens from slot SFT / frontier_dev.
 
     NEVER inspects `winning_domains` or any VAL/EVAL/lockbox/anchor trajectory files.
     """
@@ -510,25 +622,31 @@ def _extract_dev_slot_features_and_domain(
         slot_dev_rows = [dict(r) for r in dev_rows_all[:24]]
 
     blob_parts: list[str] = []
+    lex_texts: list[str] = []
     dom_counts: dict[str, int] = {}
     for row in slot_dev_rows:
         tid = str(row.get("task_id") or "").strip()
         fid = str(row.get("family_id") or "").strip()
         dev_ref = dev_by_tid.get(tid) or dev_by_fid.get(fid) or {}
-        prompt_text = str(row.get("prompt") or dev_ref.get("prompt") or "")
+        prompt_text = str(dev_ref.get("prompt") or row.get("prompt") or "")
         comp_text = str(row.get("completion") or row.get("code") or "")
         blob_parts.append(prompt_text + "\n" + comp_text)
+        if prompt_text:
+            lex_texts.append(prompt_text)
+        if comp_text:
+            lex_texts.append(comp_text)
 
         dom_val = str(row.get("domain") or dev_ref.get("domain") or "").strip()
         if dom_val:
             dom_counts[dom_val] = dom_counts.get(dom_val, 0) + 1
 
     feats = tuple(sorted(extract_noble_structural_features("\n".join(blob_parts))))
+    lex_tokens = extract_dev_lexical_tokens(lex_texts, max_tokens=MAX_DONOR_LEXICAL_TOKENS)
     if dom_counts:
         dom_label = min(dom_counts.items(), key=lambda kv: (-kv[1], kv[0]))[0]
     else:
         dom_label = "noble_v3"
-    return feats, dom_label
+    return feats, dom_label, lex_tokens
 
 
 def scan_historical_shadow_donors(
@@ -663,7 +781,7 @@ def scan_historical_shadow_donors(
                 continue
 
             slot_ids = list(nad.get("slot_ids") or [])
-            feats, dom_label = _extract_dev_slot_features_and_domain(
+            feats, dom_label, lex_tokens = _extract_dev_slot_features_and_domain(
                 ep_dir,
                 slot_ids,
                 dev_rows_all,
@@ -682,6 +800,7 @@ def scan_historical_shadow_donors(
                     anchor_losses=anchor_losses,
                     weights_sha256=str(nad.get("weights_sha256") or "").strip(),
                     structural_features=feats,
+                    lexical_tokens=lex_tokens,
                 )
             )
 
@@ -697,6 +816,7 @@ def scan_historical_shadow_donors(
             "anchor_losses": entry.anchor_losses,
             "weights_sha256": entry.weights_sha256,
             "structural_features": list(entry.structural_features),
+            "lexical_tokens": list(entry.lexical_tokens),
         }
         for entry in deduped_entries
     ]

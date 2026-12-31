@@ -396,22 +396,43 @@ def verify_noble_proposal_with_compiler(
     epoch_index: int,
     noble_bin: str = "",
     timeout_secs: float = 12.0,
+    verifier_pool: Any = None,
 ) -> tuple[VerifiedFrontierTask | None, str]:
-    """Compile and execute `prop.ref_code` via `noble-rust-to-nssa eval-json`, extract ground-truth
-    outputs across all proposed test inputs, verify 100% reference self-pass, and enforce
-    anti-triviality kill controls (constant stubs MUST fail)."""
+    """Compile and execute `prop.ref_code` via `noble-rust-to-nssa eval-json` (or persistent
+    `ThreadSafeNobleVerifierPool` when supplied), extract ground-truth outputs across all
+    proposed test inputs, verify 100% reference self-pass, and enforce anti-triviality kill
+    controls (constant stubs MUST fail)."""
     noble_bin = noble_bin or str(Path.home() / ".local" / "bin" / "noble-rust-to-nssa")
-    concrete_cases: list[dict[str, Any]] = []
-    distinct_rets: set[int] = set()
-    for args in prop.test_arg_lists:
-        res, err = _run_noble_eval_json(
+
+    def _eval_cases(source: str, cases: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str]:
+        if verifier_pool is not None:
+            _ok_p, err_p, meta_p = verifier_pool.eval_one(
+                source,
+                prop.fn_name,
+                require_ct=prop.require_ct,
+                require_pre_count=prop.require_pre_count,
+                cases=cases,
+            )
+            resp_p = meta_p.get("response") if isinstance(meta_p, Mapping) else None
+            if isinstance(resp_p, Mapping):
+                return dict(resp_p), ""
+            return None, str(err_p or "E_PROP_BAD_COMPILER_JSON")
+        return _run_noble_eval_json(
             noble_bin=noble_bin,
-            source=prop.ref_code,
+            source=source,
             fn_name=prop.fn_name,
             require_ct=prop.require_ct,
             require_pre_count=prop.require_pre_count,
-            cases=[{"args": args, "expected_ret": _PROBE_SENTINEL_RET}],
+            cases=cases,
             timeout_secs=timeout_secs,
+        )
+
+    concrete_cases: list[dict[str, Any]] = []
+    distinct_rets: set[int] = set()
+    for args in prop.test_arg_lists:
+        res, err = _eval_cases(
+            prop.ref_code,
+            [{"args": args, "expected_ret": _PROBE_SENTINEL_RET}],
         )
         if res is None:
             return None, err
@@ -434,15 +455,7 @@ def verify_noble_proposal_with_compiler(
         return None, f"E_PROP_TRIVIAL_CONST_OUTPUT:{len(distinct_rets)}"
 
     # 2. Verify reference passes 100% of extracted ground-truth cases in a single batch
-    vres, verr = _run_noble_eval_json(
-        noble_bin=noble_bin,
-        source=prop.ref_code,
-        fn_name=prop.fn_name,
-        require_ct=prop.require_ct,
-        require_pre_count=prop.require_pre_count,
-        cases=concrete_cases,
-        timeout_secs=timeout_secs,
-    )
+    vres, verr = _eval_cases(prop.ref_code, concrete_cases)
     if vres is None:
         return None, verr
     if not bool(vres.get("ok", False)) or int(vres.get("cases_passed", 0)) != len(concrete_cases):
@@ -450,15 +463,7 @@ def verify_noble_proposal_with_compiler(
 
     # 3. Anti-Triviality Kill Control: constant stubs MUST NOT pass >= 50% of cases
     for stub_c in (0, 1, -1):
-        sres, _serr = _run_noble_eval_json(
-            noble_bin=noble_bin,
-            source=_build_stub_code(prop, stub_c),
-            fn_name=prop.fn_name,
-            require_ct=prop.require_ct,
-            require_pre_count=prop.require_pre_count,
-            cases=concrete_cases,
-            timeout_secs=timeout_secs,
-        )
+        sres, _serr = _eval_cases(_build_stub_code(prop, stub_c), concrete_cases)
         if sres is not None and bool(sres.get("ok", False)):
             return None, f"E_PROP_STUB_SOLVABLE:{stub_c}"
 

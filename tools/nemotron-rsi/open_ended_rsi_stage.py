@@ -356,7 +356,8 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     n_attempts = int(args.attempts)
     multidomain = bool(getattr(args, "multidomain", False))
     seed = int(args.seed) + epoch_idx * 9973
-    _mode_100x_v4_prop = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v5_prop = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v4_prop = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_prop
     _mode_100x_v3_prop = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_prop
     _mode_100x_v2_prop = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_prop
     meta_sb = _load_active_meta_sandbox(ws, prefer_epoch_start=_mode_100x_v2_prop)
@@ -423,6 +424,12 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         os.environ.get("RSI_PROPOSER_CIRCUIT_BREAKER", "1" if _mode_100x_cb else "0").strip() == "1"
     )
     breaker_state: dict[str, Any] = {"tripped": False, "tripped_at_attempt": None}
+    prop_vpool: Any = None
+    if _mode_100x_v5_prop:
+        import shift_left_verifier as slv_pv
+
+        _pvp_w = max(2, min(8, int(os.environ.get("RSI_NOBLE_VERIFIER_POOL_WORKERS", "8").strip() or "8")))
+        prop_vpool = slv_pv.ThreadSafeNobleVerifierPool(noble_bin=Path(str(args.noble_bin)), max_workers=_pvp_w)
 
     def _run_one_attempt(item: tuple[int, Mapping[str, Any]]) -> tuple[int, dict[str, Any] | None, str | None]:
         idx, step = item
@@ -508,11 +515,21 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
             "    let P_B: u64 = 7u64;\n"
             "Mention `P_A` and `P_B` explicitly in `SPEC:` and build multi-step stateful arithmetic/bit-mixing."
         )
+        v5_checklist = (
+            "NOBLE V3 COMPILER CHECKLIST (strictly obey to compile on turn 1):\n"
+            "- ONLY bounded `for i in 0u64..n` loops (NEVER `while` or `loop`).\n"
+            "- NEVER `.wrapping_and()`, `.len()`, slices, arrays, structs, or `usize`.\n"
+            "- NEVER right-shift `i64` directly; use `u64` bitwise/shift ops (`&`, `|`, `^`, `<<`, `>>`, `.wrapping_add`, `.wrapping_mul`).\n"
+            "- Include explicit `/// @pre` precondition comments before `pub fn` and ensure outputs vary across inputs."
+            if _mode_100x_v5_prop
+            else ""
+        )
         user_msg = (
             f"Epoch {epoch_idx} Frontier Proposal #{idx + 1} (domain: {dom}).\n"
             f"{dom_hint}\n"
             + (f"{comp_hint}\n" if comp_hint else "")
             + (f"{param_instruction}\n" if param_instruction else "")
+            + (f"{v5_checklist}\n" if v5_checklist else "")
             + (f"{addendum}\n" if addendum else "")
             + f"Use unique function name prefix `noble_ep{epoch_idx}_{dom[:6]}_{idx:02d}_` and distinct algorithmic structure."
         )
@@ -542,6 +559,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                 task_id=task_id,
                 epoch_index=epoch_idx,
                 noble_bin=str(args.noble_bin),
+                verifier_pool=prop_vpool,
             )
         if vt is None:
             # 1-turn feedback self-repair for BOTH static parse lint (e.g. `while`/`loop`) AND compiler/trivial-output issues!
@@ -568,6 +586,7 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
                         task_id=task_id2,
                         epoch_index=epoch_idx,
                         noble_bin=str(args.noble_bin),
+                        verifier_pool=prop_vpool,
                     )
                     if vt is not None:
                         winning_prop = prop2
@@ -600,36 +619,40 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     )
     scheduled = list(enumerate(strategy_plan[:n_attempts]))
     attempts_executed = 0
-    for start in range(0, len(scheduled), batch_size):
-        if slv_prop.should_stop_propose_loop(
-            verified,
-            target_noble=target_noble_verified,
-            target_total=target_verified,
-            multidomain=multidomain,
-            v4_enabled=_mode_100x_v4_prop,
-        ):
-            break
-        batch = scheduled[start : start + batch_size]
-        attempts_executed += len(batch)
-        with ThreadPoolExecutor(max_workers=min(batch_size, len(batch))) as pool:
-            batch_out = sorted(pool.map(_run_one_attempt, batch), key=lambda x: x[0])
-        for _idx, row, rej in batch_out:
-            if row is not None:
-                verified.append(row)
-            elif rej is not None:
-                reject_stats[rej] = reject_stats.get(rej, 0) + 1
-        if _use_breaker and not breaker_state["tripped"]:
-            import meta_tournament_bench as mtb
-
-            local_verified = max(0, len(verified) - int(ca_pool_consumed))
-            if mtb.should_trip_proposer_circuit_breaker(
-                attempts_done=attempts_executed,
-                verified_count=local_verified,
-                probe_window=12,
-                min_yield_rate=0.25,
+    try:
+        for start in range(0, len(scheduled), batch_size):
+            if slv_prop.should_stop_propose_loop(
+                verified,
+                target_noble=target_noble_verified,
+                target_total=target_verified,
+                multidomain=multidomain,
+                v4_enabled=_mode_100x_v4_prop,
             ):
-                breaker_state["tripped"] = True
-                breaker_state["tripped_at_attempt"] = attempts_executed
+                break
+            batch = scheduled[start : start + batch_size]
+            attempts_executed += len(batch)
+            with ThreadPoolExecutor(max_workers=min(batch_size, len(batch))) as pool:
+                batch_out = sorted(pool.map(_run_one_attempt, batch), key=lambda x: x[0])
+            for _idx, row, rej in batch_out:
+                if row is not None:
+                    verified.append(row)
+                elif rej is not None:
+                    reject_stats[rej] = reject_stats.get(rej, 0) + 1
+            if _use_breaker and not breaker_state["tripped"]:
+                import meta_tournament_bench as mtb
+
+                local_verified = max(0, len(verified) - int(ca_pool_consumed))
+                if mtb.should_trip_proposer_circuit_breaker(
+                    attempts_done=attempts_executed,
+                    verified_count=local_verified,
+                    probe_window=12,
+                    min_yield_rate=0.25,
+                ):
+                    breaker_state["tripped"] = True
+                    breaker_state["tripped_at_attempt"] = attempts_executed
+    finally:
+        if prop_vpool is not None:
+            prop_vpool.close()
 
     elapsed = round(time.perf_counter() - t0, 2)
     cand_path = ws / "proposed_frontier.jsonl"
@@ -730,7 +753,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         if req_max_noble > 0
         else (4 if has_py_candidates else 8)
     )
-    _mode_100x_v4_exp = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v5_exp = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v4_exp = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_exp
     _mode_100x_v3_exp = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_exp
     _mode_100x_v2_exp = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_exp
     _use_gold_prefilter = (
@@ -862,7 +886,7 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                         seed=seed_p,
                         modality="noble_v3",
                     )
-                    ok0, err0 = _eval_frontier_task_code(
+                    ok0, err0, cp0_p, ct0_p = _eval_frontier_task_code_detailed(
                         vt_row, g0.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=vpool_pf
                     )
                     compiled = ok0 or str(err0).startswith("E_EVAL_")
@@ -875,6 +899,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                             "temperature": 0.0,
                             "ok0": bool(ok0),
                             "err0": str(err0),
+                            "cases_passed": int(cp0_p),
+                            "cases_total": int(ct0_p),
                             "raw_text": g0.text,
                             "split": "dev",
                         }
@@ -1160,20 +1186,22 @@ def _extract_task_code(task: Mapping[str, Any], raw: str) -> str:
     return _extract_rust_block(raw)
 
 
-def _eval_frontier_task_code(
+def _eval_frontier_task_code_detailed(
     task: Mapping[str, Any],
     raw_text: str,
     *,
     noble_bin: str,
     use_hidden: bool = True,
     verifier_pool: Any = None,
-) -> tuple[bool, str]:
+) -> tuple[bool, str, int, int]:
+    """Evaluate a frontier task candidate and return `(ok, err_str, cases_passed, cases_total)`."""
     mod = str(task.get("modality", "noble_v3"))
+    cases = list(task.get("hidden_cases" if use_hidden else "public_cases") or task.get("cases_json") or [])
+    default_total = len(cases)
     if mod == "python_algo_verified":
         code = _extract_python_block(raw_text)
         if not code:
-            return False, "E_EMPTY_CODE"
-        cases = list(task.get("hidden_cases" if use_hidden else "public_cases") or task.get("cases_json") or [])
+            return False, "E_EMPTY_CODE", 0, default_total
         c0 = cases[0] if cases else {}
         pa = int(task["param_a"]) if "param_a" in task else int(c0.get("param_a", 0))
         pb = int(task["param_b"]) if "param_b" in task else int(c0.get("param_b", 0))
@@ -1184,21 +1212,29 @@ def _eval_frontier_task_code(
             param_b=pb,
         )
         ok = bool(res.get("ok", False))
-        return ok, ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or '')[:140]}")
+        c_total = int(res.get("cases_total") or default_total)
+        c_passed = c_total if ok else int(res.get("cases_passed") or 0)
+        return ok, ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or '')[:140]}"), c_passed, c_total
 
     code = _extract_rust_block(raw_text)
     if not code:
-        return False, "E_EMPTY_CODE"
-    cases = list(task.get("hidden_cases" if use_hidden else "public_cases") or [])
+        return False, "E_EMPTY_CODE", 0, default_total
     if verifier_pool is not None:
-        ok, err_str, _meta = verifier_pool.eval_one(
+        ok, err_str, meta = verifier_pool.eval_one(
             code,
             str(task["fn_name"]),
             require_ct=bool(task.get("require_ct", False)),
             require_pre_count=int(task.get("require_pre_count", 1)),
             cases=cases,
         )
-        return ok, err_str
+        resp = meta.get("response") if isinstance(meta, Mapping) else None
+        if isinstance(resp, Mapping):
+            c_total = int(resp.get("cases_total") or default_total)
+            c_passed = c_total if ok else int(resp.get("cases_passed") or 0)
+        else:
+            c_total = default_total
+            c_passed = c_total if ok else 0
+        return ok, err_str, c_passed, c_total
     res, err = oef._run_noble_eval_json(
         noble_bin=noble_bin,
         source=code,
@@ -1208,9 +1244,34 @@ def _eval_frontier_task_code(
         cases=cases,
     )
     if res is None:
-        return False, err
+        return False, err, 0, default_total
     ok = bool(res.get("ok", False))
-    return ok, ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or res.get('error_message') or '')[:140]}")
+    c_total = int(res.get("cases_total") or default_total)
+    c_passed = c_total if ok else int(res.get("cases_passed") or 0)
+    return (
+        ok,
+        ("OK" if ok else f"{res.get('error_code')}:{str(res.get('first_failure') or res.get('error_message') or '')[:140]}"),
+        c_passed,
+        c_total,
+    )
+
+
+def _eval_frontier_task_code(
+    task: Mapping[str, Any],
+    raw_text: str,
+    *,
+    noble_bin: str,
+    use_hidden: bool = True,
+    verifier_pool: Any = None,
+) -> tuple[bool, str]:
+    ok, err, _cp, _ct = _eval_frontier_task_code_detailed(
+        task,
+        raw_text,
+        noble_bin=noble_bin,
+        use_hidden=use_hidden,
+        verifier_pool=verifier_pool,
+    )
+    return ok, err
 
 
 def _format_frontier_user_prompt(prompt: str, modality: str = "noble_v3") -> str:
@@ -1307,7 +1368,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             pass
     import shift_left_verifier as slv_s
 
-    _mode_100x_v4_s = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v5_s = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v4_s = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_s
     _mode_100x_v3_s = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_s
     _mode_100x_v2_s = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_s
     meta_repair_min_gen = slv_s.resolve_meta_repair_min_gen(v4_enabled=_mode_100x_v4_s)
@@ -1377,6 +1439,22 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                 g0_text = str(cached_t0["raw_text"])
                 ok0 = bool(cached_t0["ok0"])
                 err0 = str(cached_t0["err0"])
+                if "cases_passed" in cached_t0 and cached_t0["cases_passed"] is not None:
+                    cp0 = int(cached_t0["cases_passed"])
+                    ct0 = int(
+                        cached_t0.get("cases_total")
+                        if cached_t0.get("cases_total") is not None
+                        else len(list(task.get("hidden_cases") or task.get("cases_json") or []))
+                    )
+                elif not ok0 and g0_text.strip():
+                    # Legacy S2 cache without case counts: compute locally (<5ms CPU, 0 GPU calls)
+                    # so `frozen_G0` and `G_next` have strictly symmetric `cp0`/`ct0`!
+                    _ok0_c, _err0_c, cp0, ct0 = _eval_frontier_task_code_detailed(
+                        task, g0_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
+                    )
+                else:
+                    ct0 = len(list(task.get("hidden_cases") or task.get("cases_json") or []))
+                    cp0 = ct0 if ok0 else 0
             else:
                 g0 = _run_routed_or_base_generate(
                     endpoint=ep_task,
@@ -1389,7 +1467,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     modality=mod,
                 )
                 g0_text = g0.text
-                ok0, err0 = _eval_frontier_task_code(
+                ok0, err0, cp0, ct0 = _eval_frontier_task_code_detailed(
                     task, g0_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
                 )
             if ok0:
@@ -1434,13 +1512,79 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08)
             n_turns = min(6, policy.repair_turns)
             use_meta_repair_sched = use_meta and mod == "noble_v3" and (active_meta_gen >= meta_repair_min_gen)
+            use_action_selector = (
+                use_meta_repair_sched
+                and hasattr(meta_sb, "has_hook")
+                and meta_sb.has_hook("select_next_repair_action")
+            )
+            err0_code = str(err0).split(":")[0].strip() or "E_UNKNOWN"
+            attempts_history: list[dict[str, Any]] = [
+                {
+                    "turn": 0,
+                    "code": turn0_code,
+                    "error": str(err0)[:400],
+                    "error_code": err0_code,
+                    "cases_passed": int(cp0),
+                    "cases_total": int(ct0),
+                }
+            ]
+            best_idx = 0
+            best_rank = (int(cp0), 1 if err0_code.startswith("E_EVAL_") else 0)
             meta_sched = (
                 meta_sb.plan_repair_schedule(prompt, last_code, last_err, n_turns, default_temps=anneal_temps)
-                if use_meta_repair_sched
+                if (use_meta_repair_sched and not use_action_selector)
                 else None
             )
             for turn in range(1, n_turns + 1):
-                if meta_sched is not None and (turn - 1) < len(meta_sched):
+                if use_action_selector:
+                    default_t = anneal_temps[min(turn - 1, len(anneal_temps) - 1)]
+                    budget_left = n_turns - turn + 1
+                    act = meta_sb.select_next_repair_action(
+                        prompt,
+                        attempts_history,
+                        budget_left,
+                        default_temp=default_t,
+                    )
+                    mode_m = str(act.get("mode", "patch_last"))
+                    turn_temp = float(act.get("temperature", default_t))
+                    fb_m = str(act.get("feedback", ""))[:4000]
+                    anchor_idx_req = int(act.get("anchor_idx", -1))
+                    if 0 <= anchor_idx_req < len(attempts_history):
+                        anchor_att = attempts_history[anchor_idx_req]
+                    elif mode_m in ("patch_best", "verify_and_fix_case"):
+                        anchor_att = attempts_history[best_idx]
+                    else:
+                        anchor_att = attempts_history[-1]
+                    anchor_code = str(anchor_att.get("code", ""))[:4000]
+                    anchor_err = str(anchor_att.get("error", ""))[:360]
+                    if mode_m == "rewrite_from_spec":
+                        rep_prompt = (
+                            f"{prompt}\n\n--- Meta Rewrite Turn {turn} ---\n"
+                            f"Discard your earlier failing draft (last error: {anchor_err[:240]}) and derive a clean, "
+                            f"bug-free solution directly from SPEC and the public examples.\n{fb_m}"
+                        )
+                    elif mode_m == "verify_and_fix_case":
+                        rep_prompt = (
+                            f"{prompt}\n\n"
+                            f"Anchor candidate (turn {anchor_att['turn']}, "
+                            f"{anchor_att['cases_passed']}/{anchor_att['cases_total']} cases passed):\n"
+                            f"```{fence}\n{anchor_code}\n```\n\n"
+                            f"Failing verifier error: {anchor_err}\n\n"
+                            f"REQUIRED ARITHMETIC TRACE: Trace the failing input case step-by-step with exact concrete "
+                            f"arithmetic/bit values through the candidate code above to find the exact divergence from the SPEC, "
+                            f"then emit the corrected complete function inside a single ```{fence} block.\n"
+                            f"{fb_m}"
+                        )
+                    else:
+                        rep_prompt = (
+                            f"{prompt}\n\n"
+                            f"Anchor candidate (turn {anchor_att['turn']}, "
+                            f"{anchor_att['cases_passed']}/{anchor_att['cases_total']} cases passed):\n"
+                            f"```{fence}\n{anchor_code}\n```\n\n"
+                            f"Verifier error: {anchor_err}\n\n"
+                            f"{fb_m}"
+                        )
+                elif meta_sched is not None and (turn - 1) < len(meta_sched):
                     step_m = meta_sched[turn - 1]
                     mode_m = str(step_m.get("mode", "patch"))
                     turn_temp = float(step_m.get("temperature", anneal_temps[min(turn - 1, len(anneal_temps) - 1)]))
@@ -1481,7 +1625,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     seed=seed_base + idx * 17 + turn * 97,
                     modality=mod,
                 )
-                okr, errr = _eval_frontier_task_code(
+                okr, errr, cpr, ctr = _eval_frontier_task_code_detailed(
                     task, gr.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
                 )
                 if okr:
@@ -1534,13 +1678,28 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                     )
                 last_code = _extract_task_code(task, gr.text)[:4000]
                 last_err = errr
+                errr_code = str(errr).split(":")[0].strip() or "E_UNKNOWN"
+                attempts_history.append(
+                    {
+                        "turn": turn,
+                        "code": last_code,
+                        "error": str(errr)[:400],
+                        "error_code": errr_code,
+                        "cases_passed": int(cpr),
+                        "cases_total": int(ctr),
+                    }
+                )
+                cand_rank = (int(cpr), 1 if errr_code.startswith("E_EVAL_") else 0)
+                if cand_rank > best_rank:
+                    best_rank = cand_rank
+                    best_idx = len(attempts_history) - 1
                 if last_code.strip():
                     rejected_attempts.append(
                         {
                             "turn": turn,
                             "passed": False,
                             "code": last_code,
-                            "error_code": str(errr).split(":")[0].strip() or "E_UNKNOWN",
+                            "error_code": errr_code,
                             "error_detail": str(errr)[:240],
                         }
                     )
@@ -1736,6 +1895,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             os.environ.get("RSI_100X_V2", "0").strip() == "1"
             or os.environ.get("RSI_100X_V3", "0").strip() == "1"
             or os.environ.get("RSI_100X_V4", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V5", "0").strip() == "1"
         ),
     )
     avail_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
@@ -1806,7 +1966,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     slot_warmstart_diagnostics: dict[str, dict[str, Any]] = {}
     slot_warmstart_blends: dict[str, list[dict[str, Any]]] = {}
     _mode_100x_train = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
-    _mode_100x_v4_train = os.environ.get("RSI_100X_V4", "0").strip() == "1"
+    _mode_100x_v5_train = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v4_train = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_train
     _mode_100x_v3_train = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_train
     _mode_100x_v2_train = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_train
     _use_shadow_donors = (
@@ -1827,11 +1988,12 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     _use_ast_sim = (
         os.environ.get("RSI_AST_WARMSTART_SIM", "1" if _mode_100x_v2_train else "0").strip() == "1"
     )
+    _sec_cos_default = 0.15 if _mode_100x_v5_train else (0.18 if _mode_100x_v2_train else 0.25)
     _sec_cos_raw = os.environ.get("RSI_SECOND_MIN_COS", "").strip()
     try:
-        second_min_cos = float(_sec_cos_raw) if _sec_cos_raw else (0.18 if _mode_100x_v2_train else 0.25)
+        second_min_cos = float(_sec_cos_raw) if _sec_cos_raw else _sec_cos_default
     except ValueError:
-        second_min_cos = 0.18 if _mode_100x_v2_train else 0.25
+        second_min_cos = _sec_cos_default
     _use_skill_replay = (
         os.environ.get("RSI_SKILL_REPLAY", "1" if _mode_100x_v2_train else "0").strip() == "1"
     )
@@ -2074,7 +2236,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         }
     )
     min_steps_env = os.environ.get("RSI_MIN_TRAIN_STEPS", "").strip()
-    min_steps_floor = max(7, min(12, int(min_steps_env))) if min_steps_env.isdigit() else 7
+    min_steps_default = 12 if _mode_100x_v5_train else 7
+    min_steps_floor = max(7, min(12, int(min_steps_env))) if min_steps_env.isdigit() else min_steps_default
     eff_lr = max(float(meta_recipe["learning_rate"]), float(policy.train_lr), 1.8e-4)
     eff_steps = max(int(meta_recipe["max_steps"]), int(policy.train_steps), min_steps_floor)
     eff_epochs = max(float(meta_recipe["max_epochs"]), 3.0)
@@ -2166,13 +2329,25 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         "enable_logit_margin_probe": _use_logit_margin_probe,
         "probe_batch_size": max(
             1,
-            int(os.environ.get("RSI_PROBE_BATCH_SIZE", "4" if _mode_100x_v4_train else "1").strip() or ("4" if _mode_100x_v4_train else "1")),
+            int(
+                os.environ.get(
+                    "RSI_PROBE_BATCH_SIZE",
+                    "1" if _mode_100x_v5_train else ("4" if _mode_100x_v4_train else "1"),
+                ).strip()
+                or ("1" if _mode_100x_v5_train else ("4" if _mode_100x_v4_train else "1"))
+            ),
         ),
         "probe_max_pairs": max(
             1,
             min(
                 8,
-                int(os.environ.get("RSI_PROBE_MAX_PAIRS", "4" if _mode_100x_v4_train else "6").strip() or ("4" if _mode_100x_v4_train else "6")),
+                int(
+                    os.environ.get(
+                        "RSI_PROBE_MAX_PAIRS",
+                        "3" if _mode_100x_v5_train else ("4" if _mode_100x_v4_train else "6"),
+                    ).strip()
+                    or ("3" if _mode_100x_v5_train else ("4" if _mode_100x_v4_train else "6"))
+                ),
             ),
         ),
         "probe_min_mean_delta_margin": float(os.environ.get("RSI_LOGIT_MARGIN_MIN_DELTA", "0.02").strip() or "0.02"),
@@ -2183,6 +2358,9 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             os.environ.get("RSI_STRICT_WEAK_KILL", "1" if _mode_100x_v3_train else "0").strip() == "1"
         ),
         "weight_surgery_sweep": _use_weight_surgery_sweep,
+        "surgery_include_extrapolation": (
+            os.environ.get("RSI_SURGERY_INCLUDE_EXTRAPOLATION", "1" if _mode_100x_v5_train else "0").strip() == "1"
+        ),
         "skipped_missing_shadow_donors": _skipped_missing_shadow_donors,
         "orpo_beta": eff_orpo_beta,
         "orpo_diff_mask": _use_orpo_diff_mask,
@@ -2353,6 +2531,23 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
 
     # Strictly DEV-only symmetric per-slot preflight gate (`frontier_dev.jsonl`, ZERO EVAL peeking!)
     # Applied identically to BOTH `G_next` (vs `G_parent`) AND `frozen_G0` (vs `G0_raw`)!
+    # Under `RSI_100X_V5=1`, run strictly DEV-only preflight concurrently across all hot-swapped
+    # serving endpoints verified in `serve_rcpt` (`~7x` faster than serial single-Spark B=1), while
+    # keeping held-out `EVAL` below 100% untouched (strict B=1 + `reset_vllm_prefix_cache`).
+    _mode_100x_v5_eval = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    preflight_endpoints: list[str] = [ep]
+    if _mode_100x_v5_eval and isinstance(serve_rcpt, Mapping):
+        per_ep = serve_rcpt.get("per_endpoint")
+        if isinstance(per_ep, Mapping):
+            verified_eps = [
+                str(k).strip()
+                for k, v in per_ep.items()
+                if str(k).strip()
+                and isinstance(v, Mapping)
+                and (v.get("sha256_all_verified", True) is not False)
+            ]
+            if verified_eps:
+                preflight_endpoints = list(dict.fromkeys(verified_eps))
     dev_cache: dict[tuple[str, int], bool] = {}
 
     def _run_dev_slot_preflight(
@@ -2371,6 +2566,9 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             s: {"n": 0, "wins": 0, "losses": 0, "parent_pass": 0, "cand_pass": 0}
             for s in slot_adapters
         }
+        matched_rows: list[tuple[int, Mapping[str, Any], int, str, str, str, str]] = []
+        pending_keys: list[tuple[str, int, rsr.UnsupervisedSkillRouter | None, Mapping[str, Any], str, str]] = []
+        seen_pending: set[tuple[str, int]] = set()
         for d_idx, dtask in enumerate(dev_rows):
             dprompt = str(dtask["prompt"])
             ddec = prelim_rtr.route(dprompt)
@@ -2379,9 +2577,52 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
             dmod = str(dtask.get("modality", "noble_v3"))
             par_mid = _resolve_model(base_router, dprompt, False)
             cand_mid = _resolve_model(prelim_rtr, dprompt, False)
+            matched_rows.append((d_idx, dtask, ddec.cluster_id, dprompt, dmod, par_mid, cand_mid))
             for mid, rtr in ((par_mid, base_router), (cand_mid, prelim_rtr)):
                 dkey = (mid, d_idx)
-                if dkey not in dev_cache:
+                if dkey not in dev_cache and dkey not in seen_pending:
+                    seen_pending.add(dkey)
+                    pending_keys.append((mid, d_idx, rtr, dtask, dprompt, dmod))
+
+        if pending_keys:
+            if _mode_100x_v5_eval:
+                import shift_left_verifier as slv_pf
+
+                pf_vpool = slv_pf.ThreadSafeNobleVerifierPool(
+                    noble_bin=Path(noble_bin),
+                    max_workers=max(2, min(8, len(preflight_endpoints) * 4)),
+                )
+                pf_workers = min(12, max(4, len(preflight_endpoints) * 6), len(pending_keys))
+
+                def _eval_pf_item(
+                    item: tuple[int, tuple[str, int, rsr.UnsupervisedSkillRouter | None, Mapping[str, Any], str, str]],
+                ) -> tuple[str, int, bool]:
+                    w_idx, (mid, d_idx, rtr, dtask, dprompt, dmod) = item
+                    ep_pf = preflight_endpoints[w_idx % len(preflight_endpoints)]
+                    dgen = _run_routed_or_base_generate(
+                        endpoint=ep_pf,
+                        base_model_id=base_mid,
+                        router=rtr,
+                        wrong_route=False,
+                        prompt=dprompt,
+                        temperature=0.0,
+                        seed=20289600 + d_idx,
+                        modality=dmod,
+                    )
+                    dok, _derr = _eval_frontier_task_code(
+                        dtask, dgen.text, noble_bin=noble_bin, use_hidden=True, verifier_pool=pf_vpool
+                    )
+                    return mid, d_idx, dok
+
+                try:
+                    with ThreadPoolExecutor(max_workers=pf_workers) as pf_pool:
+                        pf_out = list(pf_pool.map(_eval_pf_item, list(enumerate(pending_keys))))
+                finally:
+                    pf_vpool.close()
+                for mid, d_idx, dok in pf_out:
+                    dev_cache[(mid, d_idx)] = dok
+            else:
+                for mid, d_idx, rtr, dtask, dprompt, dmod in pending_keys:
                     sss.reset_vllm_prefix_cache(ep)
                     dgen = _run_routed_or_base_generate(
                         endpoint=ep,
@@ -2394,10 +2635,12 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
                         modality=dmod,
                     )
                     dok, _derr = _eval_frontier_task_code(dtask, dgen.text, noble_bin=noble_bin, use_hidden=True)
-                    dev_cache[dkey] = dok
+                    dev_cache[(mid, d_idx)] = dok
+
+        for d_idx, _dtask, cid, _dprompt, _dmod, par_mid, cand_mid in matched_rows:
             par_ok = dev_cache[(par_mid, d_idx)]
             cand_ok = dev_cache[(cand_mid, d_idx)]
-            st_s = slot_stats[ddec.cluster_id]
+            st_s = slot_stats[cid]
             st_s["n"] += 1
             if par_ok:
                 st_s["parent_pass"] += 1
@@ -2769,6 +3012,8 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
         "dev_slot_preflight": dev_slot_preflight,
         "frozen_dev_slot_preflight": frozen_dev_slot_preflight,
         "dev_preflight_gpu_secs": dev_preflight_gpu_secs,
+        "dev_preflight_parallel": _mode_100x_v5_eval,
+        "dev_preflight_endpoints": preflight_endpoints,
         "ca_eval_memo_stats": ca_memo.stats(),
         "trained_tags": sorted(trained_tags),
         "new_adapters": new_adapter_records,
@@ -3240,7 +3485,8 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     if (
         not early_stop
         and (
-            os.environ.get("RSI_100X_V4", "0").strip() == "1"
+            os.environ.get("RSI_100X_V5", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V4", "0").strip() == "1"
             or os.environ.get("RSI_100X_V3", "0").strip() == "1"
             or os.environ.get("RSI_SHADOW_DONOR_POOL", "0").strip() == "1"
         )
@@ -3286,6 +3532,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                         for r in slot_dev_rows
                     )
                     feats = tuple(sorted(csl.extract_noble_structural_features(slot_blob)))
+                    lex_toks = sdp.extract_dev_lexical_tokens([slot_blob])
                     dom_counts: dict[str, int] = {}
                     for r in slot_dev_rows:
                         d_val = str(
@@ -3308,6 +3555,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                             anchor_losses=anc_losses,
                             weights_sha256=str(nad.get("weights_sha256") or ""),
                             structural_features=feats,
+                            lexical_tokens=lex_toks,
                         )
                     )
                 sdp.save_shadow_donor_pool(pool_path, existing)
