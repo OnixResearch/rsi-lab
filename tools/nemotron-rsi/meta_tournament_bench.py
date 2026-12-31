@@ -458,6 +458,9 @@ def extract_parent_unsolved_diagnostics(
     unsolved_set.difference_update(solved_set)
     unsolved_task_ids = sorted(unsolved_set)
     solved_task_ids = sorted(solved_set)
+    compiled_unsolved_task_ids = [
+        tid for tid in unsolved_task_ids if _extract_error_code(turn0_err_by_tid.get(tid, "")).startswith("E_EVAL_")
+    ]
 
     raw_hist: dict[str, int] = {}
     snippets_by_code: dict[str, list[str]] = {}
@@ -501,6 +504,7 @@ def extract_parent_unsolved_diagnostics(
         "source_split": "DEV_ONLY",
         "parent_tag": parent_tag,
         "unsolved_task_ids": unsolved_task_ids,
+        "compiled_unsolved_task_ids": compiled_unsolved_task_ids,
         "solved_task_ids": solved_task_ids,
         "error_histogram": error_histogram,
         "top_error_samples": top_error_samples,
@@ -514,19 +518,29 @@ def select_failure_targeted_screen_tasks(
     *,
     unsolved_task_ids: Sequence[str] | set[str] | frozenset[str],
     max_tasks: int = 4,
+    solved_task_ids: Sequence[str] | set[str] | frozenset[str] = (),
+    compiled_unsolved_task_ids: Sequence[str] | set[str] | frozenset[str] = (),
+    stratified_discriminative: bool = False,
 ) -> list[Any]:
-    """Deterministically prioritize DEV tasks where `M_parent` is KNOWN to fail (`0/N`).
+    """Deterministically select DEV meta-screening tasks.
 
-    Ensures up to 100% of `K=4` screening GPU hunts for genuine NEW recoveries instead of
-    re-testing tasks `M_parent` already solves. Preserves deterministic input order within
-    prioritized and fallback tiers and deduplicates by `task_id`.
+    - Legacy (`stratified_discriminative=False`): prioritizes DEV tasks where `M_parent`
+      is known to fail (`unsolved_task_ids`), preserving deterministic input order.
+    - `v5.1` (`stratified_discriminative=True`): builds a balanced discriminative screen
+      combining up to `cap // 2` `M_parent`-solved DEV tasks (to immediately catch & kill
+      any `M_cand` regression with `losses > 0`) plus remaining slots from `M_parent`
+      unsolved DEV tasks prioritizing compiled `E_EVAL_*` near-misses (`compiled_unsolved_task_ids`)
+      over static/parse failures. All selected tasks are strictly DEV-only and excluded
+      from the disjoint `N=24` gating bench via `screen_task_ids`.
     """
     cap = max(0, int(max_tasks))
     if cap == 0 or not all_dev_tasks:
         return []
     unsolved_set = {str(t).strip() for t in unsolved_task_ids if str(t).strip()}
-    prioritized: list[Any] = []
-    fallback: list[Any] = []
+    solved_set = {str(t).strip() for t in solved_task_ids if str(t).strip()}
+    compiled_unsolved_set = {str(t).strip() for t in compiled_unsolved_task_ids if str(t).strip()}
+
+    deduped: list[tuple[str, Any]] = []
     seen_ids: set[str] = set()
     for task in all_dev_tasks:
         tid = _task_id_of(task)
@@ -534,6 +548,30 @@ def select_failure_targeted_screen_tasks(
             if tid in seen_ids:
                 continue
             seen_ids.add(tid)
+        deduped.append((tid, task))
+
+    if stratified_discriminative and (solved_set or compiled_unsolved_set):
+        solved_bucket = [t for tid, t in deduped if tid and tid in solved_set]
+        compiled_unsolved_bucket = [
+            t for tid, t in deduped if tid and tid in compiled_unsolved_set and tid not in solved_set
+        ]
+        other_unsolved_bucket = [
+            t
+            for tid, t in deduped
+            if tid and tid in unsolved_set and tid not in solved_set and tid not in compiled_unsolved_set
+        ]
+        fallback_bucket = [
+            t for tid, t in deduped if not (tid and (tid in solved_set or tid in unsolved_set))
+        ]
+        want_solved = min(cap // 2, len(solved_bucket))
+        picked_solved = solved_bucket[:want_solved]
+        rem = cap - len(picked_solved)
+        picked_unsolved = (compiled_unsolved_bucket + other_unsolved_bucket + fallback_bucket + solved_bucket[want_solved:])[:rem]
+        return picked_solved + picked_unsolved
+
+    prioritized: list[Any] = []
+    fallback: list[Any] = []
+    for tid, task in deduped:
         if tid and tid in unsolved_set:
             prioritized.append(task)
         else:

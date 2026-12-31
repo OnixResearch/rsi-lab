@@ -821,9 +821,10 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         import shift_left_verifier as slv
 
         t_pf = time.perf_counter()
+        _default_probe_tasks = "4" if _mode_100x_v5_exp else "2"
         probe_tasks_n = max(
             2,
-            min(dev_per_family, int(os.environ.get("RSI_GOLDILOCKS_PROBE_TASKS", "2").strip() or "2")),
+            min(dev_per_family, int(os.environ.get("RSI_GOLDILOCKS_PROBE_TASKS", _default_probe_tasks).strip() or _default_probe_tasks)),
         )
         triage_plan = slv.build_pre_expansion_probe_plan(
             novel,
@@ -2240,8 +2241,13 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     min_steps_floor = max(7, min(12, int(min_steps_env))) if min_steps_env.isdigit() else min_steps_default
     eff_lr = max(float(meta_recipe["learning_rate"]), float(policy.train_lr), 1.8e-4)
     eff_steps = max(int(meta_recipe["max_steps"]), int(policy.train_steps), min_steps_floor)
-    eff_epochs = max(float(meta_recipe["max_epochs"]), 3.0)
-    eff_ga = max(int(meta_recipe["grad_accum"]), 2)
+    eff_epochs = max(float(meta_recipe["max_epochs"]), 4.0 if _mode_100x_v5_train else 3.0)
+    max_g_slot_n = max((len(v) for v in g_slot_buckets.values()), default=len(all_g_rows))
+    eff_ga = (
+        1
+        if (_mode_100x_v5_train and 0 < max_g_slot_n <= 6)
+        else max(int(meta_recipe["grad_accum"]), 2)
+    )
     min_kl_env = os.environ.get("RSI_MIN_KL_BETA", "").strip()
     try:
         min_kl_floor = max(0.0, min(0.5, float(min_kl_env))) if min_kl_env else 0.0

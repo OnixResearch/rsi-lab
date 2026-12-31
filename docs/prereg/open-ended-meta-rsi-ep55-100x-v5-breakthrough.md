@@ -132,4 +132,4 @@ Before launching `meta_epoch_055` under `RSI_100X_V5=1`, all six checks MUST pas
 ## Campaign Ledger Status (`AGENTS.md §2.8`) & Upstream Friction Audit
 
 - **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `29/29` + `ep53–ep54` (`100× RSI v4`, `1ddbec73`, Vault Note 219 `755f7f2d`, `0/SUCCESS` in `3h 6m 15s`, `ep53 HOLD / STOP_DEV_NO_REPAIR_GAIN`, `ep54 HOLD / LOW_FRONTIER_SOLVE` with first live `PROBE_PASS` `+0.0655` vs `+0.0415`, `2.26×` lower loss `0.369` vs `0.832`, `5/5` net-positive held-out contrasts, `85.7%` Branch B CA cache hit rate, `0/360` rolling Noble anchor losses across 29 pure-Noble epochs, `6,871` Mantle CA roots, `vllm_dsv41` restored) | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
-- `Upstream Friction: kiln-fleet CLI on aspen3: cannot read /var/lib/kiln-fleet/iroh-secret.key (Permission denied) -> local host permission gap`
+- `Upstream Friction: kiln-fleet CLI on coordinator host: cannot read iroh-secret.key (Permission denied) -> local host permission gap`

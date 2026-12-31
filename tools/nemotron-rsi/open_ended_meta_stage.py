@@ -544,6 +544,8 @@ def _screen_meta_candidates_on_dev(
     exclude_ws: Path | None = None,
     parent_digest: str | None = None,
     unsolved_task_ids: Sequence[str] | None = None,
+    solved_task_ids: Sequence[str] | None = None,
+    compiled_unsolved_task_ids: Sequence[str] | None = None,
     screening_meta_out: dict[str, Any] | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Screen K distinct valid `MetaImproverProgram` candidates on strictly disjoint DEV-Meta-Screen
@@ -576,8 +578,12 @@ def _screen_meta_candidates_on_dev(
         )
         if curated_tasks:
             eff_unsolved: list[str]
-            if unsolved_task_ids is not None:
+            eff_solved: list[str]
+            eff_compiled_unsolved: list[str]
+            if unsolved_task_ids is not None and solved_task_ids is not None and compiled_unsolved_task_ids is not None:
                 eff_unsolved = list(unsolved_task_ids)
+                eff_solved = list(solved_task_ids)
+                eff_compiled_unsolved = list(compiled_unsolved_task_ids)
             else:
                 diag = mtb.extract_parent_unsolved_diagnostics(
                     evidence_root / ".ca_meta_step_cache",
@@ -592,14 +598,28 @@ def _screen_meta_candidates_on_dev(
                     budget_calls=b_calls,
                     task_seed_fn=_stable_task_seed,
                 )
-                eff_unsolved = list(diag.get("unsolved_task_ids") or [])
+                eff_unsolved = list(unsolved_task_ids) if unsolved_task_ids is not None else list(diag.get("unsolved_task_ids") or [])
+                eff_solved = list(solved_task_ids) if solved_task_ids is not None else list(diag.get("solved_task_ids") or [])
+                eff_compiled_unsolved = (
+                    list(compiled_unsolved_task_ids)
+                    if compiled_unsolved_task_ids is not None
+                    else list(diag.get("compiled_unsolved_task_ids") or [])
+                )
+            use_stratified_screen = os.environ.get("RSI_100X_V5", "0").strip() == "1"
             screen_tasks = mtb.select_failure_targeted_screen_tasks(
                 curated_tasks,
                 unsolved_task_ids=eff_unsolved,
+                solved_task_ids=eff_solved,
+                compiled_unsolved_task_ids=eff_compiled_unsolved,
+                stratified_discriminative=use_stratified_screen,
                 max_tasks=max(1, int(n_tasks)),
             )
             if screen_tasks:
-                screening_source = "dev_unsolved_hard_miss"
+                screening_source = (
+                    "dev_stratified_discriminative"
+                    if (use_stratified_screen and (eff_solved or eff_compiled_unsolved))
+                    else "dev_unsolved_hard_miss"
+                )
                 screen_ca_cache = csc.VerifiedCaStepCache(evidence_root / ".ca_meta_step_cache")
 
     if not screen_tasks:
@@ -1205,6 +1225,16 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 parent_digest=parent_digest if use_failure_targeted else None,
                 unsolved_task_ids=(
                     list(failure_targeted_diag.get("unsolved_task_ids") or [])
+                    if isinstance(failure_targeted_diag, dict)
+                    else None
+                ),
+                solved_task_ids=(
+                    list(failure_targeted_diag.get("solved_task_ids") or [])
+                    if isinstance(failure_targeted_diag, dict)
+                    else None
+                ),
+                compiled_unsolved_task_ids=(
+                    list(failure_targeted_diag.get("compiled_unsolved_task_ids") or [])
                     if isinstance(failure_targeted_diag, dict)
                     else None
                 ),

@@ -1211,7 +1211,8 @@ def build_meta_mutation_prompt(
         "cases_passed: int, cases_total: int}`; `anchor_idx` may be `-1` (mode default) or an explicit `0 <= anchor_idx < len(attempts_history)` "
         "to backtrack to the highest-`cases_passed` draft. Use `patch_best` when a recent turn regressed (`cases_passed` dropped), "
         "`verify_and_fix_case` at low temperature (`0.0–0.45`) on `E_EVAL_WRONG_RETURN` near-misses to isolate the failing input/expected/actual case, "
-        "`rewrite_from_spec` when stuck at `0` cases passed, and `patch_last` for direct local fixes!\n\n"
+        "`patch_last` at low temperature (`0.20–0.45`) on first-turn static/compile errors (`E_R2N_*`, `E_TYPE_*`) to fix syntax/types without discarding sound logic, "
+        "and high-diversity `rewrite_from_spec` (`0.85–1.05`) ONLY after repeated stuck turns at `0` cases passed!\n\n"
         "Prior Epoch DEV-Only Failure Diagnostics:\n"
         + "\n".join(diag_lines)
         + "\n\nCurrent Parent `MetaImproverProgram` (`M_t`):\n```python\n"

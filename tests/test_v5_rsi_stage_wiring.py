@@ -270,6 +270,35 @@ class TestV5RsiStageWiring(unittest.TestCase):
         self.assertIsNotNone(vt, f"unexpected err: {err}")
         self.assertGreaterEqual(pool_calls["n"], 8)  # 4 probes + 1 selfcheck + 3 stubs
 
+    def test_v51_stratified_discriminative_screen_balances_solved_and_compiled_misses(self) -> None:
+        import meta_tournament_bench as mtb
+
+        tasks = [{"task_id": f"t_{i:02d}"} for i in range(12)]
+        solved = ["t_01", "t_03", "t_05", "t_07"]
+        compiled_unsolved = ["t_04", "t_08", "t_10"]
+        unsolved = ["t_00", "t_02", "t_04", "t_06", "t_08", "t_10"]
+
+        # Legacy default unchanged: picks only unsolved
+        legacy = mtb.select_failure_targeted_screen_tasks(tasks, unsolved_task_ids=unsolved, max_tasks=6)
+        self.assertEqual([t["task_id"] for t in legacy], ["t_00", "t_02", "t_04", "t_06", "t_08", "t_10"])
+
+        # v5.1 stratified discriminative: 3 M_parent-solved + 3 compiled E_EVAL unsolved
+        strat = mtb.select_failure_targeted_screen_tasks(
+            tasks,
+            unsolved_task_ids=unsolved,
+            solved_task_ids=solved,
+            compiled_unsolved_task_ids=compiled_unsolved,
+            stratified_discriminative=True,
+            max_tasks=6,
+        )
+        self.assertEqual([t["task_id"] for t in strat], ["t_01", "t_03", "t_05", "t_04", "t_08", "t_10"])
+
+    def test_v51_probe_tasks_and_sparse_slot_step_uncapping(self) -> None:
+        src = (TOOLS_DIR / "open_ended_rsi_stage.py").read_text(encoding="utf-8")
+        self.assertIn('_default_probe_tasks = "4" if _mode_100x_v5_exp else "2"', src)
+        self.assertIn('eff_epochs = max(float(meta_recipe["max_epochs"]), 4.0 if _mode_100x_v5_train else 3.0)', src)
+        self.assertIn("if (_mode_100x_v5_train and 0 < max_g_slot_n <= 6)", src)
+
 
 if __name__ == "__main__":
     unittest.main()
