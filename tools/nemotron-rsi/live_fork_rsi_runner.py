@@ -112,16 +112,45 @@ def _ssh(host: str, cmd: str, *, timeout: int = 3600) -> str:
 
 
 def _rsync_to(local_path: Path, host: str, remote_path: str) -> None:
-    cmd = ["rsync", "-az"]
+    import shutil
+
     jump = os.environ.get("RSI_SSH_PROXY_JUMP", "").strip()
+    if shutil.which("rsync"):
+        cmd = ["rsync", "-az"]
+        if jump:
+            cmd.extend(["-e", f"ssh -o BatchMode=yes -J {jump}"])
+        cmd.extend([str(local_path), f"{host}:{remote_path}"])
+        subprocess.run(cmd, check=True, timeout=300)
+        return
+    ssh_opts = ["-o", "BatchMode=yes"]
     if jump:
-        cmd.extend(["-e", f"ssh -o BatchMode=yes -J {jump}"])
-    cmd.extend([str(local_path), f"{host}:{remote_path}"])
-    subprocess.run(
-        cmd,
-        check=True,
-        timeout=300,
-    )
+        ssh_opts.extend(["-J", jump])
+    lp = Path(local_path)
+    if lp.is_dir():
+        rem_dir = remote_path.rstrip("/")
+        tar_proc = subprocess.Popen(
+            ["tar", "czf", "-", "-C", str(lp), "."],
+            stdout=subprocess.PIPE,
+        )
+        try:
+            subprocess.run(
+                ["ssh", *ssh_opts, host, f"mkdir -p {rem_dir} && tar xzf - -C {rem_dir}"],
+                stdin=tar_proc.stdout,
+                check=True,
+                timeout=300,
+            )
+        finally:
+            if tar_proc.stdout is not None:
+                tar_proc.stdout.close()
+            rc_t = tar_proc.wait(timeout=30)
+            if rc_t != 0:
+                raise RuntimeError(f"tar stream failed (rc={rc_t}) for {lp}")
+    else:
+        subprocess.run(
+            ["scp", "-q", *ssh_opts, str(lp), f"{host}:{remote_path}"],
+            check=True,
+            timeout=300,
+        )
 
 
 def _remote_model_index_sha(host: str, model_dir: str) -> str:

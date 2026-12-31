@@ -939,13 +939,22 @@ def replicate_capsule_to_remote_host(
         sp = cp.parent / sibling
         if sp.is_file():
             files_to_copy.append(sp)
-    subprocess.run(
-        ["rsync", "-az", "-e", rsync_e, *[str(f) for f in files_to_copy], f"{remote_host}:{remote_dir}/"],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    if shutil.which("rsync"):
+        subprocess.run(
+            ["rsync", "-az", "-e", rsync_e, *[str(f) for f in files_to_copy], f"{remote_host}:{remote_dir}/"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    else:
+        subprocess.run(
+            ["scp", "-q", *ssh_opts, *[str(f) for f in files_to_copy], f"{remote_host}:{remote_dir}/"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
     local_sha = _sha256_file(cp)
     rem_chk = subprocess.run(
         ["ssh", *ssh_opts, remote_host, f"sha256sum {remote_dir}/{cp.name} | awk '{{print $1}}'"],
