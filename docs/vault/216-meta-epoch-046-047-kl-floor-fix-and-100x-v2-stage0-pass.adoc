@@ -1,0 +1,60 @@
+= Vault Note 216: `meta_epoch_046 → meta_epoch_047` Complete (`0/304` Anchor Losses, `6,257` Mantle CA Roots, `ep47` `DEV = 6,728s <= 7,200s`) & Stage-0 `PASS` `100× RSI v2` Engine (`06806908`)
+:toc:
+:sectnums:
+:date: 2026-12-30
+:scope: project:rsi-lab
+:commit_run: 5cbc9878
+
+== Summary
+
+Completed our third consecutive **100% Lattice-native `open-ended-meta-rsi-campaign` (`meta_epoch_046 → mneme-epistemic-audit → meta_epoch_047 → mneme-epistemic-audit`, `RSI_100X_MODE=1`, `5cbc9878`, `0/SUCCESS` in `4h 41m`, clean `Merge("settled")` `vllm_dsv41` custody restoration on all 3 Sparks)** with **`0` crashes, `0.0%` truncation on both epochs, `0` anchor losses (`0/304` across 23 pure-Noble epochs), `6,257` verified Mantle CA Store roots, and `M_3` undefeated `25/25`**:
+
+* **`meta_epoch_046` (`epoch_038_g3`, `HOLD / LOW_FRONTIER_SOLVE`, `ct_crypto_fold`, `DEV = 8,148.1s`, `VAL = 1,257.6s`, `max_trunc_rate = 0.0%`, `verdict_blob_blake3 = 94a220dc…`):**
+  * Our pre-`ep46` KL floor (`RSI_MIN_KL_BETA=0.04`) and ORPO weight (`orpo_lambda=0.15`) completely eliminated `ep45`'s KL spike on repaired tasks: **`mean_kl = 0.1380`** (`g3_epoch_038_g3_s10`, warm-started from `g1_c3`, `orpo_pairs_used = 9`, `final_loss = 0.3755`) and **`0.1384`** (`frozen_epoch_038_g3_s10`).
+  * Held-out `EVAL` (`n = 36`, `1` active slot out of `3` — `24/36` tasks `0W:0L`): **`G_next = 9/36`** beat `placebo_shuffled (0/36)` **`+9W:0L` (`p = 0.00195`)**, beat `G_parent (4/36)` and `placebo_wrong_route (4/36)` **`+6W:1L` (`p = 0.0625`)**, beat `G0_raw (8/36)` `+3W:2L`, and trailed symmetric `frozen_G0 (10/36)` by 1 (`1W:2L`). `0/16` anchor losses (`8/8 + 4/8`). `M_3` defended `3 vs 3` (`0W:0L`).
+* **`meta_epoch_047` (`epoch_039_g3`, `HOLD / LOW_FRONTIER_SOLVE`, `bitvec_index_scan`, `DEV = 6,728.3s <= 7,200s`, `VAL = 914.1s`, `max_trunc_rate = 0.0%`, `verdict_blob_blake3 = 93e471e7…`):**
+  * Circuit-breaker tripped live at attempt `18` (`12/30` verified proposals). However, blind family selection picked 1 saturated family (`bitvec_index_scan`, `8/8` Turn-0 hits -> `0` repair pairs -> `orpo_pairs_used = 0`, `G_next = 11/36` vs `G0_raw = 11/36`, `+3W:0L` vs `pl_shuf`, `1W:1L` vs `parent`/`frozen`) and 2 dead families (`graph_queue_sched` & `atomic_wal_state`, `0/24` -> `0W:0L`), with `g3_s10` overfitting saturated Turn-0 rows (`final_loss = 0.0799`, `mean_kl = 1.113 > 0.50` — transparent stop-rule observation). `0/16` anchor losses (`8/8 + 4/8`). `M_3` defended `4 vs 4` (`0W:0L`).
+* **Diagnostic Synthesis & Stage-0 `PASS` `100× RSI v2` Upgrade (`06806908`, `docs/prereg/open-ended-meta-rsi-ep48-100x-v2.md`, `48/48` Tests PASS):**
+  * Across `34+` evaluated epochs, `G_next` crushes `G_parent` (`+77W:16L`) yet trails `frozen_G0` (`+27W:46L`) with `0` SVD blends fired, `24/36` EVAL tasks routinely idle on unadmitted slots, `0%` cross-epoch `ca_step_cache` hits on `N=8` fresh meta tasks, and `~60%` idle 3-Spark silicon.
+  * Authored, independently Stage-0 adversarially reviewed (fixing `4` blockers + `5` warnings pre-GPU), and landed `100× RSI v2` (`06806908`, strictly gated behind `RSI_100X_V2=1`):
+    1. **DEV-Only Goldilocks Turn-0 Pre-Filter (`6 → top 3`):** Eliminates both saturated (`ep47` `8/8`) and dead (`0/8`) families before freezing splits.
+    2. **Domain-Discriminating Structural SVD LoRA Blend (`second_min_cos=0.18`) + DEV-Only Cross-Epoch Skill Replay (`<= 4` rows, `cap_steps_by_pos_only=True`, `25%` replay stride):** Enables genuine multi-generation `A + B → AB` inheritance with exact matched optimizer steps vs `frozen_G0`.
+    3. **Exact 2-Pass Fast LoRA-Grad-Buffer ORPO (`torch.autograd.grad`, `1×` VRAM, ~33% faster) + Diff-Masked Multi-Turn Contrastive Margin (`E_EVAL_WRONG_RETURN` priority).**
+    4. **`N=24` Family-Diverse Proven-Miss DEV Meta-Bench (`~100%` cross-epoch Turn-0 + `M_parent` `ca://` cache hits) + Dual-Spark `meta_propose`/`search` (`max_workers=12`) + Overlapped 3-Spark Lattice DAG (`workflows/open_ended_meta_rsi_3spark_v2.ncl`, running Spark 2 `train-epoch` simultaneously with Sparks 1 & 3 meta tournament + `eval-meta` before `Merge("all")` → `eval-epoch`).**
+
+== Declarative `[mneme]` Epistemic Contract (Verified by `mneme check --strict`)
+
+[mneme]
+----
+scope project:rsi-lab-epochs
+
+declare functional epoch_verdict
+declare functional trunc_hygiene
+declare functional anchor_hygiene
+declare functional causal_slot_symmetry
+
+propose c_meta_epoch_046_verdict: meta_epoch_046 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_046_verdict by rsi-audit because "KL floor 0.04 cured KL spike (0.138); +9W:0L vs pl_shuf, +6W:1L vs parent/pl_wrong, 1W:2L vs frozen"
+propose c_meta_epoch_046_trunc: meta_epoch_046 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_046_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_046_anchor: meta_epoch_046 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_046_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_046_sym: meta_epoch_046 causal_slot_symmetry matched-slots source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_046_sym by rsi-audit because "Admitted new=1 vs frozen=1, symmetric ORPO lambda=0.15 kl_beta=0.04"
+
+propose c_meta_epoch_047_verdict: meta_epoch_047 epoch_verdict hold-low-frontier-solve source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_047_verdict by rsi-audit because "Saturated bitvec family (8/8 T0) + 2 dead families motivated 100x v2 Goldilocks pre-filter; DEV=6728s <= 7200s"
+propose c_meta_epoch_047_trunc: meta_epoch_047 trunc_hygiene clean-zero-trunc source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_047_trunc by rsi-audit because "Measured max_trunc_rate=0.0000"
+propose c_meta_epoch_047_anchor: meta_epoch_047 anchor_hygiene zero-loss source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_047_anchor by rsi-audit because "Measured anchor_losses=0/16"
+propose c_meta_epoch_047_sym: meta_epoch_047 causal_slot_symmetry preflight-pruned-frozen source "data/evidence/open_ended_rsi_v58/champion_state.json"
+ratify c_meta_epoch_047_sym by rsi-audit because "Identical DEV preflight rules admitted new=1 (8/8) and pruned frozen=0 (7/8)"
+
+rule clean_evaluated_epoch(E) :- assertion(E, anchor_hygiene, "zero-loss", B).
+----
+
+== Campaign Governance & Upstream Friction Audit
+
+* **Campaign Ledger (`§2.8`):** **`WEIGHT_RSI_CONFIRMED`** (`v58`) + **`PROMOTE`** (`v59`) + **`12/12`** Stage-A streak + **STACKED 3RD-GEN `PROMOTE_META` (`M_3`, undefeated `25/25`)** + **Gen-1 `skill_router_dot` (`37` stmts)** + **`meta_epoch_046 → meta_epoch_047` (`0/SUCCESS`, `0.0%` trunc, `0/304` anchor losses across 23 pure-Noble epochs, `6,257` Mantle CA roots, `vllm_dsv41` restored)** + **Stage-0 `PASS` `100× RSI v2` (`06806908`, `48/48` tests)** | Remaining `α`: `0.0` existing-campaign `α` spent | `no_advance_streak`: `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln-fleet CLI on aspen3: cannot read /var/lib/kiln-fleet/iroh-secret.key (Permission denied) -> local host permission gap`
