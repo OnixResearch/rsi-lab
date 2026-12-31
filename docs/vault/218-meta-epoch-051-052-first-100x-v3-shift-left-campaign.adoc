@@ -1,0 +1,54 @@
+= Wave 218: First Live `100× RSI v3 (Shift-Left Edition)` Campaign (`meta_epoch_051 → meta_epoch_052`) — `3.30×` Faster (`57m 47s`), `-85%` Proposal Rejections & Live `S1` Early-Kill Validation
+:wave: 218
+:date: 2026-12-31
+:status: complete
+:commit: 04e650be
+:regime: sleep_consolidation
+:scope: project:rsi-lab
+
+== Summary & Verdict
+
+The first live end-to-end 3-Spark campaign of **`100× RSI v3 (Shift-Left Edition)`** (`meta_epoch_051 → meta_epoch_052`, `epoch_042_g3 → epoch_043_g3`, commit `04e650be`, preregistration `docs/prereg/open-ended-meta-rsi-ep51-100x-v3-shift-left.md`) completed cleanly with **`0/SUCCESS`** in **`57m 47s`** (`3.30×` faster than `ep49–ep50` `100× v2` at `3h 10m 53s` and `5.89×` faster than `ep44–ep45` `v1` at `5h 40m 17s`), `0` crashes, `0.0s` wasted `VAL` GPU across both epochs, `6,649` verified Mantle CA roots (up from `6,463`), and clean unconditional `Merge("settled")` restoration of `vllm_dsv41` across all 3 Sparks.
+
+* **Object-Level Verdict (`G2 → G3`):** `HOLD / STOP_DEV_NO_REPAIR_GAIN` on both `ep51` (`1` DEV fix < `RSI_MIN_FIX_ROWS_FOR_EVAL=2`) and `ep52` (`0` DEV fixes). Both dead/weak frontiers were killed immediately after DEV search, saving `~2 hours` of wasted training + held-out `VAL` GPU (compared to `ep50`'s `1`-fix `0/36` `VAL` burn of `2,449.4s`).
+* **Meta-Level Verdict (`M_3 → M_4`):** Not executed on `ep51–ep52` because Branch B (`meta_propose` + `meta_eval`) sits behind Node 6 (`post-search-gate` `run_train` branch). `M_3` remains undefeated (`27/27`).
+* **Rolling Safety & Production Isolation:** `0/336` rolling Noble anchor losses across 27 pure-Noble epochs, `0.0%` truncation, `0.0` existing-campaign `α` spent, production bundle (`5c2461cf…`) untouched.
+
+== Pre-GPU Stage-0 Review & Live Spark 2 Smoke Gate (`AGENTS.md §6.1–§6.2`)
+
+1. **Independent Stage-0 Adversarial Review (`PASS`):** Red-teamed the full `v3` diff and caught 7 real bugs before GPU spend (`B1` pre-expansion triage `prow["row"]` unwrap & dropped-counter accounting, `B2` atomic `DonorExtendedRouter` virtual-slot alignment, `B3` strictly read-only `.ca_meta_step_cache` during concurrent screening + disjoint `screen_task_ids` exclusion from `N=24` gating bench, `B4` full-path shadow donor validation + Spark-2 safetensors existence check + `assert_dev_only_probe_rows`, `B5` prereg/env-var/strict-weak-kill alignment, `R1` `pos_path` fix in `routed_skill_trainer.py`, and `R2` `ThreadSafeNobleVerifierPool.eval_one` signature unpacking in `open_ended_meta_stage.py`). Verified `86/86` NumPy Python tests, `64/64` bare Python tests, `lattice lint --strict` (0/0), `100%` `lattice sim --all-branches`, `mneme check docs/architecture.mneme --strict`, and `lattice pre-commit: PASS` (including the new `nemotron_py` shift-left Python route).
+2. **Live Spark 2 Smoke Gate (`smoke_v3_1798698783`, `PASS`):**
+   * `ready.json` advertised all 6 capabilities (`orpo_2pass`, `orpo_exact_2pass_fast`, `orpo_diff_masked`, `svd_init_adapter_blend`, `logit_margin_probe_in_vram`, `weight_surgery_margin_sweep`); `step0_max_lp_diff = 0.0`.
+   * `g_smoke_v3` (1 step, warm-started from `frozen_epoch_002_g3`): finite `final_loss = 0.184582`, `orpo_active = true`, `orpo_diff_mask = true`, `antipattern_inflations = 0`, `task_only_mean_delta_margin = +0.01017` (`3/4` pairs improved after 1 step), deterministically firing `PROBE_WEAK_MARGIN` -> `pre_eval_gate_verdict = STOP_DEV_POISONED_OR_WEAK`.
+   * `weight_surgery_sweep` evaluated all 4 candidates live in-VRAM (`raw_trained`, `scale_0.75`, `ortho_stack_b1.0` with `orth_fraction = 0.527`, `rank_energy_retained = 0.999986`, `dw_cosine = 0.976677`, and `svd_denoise_0.92` with `rank_energy_retained = 0.932553`, `dw_cosine = 0.965679`), restored the non-poisoned winner (`raw_trained`), and exported valid `6,793,128`-byte `72`-tensor safetensors (`weights_sha256: d785448b…`).
+   * `placebo_smoke_v3` confirmed strict isolation (`placebo_shuffled = true`, `orpo_active = false`, `logit_margin_probe = null`, `weight_surgery_sweep = null`).
+   * **Latency calibration finding:** Unbatched `B=1` in-VRAM probe + 4-way surgery sweep took `200.8s` (`160.3s` sweep across 4 candidates on 4 pairs = `~40s` per candidate pass).
+
+== Aggregate Campaign Telemetry (`ep51–ep52` vs `ep49–ep50` `v2`)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Metric | `ep49` (`v2`) | `ep50` (`v2`) | `ep51` (`v3`) | `ep52` (`v3`)
+| Wall-Clock (2-epoch campaign) | `3h 10m 53s` | (combined) | **`57m 47s`** | (combined)
+| `propose-frontier` elapsed | `~440s` | `~440s` | **`269.05s`** | `349.17s`
+| `compiler_verified` / attempts | `6–9 / 36` | `6–9 / 36` | **`14 / 24` (`58.3%`)** | **`14 / 24` (`58.3%`)**
+| `E_PROP_NO_RUST_BLOCK` rejects | `10` | `10` | **`2` (`-80%`)** | **`1` (`-90%`)**
+| Pre-Expansion Triage (`S2`) | off | off | `35.72s` (`5` probed, `1` Goldilocks, `1` sat drop, `1` dead drop) | `36.79s` (`5` probed, `0` Goldilocks, `2` dead drop)
+| `search-frontier` DEV fixes (`G_next` / `frozen_G0`) | `4 / 4` | `1 / 1` | `1 / 2` | `0 / 0`
+| `DEV` GPU seconds (`<= 7,200s` cap) | `5,309.6s` | `5,287.1s` | **`1,335.5s`** | **`1,319.3s`**
+| `VAL` GPU seconds (`<= 7,200s` cap) | `779.3s` | `2,449.4s` | **`0.0s`** (`S1` kill) | **`0.0s`** (`S1` kill)
+| Final Verdict | `HOLD (LOW_FRONTIER_SOLVE)` | `HOLD (LOW_FRONTIER_SOLVE)` | `HOLD (STOP_DEV_NO_REPAIR_GAIN)` | `HOLD (STOP_DEV_NO_REPAIR_GAIN)`
+| Rolling Noble Anchor Losses | `0` | `0` | `0` | `0`
+| Mantle CA Store Roots | `6,463` | `6,463` | `6,586` | **`6,649`**
+|===
+
+== Root-Cause Findings for Next Iteration (`v3.1` Frontier & Meta Throughput)
+
+1. **`multidomain=true` Starved `S2` Triage of Noble Families (`5` Probed Instead of `12`):** `propose-frontier` stopped early once `compiler_verified == 14` (`6` Noble + `8` Python in `ep51`; `7` Noble + `7` Python in `ep52`), and `expand-router` then discarded all Python families (`python_families_expanded: 0`). Keeping `propose-frontier` running until `noble_families >= 12` (or disabling unused Python generation on pure-Noble epochs) will give `S2` all `12` Noble families (`2.4×` wider Goldilocks funnel -> `2–3` Goldilocks families per epoch).
+2. **Decouple Branch B (`M_3 → M_4`) from Object-Level `STOP_DEV_NO_REPAIR_GAIN`:** Because `meta_propose` + `meta_eval` ran only on the `run_train` branch after Node 6, `ep51–ep52` skipped `S4` failure-targeted `M_3 → M_4` search when object-level DEV search hit `< 2` fixes. Allowing Branch B to run independently (or whenever an epoch stops early after DEV search) guarantees every epoch still advances `M_t → M_{t+1}` and Noble kernel evolution.
+3. **Shift-Left Dead-Frontier Pre-Search Cutoff:** In `ep52`, `S2` pre-expansion triage already observed `0` Goldilocks hits and `3/5` families with `0/2` compiles in `36.8s`, yet `search-frontier` still spent `933.3s` discovering `0` fixes. Re-proposing or short-circuiting when `goldilocks_hits_count == 0` eliminates that `15m` dead search window too.
+
+== Governance Footer (`AGENTS.md §2.8`) & Upstream Friction Audit
+
+* **Campaign Ledger:** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `27/27` + `ep51–ep52` (`100× RSI v3`, `04e650be`, `0/SUCCESS` in `57m 47s`, `DEV = 1,335.5s / 1,319.3s`, `VAL = 0.0s / 0.0s`, `0/336` anchor losses across 27 epochs, `6,649` Mantle CA roots, `vllm_dsv41` restored) | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln-fleet CLI on aspen3: cannot read /var/lib/kiln-fleet/iroh-secret.key (Permission denied) -> local host permission gap`
