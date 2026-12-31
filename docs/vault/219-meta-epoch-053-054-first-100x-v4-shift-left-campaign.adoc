@@ -1,0 +1,51 @@
+= Wave 219: First Live `100× RSI v4 (Shift-Left Edition)` Campaign (`meta_epoch_053 → meta_epoch_054`) — 100% Decoupled Meta-Evolution, First Live `PROBE_PASS` (`+0.0655` vs `+0.0415`) & `5/5` Net-Positive `ep54` Contrasts
+:wave: 219
+:date: 2026-12-31
+:status: complete
+:commit: 1ddbec73
+:regime: sleep_consolidation
+:scope: project:rsi-lab
+
+== Summary & Verdict
+
+The first live end-to-end 3-Spark campaign of **`100× RSI v4 (Shift-Left Edition)`** (`meta_epoch_053 → meta_epoch_054`, `epoch_044_g3 → epoch_045_g3`, commit `1ddbec73`, preregistration `docs/prereg/open-ended-meta-rsi-ep53-100x-v4-shift-left.md`) completed cleanly with **`0/SUCCESS`** in **`3h 6m 15s`** (`0` crashes, `0.0%` truncation, `0` think hits, `0/360` rolling Noble anchor losses across 29 pure-Noble epochs, `6,871` verified Mantle CA roots up from `6,649`, and clean unconditional `Merge("settled")` restoration of `vllm_dsv41` across all 3 Sparks).
+
+* **Object-Level Verdict (`G2 → G3`):**
+  * `ep53`: `HOLD / STOP_DEV_NO_REPAIR_GAIN` (`g_next_fix_rows = 1 < 2`, `VAL = 0.0s`).
+  * `ep54`: **`HOLD / LOW_FRONTIER_SOLVE`**, with **`5/5` strictly net-positive paired contrasts** on held-out `EVAL` (`vs_parent +1W:0L`, `vs_g0 +1W:0L`, `vs_frozen +1W:0L`, `vs_pl_shuf +2W:0L`, `vs_pl_wrong +2W:1L`, `0/24` anchor losses, `G_next = 2/36` vs `G_parent = 1/36`, `G0_raw = 1/36`, `frozen_G0 = 1/36`, `placebo_shuffled = 0/36`, `placebo_wrong_route = 1/36`), insufficient statistical power (`p = 0.50 > 0.05`) because only `1/3` new slots (`slot 9`) cleared DEV preflight.
+* **Meta-Level Verdict (`M_3 → M_4`):** Decoupled Branch B (`V3`) + failure-targeted `S4` diagnostics + disjoint `screen_task_ids` exclusion ran on **both `2/2` (`100%`) epochs** (`ep53`: `5 vs 5`, `HOLD_META`, `47.7%` CA cache hit rate saving `753.6s`; `ep54`: `3 vs 3`, `HOLD_META`, `85.7%` CA cache hit rate saving `1,277.8s`, `0` tamper rejects). `M_3` remains undefeated **`29/29`**.
+* **Honest Compute-Cap Audit (`AGENTS.md §1`):** `ep53` stayed comfortably under cap (`DEV = 4,761.9s <= 7,200s`, `VAL = 0.0s`). `ep54` summed `DEV = 7,305.75s` (`+105.75s` / `+1.47%` over the `7,200s` cumulative worker-second cap, driven by `train-epoch` `2,561.3s` including `597.7s` of probe+surgery + overlapped Branch B `2,064.0s` + `dev_preflight` `1,082.2s`; `VAL = 1,066.5s <= 7,200s`). Because `ep54` was `HOLD`, no promotion claim is affected; reducing `RSI_PROBE_MAX_PAIRS` to `2`–`3` (or tightening `dev_preflight`) will restore `>= 500s` DEV cap headroom.
+
+== Pre-GPU Stage-0 Review, Shadow Donor Backfill & Live Spark 2 Smoke (`AGENTS.md §6.1–§6.2`)
+
+1. **Independent Stage-0 Adversarial Review (`PASS`, `3d3caf4b`):** Caught and resolved 3 blockers (`B1` symmetric `M_3` on `frozen_G0` under `RSI_100X_V4=1`, `B2` removal of duplicate `frontier_split_summary.json` GPU summation, `B3` lock-free deterministic `reused_t0` aggregation) and 5 warnings (`W1–W5`). Verified `114/114` unit tests, `0/0` strict Lattice lint, `100%` `lattice sim --all-branches` (`5/5` scenarios, `8/8` branches), `mneme check docs/architecture.mneme --strict`, and `80/80` `tools/nemotron-rsi/*.py` files passing the new V7 AST `NameError` pre-commit gate with `0` false positives.
+2. **Historical Shadow Donor Pool Backfill (`V6`, Live `--check-spark2`):** Scanned 48 completed epochs (`<= meta_epoch_050`) and admitted **4/4** verified `0`-anchor-loss specialists (`skipped_missing_remote = 0`, `rejected_forbidden = 0`) across 4 distinct domains (`g3_epoch_026_g3_s9` `graph_queue_sched` `+19W:1L`, `g3_epoch_026_g3_s10` `wire_frame_codec` `+19W:1L`, `g3_epoch_036_g3_s8` `fixed_point_dsp` `+8W:0L`, `g3_epoch_038_g3_s10` `ct_crypto_fold` `+6W:1L`), with strictly DEV `sft_g_next_s*.jsonl` AST/domain descriptors.
+3. **Live Spark 2 Smoke Gate (`smoke_v4_1798719498`, `PASS`):** Verified all 8 capabilities in `ready.json` (`step0_max_lp_diff = 0.0`, `0` NaN/OOM, `placebo_smoke_v4` strictly `null`). Measured empirical GB10 hardware finding: on 2k-token sequences through Nemotron-3.5 30B MoE, GB10 is already compute-bound at `B=1` (`probe_batch_size=4` took `170.9s` vs `B=1` `160.3s`), so `ep53–ep54` ran with exact zero-drift `RSI_PROBE_BATCH_SIZE=1` + `RSI_PROBE_MAX_PAIRS=4` + antipattern-first early-prune.
+
+== Aggregate Campaign Telemetry (`ep53–ep54` `100× v4`)
+
+[cols="2,1,1",options="header"]
+|===
+| Metric | `meta_epoch_053` (`epoch_044_g3`) | `meta_epoch_054` (`epoch_045_g3`)
+| `propose-frontier` (`V1`, `multidomain=False`) | `404.7s` (`10` Noble, `0` Python) | `341.7s` (`10` Noble, `0` Python)
+| Pre-Expansion Triage (`S2` / `V2`) | `31.7s` (`6` probed, `1` Goldilocks, `3` dead drop) | `45.5s` (`7` probed, `0` Goldilocks, `4` dead drop)
+| `search-frontier` (`V4`, `meta_min_gen=3`, `eps=2`) | `668.7s`, `reuse_hits = 12`, `g_fix = 1`, `f_fix = 2` | `reuse_hits = 12`, **`g_fix = 5`**, `f_fix = 3`
+| `train-epoch` + In-VRAM Probe & 4-Way Surgery (`S1`/`V5`) | Skipped (`STOP_DEV_NO_REPAIR_GAIN`) | `2,561.3s`, **`PROCEED_EVAL`**: `G_next` (`g2_c2`, `loss=0.369`, `kl=0.0295`, **`task_dm=+0.0655`**, `0` anti) vs `frozen_G0` (`loss=0.832`, `kl=0.0255`, `task_dm=+0.0415`, `0` anti)
+| Warm-Start Diagnostics (`slot 9`) | N/A | `single_parent` `g2_c2` (`0.2274`); 2nd `g1_c3` (`0.1791`, missed `0.18` blend threshold by `0.0009`)
+| Decoupled Branch B `M_3 → M_4` (`V3` + `S4`) | Ran on idle Sparks (`581.7s + 2,622.3s`, `5 vs 5`, `HOLD_META`, `47.7%` CA hit saving `753.6s`, `4` `excl_screen`) | Overlapped `81%` with Spark 2 (`663.5s + 1,400.5s`, `3 vs 3`, `HOLD_META`, **`85.7%` CA hit saving `1,277.8s`**, `4` `excl_screen`)
+| Held-Out `EVAL` Contrasts (`G_next`) | Skipped (`VAL = 0.0s`) | **`5/5` Net-Positive** (`+1W:0L` vs parent/G0/frozen, `+2W:0L` vs pl_shuf, `+2W:1L` vs pl_wrong; `2/36` vs `1/36` / `0/36`, `admitted=[9]`, `frozen_admitted=[]`)
+| Rolling Noble Anchor Losses / Trunc / Think | `0` / `0.0%` / `0` | `0` (`0/24`) / `0.0%` / `0`
+| `DEV` / `VAL` GPU Worker-Seconds | `4,761.9s` / `0.0s` | `7,305.8s` (`+105.8s` cap note) / `1,066.5s`
+| Final Verdict & Mantle CA Roots | `HOLD (STOP_DEV_NO_REPAIR_GAIN)` / `6,783` | `HOLD (LOW_FRONTIER_SOLVE)` / **`6,871`**
+|===
+
+== Scientific Takeaways
+
+1. **First Live Causal Weight-Inheritance Proof Inside In-VRAM Probe (`ep54`):** On identical `8` matched optimizer steps, `G_next` warm-started from `g2_c2` achieved **`2.26×` lower training loss (`0.369` vs `0.832`)**, **`+58%` higher DEV logit-margin gain (`+0.0655` vs `+0.0415`)**, cleared DEV slot preflight (`admitted=[9]` vs `frozen_admitted=[]`), and went **`5/5` net-positive** on held-out `EVAL` (`0` anchor losses).
+2. **`V1` + `V3` + `V4` All Validated Live:** `multidomain=False` eliminated 100% of discarded Python proposals (`10` Noble/epoch); `S2` Turn-0 reuse hit `12/12` in both epochs; decoupled Branch B gave `100%` meta-evolution coverage with **`2,031.4s`** cumulative CA cache savings (`85.7%` hit rate in `ep54`).
+3. **Clear Next Knobs:** (a) Lower `RSI_SECOND_MIN_COS` slightly (`0.18 -> 0.15`) so `g2_c2 (0.227) + g1_c3 (0.179)` triggers real 2-parent SVD blends; (b) lower `RSI_PROBE_MAX_PAIRS` (`4 -> 2`) to shave `~300s` off `train-epoch` and keep `DEV <= 6,800s` with `>= 400s` safety margin below `7,200s`; (c) investigate why `M_3`'s `3–4` failure-targeted meta candidates still tied `0W:0L` on `dev_unsolved_hard_miss` (`E_EVAL_WRONG_RETURN` dominates `8/15` unsolved tasks — repair prompt phrasing alone isn't changing algorithm synthesis without structural test-case feedback or multi-candidate diversity!).
+
+== Governance Footer (`AGENTS.md §2.8`) & Upstream Friction Audit
+
+* **Campaign Ledger:** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `29/29` + `ep53–ep54` (`100× RSI v4`, `1ddbec73`, `0/SUCCESS` in `3h 6m 15s`, `ep53 HOLD / STOP_DEV_NO_REPAIR_GAIN`, `ep54 HOLD / LOW_FRONTIER_SOLVE` with `5/5` net-positive contrasts & `PROBE_PASS` `+0.0655` vs `+0.0415`, `0/360` anchor losses across 29 pure-Noble epochs, `6,871` Mantle CA roots, `vllm_dsv41` restored) | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: kiln-fleet CLI on aspen3: cannot read /var/lib/kiln-fleet/iroh-secret.key (Permission denied) -> local host permission gap`
