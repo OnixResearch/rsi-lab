@@ -3,12 +3,8 @@ and `shift_left_verifier.py`."""
 
 from __future__ import annotations
 
-import argparse
-import json
-import os
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -85,8 +81,9 @@ class TestV5RsiStageWiring(unittest.TestCase):
 
     def test_v5_eval_epoch_dev_preflight_parallel_and_eval_b1_untouched(self) -> None:
         src = (TOOLS_DIR / "open_ended_rsi_stage.py").read_text(encoding="utf-8")
-        # Ensure B3 parallelizes ONLY _run_dev_slot_preflight under RSI_100X_V5=1
-        self.assertIn('_mode_100x_v5_eval = os.environ.get("RSI_100X_V5", "0").strip() == "1"', src)
+        # Ensure B3 parallelizes ONLY _run_dev_slot_preflight under RSI_100X_V5=1 (or V6 cascade)
+        self.assertIn("_mode_100x_v5_eval =", src)
+        self.assertIn('"RSI_100X_V5"', src)
         self.assertIn("with ThreadPoolExecutor(max_workers=pf_workers) as pf_pool:", src)
         # Ensure held-out _memo_eval_greedy still resets prefix cache and runs on single ep
         memo_idx = src.index("def _memo_eval_greedy(")

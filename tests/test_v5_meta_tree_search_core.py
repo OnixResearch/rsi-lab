@@ -88,9 +88,10 @@ def select_next_repair_action(task_prompt, attempts_history, budget_left):
 class TestV5MetaTreeSearchCore(unittest.TestCase):
     def test_optional_hooks_registry_and_has_hook_backward_compat(self) -> None:
         self.assertEqual(mrc.OPTIONAL_META_HOOKS["select_next_repair_action"], 3)
-        self.assertEqual(
-            mrc.ALLOWED_REPAIR_ACTION_MODES,
-            frozenset({"patch_last", "patch_best", "rewrite_from_spec", "verify_and_fix_case"}),
+        self.assertTrue(
+            frozenset({"patch_last", "patch_best", "rewrite_from_spec", "verify_and_fix_case"}).issubset(
+                mrc.ALLOWED_REPAIR_ACTION_MODES
+            ),
         )
 
         # Default M_0 / M_3 without 7th hook remains 100% backward-compatible

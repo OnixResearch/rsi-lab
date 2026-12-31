@@ -230,6 +230,7 @@ def evaluate_shadow_donor_admission(
     vs_parent_p1: float,
     anchor_losses: int,
     max_trunc_rate: float,
+    allow_clean_zero_loss_min_wins: int | None = None,
 ) -> tuple[bool, str]:
     """Pure admission gate for the read-only Shadow DEV Skill Donor Pool.
 
@@ -237,7 +238,8 @@ def evaluate_shadow_donor_admission(
       - `anchor_losses == 0`
       - `max_trunc_rate <= 0.05`
       - `vs_parent_wins > vs_parent_losses`
-      - `vs_parent_p1 < 0.10`
+      - `vs_parent_p1 < 0.10`, OR (when `allow_clean_zero_loss_min_wins` is set to an int >= 1)
+        `vs_parent_losses == 0 and vs_parent_wins >= allow_clean_zero_loss_min_wins`.
 
     Strictly read-only candidate warm-start donor for future `G_next` SVD blends —
     NEVER mutates `ChampionState.generation` or claims `G3` promotion.
@@ -258,9 +260,13 @@ def evaluate_shadow_donor_admission(
         return False, "REJECT_TRUNCATION_CAP"
     if wins <= losses:
         return False, "REJECT_NON_POSITIVE_PAIR_DELTA"
-    if p1 >= SHADOW_MAX_P1:
-        return False, "REJECT_P1_THRESHOLD"
-    return True, "ADMIT_SHADOW_DEV_DONOR"
+    if p1 < SHADOW_MAX_P1:
+        return True, "ADMIT_SHADOW_DEV_DONOR"
+    if allow_clean_zero_loss_min_wins is not None:
+        min_clean_wins = int(allow_clean_zero_loss_min_wins)
+        if min_clean_wins >= 1 and losses == 0 and wins >= min_clean_wins:
+            return True, "ADMIT_SHADOW_DEV_DONOR_CLEAN_ZERO_LOSS"
+    return False, "REJECT_P1_THRESHOLD"
 
 
 def _dedup_and_cap_entries(
@@ -654,6 +660,7 @@ def scan_historical_shadow_donors(
     *,
     max_epoch_num: int | None = None,
     verify_remote_fn: Callable[[str], bool] | None = None,
+    allow_clean_zero_loss_min_wins: int | None = None,
 ) -> tuple[list[ShadowDonorEntry], dict[str, Any]]:
     """Pure-FCIS historical scanner seeding read-only DEV Shadow Donors from prior meta-epochs.
 
@@ -744,6 +751,7 @@ def scan_historical_shadow_donors(
             vs_parent_p1=vs_parent_p1,
             anchor_losses=anchor_losses,
             max_trunc_rate=max_trunc_rate,
+            allow_clean_zero_loss_min_wins=allow_clean_zero_loss_min_wins,
         )
         if not admitted:
             rejected_gate_reasons[gate_reason] = rejected_gate_reasons.get(gate_reason, 0) + 1
@@ -928,6 +936,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Verify candidate adapter_model.safetensors existence on Spark-2 in one batched SSH call.",
     )
     seed_p.add_argument(
+        "--allow-clean-zero-loss-min-wins",
+        type=int,
+        default=None,
+        help="Optional v6 clean zero-loss admission threshold (e.g. 3 for 3W:0L zero-anchor-loss donors).",
+    )
+    seed_p.add_argument(
         "--dry-run",
         action="store_true",
         help="Scan and print audit summary without writing shadow_donor_pool.json.",
@@ -953,6 +967,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 evidence_root,
                 max_epoch_num=args.max_epoch,
                 verify_remote_fn=_collect_candidate,
+                allow_clean_zero_loss_min_wins=args.allow_clean_zero_loss_min_wins,
             )
             remote_status = batch_verify_remote_adapters(candidate_paths)
             verify_fn = lambda rem_path: remote_status.get(rem_path, False)
@@ -961,6 +976,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             evidence_root,
             max_epoch_num=args.max_epoch,
             verify_remote_fn=verify_fn,
+            allow_clean_zero_loss_min_wins=args.allow_clean_zero_loss_min_wins,
         )
         wrote_pool = False
         if not bool(args.dry_run):

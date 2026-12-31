@@ -18,6 +18,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -53,12 +54,26 @@ _CASES_PASSED_RE = re.compile(r"cases_passed\s*=\s*(\d+)\s*/\s*(\d+)")
 _STREAM_EVAL_LOCK = threading.Lock()
 
 
+def _is_v6_enabled() -> bool:
+    """Return True iff `RSI_100X_V6=1`."""
+    return os.environ.get("RSI_100X_V6", "0").strip() == "1"
+
+
+def _is_kernel_ir_visibility_enabled() -> bool:
+    """Return True iff `RSI_KERNEL_IR_VISIBILITY=1`, or by default when `RSI_100X_V6=1`."""
+    raw = os.environ.get("RSI_KERNEL_IR_VISIBILITY")
+    if raw is not None and raw.strip() != "":
+        return raw.strip() == "1"
+    return _is_v6_enabled()
+
+
 def _is_meta_failure_targeted_enabled() -> bool:
-    """Return True iff `RSI_100X_V5=1` / `RSI_100X_V4=1` / `RSI_100X_V3=1` or `RSI_META_FAILURE_TARGETED=1` / `RSI_META_UNSOLVED_SCREEN=1`."""
+    """Return True iff `RSI_100X_V6=1` / `RSI_100X_V5=1` / `RSI_100X_V4=1` / `RSI_100X_V3=1` or `RSI_META_FAILURE_TARGETED=1` / `RSI_META_UNSOLVED_SCREEN=1`."""
     v3_on = (
         os.environ.get("RSI_100X_V3", "0").strip() == "1"
         or os.environ.get("RSI_100X_V4", "0").strip() == "1"
         or os.environ.get("RSI_100X_V5", "0").strip() == "1"
+        or _is_v6_enabled()
     )
     default_v = "1" if v3_on else "0"
     ft_raw = os.environ.get("RSI_META_FAILURE_TARGETED")
@@ -68,6 +83,111 @@ def _is_meta_failure_targeted_enabled() -> bool:
     if us_raw is not None and us_raw.strip() != "":
         return us_raw.strip() == "1"
     return default_v == "1"
+
+
+def _fn_accepts_kwarg(fn: Any, name: str) -> bool:
+    """Return True iff `fn` accepts keyword argument `name` (explicitly or via `**kwargs`)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    if name in params:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _build_nssa_ir_stats_payload(
+    inc_stats: Mapping[str, Any] | None,
+    cand_stats: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Build deterministic scalar NSSA IR stats payload for `build_kernel_repair_prompt`."""
+    has_inc = isinstance(inc_stats, Mapping) and bool(inc_stats.get("ok"))
+    has_cand = isinstance(cand_stats, Mapping) and bool(cand_stats.get("ok"))
+    if not has_inc and not has_cand:
+        return None
+    payload: dict[str, Any] = {}
+    if has_inc and inc_stats is not None:
+        payload["incumbent_lines"] = int(inc_stats.get("nssa_lines", 0))
+        payload["incumbent_copies"] = int(inc_stats.get("copy_count", 0))
+        payload["incumbent_consts"] = int(inc_stats.get("const_count", 0))
+        payload["incumbent_branches"] = int(inc_stats.get("branch_count", 0))
+    if has_cand and cand_stats is not None:
+        payload["candidate_lines"] = int(cand_stats.get("nssa_lines", 0))
+        payload["candidate_copies"] = int(cand_stats.get("copy_count", 0))
+        payload["candidate_consts"] = int(cand_stats.get("const_count", 0))
+        payload["candidate_branches"] = int(cand_stats.get("branch_count", 0))
+    return payload
+
+
+def _call_build_meta_mutation_prompt(
+    *,
+    parent_source: str,
+    dev_diagnostics: Mapping[str, Any],
+    target_kernel_name: str | None = None,
+    target_kernel_source: str | None = None,
+    target_kernel_meta: Mapping[str, Any] | None = None,
+    meta_archive_block: str | None = None,
+) -> str:
+    kwargs: dict[str, Any] = {
+        "parent_source": parent_source,
+        "dev_diagnostics": dev_diagnostics,
+        "target_kernel_name": target_kernel_name,
+        "target_kernel_source": target_kernel_source,
+        "target_kernel_meta": target_kernel_meta,
+    }
+    if meta_archive_block and _fn_accepts_kwarg(mrc.build_meta_mutation_prompt, "meta_archive_block"):
+        kwargs["meta_archive_block"] = meta_archive_block
+        return mrc.build_meta_mutation_prompt(**kwargs)
+    prompt = mrc.build_meta_mutation_prompt(**kwargs)
+    if meta_archive_block:
+        prompt = f"{prompt}\n\n{meta_archive_block}"
+    return prompt
+
+
+def _call_build_kernel_repair_prompt(
+    *,
+    target_kernel_name: str,
+    baseline_source: str,
+    prev_candidate_source: str | None,
+    evolve_verdict: str,
+    turn_idx: int,
+    incumbent_meta: Mapping[str, Any] | None = None,
+    incumbent_nssa_ir: str | None = None,
+    candidate_nssa_ir: str | None = None,
+    nssa_ir_stats: Mapping[str, Any] | None = None,
+) -> str:
+    kwargs: dict[str, Any] = {
+        "target_kernel_name": target_kernel_name,
+        "baseline_source": baseline_source,
+        "prev_candidate_source": prev_candidate_source,
+        "evolve_verdict": evolve_verdict,
+        "turn_idx": turn_idx,
+        "incumbent_meta": incumbent_meta,
+    }
+    has_ir = incumbent_nssa_ir is not None or candidate_nssa_ir is not None or nssa_ir_stats is not None
+    used_ir_kwargs = False
+    if has_ir:
+        if _fn_accepts_kwarg(mrc.build_kernel_repair_prompt, "incumbent_nssa_ir"):
+            kwargs["incumbent_nssa_ir"] = incumbent_nssa_ir
+            used_ir_kwargs = True
+        if _fn_accepts_kwarg(mrc.build_kernel_repair_prompt, "candidate_nssa_ir"):
+            kwargs["candidate_nssa_ir"] = candidate_nssa_ir
+            used_ir_kwargs = True
+        if _fn_accepts_kwarg(mrc.build_kernel_repair_prompt, "nssa_ir_stats"):
+            kwargs["nssa_ir_stats"] = nssa_ir_stats
+            used_ir_kwargs = True
+    prompt = mrc.build_kernel_repair_prompt(**kwargs)
+    if has_ir and not used_ir_kwargs:
+        parts: list[str] = []
+        if nssa_ir_stats:
+            parts.append(f"NSSA IR Stats: {json.dumps(dict(nssa_ir_stats), sort_keys=True)}")
+        if incumbent_nssa_ir:
+            parts.append(f"Incumbent NSSA IR:\n```nssa\n{incumbent_nssa_ir[:3500]}\n```")
+        if candidate_nssa_ir:
+            parts.append(f"Candidate NSSA IR:\n```nssa\n{candidate_nssa_ir[:3500]}\n```")
+        if parts:
+            prompt = f"{prompt}\n\n" + "\n\n".join(parts)
+    return prompt
 
 
 def _noble_verifier_digest(noble_bin: str) -> str:
@@ -327,6 +447,82 @@ def _unpack_substantiveness_audit(res: Any) -> tuple[bool, str, str]:
     return ok, ("OK" if ok else "E_META_TRIVIAL_EPSILON_TWEAK"), ""
 
 
+class _SingleCaseNobleSpecProxy:
+    """Single-case `noble_spec` view for fast per-case bitmask probing."""
+
+    __slots__ = ("fn_name", "require_ct", "require_pre_count", "cases_json")
+
+    def __init__(self, spec: Any, case: Any) -> None:
+        self.fn_name = str(spec.fn_name)
+        self.require_ct = bool(spec.require_ct)
+        self.require_pre_count = int(spec.require_pre_count)
+        self.cases_json = [case]
+
+
+class _SingleCaseTaskProxy:
+    """Single-case task wrapper compatible with `_eval_noble_task_code_detailed`."""
+
+    __slots__ = ("noble_spec",)
+
+    def __init__(self, spec: Any, case: Any) -> None:
+        self.noble_spec = _SingleCaseNobleSpecProxy(spec, case)
+
+
+def _probe_per_case_results(
+    task: Any,
+    raw_text: str,
+    *,
+    noble_bin: str,
+    stream_client: Any = None,
+    max_cases: int = 8,
+) -> tuple[list[bool], list[dict[str, Any]]]:
+    """Probe per-case pass/fail bitmask by evaluating `cases[:max_cases]` 1 case at a time
+    through `_eval_noble_task_code_detailed` (using the fast persistent `stream_client`).
+
+    Returns `(case_results: list[bool], failing_cases: list[{"case_idx": int, "detail": str}])`
+    with `failing_cases` capped at 4 entries.
+    """
+    spec = getattr(task, "noble_spec", None)
+    if spec is None:
+        return [], []
+    cases = list(getattr(spec, "cases_json", ()) or ())
+    if not cases or int(max_cases) <= 0:
+        return [], []
+    case_results: list[bool] = []
+    failing_cases: list[dict[str, Any]] = []
+    for case_idx, case in enumerate(cases[: int(max_cases)]):
+        single_task = _SingleCaseTaskProxy(spec, case)
+        ok_c, err_c, _p_c, _t_c = _eval_noble_task_code_detailed(
+            single_task,
+            raw_text,
+            noble_bin=noble_bin,
+            stream_client=stream_client,
+        )
+        passed_c = bool(ok_c)
+        case_results.append(passed_c)
+        if not passed_c and len(failing_cases) < 4:
+            failing_cases.append(
+                {
+                    "case_idx": int(case_idx),
+                    "detail": str(err_c or "")[:200],
+                }
+            )
+    return case_results, failing_cases
+
+
+def _format_case_bitmask(att: Mapping[str, Any]) -> str:
+    """Format an attempt's per-case pass/fail bitmask for crossover repair prompts."""
+    cr = att.get("case_results")
+    if isinstance(cr, Sequence) and not isinstance(cr, (str, bytes)) and len(cr) > 0:
+        bits = "".join("P" if bool(x) else "F" for x in cr)
+        passed_idxs = [i for i, x in enumerate(cr) if bool(x)]
+        failed_idxs = [i for i, x in enumerate(cr) if not bool(x)]
+        return f"[{bits}] (passed={passed_idxs}, failed={failed_idxs})"
+    p = int(att.get("cases_passed", 0) or 0)
+    t = int(att.get("cases_total", 0) or 0)
+    return f"{p}/{t} cases passed"
+
+
 def _run_scheduled_repair(
     *,
     sb: mrc.MetaProgramSandbox,
@@ -344,12 +540,15 @@ def _run_scheduled_repair(
     stream_client: Any = None,
     turn0_cases_passed: int | None = None,
     turn0_cases_total: int | None = None,
+    enable_per_case_probe: bool | None = None,
 ) -> bool:
     """Execute repair under a STRICT matched call budget (`budget_calls`).
 
     - When `sb` defines optional closed-loop hook `select_next_repair_action`, executes
       closed-loop tree-search tracking `attempts_history` + `best_idx` (supporting
-      `"patch_best"`, `"patch_last"`, `"verify_and_fix_case"`, and `"rewrite_from_spec"`).
+      `"patch_best"`, `"patch_last"`, `"verify_and_fix_case"`, `"crossover_drafts"`,
+      and `"rewrite_from_spec"`). Under `RSI_100X_V6=1` (or `enable_per_case_probe=True`),
+      probes per-case bitmasks on compiled `E_EVAL_*` attempts.
     - Otherwise executes the EXACT legacy `plan_repair_schedule` + `build_repair_feedback`
       path so existing champions (e.g., `M_3`) remain 100% bit-identical with `.ca_meta_step_cache`.
     """
@@ -361,12 +560,13 @@ def _run_scheduled_repair(
     if hasattr(sb, "has_hook") and sb.has_hook("select_next_repair_action"):
         spec = getattr(task, "noble_spec", None)
         default_total_cases = len(getattr(spec, "cases_json", ()) or ()) if spec is not None else 0
+        do_case_probe = _is_v6_enabled() if enable_per_case_probe is None else bool(enable_per_case_probe)
+        err0_code_pre = _extract_error_code(prev_err)
         if turn0_cases_passed is not None:
             passed0 = max(0, int(turn0_cases_passed))
             total0 = max(0, int(turn0_cases_total if turn0_cases_total is not None else default_total_cases))
         else:
             has_explicit_counts = bool(_CASES_PASSED_RE.search(str(prev_err or "")))
-            err0_code_pre = _extract_error_code(prev_err)
             if (
                 (not has_explicit_counts)
                 and err0_code_pre.startswith("E_EVAL_")
@@ -381,16 +581,27 @@ def _run_scheduled_repair(
                 )
             else:
                 passed0, total0 = _parse_cases_passed_from_err(prev_err, default_total_cases)
-        attempts_history: list[dict[str, Any]] = [
-            {
-                "turn": 0,
-                "code": prev_code,
-                "error": prev_err,
-                "error_code": _extract_error_code(prev_err),
-                "cases_passed": passed0,
-                "cases_total": total0,
-            }
-        ]
+        turn0_entry: dict[str, Any] = {
+            "turn": 0,
+            "code": prev_code,
+            "error": prev_err,
+            "error_code": err0_code_pre,
+            "cases_passed": passed0,
+            "cases_total": total0,
+        }
+        if do_case_probe:
+            if err0_code_pre.startswith("E_EVAL_") and g0_text.strip() and spec is not None:
+                cr0, fc0 = _probe_per_case_results(
+                    task,
+                    g0_text,
+                    noble_bin=noble_bin,
+                    stream_client=stream_client,
+                )
+            else:
+                cr0, fc0 = [], []
+            turn0_entry["case_results"] = cr0
+            turn0_entry["failing_cases"] = fc0
+        attempts_history: list[dict[str, Any]] = [turn0_entry]
         best_idx = 0
 
         for step_idx in range(1, n_steps + 1):
@@ -412,11 +623,12 @@ def _run_scheduled_repair(
                 else -1
             )
             if 0 <= anchor_idx < len(attempts_history):
-                anchor = attempts_history[anchor_idx]
-            elif mode in ("patch_best", "verify_and_fix_case"):
-                anchor = attempts_history[best_idx]
+                anchor_a_idx = anchor_idx
+            elif mode in ("patch_best", "verify_and_fix_case", "crossover_drafts"):
+                anchor_a_idx = best_idx
             else:
-                anchor = attempts_history[-1]
+                anchor_a_idx = len(attempts_history) - 1
+            anchor = attempts_history[anchor_a_idx]
 
             best_att = attempts_history[best_idx]
             last_att = attempts_history[-1]
@@ -445,12 +657,84 @@ def _run_scheduled_repair(
                     f"NOTE: Discard earlier failing attempts ({err_summary}) and re-derive cleanly from the SPEC from scratch.\n"
                     f"{fb}"
                 )
+            elif mode == "crossover_drafts":
+                raw_second = act.get("second_anchor_idx", -1)
+                second_anchor_idx = (
+                    int(raw_second)
+                    if isinstance(raw_second, int) and not isinstance(raw_second, bool)
+                    else -1
+                )
+                anchor_b_idx = -1
+                if 0 <= second_anchor_idx < len(attempts_history) and second_anchor_idx != anchor_a_idx:
+                    anchor_b_idx = second_anchor_idx
+                else:
+                    cr_a = list(anchor.get("case_results") or [])
+                    best_b_score: tuple[int, int, int, int] = (-1, -1, -1, -1)
+                    for cand_i, cand_att in enumerate(attempts_history):
+                        if cand_i == anchor_a_idx:
+                            continue
+                        cr_b = list(cand_att.get("case_results") or [])
+                        if cr_a and cr_b:
+                            n_cmp = min(len(cr_a), len(cr_b))
+                            union_cnt = sum(1 for k in range(n_cmp) if (bool(cr_a[k]) or bool(cr_b[k])))
+                            new_cases = sum(1 for k in range(n_cmp) if (bool(cr_b[k]) and not bool(cr_a[k])))
+                        else:
+                            union_cnt = int(cand_att.get("cases_passed", 0) or 0)
+                            new_cases = 0
+                        rank_p, rank_e = _attempt_rank_key(cand_att)
+                        score = (union_cnt, new_cases, rank_p, rank_e)
+                        if score > best_b_score:
+                            best_b_score = score
+                            anchor_b_idx = cand_i
+
+                if anchor_b_idx >= 0:
+                    anchor_b = attempts_history[anchor_b_idx]
+                    b_code = str(anchor_b.get("code", ""))[:3000]
+                    b_err = str(anchor_b.get("error", ""))[:300]
+                    b_passed = int(anchor_b.get("cases_passed", 0) or 0)
+                    b_total = int(anchor_b.get("cases_total", total0) or 0)
+                    b_turn = int(anchor_b.get("turn", anchor_b_idx) or 0)
+                    mask_a = _format_case_bitmask(anchor)
+                    mask_b = _format_case_bitmask(anchor_b)
+                    rep_prompt = (
+                        f"{prompt}\n\n"
+                        f"CROSSOVER SYNTHESIS — Combine the passing strengths of TWO complementary partial drafts:\n\n"
+                        f"Draft A (turn {anchor_turn}, {anchor_passed}/{anchor_total} cases passed, bitmask {mask_a}):\n"
+                        f"```rust\n{anchor_code[:3000]}\n```\n"
+                        f"Draft A error: {anchor_err}\n\n"
+                        f"Draft B (turn {b_turn}, {b_passed}/{b_total} cases passed, bitmask {mask_b}):\n"
+                        f"```rust\n{b_code}\n```\n"
+                        f"Draft B error: {b_err}\n\n"
+                        f"REQUIRED CROSSOVER: Inspect why Draft A passes its passing cases while Draft B passes its "
+                        f"complementary cases, reconcile the exact edge-case / arithmetic difference against the SPEC, "
+                        f"and synthesize ONE unified complete Noble Rust-subset function passing ALL cases inside a single ```rust block.\n"
+                        f"{fb}"
+                    )
+                else:
+                    rep_prompt = (
+                        f"{prompt}\n\n"
+                        f"Anchor candidate (turn {anchor_turn}, {anchor_passed}/{anchor_total} cases passed):\n"
+                        f"```rust\n{anchor_code}\n```\n\n"
+                        f"Verifier error: {anchor_err}\n\n"
+                        f"{fb}"
+                    )
             elif mode == "verify_and_fix_case":
+                failing_block = ""
+                anchor_fc = anchor.get("failing_cases")
+                if isinstance(anchor_fc, Sequence) and not isinstance(anchor_fc, (str, bytes)) and anchor_fc:
+                    fc_lines = [
+                        f"  - case {int(fc.get('case_idx', i))}: {str(fc.get('detail', ''))[:160]}"
+                        for i, fc in enumerate(anchor_fc[:4])
+                        if isinstance(fc, Mapping)
+                    ]
+                    if fc_lines:
+                        failing_block = "Per-case failures:\n" + "\n".join(fc_lines) + "\n\n"
                 rep_prompt = (
                     f"{prompt}\n\n"
                     f"Anchor candidate (turn {anchor_turn}, {anchor_passed}/{anchor_total} cases passed):\n"
                     f"```rust\n{anchor_code}\n```\n\n"
                     f"Failing verifier error: {anchor_err}\n\n"
+                    f"{failing_block}"
                     f"REQUIRED ARITHMETIC TRACE: Trace the failing input case step-by-step with exact concrete "
                     f"arithmetic/bit values through the candidate code above to find the exact divergence from the SPEC, "
                     f"then emit the corrected complete Noble Rust-subset function inside a single ```rust block.\n"
@@ -481,14 +765,27 @@ def _run_scheduled_repair(
             )
             if ok_r:
                 return True
-            new_attempt = {
+            err_r_code = _extract_error_code(err_r)
+            new_attempt: dict[str, Any] = {
                 "turn": step_idx,
                 "code": _extract_rust_code(gr.text)[:4000],
                 "error": err_r,
-                "error_code": _extract_error_code(err_r),
+                "error_code": err_r_code,
                 "cases_passed": int(passed_r),
                 "cases_total": int(total_r),
             }
+            if do_case_probe:
+                if err_r_code.startswith("E_EVAL_") and spec is not None:
+                    cr_r, fc_r = _probe_per_case_results(
+                        task,
+                        gr.text,
+                        noble_bin=noble_bin,
+                        stream_client=stream_client,
+                    )
+                else:
+                    cr_r, fc_r = [], []
+                new_attempt["case_results"] = cr_r
+                new_attempt["failing_cases"] = fc_r
             attempts_history.append(new_attempt)
             if _attempt_rank_key(new_attempt) > _attempt_rank_key(attempts_history[best_idx]):
                 best_idx = len(attempts_history) - 1
@@ -605,7 +902,10 @@ def _screen_meta_candidates_on_dev(
                     if compiled_unsolved_task_ids is not None
                     else list(diag.get("compiled_unsolved_task_ids") or [])
                 )
-            use_stratified_screen = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+            use_stratified_screen = (
+                os.environ.get("RSI_100X_V5", "0").strip() == "1"
+                or _is_v6_enabled()
+            )
             screen_tasks = mtb.select_failure_targeted_screen_tasks(
                 curated_tasks,
                 unsolved_task_ids=eff_unsolved,
@@ -936,12 +1236,23 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
     target_k = str(args.target_kernel).strip() if args.target_kernel else None
     target_k_src, target_k_meta = load_incumbent_kernel_source(target_k, ca_state_dir=ca_sd) if target_k else (None, {})
     target_k_base_sha = _normalize_kernel_source_sha256(target_k_src) if target_k_src else None
-    prompt = mrc.build_meta_mutation_prompt(
+    meta_archive_block = ""
+    if _is_v6_enabled():
+        try:
+            import v6_meta_archive as v6ma
+
+            archive_entries = v6ma.load_meta_archive(state_path.parent / "meta_archive.json")
+            if archive_entries:
+                meta_archive_block = str(v6ma.format_meta_archive_prompt_block(archive_entries) or "")
+        except ImportError:
+            meta_archive_block = ""
+    prompt = _call_build_meta_mutation_prompt(
         parent_source=parent_src,
         dev_diagnostics=dev_diag,
         target_kernel_name=target_k,
         target_kernel_source=target_k_src,
         target_kernel_meta=target_k_meta,
+        meta_archive_block=meta_archive_block or None,
     )
 
     valid_cands: list[tuple[str, dict[str, Any]]] = []
@@ -957,7 +1268,8 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         want_cands = max(1, int(args.meta_candidates))
         _mode_100x_meta = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
         _mode_100x_v2_meta = os.environ.get("RSI_100X_V2", "0").strip() == "1"
-        _mode_100x_v5_meta = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+        _mode_100x_v6_meta = _is_v6_enabled()
+        _mode_100x_v5_meta = os.environ.get("RSI_100X_V5", "0").strip() == "1" or _mode_100x_v6_meta
         _mode_100x_v3_meta = (
             os.environ.get("RSI_100X_V3", "0").strip() == "1"
             or os.environ.get("RSI_100X_V4", "0").strip() == "1"
@@ -1106,9 +1418,18 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
         # Verifier-guided multi-turn repair loop for self-hosted Noble loop kernel evolution!
         k_turns = max(0, int(args.kernel_repair_turns))
         if target_k and target_k_src and k_turns > 0 and nca.discover_rsi_noble_ca_bin():
+            use_ir_vis = _is_kernel_ir_visibility_enabled()
+            incumbent_nssa_ir: str | None = None
+            inc_ir_stats: dict[str, Any] = {}
+            if use_ir_vis:
+                incumbent_nssa_ir, inc_ir_stats = nca.transpile_rust_to_nssa_text(
+                    target_k_src,
+                    noble_bin=str(args.noble_bin),
+                )
             cur_rs = cand_kernel_rs
             prev_verdict_sig: str | None = None
             for k_turn in range(k_turns + 1):
+                dry_rcpt: dict[str, Any] | None = None
                 if cur_rs and target_k_base_sha and _normalize_kernel_source_sha256(cur_rs) == target_k_base_sha:
                     kernel_repair_trace.append(
                         {
@@ -1145,6 +1466,13 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 # Error-loop escape: if the exact same rejection repeats, abandon the broken draft
                 # and restart cleanly from the canonical baseline!
                 verdict_sig = last_verdict[:120]
+                is_complexity_or_equiv = (
+                    "RejectComplexityRegression" in last_verdict
+                    or "RetainEquivalent" in last_verdict
+                    or (isinstance(dry_rcpt, dict) and dry_rcpt.get("status") == "retained_incumbent")
+                )
+                cand_nssa_ir: str | None = None
+                cand_ir_stats: dict[str, Any] | None = None
                 if "RejectComplexityRegression" in last_verdict:
                     prompt_prev_rs = cur_rs
                     last_verdict = (
@@ -1163,14 +1491,26 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                     )
                 else:
                     prompt_prev_rs = cur_rs
+                if use_ir_vis and prompt_prev_rs and is_complexity_or_equiv:
+                    cand_nssa_ir, cand_ir_stats = nca.transpile_rust_to_nssa_text(
+                        prompt_prev_rs,
+                        noble_bin=str(args.noble_bin),
+                    )
                 prev_verdict_sig = verdict_sig
-                k_prompt = mrc.build_kernel_repair_prompt(
+                k_prompt = _call_build_kernel_repair_prompt(
                     target_kernel_name=target_k,
                     baseline_source=target_k_src,
                     prev_candidate_source=prompt_prev_rs,
                     evolve_verdict=last_verdict,
                     turn_idx=k_turn + 1,
                     incumbent_meta=target_k_meta,
+                    incumbent_nssa_ir=incumbent_nssa_ir if use_ir_vis else None,
+                    candidate_nssa_ir=cand_nssa_ir if use_ir_vis else None,
+                    nssa_ir_stats=(
+                        _build_nssa_ir_stats_payload(inc_ir_stats, cand_ir_stats)
+                        if use_ir_vis
+                        else None
+                    ),
                 )
                 try:
                     k_gen = sss._vllm_generate(
@@ -1207,6 +1547,7 @@ def cmd_propose_meta_mutation(args: argparse.Namespace) -> int:
                 or os.environ.get("RSI_100X_V3", "0").strip() == "1"
                 or os.environ.get("RSI_100X_V4", "0").strip() == "1"
                 or os.environ.get("RSI_100X_V5", "0").strip() == "1"
+                or _is_v6_enabled()
             ):
                 screen_peer_ep = os.environ.get("RSI_PEER_ENDPOINT", "").strip()
             selected_idx, screening_rows = _screen_meta_candidates_on_dev(
@@ -1410,8 +1751,19 @@ def cmd_evolve_single_kernel(args: argparse.Namespace) -> int:
     dry_rcpt_best: dict[str, Any] | None = None
 
     if not args.dry_run and nca.discover_rsi_noble_ca_bin():
+        use_ir_vis = _is_kernel_ir_visibility_enabled()
+        noble_bin_arg = str(getattr(args, "noble_bin", "") or "").strip() or None
+        incumbent_nssa_ir: str | None = None
+        inc_ir_stats: dict[str, Any] = {}
+        if use_ir_vis:
+            incumbent_nssa_ir, inc_ir_stats = nca.transpile_rust_to_nssa_text(
+                inc_src,
+                noble_bin=noble_bin_arg,
+            )
         k_turns = max(1, int(args.kernel_repair_turns))
         cur_rs: str | None = None
+        cand_nssa_ir: str | None = None
+        cand_ir_stats: dict[str, Any] | None = None
         prev_verdict_sig: str | None = None
         last_verdict = (
             f"Initial optimization pass for `{target_k}` (current incumbent gen={inc_meta.get('generation', 0)}, "
@@ -1421,13 +1773,22 @@ def cmd_evolve_single_kernel(args: argparse.Namespace) -> int:
         for k_turn in range(k_turns):
             prompt_prev = None if (prev_verdict_sig and prev_verdict_sig == last_verdict[:120]) else (cur_rs[:4000] if cur_rs else None)
             prev_verdict_sig = last_verdict[:120]
-            k_prompt = mrc.build_kernel_repair_prompt(
+            eff_cand_ir = cand_nssa_ir if (use_ir_vis and prompt_prev is not None) else None
+            eff_cand_stats = cand_ir_stats if (use_ir_vis and prompt_prev is not None) else None
+            k_prompt = _call_build_kernel_repair_prompt(
                 target_kernel_name=target_k,
                 baseline_source=inc_src,
                 prev_candidate_source=prompt_prev,
                 evolve_verdict=last_verdict,
                 turn_idx=k_turn + 1,
                 incumbent_meta=inc_meta,
+                incumbent_nssa_ir=incumbent_nssa_ir if use_ir_vis else None,
+                candidate_nssa_ir=eff_cand_ir,
+                nssa_ir_stats=(
+                    _build_nssa_ir_stats_payload(inc_ir_stats, eff_cand_stats)
+                    if use_ir_vis
+                    else None
+                ),
             )
             try:
                 k_gen = sss._vllm_generate(
@@ -1443,15 +1804,18 @@ def cmd_evolve_single_kernel(args: argparse.Namespace) -> int:
                     next_rs = _extract_rust_code(k_gen.text)
             except Exception as exc:  # noqa: BLE001
                 trace.append({"turn": k_turn + 1, "admitted": False, "error": f"E_VLLM:{type(exc).__name__}"})
+                cand_nssa_ir, cand_ir_stats = None, None
                 continue
             if not next_rs or not next_rs.strip():
                 last_verdict = "No ```rust code block was emitted. Emit the complete Noble Rust function."
                 trace.append({"turn": k_turn + 1, "admitted": False, "verdict": last_verdict})
+                cand_nssa_ir, cand_ir_stats = None, None
                 continue
             if re.search(r"\b(while\s+|loop\s*\{)", next_rs):
                 last_verdict = "E_R2N_UNBOUNDED_LOOP_FORBIDDEN: remove while/loop; use bounded `for` loops only."
                 trace.append({"turn": k_turn + 1, "admitted": False, "verdict": last_verdict})
                 cur_rs = next_rs
+                cand_nssa_ir, cand_ir_stats = None, None
                 continue
             if _normalize_kernel_source_sha256(next_rs) == inc_sha:
                 last_verdict = (
@@ -1460,6 +1824,7 @@ def cmd_evolve_single_kernel(args: argparse.Namespace) -> int:
                 )
                 trace.append({"turn": k_turn + 1, "admitted": False, "verdict": last_verdict[:180]})
                 cur_rs = None
+                cand_nssa_ir, cand_ir_stats = None, None
                 continue
             cur_rs = next_rs
             dry_rcpt = _dry_check_kernel_evolution(target_k, cur_rs, ca_state_dir=ca_sd)
@@ -1477,13 +1842,24 @@ def cmd_evolve_single_kernel(args: argparse.Namespace) -> int:
                 dry_admitted = True
                 dry_rcpt_best = dry_rcpt
                 break
-            if "RejectComplexityRegression" in v_str or dry_rcpt.get("status") == "retained_incumbent":
+            is_complexity_or_equiv = (
+                "RejectComplexityRegression" in v_str
+                or "RetainEquivalent" in v_str
+                or dry_rcpt.get("status") == "retained_incumbent"
+            )
+            if is_complexity_or_equiv:
+                if use_ir_vis:
+                    cand_nssa_ir, cand_ir_stats = nca.transpile_rust_to_nssa_text(
+                        cur_rs,
+                        noble_bin=noble_bin_arg,
+                    )
                 last_verdict = (
                     f"{v_str[:240]} (stmts={dry_rcpt.get('candidate_stmts')}, text={dry_rcpt.get('candidate_text_len')}) — "
                     "GREAT NEWS: your candidate PASSED full 100% CPU differential parity and contracts! "
                     "Keep your exact working logic and inline MORE single-use `let` temporaries so `nssa_stmt_count` or `regalloc_text_len` strictly drops!"
                 )
             else:
+                cand_nssa_ir, cand_ir_stats = None, None
                 last_verdict = v_str
 
     rs_path = kdir / f"{target_k}.rs"
@@ -1703,6 +2079,8 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
     meta_bench_source = "synthetic_v4"
     meta_bench_manifest: dict[str, Any] | None = None
     cand_runtime_errors: list[str] = []
+    cand_src: str | None = None
+    cand_sb: mrc.MetaProgramSandbox | None = None
     if has_cand and not args.dry_run:
         cand_src = cand_path.read_text(encoding="utf-8")
         cand_sb = mrc.MetaProgramSandbox(cand_src)
@@ -1712,6 +2090,7 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
             os.environ.get("RSI_100X_V3", "0").strip() == "1"
             or os.environ.get("RSI_100X_V4", "0").strip() == "1"
             or os.environ.get("RSI_100X_V5", "0").strip() == "1"
+            or _is_v6_enabled()
         )
         _use_hard_miss_bench = (
             os.environ.get("RSI_META_HARD_MISS_BENCH", "1" if (_mode_100x_v2_ev or _mode_100x_v3_ev) else "0").strip() == "1"
@@ -2043,6 +2422,32 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         except Exception:  # noqa: BLE001
             hotswap_slot = None
 
+    # 100x RSI v6 (F4): Cross-Epoch MAP-Elites Meta Archive (`meta_archive.json`)
+    meta_archive_entries_count: int | None = None
+    if _is_v6_enabled() and not args.dry_run and has_cand and cand_src is not None and cand_sb is not None:
+        try:
+            import v6_meta_archive as v6ma
+
+            archive_path = state_path.parent / "meta_archive.json"
+            entry = v6ma.MetaArchiveEntry(
+                epoch_id=str(ws.name),
+                candidate_sha256=hashlib.sha256(cand_src.encode("utf-8")).hexdigest(),
+                parent_meta_gen=int(st.meta_generation),
+                has_select_next=bool(cand_sb.has_hook("select_next_repair_action")),
+                meta_wins=int(meta_wins),
+                meta_losses=int(meta_losses),
+                cand_recovered=int(cand_recovered),
+                parent_recovered=int(parent_recovered),
+                turn0_misses=int(turn0_misses),
+                verdict=str(decision.verdict),
+                runtime_errors=len(cand_runtime_errors),
+                hook_summary=str(v6ma.extract_hook_summary(cand_src)),
+            )
+            updated_archive = v6ma.record_meta_archive_entry(archive_path, entry)
+            meta_archive_entries_count = len(updated_archive)
+        except ImportError:
+            meta_archive_entries_count = None
+
     rcpt = {
         "verdict": decision.verdict,
         "promote": decision.promote,
@@ -2068,6 +2473,8 @@ def cmd_eval_and_gate_meta(args: argparse.Namespace) -> int:
         "cand_runtime_errors": cand_runtime_errors,
         "elapsed_secs": round(time.perf_counter() - t0, 2),
     }
+    if meta_archive_entries_count is not None:
+        rcpt["meta_archive_entries_count"] = int(meta_archive_entries_count)
     rcpt_path = ws / "meta_eval_receipt.json"
     _write_json(rcpt_path, rcpt)
     if nca.discover_rsi_noble_ca_bin():
@@ -2105,6 +2512,7 @@ def build_parser() -> argparse.ArgumentParser:
     ek.add_argument("--endpoint", required=True)
     ek.add_argument("--target-kernel", required=True)
     ek.add_argument("--kernel-repair-turns", type=int, default=8)
+    ek.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
     ek.add_argument("--ca-state-dir", default=None)
     ek.add_argument("--dry-run", action="store_true")
 

@@ -356,17 +356,33 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
     n_attempts = int(args.attempts)
     multidomain = bool(getattr(args, "multidomain", False))
     seed = int(args.seed) + epoch_idx * 9973
-    _mode_100x_v5_prop = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v6_prop = os.environ.get("RSI_100X_V6", "0").strip() == "1"
+    _mode_100x_v5_prop = os.environ.get("RSI_100X_V5", "0").strip() == "1" or _mode_100x_v6_prop
     _mode_100x_v4_prop = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_prop
     _mode_100x_v3_prop = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_prop
     _mode_100x_v2_prop = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_prop
     meta_sb = _load_active_meta_sandbox(ws, prefer_epoch_start=_mode_100x_v2_prop)
+    _prop_domains = [d for d, _ in policy.domain_weights]
+    _prop_domain_weights = {d: w for d, w in policy.domain_weights}
+    _prop_frontier_temp = float(policy.frontier_temp)
+    if _mode_100x_v6_prop:
+        import v6_adaptive_frontier as v6af
+
+        _prop_domain_weights = v6af.compute_dev_domain_weights(
+            ws.parent,
+            allowed_domains=_prop_domains,
+            exclude_epoch=ws.name,
+        )
+        _prop_frontier_temp = v6af.resolve_v6_frontier_temp(
+            _prop_frontier_temp,
+            v6_enabled=True,
+        )
     strategy_plan = meta_sb.propose_frontier_strategy(
         {
-            "domains": [d for d, _ in policy.domain_weights],
-            "domain_weights": {d: w for d, w in policy.domain_weights},
+            "domains": _prop_domains,
+            "domain_weights": _prop_domain_weights,
             "attempts": n_attempts,
-            "frontier_temp": policy.frontier_temp,
+            "frontier_temp": _prop_frontier_temp,
             "epoch_index": epoch_idx,
         }
     )
@@ -497,7 +513,20 @@ def cmd_propose_frontier(args: argparse.Namespace) -> int:
         )
         comp_hint = ""
         if not breaker_state["tripped"]:
-            if _use_skill_lib:
+            if _mode_100x_v6_prop:
+                import v6_adaptive_frontier as v6af
+
+                tier_v6 = v6af.choose_v6_complexity_tier(idx)
+                if tier_v6 == "skill_library":
+                    import compositional_skill_lib as csl
+
+                    comp_hint = csl.build_compositional_library_hint(dom, epoch_idx=epoch_idx)
+                elif tier_v6 == "tier3_compositional" and os.environ.get("RSI_COMPOSITIONAL_TIER3", "1").strip() == "1":
+                    comp_hint = oef.COMPOSITIONAL_TIER3_HINTS.get(dom, "")
+                else:
+                    # "clean_goldilocks": clean P_A/P_B parameterized Noble v3 without stacked Tier-3 essay
+                    comp_hint = ""
+            elif _use_skill_lib:
                 if idx % 3 == 0:
                     import compositional_skill_lib as csl
 
@@ -753,7 +782,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
         if req_max_noble > 0
         else (4 if has_py_candidates else 8)
     )
-    _mode_100x_v5_exp = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v6_exp = os.environ.get("RSI_100X_V6", "0").strip() == "1"
+    _mode_100x_v5_exp = os.environ.get("RSI_100X_V5", "0").strip() == "1" or _mode_100x_v6_exp
     _mode_100x_v4_exp = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_exp
     _mode_100x_v3_exp = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_exp
     _mode_100x_v2_exp = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_exp
@@ -802,6 +832,8 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
                 vd = vt_v.to_dict()
                 vd["modality"] = "noble_v3"
                 vd["family_id"] = str(row_f.get("family_id") or row_f["task_id"])
+                if vi < len(param_pairs):
+                    vd["param_pair"] = [int(param_pairs[vi][0]), int(param_pairs[vi][1])]
                 out_vars.append(vd)
         return out_vars
 
@@ -1102,6 +1134,52 @@ def cmd_expand_router_and_split(args: argparse.Namespace) -> int:
     _write_jsonl(ws / "frontier_dev.jsonl", dev_rows)
     _write_jsonl(ws / "frontier_eval.jsonl", eval_rows)
     _write_jsonl(ws / "frontier_anchor_next.jsonl", anc_rows)
+    if _mode_100x_v6_exp:
+        # F1: Persist verified base family metadata + used (P_A, P_B) pairs so post-search
+        # `materialize-eval-for-solved-families` can re-allocate all 36 unseen EVAL variants
+        # across the symmetric union of DEV-solved families (`solved_by(G_next) U solved_by(frozen_G0)`).
+        novel_by_fid: dict[str, Mapping[str, Any]] = {}
+        for nr in novel:
+            nfid = str(nr.get("family_id") or nr.get("task_id") or "").strip()
+            if nfid and nfid not in novel_by_fid:
+                novel_by_fid[nfid] = nr
+        used_pairs_by_fid: dict[str, list[list[int]]] = {}
+        for r_all in dev_rows + eval_rows + anc_rows:
+            fid_r = str(r_all.get("family_id") or "").strip()
+            pp_r = r_all.get("param_pair")
+            if fid_r and isinstance(pp_r, list) and len(pp_r) == 2:
+                used_pairs_by_fid.setdefault(fid_r, []).append([int(pp_r[0]), int(pp_r[1])])
+        sel_meta: list[dict[str, Any]] = []
+        seen_sel_fids: set[str] = set()
+        for fam_list in expanded_families:
+            if not fam_list or str(fam_list[0].get("modality", "noble_v3")) != "noble_v3":
+                continue
+            fid_s = str(fam_list[0].get("family_id") or fam_list[0].get("task_id") or "").strip()
+            if not fid_s or fid_s in seen_sel_fids:
+                continue
+            base_nr = novel_by_fid.get(fid_s)
+            if base_nr is None or not str(base_nr.get("ref_code_source") or "").strip():
+                continue
+            seen_sel_fids.add(fid_s)
+            sel_meta.append(
+                {
+                    "family_id": fid_s,
+                    "task_id": str(base_nr.get("task_id") or fid_s),
+                    "domain": str(base_nr.get("domain") or "unknown"),
+                    "fn_name": str(base_nr.get("fn_name") or ""),
+                    "signature": str(base_nr.get("signature") or ""),
+                    "spec": str(base_nr.get("spec") or ""),
+                    "ref_code_source": str(base_nr.get("ref_code_source") or ""),
+                    "require_ct": bool(base_nr.get("require_ct", False)),
+                    "require_pre_count": int(base_nr.get("require_pre_count", 1)),
+                    "epoch_index": epoch_idx,
+                    "used_param_pairs": used_pairs_by_fid.get(fid_s, []),
+                }
+            )
+        _write_json(
+            ws / "selected_families_meta.json",
+            {"schema": "rsi-lab.v6-selected-families.v1", "epoch_index": epoch_idx, "families": sel_meta},
+        )
 
     # Expand router K_t -> K_t + K_new preserving ALL prior centroids & prior-safe per-slot margins!
     prior_router = rsr.UnsupervisedSkillRouter.load(Path(plan["router_path"]))
@@ -1369,7 +1447,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             pass
     import shift_left_verifier as slv_s
 
-    _mode_100x_v5_s = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v6_s = os.environ.get("RSI_100X_V6", "0").strip() == "1"
+    _mode_100x_v5_s = os.environ.get("RSI_100X_V5", "0").strip() == "1" or _mode_100x_v6_s
     _mode_100x_v4_s = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_s
     _mode_100x_v3_s = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_s
     _mode_100x_v2_s = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_s
@@ -1403,188 +1482,175 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
     triage_turn0_reuse_hits = 0
     epoch_idx_s = int(plan["epoch_index"])
 
+    def _probe_frontier_per_case(
+        task: Mapping[str, Any],
+        raw_text: str,
+        *,
+        max_cases: int = 8,
+    ) -> tuple[list[bool], list[dict[str, Any]]]:
+        if str(task.get("modality", "noble_v3")) != "noble_v3":
+            return [], []
+        cases_all = list(task.get("hidden_cases") or task.get("cases_json") or [])[:max_cases]
+        if not cases_all:
+            return [], []
+        c_res: list[bool] = []
+        f_cases: list[dict[str, Any]] = []
+        for ci, case_obj in enumerate(cases_all):
+            sub_task = dict(task)
+            sub_task["hidden_cases"] = [case_obj]
+            ok_c, err_c, _cp_c, _ct_c = _eval_frontier_task_code_detailed(
+                sub_task, raw_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
+            )
+            c_res.append(bool(ok_c))
+            if not ok_c and len(f_cases) < 4:
+                f_cases.append({"case_idx": ci, "detail": str(err_c)[:160]})
+        return c_res, f_cases
+
     def _search_arm(
         arm_name: str,
         router: rsr.UnsupervisedSkillRouter | None,
         *,
         use_meta: bool,
-    ) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]], int]:
-        def _solve_one(idx_task: tuple[int, Mapping[str, Any]]) -> tuple[int, str, bool, bool, dict[str, Any] | None, bool]:
-            idx, task = idx_task
-            ep_task = search_endpoints[idx % len(search_endpoints)]
+    ) -> tuple[dict[str, bool], dict[str, bool], list[dict[str, Any]], int, list[dict[str, Any]]]:
+        anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08, 0.45, 0.95)
+        n_turns_base = min(6, policy.repair_turns)
+
+        def _format_action_prompt(
+            *,
+            prompt: str,
+            fence: str,
+            turn: int,
+            act: Mapping[str, Any],
+            attempts_history: list[dict[str, Any]],
+            best_idx: int,
+        ) -> str:
+            mode_m = str(act.get("mode", "patch_last"))
+            fb_m = str(act.get("feedback", ""))[:4000]
+            anchor_idx_req = int(act.get("anchor_idx", -1))
+            if 0 <= anchor_idx_req < len(attempts_history):
+                anchor_a_idx = anchor_idx_req
+            elif mode_m in ("patch_best", "verify_and_fix_case", "crossover_drafts"):
+                anchor_a_idx = best_idx
+            else:
+                anchor_a_idx = len(attempts_history) - 1
+            anchor_att = attempts_history[anchor_a_idx]
+            anchor_code = str(anchor_att.get("code", ""))[:4000]
+            anchor_err = str(anchor_att.get("error", ""))[:360]
+            if mode_m == "crossover_drafts" and len(attempts_history) >= 2:
+                sec_req = int(act.get("second_anchor_idx", -1))
+                if 0 <= sec_req < len(attempts_history) and sec_req != anchor_a_idx:
+                    anchor_b_idx = sec_req
+                else:
+                    a_mask = list(anchor_att.get("case_results") or [])
+                    best_b = -1
+                    best_union = -1
+                    for j_i, att_j in enumerate(attempts_history):
+                        if j_i == anchor_a_idx:
+                            continue
+                        b_mask = list(att_j.get("case_results") or [])
+                        if a_mask and b_mask and len(a_mask) == len(b_mask):
+                            u_cnt = sum(1 for x, y in zip(a_mask, b_mask) if x or y)
+                        else:
+                            u_cnt = int(att_j.get("cases_passed", 0))
+                        if u_cnt > best_union:
+                            best_union = u_cnt
+                            best_b = j_i
+                    anchor_b_idx = best_b if best_b >= 0 else (0 if anchor_a_idx != 0 else len(attempts_history) - 1)
+                att_b = attempts_history[anchor_b_idx]
+                code_b = str(att_b.get("code", ""))[:3000]
+                mask_a = "".join("P" if x else "F" for x in (anchor_att.get("case_results") or []))
+                mask_b = "".join("P" if x else "F" for x in (att_b.get("case_results") or []))
+                return (
+                    f"{prompt}\n\n"
+                    f"--- Cross-Draft Recombination Turn {turn} ---\n"
+                    f"Draft A (turn {anchor_att['turn']}, {anchor_att['cases_passed']}/{anchor_att['cases_total']} cases"
+                    + (f", mask=[{mask_a}]" if mask_a else "")
+                    + f"):\n```{fence}\n{anchor_code[:3000]}\n```\n"
+                    f"Draft A error: {anchor_err}\n\n"
+                    f"Draft B (turn {att_b['turn']}, {att_b['cases_passed']}/{att_b['cases_total']} cases"
+                    + (f", mask=[{mask_b}]" if mask_b else "")
+                    + f"):\n```{fence}\n{code_b}\n```\n"
+                    f"Draft B error: {str(att_b.get('error', ''))[:300]}\n\n"
+                    f"Combine the passing logic of BOTH drafts into ONE clean, bug-free ```{fence} function that passes ALL cases.\n"
+                    f"{fb_m}"
+                )
+            if mode_m == "rewrite_from_spec":
+                return (
+                    f"{prompt}\n\n--- Meta Rewrite Turn {turn} ---\n"
+                    f"Discard your earlier failing draft (last error: {anchor_err[:240]}) and derive a clean, "
+                    f"bug-free solution directly from SPEC and the public examples.\n{fb_m}"
+                )
+            if mode_m == "verify_and_fix_case":
+                f_cases_a = list(anchor_att.get("failing_cases") or [])
+                fc_block = ""
+                if f_cases_a:
+                    fc_lines = "\n".join(
+                        f"  - case {int(fc.get('case_idx', 0))}: {str(fc.get('detail', ''))[:160]}"
+                        for fc in f_cases_a[:4]
+                    )
+                    fc_block = f"Per-case failing details:\n{fc_lines}\n\n"
+                return (
+                    f"{prompt}\n\n"
+                    f"Anchor candidate (turn {anchor_att['turn']}, "
+                    f"{anchor_att['cases_passed']}/{anchor_att['cases_total']} cases passed):\n"
+                    f"```{fence}\n{anchor_code}\n```\n\n"
+                    f"Failing verifier error: {anchor_err}\n\n"
+                    + fc_block
+                    + f"REQUIRED ARITHMETIC TRACE: Trace the failing input case step-by-step with exact concrete "
+                    f"arithmetic/bit values through the candidate code above to find the exact divergence from the SPEC, "
+                    f"then emit the corrected complete function inside a single ```{fence} block.\n"
+                    f"{fb_m}"
+                )
+            return (
+                f"{prompt}\n\n"
+                f"Anchor candidate (turn {anchor_att['turn']}, "
+                f"{anchor_att['cases_passed']}/{anchor_att['cases_total']} cases passed):\n"
+                f"```{fence}\n{anchor_code}\n```\n\n"
+                f"Verifier error: {anchor_err}\n\n"
+                f"{fb_m}"
+            )
+
+        def _run_repair_turns(
+            *,
+            idx: int,
+            task: Mapping[str, Any],
+            ep_task: str,
+            turn_start: int,
+            turn_end: int,
+            total_turns_planned: int,
+            turn0_code: str,
+            last_code: str,
+            last_err: str,
+            attempts_history: list[dict[str, Any]],
+            best_idx: int,
+            best_rank: tuple[int, int],
+            rejected_attempts: list[dict[str, Any]],
+            use_action_selector: bool,
+            meta_sched: list[dict[str, Any]] | None,
+        ) -> tuple[bool, dict[str, Any] | None, str, str, int, tuple[int, int]]:
             tid = str(task["task_id"])
             prompt = str(task["prompt"])
             mod = str(task.get("modality", "noble_v3"))
             fence = "python" if mod == "python_algo_verified" else "rust"
-            # Turn 0 (greedy): causally-safe S2 triage reuse ONLY on exact `(task_id, model_name, prompt_sha256, seed, temp=0.0)`
-            t0_seed = _triage_greedy_seed(epoch_idx_s, tid) if _use_s2_turn0_reuse else (seed_base + idx * 17)
-            resolved_model = base_mid
-            if router is not None:
-                dec0 = router.route(prompt, cyclic_shift_admitted=False)
-                if dec0.adapter_name and dec0.adapter_name != "base_model":
-                    resolved_model = dec0.adapter_name
-            cached_t0 = (
-                slv_s.lookup_triage_turn0_hit(
-                    triage_t0_cache,
-                    task_id=tid,
-                    model_name=resolved_model,
-                    prompt_text=prompt,
-                    seed=t0_seed,
-                    temperature=0.0,
-                )
-                if (_use_s2_turn0_reuse and triage_t0_cache)
-                else None
-            )
-            reused_t0 = cached_t0 is not None
-            if cached_t0 is not None:
-                g0_text = str(cached_t0["raw_text"])
-                ok0 = bool(cached_t0["ok0"])
-                err0 = str(cached_t0["err0"])
-                if "cases_passed" in cached_t0 and cached_t0["cases_passed"] is not None:
-                    cp0 = int(cached_t0["cases_passed"])
-                    ct0 = int(
-                        cached_t0.get("cases_total")
-                        if cached_t0.get("cases_total") is not None
-                        else len(list(task.get("hidden_cases") or task.get("cases_json") or []))
-                    )
-                elif not ok0 and g0_text.strip():
-                    # Legacy S2 cache without case counts: compute locally (<5ms CPU, 0 GPU calls)
-                    # so `frozen_G0` and `G_next` have strictly symmetric `cp0`/`ct0`!
-                    _ok0_c, _err0_c, cp0, ct0 = _eval_frontier_task_code_detailed(
-                        task, g0_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
-                    )
-                else:
-                    ct0 = len(list(task.get("hidden_cases") or task.get("cases_json") or []))
-                    cp0 = ct0 if ok0 else 0
-            else:
-                g0 = _run_routed_or_base_generate(
-                    endpoint=ep_task,
-                    base_model_id=base_mid,
-                    router=router,
-                    wrong_route=False,
-                    prompt=prompt,
-                    temperature=0.0,
-                    seed=t0_seed,
-                    modality=mod,
-                )
-                g0_text = g0.text
-                ok0, err0, cp0, ct0 = _eval_frontier_task_code_detailed(
-                    task, g0_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
-                )
-            if ok0:
-                raw0 = _extract_task_code(task, g0_text)
-                code0 = raw0 if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(raw0)
-                return (
-                    idx,
-                    tid,
-                    True,
-                    True,
-                    {
-                        "record_id": f"{arm_name}_{tid}_t0",
-                        "task_id": tid,
-                        "modality": mod,
-                        "family_id": str(task.get("family_id") or tid),
-                        "prompt": _format_frontier_user_prompt(prompt, mod),
-                        "code": code0,
-                        "completion": _format_fenced_completion(code0, mod),
-                        "is_fix": False,
-                        "repair_turns_used": 0,
-                    },
-                    reused_t0,
-                )
-
-            # Execute live self-hosted `meta_sb.plan_repair_schedule` once `active_meta_gen >= meta_repair_min_gen`
-            # (defaults to 4 after Mneme ALBI falsified M_3's 3-turn-overfit flat 0.95 rewrite schedule on 6-turn
-            # deep Noble repair; automatically activates live as soon as M_4 wins the 6-turn meta_eval gate!).
-            last_err = err0
-            turn0_code = _extract_task_code(task, g0_text)[:4000]
-            last_code = turn0_code
-            rejected_attempts: list[dict[str, Any]] = []
-            if turn0_code.strip():
-                rejected_attempts.append(
-                    {
-                        "turn": 0,
-                        "passed": False,
-                        "code": turn0_code,
-                        "error_code": str(err0).split(":")[0].strip() or "E_UNKNOWN",
-                        "error_detail": str(err0)[:240],
-                    }
-                )
-            anneal_temps = (0.25, 0.65, 0.95, 1.08, 0.35, 1.08)
-            n_turns = min(6, policy.repair_turns)
-            use_meta_repair_sched = use_meta and mod == "noble_v3" and (active_meta_gen >= meta_repair_min_gen)
-            use_action_selector = (
-                use_meta_repair_sched
-                and hasattr(meta_sb, "has_hook")
-                and meta_sb.has_hook("select_next_repair_action")
-            )
-            err0_code = str(err0).split(":")[0].strip() or "E_UNKNOWN"
-            attempts_history: list[dict[str, Any]] = [
-                {
-                    "turn": 0,
-                    "code": turn0_code,
-                    "error": str(err0)[:400],
-                    "error_code": err0_code,
-                    "cases_passed": int(cp0),
-                    "cases_total": int(ct0),
-                }
-            ]
-            best_idx = 0
-            best_rank = (int(cp0), 1 if err0_code.startswith("E_EVAL_") else 0)
-            meta_sched = (
-                meta_sb.plan_repair_schedule(prompt, last_code, last_err, n_turns, default_temps=anneal_temps)
-                if (use_meta_repair_sched and not use_action_selector)
-                else None
-            )
-            for turn in range(1, n_turns + 1):
+            for turn in range(turn_start, turn_end + 1):
                 if use_action_selector:
                     default_t = anneal_temps[min(turn - 1, len(anneal_temps) - 1)]
-                    budget_left = n_turns - turn + 1
+                    budget_left = max(1, total_turns_planned - turn + 1)
                     act = meta_sb.select_next_repair_action(
                         prompt,
                         attempts_history,
                         budget_left,
                         default_temp=default_t,
                     )
-                    mode_m = str(act.get("mode", "patch_last"))
                     turn_temp = float(act.get("temperature", default_t))
-                    fb_m = str(act.get("feedback", ""))[:4000]
-                    anchor_idx_req = int(act.get("anchor_idx", -1))
-                    if 0 <= anchor_idx_req < len(attempts_history):
-                        anchor_att = attempts_history[anchor_idx_req]
-                    elif mode_m in ("patch_best", "verify_and_fix_case"):
-                        anchor_att = attempts_history[best_idx]
-                    else:
-                        anchor_att = attempts_history[-1]
-                    anchor_code = str(anchor_att.get("code", ""))[:4000]
-                    anchor_err = str(anchor_att.get("error", ""))[:360]
-                    if mode_m == "rewrite_from_spec":
-                        rep_prompt = (
-                            f"{prompt}\n\n--- Meta Rewrite Turn {turn} ---\n"
-                            f"Discard your earlier failing draft (last error: {anchor_err[:240]}) and derive a clean, "
-                            f"bug-free solution directly from SPEC and the public examples.\n{fb_m}"
-                        )
-                    elif mode_m == "verify_and_fix_case":
-                        rep_prompt = (
-                            f"{prompt}\n\n"
-                            f"Anchor candidate (turn {anchor_att['turn']}, "
-                            f"{anchor_att['cases_passed']}/{anchor_att['cases_total']} cases passed):\n"
-                            f"```{fence}\n{anchor_code}\n```\n\n"
-                            f"Failing verifier error: {anchor_err}\n\n"
-                            f"REQUIRED ARITHMETIC TRACE: Trace the failing input case step-by-step with exact concrete "
-                            f"arithmetic/bit values through the candidate code above to find the exact divergence from the SPEC, "
-                            f"then emit the corrected complete function inside a single ```{fence} block.\n"
-                            f"{fb_m}"
-                        )
-                    else:
-                        rep_prompt = (
-                            f"{prompt}\n\n"
-                            f"Anchor candidate (turn {anchor_att['turn']}, "
-                            f"{anchor_att['cases_passed']}/{anchor_att['cases_total']} cases passed):\n"
-                            f"```{fence}\n{anchor_code}\n```\n\n"
-                            f"Verifier error: {anchor_err}\n\n"
-                            f"{fb_m}"
-                        )
+                    rep_prompt = _format_action_prompt(
+                        prompt=prompt,
+                        fence=fence,
+                        turn=turn,
+                        act=act,
+                        attempts_history=attempts_history,
+                        best_idx=best_idx,
+                    )
                 elif meta_sched is not None and (turn - 1) < len(meta_sched):
                     step_m = meta_sched[turn - 1]
                     mode_m = str(step_m.get("mode", "patch"))
@@ -1603,7 +1669,7 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         rep_prompt = f"{prompt}\n\nPrevious code:\n```{fence}\n{last_code[:4000]}\n```\n\n{fb_m}"
                 else:
                     turn_temp = anneal_temps[min(turn - 1, len(anneal_temps) - 1)]
-                    if turn in (3, 5):
+                    if turn in (3, 5, 7):
                         rep_prompt = (
                             f"{prompt}\n\n--- Clean Rewrite Turn {turn} ---\n"
                             f"Discard your earlier failing draft (last error: {last_err[:240]}) and derive a clean, "
@@ -1656,9 +1722,6 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         except Exception:  # noqa: BLE001
                             best_orpo_rej = turn0_code
                     return (
-                        idx,
-                        tid,
-                        False,
                         True,
                         {
                             "record_id": f"{arm_name}_{tid}_fix_t{turn}",
@@ -1675,11 +1738,18 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "is_fix": True,
                             "repair_turns_used": turn,
                         },
-                        reused_t0,
+                        last_code,
+                        last_err,
+                        best_idx,
+                        best_rank,
                     )
                 last_code = _extract_task_code(task, gr.text)[:4000]
                 last_err = errr
                 errr_code = str(errr).split(":")[0].strip() or "E_UNKNOWN"
+                c_res_r: list[bool] = []
+                f_cases_r: list[dict[str, Any]] = []
+                if _mode_100x_v6_s and use_action_selector and errr_code.startswith("E_EVAL_"):
+                    c_res_r, f_cases_r = _probe_frontier_per_case(task, gr.text)
                 attempts_history.append(
                     {
                         "turn": turn,
@@ -1688,6 +1758,8 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                         "error_code": errr_code,
                         "cases_passed": int(cpr),
                         "cases_total": int(ctr),
+                        "case_results": c_res_r,
+                        "failing_cases": f_cases_r,
                     }
                 )
                 cand_rank = (int(cpr), 1 if errr_code.startswith("E_EVAL_") else 0)
@@ -1704,25 +1776,280 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
                             "error_detail": str(errr)[:240],
                         }
                     )
-            return idx, tid, False, False, None, reused_t0
+            return False, None, last_code, last_err, best_idx, best_rank
+
+        def _solve_phase1(idx_task: tuple[int, Mapping[str, Any]]) -> dict[str, Any]:
+            idx, task = idx_task
+            ep_task = search_endpoints[idx % len(search_endpoints)]
+            tid = str(task["task_id"])
+            prompt = str(task["prompt"])
+            mod = str(task.get("modality", "noble_v3"))
+            t0_seed = _triage_greedy_seed(epoch_idx_s, tid) if _use_s2_turn0_reuse else (seed_base + idx * 17)
+            resolved_model = base_mid
+            if router is not None:
+                dec0 = router.route(prompt, cyclic_shift_admitted=False)
+                if dec0.adapter_name and dec0.adapter_name != "base_model":
+                    resolved_model = dec0.adapter_name
+            cached_t0 = (
+                slv_s.lookup_triage_turn0_hit(
+                    triage_t0_cache,
+                    task_id=tid,
+                    model_name=resolved_model,
+                    prompt_text=prompt,
+                    seed=t0_seed,
+                    temperature=0.0,
+                )
+                if (_use_s2_turn0_reuse and triage_t0_cache)
+                else None
+            )
+            reused_t0 = cached_t0 is not None
+            if cached_t0 is not None:
+                g0_text = str(cached_t0["raw_text"])
+                ok0 = bool(cached_t0["ok0"])
+                err0 = str(cached_t0["err0"])
+                if "cases_passed" in cached_t0 and cached_t0["cases_passed"] is not None:
+                    cp0 = int(cached_t0["cases_passed"])
+                    ct0 = int(
+                        cached_t0.get("cases_total")
+                        if cached_t0.get("cases_total") is not None
+                        else len(list(task.get("hidden_cases") or task.get("cases_json") or []))
+                    )
+                elif not ok0 and g0_text.strip():
+                    _ok0_c, _err0_c, cp0, ct0 = _eval_frontier_task_code_detailed(
+                        task, g0_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
+                    )
+                else:
+                    ct0 = len(list(task.get("hidden_cases") or task.get("cases_json") or []))
+                    cp0 = ct0 if ok0 else 0
+            else:
+                g0 = _run_routed_or_base_generate(
+                    endpoint=ep_task,
+                    base_model_id=base_mid,
+                    router=router,
+                    wrong_route=False,
+                    prompt=prompt,
+                    temperature=0.0,
+                    seed=t0_seed,
+                    modality=mod,
+                )
+                g0_text = g0.text
+                ok0, err0, cp0, ct0 = _eval_frontier_task_code_detailed(
+                    task, g0_text, noble_bin=noble_bin, use_hidden=True, verifier_pool=search_vpool
+                )
+            if ok0:
+                raw0 = _extract_task_code(task, g0_text)
+                code0 = raw0 if mod == "python_algo_verified" else nv3.strip_dead_shadowed_for_inits(raw0)
+                return {
+                    "idx": idx,
+                    "tid": tid,
+                    "task": task,
+                    "ep_task": ep_task,
+                    "ok0": True,
+                    "okr": True,
+                    "row": {
+                        "record_id": f"{arm_name}_{tid}_t0",
+                        "task_id": tid,
+                        "modality": mod,
+                        "family_id": str(task.get("family_id") or tid),
+                        "prompt": _format_frontier_user_prompt(prompt, mod),
+                        "code": code0,
+                        "completion": _format_fenced_completion(code0, mod),
+                        "is_fix": False,
+                        "repair_turns_used": 0,
+                    },
+                    "reused_t0": reused_t0,
+                    "rejected_attempts": [],
+                    "attempts_history": [],
+                    "phase1_calls": 0,
+                }
+
+            turn0_code = _extract_task_code(task, g0_text)[:4000]
+            last_code = turn0_code
+            last_err = err0
+            err0_code = str(err0).split(":")[0].strip() or "E_UNKNOWN"
+            rejected_attempts: list[dict[str, Any]] = []
+            if turn0_code.strip():
+                rejected_attempts.append(
+                    {
+                        "turn": 0,
+                        "passed": False,
+                        "code": turn0_code,
+                        "error_code": err0_code,
+                        "error_detail": str(err0)[:240],
+                    }
+                )
+            use_meta_repair_sched = use_meta and mod == "noble_v3" and (active_meta_gen >= meta_repair_min_gen)
+            use_action_selector = (
+                use_meta_repair_sched
+                and hasattr(meta_sb, "has_hook")
+                and meta_sb.has_hook("select_next_repair_action")
+            )
+            c_res0: list[bool] = []
+            f_cases0: list[dict[str, Any]] = []
+            if _mode_100x_v6_s and use_action_selector and err0_code.startswith("E_EVAL_"):
+                c_res0, f_cases0 = _probe_frontier_per_case(task, g0_text)
+            attempts_history: list[dict[str, Any]] = [
+                {
+                    "turn": 0,
+                    "code": turn0_code,
+                    "error": str(err0)[:400],
+                    "error_code": err0_code,
+                    "cases_passed": int(cp0),
+                    "cases_total": int(ct0),
+                    "case_results": c_res0,
+                    "failing_cases": f_cases0,
+                }
+            ]
+            best_idx = 0
+            best_rank = (int(cp0), 1 if err0_code.startswith("E_EVAL_") else 0)
+            p1_limit = min(3, n_turns_base) if _mode_100x_v6_s else n_turns_base
+            meta_sched = (
+                meta_sb.plan_repair_schedule(prompt, last_code, last_err, max(n_turns_base, 8) if _mode_100x_v6_s else n_turns_base, default_temps=anneal_temps[:6])
+                if (use_meta_repair_sched and not use_action_selector)
+                else None
+            )
+            solved, row, last_code, last_err, best_idx, best_rank = _run_repair_turns(
+                idx=idx,
+                task=task,
+                ep_task=ep_task,
+                turn_start=1,
+                turn_end=p1_limit,
+                total_turns_planned=n_turns_base,
+                turn0_code=turn0_code,
+                last_code=last_code,
+                last_err=last_err,
+                attempts_history=attempts_history,
+                best_idx=best_idx,
+                best_rank=best_rank,
+                rejected_attempts=rejected_attempts,
+                use_action_selector=use_action_selector,
+                meta_sched=meta_sched,
+            )
+            p1_calls = int(row["repair_turns_used"]) if (solved and row is not None) else p1_limit
+            return {
+                "idx": idx,
+                "tid": tid,
+                "task": task,
+                "ep_task": ep_task,
+                "ok0": False,
+                "okr": solved,
+                "row": row,
+                "reused_t0": reused_t0,
+                "turn0_code": turn0_code,
+                "last_code": last_code,
+                "last_err": last_err,
+                "attempts_history": attempts_history,
+                "best_idx": best_idx,
+                "best_rank": best_rank,
+                "rejected_attempts": rejected_attempts,
+                "use_action_selector": use_action_selector,
+                "meta_sched": meta_sched,
+                "p1_limit": p1_limit,
+                "phase1_calls": p1_calls,
+            }
+
+        with ThreadPoolExecutor(max_workers=search_workers) as pool:
+            p1_states = sorted(pool.map(_solve_phase1, list(enumerate(dev_rows))), key=lambda s: int(s["idx"]))
+
+        # F6: Under RSI_100X_V6=1, run Phase 2 symmetrically across BOTH G_next and frozen_G0!
+        if _mode_100x_v6_s:
+            import v6_adaptive_frontier as v6af
+
+            misses_p1 = [s for s in p1_states if not s["ok0"]]
+            p1_plan_inputs = [
+                {
+                    "task_id": s["tid"],
+                    "solved": bool(s["okr"]),
+                    "attempts_count": int(s["phase1_calls"]),
+                    "best_cases_passed": max((int(a.get("cases_passed", 0)) for a in s["attempts_history"]), default=0),
+                    "any_compiled_eval": any(
+                        str(a.get("error_code", "")).startswith("E_EVAL_") for a in s["attempts_history"]
+                    ),
+                }
+                for s in misses_p1
+            ]
+            extra_by_tid = v6af.plan_adaptive_phase2_turns(
+                p1_plan_inputs,
+                phase1_turns=min(3, n_turns_base),
+                base_budget_per_miss=n_turns_base,
+                max_total_turns_per_task=8,
+            )
+            p2_jobs = [
+                (s, int(extra_by_tid.get(s["tid"], 0)))
+                for s in p1_states
+                if (not s["okr"]) and int(extra_by_tid.get(s["tid"], 0)) > 0
+            ]
+            if p2_jobs:
+                def _run_phase2_one(job: tuple[dict[str, Any], int]) -> tuple[int, bool, dict[str, Any] | None]:
+                    s, extra_n = job
+                    t_start = int(s["p1_limit"]) + 1
+                    t_end = t_start + extra_n - 1
+                    solved2, row2, _lc, _le, _bi, _br = _run_repair_turns(
+                        idx=int(s["idx"]),
+                        task=s["task"],
+                        ep_task=str(s["ep_task"]),
+                        turn_start=t_start,
+                        turn_end=t_end,
+                        total_turns_planned=t_end,
+                        turn0_code=str(s["turn0_code"]),
+                        last_code=str(s["last_code"]),
+                        last_err=str(s["last_err"]),
+                        attempts_history=s["attempts_history"],
+                        best_idx=int(s["best_idx"]),
+                        best_rank=s["best_rank"],
+                        rejected_attempts=s["rejected_attempts"],
+                        use_action_selector=bool(s["use_action_selector"]),
+                        meta_sched=s["meta_sched"],
+                    )
+                    return int(s["idx"]), solved2, row2
+
+                with ThreadPoolExecutor(max_workers=min(search_workers, len(p2_jobs))) as pool2:
+                    p2_out = list(pool2.map(_run_phase2_one, p2_jobs))
+                by_idx = {int(s["idx"]): s for s in p1_states}
+                for idx2, solved2, row2 in p2_out:
+                    if solved2 and row2 is not None:
+                        by_idx[idx2]["okr"] = True
+                        by_idx[idx2]["row"] = row2
 
         t0_ok: dict[str, bool] = {}
         rep_ok: dict[str, bool] = {}
         sft_rows: list[dict[str, Any]] = []
         arm_reuse_hits = 0
-        with ThreadPoolExecutor(max_workers=search_workers) as pool:
-            results = sorted(pool.map(_solve_one, list(enumerate(dev_rows))), key=lambda r: r[0])
-        for _idx, tid, ok0, okr, row, r_hit in results:
-            t0_ok[tid] = ok0
-            rep_ok[tid] = okr
-            if r_hit:
+        arm_traces: list[dict[str, Any]] = []
+        for s in p1_states:
+            tid = str(s["tid"])
+            t0_ok[tid] = bool(s["ok0"])
+            rep_ok[tid] = bool(s["okr"])
+            if s["reused_t0"]:
                 arm_reuse_hits += 1
-            if row is not None:
-                sft_rows.append(row)
-        return t0_ok, rep_ok, sft_rows, arm_reuse_hits
+            if s["row"] is not None:
+                sft_rows.append(s["row"])
+            if s["attempts_history"]:
+                t_attempts = list(s["rejected_attempts"])
+                if s["row"] is not None and s["row"].get("code"):
+                    t_attempts.append(
+                        {
+                            "turn": int(s["row"].get("repair_turns_used", 0)),
+                            "passed": True,
+                            "code": str(s["row"]["code"]),
+                            "error_code": "",
+                            "error_detail": "",
+                        }
+                    )
+                arm_traces.append(
+                    {
+                        "task_id": tid,
+                        "domain": str(s["task"].get("domain") or "unknown"),
+                        "split": "dev",
+                        "prompt": _format_frontier_user_prompt(str(s["task"]["prompt"]), str(s["task"].get("modality", "noble_v3"))),
+                        "attempts": t_attempts,
+                    }
+                )
+        return t0_ok, rep_ok, sft_rows, arm_reuse_hits, arm_traces
 
+    g_traces_all: list[dict[str, Any]] = []
     try:
-        g_t0, g_rep, g_sft_raw, g_reuse = _search_arm("g_next", parent_router, use_meta=True)
+        g_t0, g_rep, g_sft_raw, g_reuse, g_traces_all = _search_arm("g_next", parent_router, use_meta=True)
         # Apply `MetaImproverProgram.select_and_weight_sft` (strictly preserving verified input rows!)
         g_fix_rows = [r for r in g_sft_raw if r.get("is_fix")]
         g_t0_rows = [r for r in g_sft_raw if not r.get("is_fix")]
@@ -1738,11 +2065,19 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
             base_row["sample_weight"] = float(item["sample_weight"])
             g_sft.append(base_row)
         # Stage-0 B1 fix: activate M_3 symmetrically on BOTH G_next and frozen_G0 under RSI_100X_V4=1!
-        f_t0, f_rep, f_sft, f_reuse = _search_arm("frozen_g0", None, use_meta=_mode_100x_v4_s)
+        f_t0, f_rep, f_sft, f_reuse, _f_traces = _search_arm("frozen_g0", None, use_meta=_mode_100x_v4_s)
         triage_turn0_reuse_hits = g_reuse + f_reuse
     finally:
         if search_vpool is not None:
             search_vpool.close()
+
+    compiler_trap_pairs_count = 0
+    if _mode_100x_v6_s and g_traces_all:
+        import v6_dev_skill_bank as v6dsb
+
+        trap_pairs = v6dsb.mine_all_task_compiler_trap_pairs(g_traces_all, max_pairs=16)
+        compiler_trap_pairs_count = len(trap_pairs)
+        _write_jsonl(ws / "dev_compiler_trap_pairs.jsonl", trap_pairs)
 
     # Strictly cross-family deranged shuffled placebo targets (ZERO same-family variant leakage,
     # even when only 1 of 3 deep families solves on DEV, using other proposed DEV families as donors!)
@@ -1802,9 +2137,197 @@ def cmd_search_frontier(args: argparse.Namespace) -> int:
         "placebo_sft_rows": len(pl_sft),
         "frozen_turn0_hits": sum(1 for v in f_t0.values() if v),
         "frozen_repair_hits": sum(1 for v in f_rep.values() if v),
+        "v6_adaptive_phase2": _mode_100x_v6_s,
+        "v6_compiler_trap_pairs": compiler_trap_pairs_count,
     }
     _write_json(ws / "search_frontier_summary.json", summary)
     print(json.dumps(summary))
+    return 0
+
+
+def cmd_materialize_eval_for_solved_families(args: argparse.Namespace) -> int:
+    """F1 (`100x RSI v6`): Strictly AFTER DEV search (`sft_g_next.jsonl` & `sft_frozen.jsonl`) and
+    strictly BEFORE `train-epoch` / `eval-epoch`, re-allocate all `target_eval_total` (36) fresh
+    unseen EVAL variants across the SYMMETRIC union `solved_by(G_next) U solved_by(frozen_G0)`
+    using strictly disjoint `(P_A, P_B)` pairs verified via `ThreadSafeNobleVerifierPool`."""
+    ws = Path(args.ws).resolve()
+    t0 = time.perf_counter()
+    target_eval = max(6, int(getattr(args, "target_eval_total", 36)))
+    target_anchor = max(2, int(getattr(args, "anchor_next_total", 6)))
+    noble_bin = str(getattr(args, "noble_bin", DEFAULT_NOBLE_BIN))
+
+    meta_path = ws / "selected_families_meta.json"
+    if os.environ.get("RSI_DEFERRED_EVAL_EXPANSION", "1").strip() == "0":
+        out = {
+            "status": "SKIPPED_OPT_OUT_ENV",
+            "eval_count": len(_read_jsonl(ws / "frontier_eval.jsonl")),
+            "elapsed_secs": 0.0,
+        }
+        _write_json(ws / "materialize_eval_summary.json", out)
+        print(json.dumps(out))
+        return 0
+    if not meta_path.is_file():
+        out = {"status": "SKIPPED_NO_SELECTED_META", "eval_count": len(_read_jsonl(ws / "frontier_eval.jsonl")), "elapsed_secs": 0.0}
+        _write_json(ws / "materialize_eval_summary.json", out)
+        print(json.dumps(out))
+        return 0
+
+    meta_obj = json.loads(meta_path.read_text(encoding="utf-8"))
+    all_fams = list(meta_obj.get("families") or [])
+    epoch_idx = int(meta_obj.get("epoch_index", 0))
+    g_sft = _read_jsonl(ws / "sft_g_next.jsonl") if (ws / "sft_g_next.jsonl").is_file() else []
+    f_sft = _read_jsonl(ws / "sft_frozen.jsonl") if (ws / "sft_frozen.jsonl").is_file() else []
+    # Strictly symmetric union across BOTH `G_next` and `frozen_G0` (zero arm-selection bias!)
+    active_fids = sorted(
+        {
+            str(r.get("family_id") or "").strip()
+            for r in (g_sft + f_sft)
+            if str(r.get("family_id") or "").strip()
+        }
+    )
+    active_fams = [m for m in all_fams if str(m.get("family_id", "")) in active_fids]
+    if not active_fams or len(active_fams) >= len(all_fams):
+        out = {
+            "status": "KEPT_EXISTING_ALL_ACTIVE" if active_fams else "KEPT_EXISTING_NO_ACTIVE",
+            "active_families": [str(m.get("family_id", "")) for m in active_fams],
+            "total_families": len(all_fams),
+            "eval_count": len(_read_jsonl(ws / "frontier_eval.jsonl")),
+            "elapsed_secs": round(time.perf_counter() - t0, 2),
+        }
+        _write_json(ws / "materialize_eval_summary.json", out)
+        print(json.dumps(out))
+        return 0
+
+    dev_rows = _read_jsonl(ws / "frontier_dev.jsonl") if (ws / "frontier_dev.jsonl").is_file() else []
+    dev_tids = {str(r.get("task_id", "")) for r in dev_rows}
+    dev_prompts = {str(r.get("prompt", "")) for r in dev_rows if r.get("prompt")}
+    dev_spec_shas = {str(r.get("spec_sha256", "")) for r in dev_rows if r.get("spec_sha256")}
+    # Stage-0 B3 fix: also exclude all prior_exposed_specs.jsonl and heldout_anchor_specs.jsonl + intra-batch dedup!
+    prior_excl_prompts: set[str] = set(dev_prompts)
+    prior_excl_spec_shas: set[str] = set(dev_spec_shas)
+    for excl_fname in ("prior_exposed_specs.jsonl", "heldout_anchor_specs.jsonl"):
+        ep_f = ws / excl_fname
+        if ep_f.is_file():
+            for pr in _read_jsonl(ep_f):
+                sp_t = str(pr.get("spec") or pr.get("prompt") or "").strip()
+                if sp_t:
+                    prior_excl_prompts.add(sp_t)
+                    prior_excl_spec_shas.add(hashlib.sha256(sp_t.encode("utf-8")).hexdigest())
+                if pr.get("spec_sha256"):
+                    prior_excl_spec_shas.add(str(pr["spec_sha256"]))
+    seen_new_prompts: set[str] = set()
+    seen_new_spec_shas: set[str] = set()
+
+    n_act = len(active_fams)
+    eval_quotas = [target_eval // n_act + (1 if i < (target_eval % n_act) else 0) for i in range(n_act)]
+    anc_quotas = [target_anchor // n_act + (1 if i < (target_anchor % n_act) else 0) for i in range(n_act)]
+
+    import shift_left_verifier as slv_mat
+
+    vpool_mat = slv_mat.ThreadSafeNobleVerifierPool(noble_bin=Path(noble_bin), max_workers=6)
+    new_eval_rows: list[dict[str, Any]] = []
+    new_anc_rows: list[dict[str, Any]] = []
+    per_fam_counts: dict[str, dict[str, int]] = {}
+    try:
+        for f_i, fm in enumerate(active_fams):
+            want_e = eval_quotas[f_i]
+            want_a = anc_quotas[f_i]
+            want_tot = want_e + want_a
+            used_set = {(int(p[0]), int(p[1])) for p in (fm.get("used_param_pairs") or []) if len(p) == 2}
+            rng_m = random.Random(20296000 + epoch_idx * 131 + f_i * 977)
+            fresh_pairs: list[tuple[int, int]] = []
+            # Stage-0 B2 fix: strictly match DEV parameter distribution `[7, 63] odd x [3, 31]` (841 unique pairs, zero TRAIN/VAL shift!)
+            attempts_p = 0
+            while len(fresh_pairs) < want_tot + 16 and attempts_p < 5000:
+                attempts_p += 1
+                cand_p = (rng_m.randint(7, 63) | 1, rng_m.randint(3, 31))
+                if cand_p not in used_set and cand_p not in fresh_pairs:
+                    fresh_pairs.append(cand_p)
+            n_vars = oem.expand_noble_family_variants(
+                base_spec=str(fm["spec"]),
+                base_source=str(fm["ref_code_source"]),
+                base_fn_name=str(fm["fn_name"]),
+                param_pairs=fresh_pairs,
+            )
+            verified_vars: list[dict[str, Any]] = []
+            for vi, nv in enumerate(n_vars):
+                if len(verified_vars) >= want_tot:
+                    break
+                raw_syn = f"SPEC: {nv['spec']}\n```rust\n{nv['source']}\n```"
+                p_obj, _perr = oef.parse_noble_proposal(
+                    raw_syn,
+                    domain=str(fm["domain"]),
+                    seed=20296500 + epoch_idx * 101 + f_i * 53 + vi * 17,
+                )
+                if p_obj is None:
+                    continue
+                tid_new = f"{fm['task_id']}_ev6_{len(verified_vars):02d}"
+                if tid_new in dev_tids:
+                    continue
+                vt_v, _verr = oef.verify_noble_proposal_with_compiler(
+                    p_obj,
+                    task_id=tid_new,
+                    epoch_index=epoch_idx,
+                    noble_bin=noble_bin,
+                    verifier_pool=vpool_mat,
+                )
+                if vt_v is None:
+                    continue
+                vd = vt_v.to_dict()
+                vd_prompt = str(vd.get("prompt", ""))
+                vd_spec_sha = str(vd.get("spec_sha256") or "")
+                vd_spec_txt = str(vd.get("spec") or "").strip()
+                vd_spec_txt_sha = hashlib.sha256(vd_spec_txt.encode("utf-8")).hexdigest() if vd_spec_txt else ""
+                if (
+                    vd_prompt in prior_excl_prompts
+                    or vd_prompt in seen_new_prompts
+                    or (vd_spec_sha and (vd_spec_sha in prior_excl_spec_shas or vd_spec_sha in seen_new_spec_shas))
+                    or (vd_spec_txt_sha and (vd_spec_txt_sha in prior_excl_spec_shas or vd_spec_txt_sha in seen_new_spec_shas))
+                ):
+                    continue
+                seen_new_prompts.add(vd_prompt)
+                if vd_spec_sha:
+                    seen_new_spec_shas.add(vd_spec_sha)
+                if vd_spec_txt_sha:
+                    seen_new_spec_shas.add(vd_spec_txt_sha)
+                vd["modality"] = "noble_v3"
+                vd["family_id"] = str(fm["family_id"])
+                if vi < len(fresh_pairs):
+                    vd["param_pair"] = [int(fresh_pairs[vi][0]), int(fresh_pairs[vi][1])]
+                verified_vars.append(vd)
+            f_e = verified_vars[:want_e]
+            f_a = verified_vars[want_e : want_e + want_a]
+            new_eval_rows.extend(f_e)
+            new_anc_rows.extend(f_a)
+            per_fam_counts[str(fm["family_id"])] = {"eval": len(f_e), "anchor": len(f_a)}
+    finally:
+        vpool_mat.close()
+
+    if len(new_eval_rows) >= min(12, target_eval // 2):
+        # Atomic replacement strictly BEFORE train-epoch & eval-epoch!
+        tmp_e = ws / "frontier_eval.jsonl.v6tmp"
+        _write_jsonl(tmp_e, new_eval_rows)
+        os.replace(tmp_e, ws / "frontier_eval.jsonl")
+        if new_anc_rows:
+            tmp_a = ws / "frontier_anchor_next.jsonl.v6tmp"
+            _write_jsonl(tmp_a, new_anc_rows)
+            os.replace(tmp_a, ws / "frontier_anchor_next.jsonl")
+        status_str = "MATERIALIZED_ACTIVE_FAMILIES"
+    else:
+        status_str = "FALLBACK_KEPT_EXISTING_INSUFFICIENT_VERIFIED"
+
+    out = {
+        "status": status_str,
+        "active_families": active_fids,
+        "total_families": len(all_fams),
+        "per_family_counts": per_fam_counts,
+        "eval_count": len(_read_jsonl(ws / "frontier_eval.jsonl")),
+        "anchor_next_count": len(_read_jsonl(ws / "frontier_anchor_next.jsonl")),
+        "dev_eval_overlap": len(dev_prompts.intersection({str(r.get("prompt", "")) for r in new_eval_rows})),
+        "elapsed_secs": round(time.perf_counter() - t0, 2),
+    }
+    _write_json(ws / "materialize_eval_summary.json", out)
+    print(json.dumps(out))
     return 0
 
 
@@ -1897,6 +2420,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
             or os.environ.get("RSI_100X_V3", "0").strip() == "1"
             or os.environ.get("RSI_100X_V4", "0").strip() == "1"
             or os.environ.get("RSI_100X_V5", "0").strip() == "1"
+            or os.environ.get("RSI_100X_V6", "0").strip() == "1"
         ),
     )
     avail_map = {rec.adapter_name: rec.remote_path for rec in st.adapter_registry}
@@ -1967,7 +2491,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     slot_warmstart_diagnostics: dict[str, dict[str, Any]] = {}
     slot_warmstart_blends: dict[str, list[dict[str, Any]]] = {}
     _mode_100x_train = os.environ.get("RSI_100X_MODE", "0").strip() == "1"
-    _mode_100x_v5_train = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v6_train = os.environ.get("RSI_100X_V6", "0").strip() == "1"
+    _mode_100x_v5_train = os.environ.get("RSI_100X_V5", "0").strip() == "1" or _mode_100x_v6_train
     _mode_100x_v4_train = os.environ.get("RSI_100X_V4", "0").strip() == "1" or _mode_100x_v5_train
     _mode_100x_v3_train = os.environ.get("RSI_100X_V3", "0").strip() == "1" or _mode_100x_v4_train
     _mode_100x_v2_train = os.environ.get("RSI_100X_V2", "0").strip() == "1" or _mode_100x_v3_train
@@ -2038,6 +2563,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
     # specialist's clean cluster rows (Mneme ALBI Rule #1: beats_frozen(X) :- has_cluster_specialist(X)).
     multidomain_dual = len(noble_g_rows) >= 2 and len(py_g_rows) >= 2
     cluster_specialist_mode = len(g_slot_buckets) >= (2 if multidomain_dual else 1)
+    v6_bank_added_by_slot: dict[str, int] = {}
     if cluster_specialist_mode:
         prior_k_val = int(plan.get("router_k", st.router_k))
         cur_fams = {str(r.get("family_id") or "") for r in dev_rows if r.get("family_id")}
@@ -2051,9 +2577,70 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
                 p_fmt = _format_frontier_user_prompt(p_raw, str(r.get("modality", "noble_v3")))
                 cur_spec_shas.add(hashlib.sha256(p_fmt.encode("utf-8")).hexdigest())
         prior_ep_dirs = sorted(p for p in state_path.parent.glob("meta_epoch_*") if p.is_dir() and p.resolve() != ws)
+        v6_dev_bank_rows: list[dict[str, Any]] = []
+        if _mode_100x_v6_train:
+            import v6_dev_skill_bank as v6dsb
+
+            eval_excl_fams = set(cur_fams)
+            eval_excl_shas = set(cur_spec_shas)
+            for excl_ev_name in ("frontier_eval.jsonl", "frontier_anchor_next.jsonl"):
+                if (ws / excl_ev_name).is_file():
+                    for er in _read_jsonl(ws / excl_ev_name):
+                        if er.get("family_id"):
+                            eval_excl_fams.add(str(er["family_id"]))
+                        if er.get("spec_sha256"):
+                            eval_excl_shas.add(str(er["spec_sha256"]))
+                        ep_raw = str(er.get("prompt", ""))
+                        if ep_raw:
+                            eval_excl_shas.add(hashlib.sha256(ep_raw.encode("utf-8")).hexdigest())
+                            ep_fmt = _format_frontier_user_prompt(ep_raw, str(er.get("modality", "noble_v3")))
+                            eval_excl_shas.add(hashlib.sha256(ep_fmt.encode("utf-8")).hexdigest())
+            v6_dev_bank_rows = v6dsb.build_verified_dev_skill_bank(
+                state_path.parent,
+                exclude_epoch=ws.name,
+                exclude_family_ids=eval_excl_fams,
+                exclude_spec_sha256s=eval_excl_shas,
+                max_epochs_back=12,
+                max_total_rows=200,
+            )
         for slot_id in sorted(g_slot_buckets.keys()):
             sp_path = ws / f"sft_g_next_s{slot_id}.jsonl"
-            _write_jsonl(sp_path, g_slot_buckets[slot_id])
+            slot_train_rows = list(g_slot_buckets[slot_id])
+            bank_added_fams: set[str] = set()
+            bank_added_shas: set[str] = set()
+            if _mode_100x_v6_train and v6_dev_bank_rows and len(slot_train_rows) < 9:
+                import v6_dev_skill_bank as v6dsb
+
+                dom_cnt_s: dict[str, int] = {}
+                for sr in slot_train_rows:
+                    sd_val = str(sr.get("domain") or "").strip()
+                    if not sd_val:
+                        for dr in dev_rows:
+                            if str(dr.get("task_id", "")) == str(sr.get("task_id", "")):
+                                sd_val = str(dr.get("domain") or "").strip()
+                                break
+                    if sd_val:
+                        dom_cnt_s[sd_val] = dom_cnt_s.get(sd_val, 0) + 1
+                slot_dom_v6 = max(dom_cnt_s.items(), key=lambda kv: kv[1])[0] if dom_cnt_s else ""
+                max_add_v6 = min(6, 9 - len(slot_train_rows))
+                bank_add = v6dsb.select_domain_matched_bank_rows(
+                    slot_train_rows,
+                    v6_dev_bank_rows,
+                    slot_domain=slot_dom_v6,
+                    max_add=max_add_v6,
+                )
+                if bank_add:
+                    slot_train_rows.extend(bank_add)
+                    v6_bank_added_by_slot[str(slot_id)] = len(bank_add)
+                    for br in bank_add:
+                        if br.get("family_id"):
+                            bank_added_fams.add(str(br["family_id"]))
+                        if br.get("spec_sha256"):
+                            bank_added_shas.add(str(br["spec_sha256"]))
+                        bp_raw = str(br.get("prompt", ""))
+                        if bp_raw:
+                            bank_added_shas.add(hashlib.sha256(bp_raw.encode("utf-8")).hexdigest())
+            _write_jsonl(sp_path, slot_train_rows)
             tag_name = f"g{next_gen}_{epoch_id}_s{slot_id}"
             if _use_skill_replay and skill_replay_max > 0 and prior_ep_dirs:
                 import compositional_skill_lib as csl
@@ -2066,8 +2653,8 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
                 rep_rows_s, rep_man_s = csl.curate_dev_skill_replay_rows(
                     prior_ep_dirs,
                     current_epoch_index=int(plan.get("epoch_index", 0)),
-                    current_family_ids=cur_fams,
-                    current_spec_sha256s=cur_spec_shas,
+                    current_family_ids=(cur_fams | bank_added_fams),
+                    current_spec_sha256s=(cur_spec_shas | bank_added_shas),
                     target_features=slot_feats,
                     max_rows=skill_replay_max,
                 )
@@ -2376,6 +2963,7 @@ def cmd_train_epoch(args: argparse.Namespace) -> int:
         "repair_diff_weight": float(policy.repair_diff_weight),
         "slot_replay_manifests": slot_replay_manifests,
         "slot_warmstart_diagnostics": slot_warmstart_diagnostics,
+        "v6_dev_skill_bank_added": v6_bank_added_by_slot,
         "surprise_weight_alpha": float(policy.surprise_weight_alpha),
         "surprise_weight_cap": 4.0,
         "surprise_weight_floor": 0.25,
@@ -2540,7 +3128,10 @@ def cmd_eval_epoch(args: argparse.Namespace) -> int:
     # Under `RSI_100X_V5=1`, run strictly DEV-only preflight concurrently across all hot-swapped
     # serving endpoints verified in `serve_rcpt` (`~7x` faster than serial single-Spark B=1), while
     # keeping held-out `EVAL` below 100% untouched (strict B=1 + `reset_vllm_prefix_cache`).
-    _mode_100x_v5_eval = os.environ.get("RSI_100X_V5", "0").strip() == "1"
+    _mode_100x_v5_eval = (
+        os.environ.get("RSI_100X_V5", "0").strip() == "1"
+        or os.environ.get("RSI_100X_V6", "0").strip() == "1"
+    )
     preflight_endpoints: list[str] = [ep]
     if _mode_100x_v5_eval and isinstance(serve_rcpt, Mapping):
         per_ep = serve_rcpt.get("per_endpoint")
@@ -3488,10 +4079,12 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
     # all future epochs), while donor domain & AST structural features are extracted strictly from each
     # specialist's own DEV rows (`sft_g_next_s{slot}.jsonl`) — zero held-out VAL/EVAL labels or trajectories!
     shadow_donor_warning: str | None = None
+    _mode_100x_v6_fin = os.environ.get("RSI_100X_V6", "0").strip() == "1"
     if (
         not early_stop
         and (
-            os.environ.get("RSI_100X_V5", "0").strip() == "1"
+            _mode_100x_v6_fin
+            or os.environ.get("RSI_100X_V5", "0").strip() == "1"
             or os.environ.get("RSI_100X_V4", "0").strip() == "1"
             or os.environ.get("RSI_100X_V3", "0").strip() == "1"
             or os.environ.get("RSI_SHADOW_DONOR_POOL", "0").strip() == "1"
@@ -3512,6 +4105,7 @@ def cmd_finalize_epoch(args: argparse.Namespace) -> int:
                 vs_parent_p1=vp_p1,
                 anchor_losses=anc_losses,
                 max_trunc_rate=float(eval_rcpt.get("max_trunc_rate", 0.0)),
+                allow_clean_zero_loss_min_wins=(3 if _mode_100x_v6_fin else None),
             )
             if admitted_shadow:
                 pool_path = state_path.parent / "shadow_donor_pool.json"
@@ -3629,6 +4223,15 @@ def build_parser() -> argparse.ArgumentParser:
     sf.add_argument("--endpoint", required=True)
     sf.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
 
+    me = sub.add_parser(
+        "materialize-eval-for-solved-families",
+        help="F1 (v6): Post-search dynamic EVAL expansion across symmetric union of DEV-solved families",
+    )
+    me.add_argument("--ws", required=True)
+    me.add_argument("--noble-bin", default=DEFAULT_NOBLE_BIN)
+    me.add_argument("--target-eval-total", type=int, default=36)
+    me.add_argument("--anchor-next-total", type=int, default=6)
+
     sk = sub.add_parser("skip-train-no-repair-gain", help="Emit zero-VAL STOP_DEV_* receipt when DEV search or margin gate short-circuits")
     sk.add_argument("--ws", required=True)
     sk.add_argument("--reason", default="STOP_DEV_NO_REPAIR_GAIN")
@@ -3670,6 +4273,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_expand_router_and_split(args)
     if args.cmd == "search-frontier":
         return cmd_search_frontier(args)
+    if args.cmd == "materialize-eval-for-solved-families":
+        return cmd_materialize_eval_for_solved_families(args)
     if args.cmd == "skip-train-no-repair-gain":
         return cmd_skip_train_no_repair_gain(args)
     if args.cmd == "train-epoch":

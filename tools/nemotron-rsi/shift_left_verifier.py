@@ -107,7 +107,10 @@ def resolve_proposal_max_tokens(
             return max(PROPOSE_MAX_TOKENS_MIN, min(PROPOSE_MAX_TOKENS_MAX, parsed))
         except ValueError:
             pass
-    if str(source_env.get("RSI_100X_V5", "0")).strip() == "1":
+    if (
+        str(source_env.get("RSI_100X_V5", "0")).strip() == "1"
+        or str(source_env.get("RSI_100X_V6", "0")).strip() == "1"
+    ):
         return max(PROPOSE_MAX_TOKENS_MIN, min(PROPOSE_MAX_TOKENS_MAX, int(default_v5)))
     if (
         str(source_env.get("RSI_100X_V3", "0")).strip() == "1"

@@ -59,6 +59,7 @@ ALLOWED_REPAIR_ACTION_MODES: frozenset[str] = frozenset(
         "patch_best",
         "rewrite_from_spec",
         "verify_and_fix_case",
+        "crossover_drafts",
     }
 )
 
@@ -785,13 +786,15 @@ class MetaProgramSandbox:
     ) -> dict[str, Any]:
         """Optional 7th algorithmic hook: closed-loop tree-search repair action selector.
 
-        Passes a deep-copied sanitized `attempts_history` (each entry containing strictly
-        `turn`, `code`, `error`, `error_code`, `cases_passed`, `cases_total`) to
-        `select_next_repair_action(task_prompt, attempts_history, budget_left)` if defined,
+        Passes a deep-copied sanitized `attempts_history` (each entry containing
+        `turn`, `code`, `error`, `error_code`, `cases_passed`, `cases_total`, plus optional
+        per-case diagnostics `case_results: list[bool]` and `failing_cases: list[{case_idx, detail}]`)
+        to `select_next_repair_action(task_prompt, attempts_history, budget_left)` if defined,
         and validates the returned dict fail-closed:
           - `mode` in `ALLOWED_REPAIR_ACTION_MODES` (`E_META_INVALID_ACTION_MODE` otherwise)
           - `temperature` finite float in `[0.0, 1.15]`
           - `anchor_idx` optional int (default `-1`), validated `0 <= anchor_idx < len(attempts_history)` when `>= 0`
+          - `second_anchor_idx` optional int (default `-1`), validated `0 <= second_anchor_idx < len(attempts_history)` when `>= 0`
           - `feedback` non-empty `str` (`<= MAX_FEEDBACK_CHARS`)
         Falls back deterministically to `patch_last` via `build_repair_feedback` when absent.
         """
@@ -799,6 +802,32 @@ class MetaProgramSandbox:
         for idx, entry in enumerate(attempts_history):
             if not isinstance(entry, Mapping):
                 raise MetaRsiError("E_META_CONTRACT", f"attempts_history[{idx}] must be a mapping")
+            raw_case_results = entry.get("case_results")
+            if isinstance(raw_case_results, (list, tuple)):
+                sanitized_case_results = [bool(x) for x in raw_case_results[:32]]
+            else:
+                sanitized_case_results = []
+            raw_failing_cases = entry.get("failing_cases")
+            sanitized_failing_cases: list[dict[str, Any]] = []
+            if isinstance(raw_failing_cases, (list, tuple)):
+                for fc in raw_failing_cases:
+                    if len(sanitized_failing_cases) >= 4:
+                        break
+                    if isinstance(fc, Mapping):
+                        raw_cidx = fc.get("case_idx", 0)
+                        if isinstance(raw_cidx, bool) or not isinstance(raw_cidx, int):
+                            try:
+                                cidx = int(raw_cidx) if not isinstance(raw_cidx, bool) else 0
+                            except (TypeError, ValueError):
+                                cidx = 0
+                        else:
+                            cidx = int(raw_cidx)
+                        sanitized_failing_cases.append(
+                            {
+                                "case_idx": cidx,
+                                "detail": str(fc.get("detail", ""))[:160],
+                            }
+                        )
             sanitized.append(
                 {
                     "turn": int(entry.get("turn", idx)),
@@ -807,6 +836,8 @@ class MetaProgramSandbox:
                     "error_code": str(entry.get("error_code", "")),
                     "cases_passed": int(entry.get("cases_passed", 0)),
                     "cases_total": int(entry.get("cases_total", 0)),
+                    "case_results": sanitized_case_results,
+                    "failing_cases": sanitized_failing_cases,
                 }
             )
         rem_budget = max(0, int(budget_left))
@@ -871,6 +902,27 @@ class MetaProgramSandbox:
                     f"select_next_repair_action anchor_idx {anchor_idx} out of bounds for attempts_history len {len(sanitized)}",
                 )
 
+            raw_second_anchor = raw.get("second_anchor_idx", -1)
+            if raw_second_anchor is None:
+                second_anchor_idx = -1
+            elif isinstance(raw_second_anchor, bool) or not isinstance(raw_second_anchor, int):
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action second_anchor_idx must be an int (not bool/float), got {raw_second_anchor!r}",
+                )
+            else:
+                second_anchor_idx = int(raw_second_anchor)
+            if second_anchor_idx < -1:
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action second_anchor_idx {second_anchor_idx} must be -1 or in [0, {len(sanitized) - 1}]",
+                )
+            if second_anchor_idx >= 0 and second_anchor_idx >= len(sanitized):
+                raise MetaRsiError(
+                    "E_META_CONTRACT",
+                    f"select_next_repair_action second_anchor_idx {second_anchor_idx} out of bounds for attempts_history len {len(sanitized)}",
+                )
+
             raw_fb = raw.get("feedback")
             if not isinstance(raw_fb, str) or not raw_fb.strip():
                 raise MetaRsiError(
@@ -882,6 +934,7 @@ class MetaProgramSandbox:
                 "mode": raw_mode,
                 "temperature": round(temp, 4),
                 "anchor_idx": anchor_idx,
+                "second_anchor_idx": second_anchor_idx,
                 "feedback": fb,
                 "custom_action": True,
             }
@@ -901,6 +954,7 @@ class MetaProgramSandbox:
             "mode": "patch_last",
             "temperature": round(clamped_temp, 4),
             "anchor_idx": -1,
+            "second_anchor_idx": -1,
             "feedback": fb[:MAX_FEEDBACK_CHARS],
             "custom_action": False,
         }
@@ -939,6 +993,8 @@ class MetaProgramSandbox:
                     "error_code": "E_R2N_PARSE",
                     "cases_passed": 0,
                     "cases_total": 6,
+                    "case_results": [],
+                    "failing_cases": [],
                 }
             ]
             self.select_next_repair_action("Spec: fold u8 buffer", smoke_hist_1, 5)
@@ -946,10 +1002,15 @@ class MetaProgramSandbox:
                 {
                     "turn": 0,
                     "code": "pub fn f(buf: &[u8], n: u64) -> i64 { let mut acc: u64 = 0u64; acc as i64 }",
-                    "error": "E_EVAL_WRONG_RETURN: case 4 expected 19 got 17",
+                    "error": "E_EVAL_WRONG_RETURN: case 2 expected 19 got 17",
                     "error_code": "E_EVAL_WRONG_RETURN",
                     "cases_passed": 4,
                     "cases_total": 6,
+                    "case_results": [True, True, False, False, True, True],
+                    "failing_cases": [
+                        {"case_idx": 2, "detail": "case 2: expected 19, got 17"},
+                        {"case_idx": 3, "detail": "case 3: expected 41, got 39"},
+                    ],
                 },
                 {
                     "turn": 1,
@@ -958,6 +1019,8 @@ class MetaProgramSandbox:
                     "error_code": "E_R2N_PARSE",
                     "cases_passed": 0,
                     "cases_total": 6,
+                    "case_results": [],
+                    "failing_cases": [],
                 },
             ]
             act1 = self.select_next_repair_action("Spec: fold u8 buffer", smoke_hist_multi, 4)
@@ -965,7 +1028,8 @@ class MetaProgramSandbox:
             if act1 != act2:
                 raise MetaRsiError("E_META_NONDETERMINISTIC", "select_next_repair_action is non-deterministic")
             # Edge-case smoke fixtures (Stage-0 B3): cases_total == 0 (guards zero-division) and
-            # deep 6-turn history with budget_left == 1 (guards late-turn anchor_idx / indexing bugs).
+            # deep 6-turn history with complementary case_results + budget_left == 1 (guards
+            # late-turn anchor_idx / second_anchor_idx / crossover indexing bugs).
             smoke_hist_zero_cases = [
                 {
                     "turn": 0,
@@ -974,20 +1038,32 @@ class MetaProgramSandbox:
                     "error_code": "E_EMPTY_CODE",
                     "cases_passed": 0,
                     "cases_total": 0,
+                    "case_results": [],
+                    "failing_cases": [],
                 }
             ]
             self.select_next_repair_action("Spec: empty draft edge case", smoke_hist_zero_cases, 3)
-            smoke_hist_deep = [
-                {
-                    "turn": t_i,
-                    "code": f"pub fn f(x: u64) -> u64 {{ x.wrapping_add({t_i}u64) }}",
-                    "error": f"E_EVAL_WRONG_RETURN: case {t_i % 4}: expected 99, got {t_i}",
-                    "error_code": "E_EVAL_WRONG_RETURN",
-                    "cases_passed": min(5, t_i),
-                    "cases_total": 6,
-                }
-                for t_i in range(6)
-            ]
+            smoke_hist_deep = []
+            for t_i in range(6):
+                n_pass = min(5, t_i)
+                cr = [((k + t_i) % 6) < n_pass for k in range(6)]
+                fc = [
+                    {"case_idx": k, "detail": f"case {k}: expected 99, got {t_i}"}
+                    for k, ok_c in enumerate(cr)
+                    if not ok_c
+                ][:4]
+                smoke_hist_deep.append(
+                    {
+                        "turn": t_i,
+                        "code": f"pub fn f(x: u64) -> u64 {{ x.wrapping_add({t_i}u64) }}",
+                        "error": f"E_EVAL_WRONG_RETURN: case {t_i % 4}: expected 99, got {t_i}",
+                        "error_code": "E_EVAL_WRONG_RETURN",
+                        "cases_passed": n_pass,
+                        "cases_total": 6,
+                        "case_results": cr,
+                        "failing_cases": fc,
+                    }
+                )
             self.select_next_repair_action("Spec: deep 6-turn history", smoke_hist_deep, 1)
             self.select_next_repair_action("Spec: fold u8 buffer", smoke_hist_multi, 1)
             smoke_action = act1
@@ -1131,10 +1207,16 @@ def build_meta_mutation_prompt(
     target_kernel_name: str | None = None,
     target_kernel_source: str | None = None,
     target_kernel_meta: Mapping[str, Any] | None = None,
+    meta_archive_block: str = "",
 ) -> str:
     """Build a strictly DEV-only prompt asking `G_t` (`teacher_calls = 0`) to improve its own
     executable `MetaImproverProgram` (`M_t -> M_{t+1}`) and optionally optimize a Noble loop kernel."""
     diag_lines = [f"  - {k}: {v}" for k, v in sorted(dev_diagnostics.items())]
+    archive_part = (
+        "\n\n" + meta_archive_block.strip()
+        if isinstance(meta_archive_block, str) and meta_archive_block.strip()
+        else ""
+    )
     kernel_part = ""
     if target_kernel_name and target_kernel_source:
         k_hint = KERNEL_OPTIMIZATION_HINTS.get(
@@ -1181,6 +1263,7 @@ def build_meta_mutation_prompt(
         "  3. On `E_EVAL_WRONG_RETURN` near-misses (`cases_passed > 0`), `M_3` keeps rewriting at high temperature instead of isolating the exact failing input/expected/actual case and patching the best draft at low temperature.\n\n"
         "HIGHEST-IMPACT ALGORITHMIC UPGRADE: Implement the 7th hook `select_next_repair_action(task_prompt, attempts_history, budget_left)` "
         "for closed-loop tree-search repair (backtracking via `patch_best`, targeted case-debugging via `verify_and_fix_case`, "
+        "multi-draft recombination via `crossover_drafts` when two partial-pass drafts cover complementary `case_results`, "
         "clean restarts via `rewrite_from_spec` when `cases_passed == 0`, and temperature annealing as `budget_left` shrinks), "
         "AND/OR structurally upgrade `build_repair_feedback` and `plan_repair_schedule` targeting real Noble v3 compiler/verifier traps:\n"
         "  - `E_TYPE_MISMATCH` / `i64` vs `u64` mixing -> explicit `as u64` / `as i64`, suffixed literals (`0u64`, `1i64`)\n"
@@ -1206,21 +1289,41 @@ def build_meta_mutation_prompt(
         "adapting consolidation hyperparameters to `n_sft_rows` (typically 6–24 rows per epoch!), `n_noble_rows`, `n_python_rows`, "
         "and `candidate_generation` (note: proven convergence on 6–24 rows uses lr ~ 1.8e-4..2.4e-4, max_steps 7–10, max_epochs 3.0, grad_accum 2, kl_beta 0.03–0.05)!\n"
         "  7. OPTIONAL CLOSED-LOOP TREE-SEARCH LEVER: `select_next_repair_action(task_prompt, attempts_history, budget_left)` -> "
-        "dict `{mode: 'patch_last' | 'patch_best' | 'rewrite_from_spec' | 'verify_and_fix_case', temperature: float in [0.0, 1.15], "
-        "anchor_idx: int, feedback: str}`. Each element of `attempts_history` is `{turn: int, code: str, error: str, error_code: str, "
-        "cases_passed: int, cases_total: int}`; `anchor_idx` may be `-1` (mode default) or an explicit `0 <= anchor_idx < len(attempts_history)` "
-        "to backtrack to the highest-`cases_passed` draft. Use `patch_best` when a recent turn regressed (`cases_passed` dropped), "
-        "`verify_and_fix_case` at low temperature (`0.0–0.45`) on `E_EVAL_WRONG_RETURN` near-misses to isolate the failing input/expected/actual case, "
+        "dict `{mode: 'patch_last' | 'patch_best' | 'rewrite_from_spec' | 'verify_and_fix_case' | 'crossover_drafts', "
+        "temperature: float in [0.0, 1.15], anchor_idx: int, second_anchor_idx: int (optional, default -1), feedback: str}`. "
+        "Each element of `attempts_history` is `{turn: int, code: str, error: str, error_code: str, "
+        "cases_passed: int, cases_total: int, case_results: list[bool], failing_cases: list[{case_idx: int, detail: str}]}`; "
+        "`anchor_idx` and `second_anchor_idx` may each be `-1` (mode default) or an explicit `0 <= idx < len(attempts_history)`. "
+        "Use `crossover_drafts` with `anchor_idx` + `second_anchor_idx` when two partial-pass drafts exhibit complementary `case_results` "
+        "(e.g. draft A passes cases where draft B fails and vice versa) to recombine their passing logic at low temperature (`0.15–0.45`), "
+        "`patch_best` when a recent turn regressed (`cases_passed` dropped), "
+        "`verify_and_fix_case` at low temperature (`0.0–0.45`) on `E_EVAL_WRONG_RETURN` near-misses using `failing_cases` to isolate the exact failing input/expected/actual case, "
         "`patch_last` at low temperature (`0.20–0.45`) on first-turn static/compile errors (`E_R2N_*`, `E_TYPE_*`) to fix syntax/types without discarding sound logic, "
         "and high-diversity `rewrite_from_spec` (`0.85–1.05`) ONLY after repeated stuck turns at `0` cases passed!\n\n"
         "Prior Epoch DEV-Only Failure Diagnostics:\n"
         + "\n".join(diag_lines)
+        + archive_part
         + "\n\nCurrent Parent `MetaImproverProgram` (`M_t`):\n```python\n"
         + parent_source.strip()
         + "\n```"
         + kernel_part
         + emit_tail
     )
+
+
+def _format_fenced_nssa_block(ir_text: str, max_block_chars: int) -> str:
+    """Format a fenced ```nssa``` block strictly bounded to `<= max_block_chars` chars."""
+    prefix = "```nssa\n"
+    suffix = "\n```"
+    trunc_marker = "\n; ... (truncated)"
+    body_budget = max(1, int(max_block_chars) - len(prefix) - len(suffix))
+    cleaned = ir_text.strip()
+    if len(cleaned) > body_budget:
+        if body_budget > len(trunc_marker):
+            cleaned = cleaned[: body_budget - len(trunc_marker)].rstrip() + trunc_marker
+        else:
+            cleaned = cleaned[:body_budget]
+    return f"{prefix}{cleaned}{suffix}"
 
 
 def build_kernel_repair_prompt(
@@ -1231,6 +1334,9 @@ def build_kernel_repair_prompt(
     evolve_verdict: str,
     turn_idx: int,
     incumbent_meta: Mapping[str, Any] | None = None,
+    incumbent_nssa_ir: str | None = None,
+    candidate_nssa_ir: str | None = None,
+    nssa_ir_stats: Mapping[str, Any] | None = None,
 ) -> str:
     """Build a verifier-guided Noble v3 loop kernel repair prompt from a live `rsi-noble-ca evolve-kernel` rejection."""
     prev_block = ""
@@ -1252,6 +1358,31 @@ def build_kernel_repair_prompt(
             f"regalloc_text_len={incumbent_meta.get('regalloc_text_len')} bytes). "
             "You MUST strictly beat this incumbent (`nssa_stmt_count` OR `regalloc_text_len`) with zero branch/stack regression!\n"
         )
+
+    nssa_block = ""
+    stats_items = (
+        [f"{k}={v}" for k, v in sorted(nssa_ir_stats.items()) if v is not None]
+        if isinstance(nssa_ir_stats, Mapping)
+        else []
+    )
+    stats_suffix = f" ({', '.join(stats_items)})" if stats_items else ""
+    if incumbent_nssa_ir and incumbent_nssa_ir.strip():
+        nssa_block += (
+            f"\nExact lowered NSSA IR of the current incumbent kernel{stats_suffix} "
+            "(inspect redundant `%tmp = copy ...` and dead statements to eliminate):\n"
+            + _format_fenced_nssa_block(incumbent_nssa_ir, 2400)
+            + "\n"
+        )
+    elif stats_suffix:
+        nssa_block += f"\nLowered NSSA IR stats{stats_suffix}.\n"
+    if candidate_nssa_ir and candidate_nssa_ir.strip():
+        nssa_block += (
+            "\nLowered `.nssa` IR of your previous candidate "
+            "(eliminate redundant `%tmp = copy ...` bindings and dead statements while preserving exact semantics):\n"
+            + _format_fenced_nssa_block(candidate_nssa_ir, 1800)
+            + "\n"
+        )
+
     return (
         f"You are performing REAL SELF-HOSTED NOBLE LOOP KERNEL EVOLUTION on `{target_kernel_name}` "
         f"(repair turn {int(turn_idx)}).\n"
@@ -1263,6 +1394,7 @@ def build_kernel_repair_prompt(
         + f"Kernel optimization guidance: {k_hint}\n\n"
         f"Live verifier rejection from `rsi-noble-ca evolve-kernel`:\n{evolve_verdict[:600]}\n"
         + prev_block
+        + nssa_block
         + "\nCurrent incumbent kernel to strictly dominate:\n```rust\n"
         + baseline_source.strip()
         + "\n```\n\n"

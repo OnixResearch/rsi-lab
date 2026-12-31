@@ -219,6 +219,87 @@ def transpile_and_publish_rust_kernel(
     return result
 
 
+def transpile_rust_to_nssa_text(
+    source_rs: str,
+    *,
+    noble_bin: str | None = None,
+    timeout_secs: float = 12.0,
+) -> tuple[str | None, dict[str, Any]]:
+    """Transpile Noble Rust-subset source into `.nssa` IR text + deterministic IR stats.
+
+    Fails gracefully returning `(None, {"ok": False, "error": ...})` if the transpiler
+    binary is missing, times out, or rejects the source (never raises).
+    """
+    if not source_rs or not str(source_rs).strip():
+        return None, {"ok": False, "error": "empty source_rs"}
+
+    nb: str | None = None
+    if noble_bin:
+        cand_nb = str(noble_bin).strip()
+        if Path(cand_nb).is_file():
+            nb = cand_nb
+        else:
+            found_explicit = shutil.which(cand_nb)
+            if found_explicit:
+                nb = found_explicit
+            else:
+                return None, {"ok": False, "error": f"noble_bin not found: {cand_nb}"}
+    else:
+        found = shutil.which("noble-rust-to-nssa")
+        if found:
+            nb = found
+        else:
+            local_nb = Path.home() / ".local" / "bin" / "noble-rust-to-nssa"
+            if local_nb.is_file():
+                nb = str(local_nb)
+    if not nb:
+        return None, {"ok": False, "error": "noble-rust-to-nssa binary not found"}
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="rsi_nssa_ir_") as td:
+            td_path = Path(td)
+            in_rs = td_path / "kernel.rs"
+            out_nssa = td_path / "kernel.nssa"
+            in_rs.write_text(str(source_rs), encoding="utf-8")
+            proc = subprocess.run(
+                [nb, "transpile", str(in_rs), str(out_nssa)],
+                capture_output=True,
+                text=True,
+                timeout=float(timeout_secs),
+                check=False,
+            )
+            if proc.returncode != 0 or not out_nssa.is_file():
+                err = (proc.stderr or proc.stdout or f"returncode={proc.returncode}").strip()[:240]
+                return None, {"ok": False, "error": err, "returncode": int(proc.returncode)}
+            nssa_text = out_nssa.read_text(encoding="utf-8")
+            stderr_summary = (proc.stderr or proc.stdout or "").strip()[:240]
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:240]}
+
+    lines = nssa_text.splitlines()
+    copy_count = sum(1 for ln in lines if " = copy " in ln)
+    const_count = sum(1 for ln in lines if " = const " in ln)
+    branch_count = sum(
+        1
+        for ln in lines
+        if (
+            ln.lstrip().startswith("if ")
+            or ln.lstrip().startswith("br ")
+            or ln.lstrip().startswith("br.")
+            or ln.lstrip().startswith("} else if ")
+        )
+    )
+    stats: dict[str, Any] = {
+        "ok": True,
+        "nssa_lines": len(lines),
+        "copy_count": copy_count,
+        "const_count": const_count,
+        "branch_count": branch_count,
+        "stderr_summary": stderr_summary,
+    }
+    return nssa_text, stats
+
+
 def paired_gate_ca(
     pairs: Sequence[int],
     *,
