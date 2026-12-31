@@ -373,8 +373,8 @@ let L = import "./lib/rsi_lattice.ncl" in
       ++ "printf 'ok'"
     ),
     L.merge 14 "all" ["meta_prog", "k_router", "k_gate", "k_gemv", "k_tlv"],
-    # Node 15 (Branch B — Sparks 1 & 3): Commit kernels + N=24 CA-cached DEV hard-miss meta-gate!
-    L.shell 15 3000 (
+    # Node 15 (Branch B — Sparks 1 & 3): Commit kernels + CA-cached DEV hard-miss meta-gate!
+    L.shell 15 4200 (
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:?set RSI_CHAMPION_STATE_PATH}\"; "

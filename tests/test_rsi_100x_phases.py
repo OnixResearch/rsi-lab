@@ -464,6 +464,28 @@ class TestRsi100xPhases(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 csl.curate_dev_skill_replay_rows([bad_ep], current_epoch_index=40)
 
+            # Truncated `validate` fn_name variant (`..._val_v00`) inside a real DEV epoch MUST be allowed,
+            # while genuine `_val_001` / `_eval_001` task_ids MUST still fail closed!
+            ep_val_fn = Path(td) / "meta_epoch_018"
+            ep_val_fn.mkdir()
+            (ep_val_fn / "epoch_plan.json").write_text(json.dumps({"epoch_index": 18}), encoding="utf-8")
+            (ep_val_fn / "sft_g_next.jsonl").write_text(
+                json.dumps({"task_id": "sp_ep018_011_noble_ep18_wire_f_11_val_v00", "family_id": "fam_valfn", "modality": "noble_v3", "prompt": "tlv frame", "completion": "```rust\npub fn v()->i64{1}\n```", "is_fix": True}) + "\n",
+                encoding="utf-8",
+            )
+            ok_rows, _ = csl.curate_dev_skill_replay_rows([ep_val_fn], current_epoch_index=40, max_rows=2)
+            self.assertEqual([r["task_id"] for r in ok_rows], ["sp_ep018_011_noble_ep18_wire_f_11_val_v00"])
+
+            ep_bad_tid = Path(td) / "meta_epoch_019"
+            ep_bad_tid.mkdir()
+            (ep_bad_tid / "epoch_plan.json").write_text(json.dumps({"epoch_index": 19}), encoding="utf-8")
+            (ep_bad_tid / "sft_g_next.jsonl").write_text(
+                json.dumps({"task_id": "sp_ep019_val_001", "family_id": "f", "modality": "noble_v3", "prompt": "p", "completion": "c"}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError):
+                csl.curate_dev_skill_replay_rows([ep_bad_tid], current_epoch_index=40)
+
     def test_v2_hard_miss_meta_bench_adapter_and_stable_seeds(self) -> None:
         import open_ended_meta_stage as oems
 

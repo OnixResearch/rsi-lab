@@ -21,6 +21,10 @@ from typing import Any, Mapping, Sequence
 
 
 FORBIDDEN_REPLAY_TOKENS: tuple[str, ...] = ("eval", "val", "lockbox", "heldout", "anchor")
+_FORBIDDEN_TASK_ID_RE = re.compile(
+    r"(?:^|_)(?:eval|lockbox|heldout|anchor)(?:_|$)|(?:^|_)val_(?!v\d+$)",
+    re.I,
+)
 
 # Domain-discriminating Noble v3 systems-kernel idiom detectors (pure FCIS).
 # Deliberately excludes universal Noble boilerplate (`P_A`, `P_B`, `for i in 0..`, `@pre`) so
@@ -168,7 +172,7 @@ def curate_dev_skill_replay_rows(
             if any(tok in row_split for tok in FORBIDDEN_REPLAY_TOKENS):
                 raise RuntimeError(f"E_SKILL_REPLAY_FORBIDDEN_SPLIT: {row_split!r}")
             tid = str(row.get("task_id") or "").strip()
-            if any(tok in tid.lower() for tok in ("_eval_", "_val_", "lockbox", "heldout", "anchor")):
+            if _FORBIDDEN_TASK_ID_RE.search(tid):
                 raise RuntimeError(f"E_SKILL_REPLAY_FORBIDDEN_TASK_ID: {tid!r}")
             if str(row.get("modality", "noble_v3")).strip().lower() not in ("noble", "noble_v3"):
                 continue

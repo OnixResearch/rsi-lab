@@ -17,10 +17,15 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 from pathlib import Path
+import re
 from typing import Any, Mapping, Sequence
 
 
 FORBIDDEN_BENCH_PATH_TOKENS: tuple[str, ...] = ("eval", "val", "lockbox", "heldout", "anchor")
+_FORBIDDEN_BENCH_TASK_ID_RE = re.compile(
+    r"(?:^|_)(?:eval|lockbox|heldout|anchor)(?:_|$)|(?:^|_)val_(?!v\d+$)",
+    re.I,
+)
 ALLOWED_NOBLE_MODALITIES: frozenset[str] = frozenset({"noble", "noble_v3"})
 
 EVOLUTIONARY_AXES: tuple[dict[str, str], ...] = (
@@ -163,7 +168,7 @@ def curate_dev_hard_miss_bench(
             if str(row.get("modality", "noble_v3")).strip().lower() not in ALLOWED_NOBLE_MODALITIES:
                 continue
             tid = str(row.get("task_id") or "").strip()
-            if any(tok in tid.lower() for tok in ("_eval_", "_val_", "lockbox", "heldout", "anchor")):
+            if _FORBIDDEN_BENCH_TASK_ID_RE.search(tid):
                 raise RuntimeError(f"E_META_BENCH_FORBIDDEN_TASK_ID: {tid!r}")
             if tid:
                 ep_rows.append(row)
