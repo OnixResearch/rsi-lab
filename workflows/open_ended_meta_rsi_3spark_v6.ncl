@@ -479,8 +479,8 @@ in
       ++ "else mkdir -p \"$W/sft_lint\"; echo '{\"verdict\":\"PASS_NO_NOBLE_ROWS\"}' > \"$W/logs/09-sft-lint.out\"; fi; "
       ++ "printf '%s' \"$W\""
     ),
-    # Node 11 (Branch A — Spark 2 offline `--network none` trainer): ORPO + 2-parent SVD blend + 12 steps + 3-pair B=1 probe + 5-way scale_1.25 extrapolation surgery (`RSI_100X_V6=1`; 5400s timeout covers multi-slot 5-job runs inside 7200s DEV cap)
-    L.shell 11 5400 (
+    # Node 11 (Branch A — Spark 2 offline `--network none` trainer): ORPO + 2-parent SVD blend + 12 steps + 3-pair B=1 probe + 5-way scale_1.25 extrapolation surgery (`RSI_100X_V6=1`; 6600s timeout covers multi-slot 5-job runs inside 7200s DEV cap)
+    L.shell 11 6600 (
       L.prologue
       ++ "W=\"${RSI_OPEN_ENDED_WS_DIR:?set RSI_OPEN_ENDED_WS_DIR}\"; "
       ++ "ST=\"${RSI_CHAMPION_STATE_PATH:?set RSI_CHAMPION_STATE_PATH}\"; "
