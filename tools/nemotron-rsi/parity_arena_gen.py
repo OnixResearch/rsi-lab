@@ -3348,12 +3348,14 @@ def _call_vllm_completion(
         "temperature": 0.0,
         "max_tokens": int(max_tokens),
         "seed": 20270101,
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     status, body = _http_json(url, payload, timeout_s=timeout_s)
     if status != 200 or not body.get("choices"):
         raise ArenaError("E_VLLM_COMPLETION_FAILED", f"Bad completion response from {url}")
     choice = body["choices"][0]
     content = str((choice.get("message") or {}).get("content") or "")
+    content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
     finish_reason = str(choice.get("finish_reason") or "")
     usage = body.get("usage") or {}
     comp_tokens = int(usage.get("completion_tokens", 0))
@@ -3470,12 +3472,14 @@ def _call_vllm_completion_with_system(
         "temperature": 0.0,
         "max_tokens": int(max_tokens),
         "seed": 20270101,
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     status, body = _http_json(url, payload, timeout_s=timeout_s)
     if status != 200 or not body.get("choices"):
         raise ArenaError("E_VLLM_COMPLETION_FAILED", f"Bad completion response from {url}")
     choice = body["choices"][0]
     content = str((choice.get("message") or {}).get("content") or "")
+    content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
     finish_reason = str(choice.get("finish_reason") or "")
     usage = body.get("usage") or {}
     comp_tokens = int(usage.get("completion_tokens", 0))
@@ -4167,22 +4171,30 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
             raise ArenaError("E_ENDPOINT_REQUIRED", "--endpoint is required in spark_gpu g0-live-smoke mode")
         verify_served_model(args.endpoint, args.model)
         model_checked = True
-        # Live vLLM smoke generation across 1 task per domain (4 tasks) checking raw completion_tokens truncation
-        for dom in ArenaDomain:
-            dom_task = next(t for t in sample if t["domain"] == dom.value)
-            _raw, c_tok, f_reason = _call_vllm_completion(
-                args.endpoint,
-                model=args.model,
-                prompt=str(dom_task["prompt"]),
-                max_tokens=int(args.max_tokens),
-            )
-            live_vllm_smoke_count += 1
-            if is_raw_token_truncated(
-                completion_tokens=c_tok,
-                max_tokens=int(args.max_tokens),
-                finish_reason=f_reason,
-            ):
-                live_vllm_trunc_count += 1
+        # Live vLLM smoke generation across 1 task per domain (4 tasks in parallel) checking raw completion_tokens truncation
+        from concurrent.futures import ThreadPoolExecutor
+
+        smoke_tasks = [next(t for t in sample if t["domain"] == dom.value) for dom in ArenaDomain]
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [
+                ex.submit(
+                    _call_vllm_completion,
+                    args.endpoint,
+                    model=args.model,
+                    prompt=str(dt["prompt"]),
+                    max_tokens=int(args.max_tokens),
+                )
+                for dt in smoke_tasks
+            ]
+            for fut in futs:
+                _raw, c_tok, f_reason = fut.result()
+                live_vllm_smoke_count += 1
+                if is_raw_token_truncated(
+                    completion_tokens=c_tok,
+                    max_tokens=int(args.max_tokens),
+                    finish_reason=f_reason,
+                ):
+                    live_vllm_trunc_count += 1
 
     pos_passed = 0
     pos_trunc = 0
