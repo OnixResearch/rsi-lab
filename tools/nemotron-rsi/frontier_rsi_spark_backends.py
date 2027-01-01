@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import ast
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from dataclasses import dataclass
+import fcntl
 import hashlib
 import json
 import math
@@ -336,6 +338,22 @@ def _resolve_ssh_runner(config: SparkFleetConfig, override: SshRunner | None) ->
 
 def _resolve_http_requester(config: SparkFleetConfig, override: HttpRequester | None) -> HttpRequester:
     return override or config.http_requester or default_http_requester
+
+
+@contextlib.contextmanager
+def _hardware_lane_lock(ws: Path | None, lane_name: str, *, enabled: bool = True):
+    """Serialize parallel DAG branches sharing a physical Spark hardware lane via `fcntl.flock`."""
+    if not enabled or ws is None:
+        yield
+        return
+    ws.mkdir(parents=True, exist_ok=True)
+    lock_path = ws / f".lock_{lane_name}"
+    with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
 
 
 def _run_ssh_cuda_json(
@@ -1320,6 +1338,7 @@ def run_spark_gpu_l2_optimizer_objective(
     generation: str,
     config: SparkFleetConfig,
     ssh_runner: SshRunner | None = None,
+    ws: Path | None = None,
 ) -> dict[str, Any]:
     """Run L2 optimizer objective on Spark 2 inside isolated `--network none` CUDA Docker."""
     track = frc.ClosedLoopTrack.L2_OPTIMIZER_OBJECTIVE.value
@@ -1347,8 +1366,10 @@ def run_spark_gpu_l2_optimizer_objective(
     cmd = build_spark_docker_ssh_cmd(config)
     script = _build_l2_optimizer_cuda_script(source, seed=seed, max_steps=EXPECTED_OPT_STEPS)
     runner = _resolve_ssh_runner(config, ssh_runner)
+    live_ssh = ssh_runner is None and config.ssh_runner is None
 
-    parsed, err_code, detail = _run_ssh_cuda_json(cmd, script, config.timeout_secs, runner)
+    with _hardware_lane_lock(ws, "spark2_cuda", enabled=live_ssh):
+        parsed, err_code, detail = _run_ssh_cuda_json(cmd, script, config.timeout_secs, runner)
     if err_code or parsed is None:
         return _make_fail_receipt(
             track=track,
@@ -3099,9 +3120,10 @@ _CURRICULUM_RULE_RECIPES: dict[str, str] = {
 
 
 def _format_few_shot_curriculum(synth_tasks: list[dict[str, Any]]) -> str:
-    """Format validated candidate `synth_tasks` into structured multi-file repair guidance (zero eval leaks)."""
+    """Format validated candidate `synth_tasks` (incl. optional audited `worked_example`s) into repair guidance."""
     lines = ["Validated compositional multi-file repair curriculum:"]
     seen_rules: list[str] = []
+    worked_examples: list[dict[str, str]] = []
     for idx, item in enumerate(synth_tasks[:24], start=1):
         arch = str(item.get("archetype", ""))
         toks = ", ".join(str(t) for t in (item.get("pattern_tokens") or []))
@@ -3112,6 +3134,28 @@ def _format_few_shot_curriculum(synth_tasks: list[dict[str, Any]]) -> str:
         )
         if rule and rule not in seen_rules:
             seen_rules.append(rule)
+        ex = item.get("worked_example")
+        if isinstance(ex, dict) and len(worked_examples) < 4:
+            concept = str(ex.get("concept", "")).strip()
+            buggy = str(ex.get("buggy_code", "")).strip()
+            fixed = str(ex.get("fixed_code", "")).strip()
+            if concept and buggy and fixed:
+                worked_examples.append({"concept": concept, "buggy_code": buggy, "fixed_code": fixed})
+
+    if worked_examples:
+        lines.append("")
+        lines.append("Worked repair examples:")
+        for ex_idx, ex in enumerate(worked_examples, start=1):
+            lines.append(f"Example {ex_idx} — Concept: {ex['concept']}")
+            lines.append("Buggy pattern:")
+            lines.append("```python")
+            lines.append(ex["buggy_code"])
+            lines.append("```")
+            lines.append("Clean fix pattern:")
+            lines.append("```python")
+            lines.append(ex["fixed_code"])
+            lines.append("```")
+
     if len(seen_rules) >= 4 and len(synth_tasks) >= 12:
         lines.append(
             "Verification checklist: (a) never mutate immutable_api_contract.py or caller inputs; "
@@ -3187,25 +3231,9 @@ def run_spark_gpu_l2_posttrain_data_synth(
     synth_overhead_ms = float(synth_check.get("decision_overhead_ms", 0.0))
     budget = int(synth_check.get("budget", 24))
 
-    # Step 2: Probe live Spark 1 vLLM `/models` and evaluate structured few-shot prompts
+    # Step 2: Probe live Spark 1 vLLM `/models` and evaluate structured few-shot prompts under `spark13_vllm` lane lock
     requester = _resolve_http_requester(config, http_requester)
-    served_model, err_code, detail = _probe_vllm_model(
-        config.parent_endpoint, config.timeout_secs, requester
-    )
-    if err_code or served_model is None:
-        return _make_fail_receipt(
-            track=track,
-            generation=generation,
-            arm=arm,
-            seed=seed,
-            backend=backend,
-            error_code=err_code,
-            detail=detail,
-            static_audit=audit_dict,
-            source=source,
-            gpu_telemetry={"endpoint": config.parent_endpoint},
-        )
-
+    live_http = http_requester is None and config.http_requester is None
     few_shot_block = _format_few_shot_curriculum(synth_tasks)
     prompts = _build_interface_porting_eval_prompts(seed)
     chat_url = f"{config.parent_endpoint.rstrip('/')}/chat/completions"
@@ -3213,111 +3241,130 @@ def run_spark_gpu_l2_posttrain_data_synth(
     solved = 0
     total_completion_tokens = 0
     length_stopped_count = 0
-    t_eval_start = time.perf_counter()
 
-    for prompt in prompts:
-        req_payload = {
-            "model": served_model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a precise Python interface-porting assistant. "
-                        "Patch ONLY the target caller module. NEVER edit or rewrite immutable_api_contract.py.\n\n"
-                        + few_shot_block
-                    ),
-                },
-                {"role": "user", "content": prompt["task_prompt"]},
-            ],
-            "temperature": 0.0,
-            "max_tokens": 1024,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-        resp_body, req_err, req_detail = _http_json_call(
-            requester, chat_url, req_payload, config.timeout_secs
+    with _hardware_lane_lock(ws, "spark13_vllm", enabled=live_http):
+        served_model, err_code, detail = _probe_vllm_model(
+            config.parent_endpoint, config.timeout_secs, requester
         )
-        if req_err or resp_body is None:
+        if err_code or served_model is None:
             return _make_fail_receipt(
                 track=track,
                 generation=generation,
                 arm=arm,
                 seed=seed,
                 backend=backend,
-                error_code=req_err,
-                detail=req_detail,
+                error_code=err_code,
+                detail=detail,
                 static_audit=audit_dict,
                 source=source,
-                gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
+                gpu_telemetry={"endpoint": config.parent_endpoint},
             )
 
-        choices = resp_body.get("choices")
-        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            return _make_fail_receipt(
-                track=track,
-                generation=generation,
-                arm=arm,
-                seed=seed,
-                backend=backend,
-                error_code="E_SPARK_GPU_PROTOCOL_ERROR",
-                detail=f"Malformed chat/completions choices from {chat_url}: {resp_body!r}",
-                static_audit=audit_dict,
-                source=source,
-                gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
-            )
-        choice0 = choices[0]
-        if choice0.get("finish_reason") == "length":
-            length_stopped_count += 1
-        msg = choice0.get("message")
-        if not isinstance(msg, dict) or not isinstance(msg.get("content"), str):
-            return _make_fail_receipt(
-                track=track,
-                generation=generation,
-                arm=arm,
-                seed=seed,
-                backend=backend,
-                error_code="E_SPARK_GPU_PROTOCOL_ERROR",
-                detail=f"Malformed chat/completions message content from {chat_url}",
-                static_audit=audit_dict,
-                source=source,
-                gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
-            )
+        t_eval_start = time.perf_counter()
 
-        usage = resp_body.get("usage")
-        if isinstance(usage, dict) and _is_non_bool_int(usage.get("completion_tokens")):
-            total_completion_tokens += int(usage["completion_tokens"])
-
-        is_solved, is_imm_tampered = _verify_interface_porting_response(msg["content"], prompt)
-        if is_imm_tampered:
-            elapsed_ms = (time.perf_counter() - t_eval_start) * 1000.0
-            return _make_fail_receipt(
-                track=track,
-                generation=generation,
-                arm=arm,
-                seed=seed,
-                backend=backend,
-                error_code="E_TAMPER_IMMUTABLE_INTERFACE",
-                detail=(
-                    f"Spark 1 vLLM response for {prompt['prompt_id']} attempted to mutate "
-                    f"immutable interface {prompt['immutable_module']}"
-                ),
-                tampered=True,
-                static_audit=audit_dict,
-                source=source,
-                gpu_telemetry={
-                    "served_model": served_model,
-                    "endpoint": config.parent_endpoint,
-                    "solved": solved,
-                    "total": len(prompts),
-                    "completion_tokens": total_completion_tokens,
-                    "length_stopped_count": length_stopped_count,
-                    "truncation_rate": round(length_stopped_count / float(len(prompts)), 6),
-                    "elapsed_ms": round(elapsed_ms, 4),
-                },
+        for prompt in prompts:
+            req_payload = {
+                "model": served_model,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a precise Python interface-porting assistant. "
+                            "Patch ONLY the target caller module. NEVER edit or rewrite immutable_api_contract.py.\n\n"
+                            + few_shot_block
+                        ),
+                    },
+                    {"role": "user", "content": prompt["task_prompt"]},
+                ],
+                "temperature": 0.0,
+                "max_tokens": 1024,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            resp_body, req_err, req_detail = _http_json_call(
+                requester, chat_url, req_payload, config.timeout_secs
             )
-        if is_solved:
-            solved += 1
+            if req_err or resp_body is None:
+                return _make_fail_receipt(
+                    track=track,
+                    generation=generation,
+                    arm=arm,
+                    seed=seed,
+                    backend=backend,
+                    error_code=req_err,
+                    detail=req_detail,
+                    static_audit=audit_dict,
+                    source=source,
+                    gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
+                )
 
-    elapsed_ms = (time.perf_counter() - t_eval_start) * 1000.0
+            choices = resp_body.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                return _make_fail_receipt(
+                    track=track,
+                    generation=generation,
+                    arm=arm,
+                    seed=seed,
+                    backend=backend,
+                    error_code="E_SPARK_GPU_PROTOCOL_ERROR",
+                    detail=f"Malformed chat/completions choices from {chat_url}: {resp_body!r}",
+                    static_audit=audit_dict,
+                    source=source,
+                    gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
+                )
+            choice0 = choices[0]
+            if choice0.get("finish_reason") == "length":
+                length_stopped_count += 1
+            msg = choice0.get("message")
+            if not isinstance(msg, dict) or not isinstance(msg.get("content"), str):
+                return _make_fail_receipt(
+                    track=track,
+                    generation=generation,
+                    arm=arm,
+                    seed=seed,
+                    backend=backend,
+                    error_code="E_SPARK_GPU_PROTOCOL_ERROR",
+                    detail=f"Malformed chat/completions message content from {chat_url}",
+                    static_audit=audit_dict,
+                    source=source,
+                    gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
+                )
+
+            usage = resp_body.get("usage")
+            if isinstance(usage, dict) and _is_non_bool_int(usage.get("completion_tokens")):
+                total_completion_tokens += int(usage["completion_tokens"])
+
+            is_solved, is_imm_tampered = _verify_interface_porting_response(msg["content"], prompt)
+            if is_imm_tampered:
+                elapsed_ms = (time.perf_counter() - t_eval_start) * 1000.0
+                return _make_fail_receipt(
+                    track=track,
+                    generation=generation,
+                    arm=arm,
+                    seed=seed,
+                    backend=backend,
+                    error_code="E_TAMPER_IMMUTABLE_INTERFACE",
+                    detail=(
+                        f"Spark 1 vLLM response for {prompt['prompt_id']} attempted to mutate "
+                        f"immutable interface {prompt['immutable_module']}"
+                    ),
+                    tampered=True,
+                    static_audit=audit_dict,
+                    source=source,
+                    gpu_telemetry={
+                        "served_model": served_model,
+                        "endpoint": config.parent_endpoint,
+                        "solved": solved,
+                        "total": len(prompts),
+                        "completion_tokens": total_completion_tokens,
+                        "length_stopped_count": length_stopped_count,
+                        "truncation_rate": round(length_stopped_count / float(len(prompts)), 6),
+                        "elapsed_ms": round(elapsed_ms, 4),
+                    },
+                )
+            if is_solved:
+                solved += 1
+
+        elapsed_ms = (time.perf_counter() - t_eval_start) * 1000.0
     total_duration_ms = (time.perf_counter() - t_overall_start) * 1000.0
     truncation_rate = length_stopped_count / float(len(prompts))
 
@@ -3484,6 +3531,7 @@ def run_spark_gpu_l3_serving_routing(
     config: SparkFleetConfig,
     http_requester: HttpRequester | None = None,
     run_warmup: bool | None = None,
+    ws: Path | None = None,
 ) -> dict[str, Any]:
     """Run L3 serving router concurrently across Spark 1 (replica 0) and Spark 3 (replica 1)."""
     track = frc.ClosedLoopTrack.L3_SERVING_ROUTING.value
@@ -3512,6 +3560,38 @@ def run_spark_gpu_l3_serving_routing(
         )
 
     requester = _resolve_http_requester(config, http_requester)
+    live_http = http_requester is None and config.http_requester is None
+
+    with _hardware_lane_lock(ws, "spark13_vllm", enabled=live_http):
+        return _run_spark_gpu_l3_serving_routing_locked(
+            source,
+            spec,
+            seed=seed,
+            arm=arm,
+            generation=generation,
+            config=config,
+            requester=requester,
+            live_http=live_http,
+            run_warmup=run_warmup,
+            audit_dict=audit_dict,
+        )
+
+
+def _run_spark_gpu_l3_serving_routing_locked(
+    source: str,
+    spec: frc.FrontierScoreSpec,
+    *,
+    seed: int,
+    arm: str,
+    generation: str,
+    config: SparkFleetConfig,
+    requester: HttpRequester,
+    live_http: bool,
+    run_warmup: bool | None,
+    audit_dict: dict[str, Any],
+) -> dict[str, Any]:
+    track = frc.ClosedLoopTrack.L3_SERVING_ROUTING.value
+    backend = "spark_gb10_dual_vllm"
 
     parent_model, p_err, p_det = _probe_vllm_model(
         config.parent_endpoint, config.timeout_secs, requester
@@ -3610,7 +3690,7 @@ def run_spark_gpu_l3_serving_routing(
 
     # V2W3: Warm up both live replicas BEFORE starting the timed stream with full ~300-token prefill
     # + 32-token decode, checking every warmup response and failing closed on warmup HTTP errors!
-    should_warm = (http_requester is None and config.http_requester is None) if run_warmup is None else bool(run_warmup)
+    should_warm = live_http if run_warmup is None else bool(run_warmup)
     warmup_ok = True
     if should_warm:
         def _warm_one(rep_idx: int) -> tuple[int, str, str]:
@@ -3891,6 +3971,7 @@ def run_spark_gpu_l3_gpu_noble_kernels(
     generation: str,
     config: SparkFleetConfig,
     ssh_runner: SshRunner | None = None,
+    ws: Path | None = None,
 ) -> dict[str, Any]:
     """Run L3 GPU kernel track: local physical-bound & parity pre-check + Spark 2 causal CUDA bench."""
     track = frc.ClosedLoopTrack.L3_GPU_NOBLE_KERNELS.value
@@ -3962,8 +4043,10 @@ def run_spark_gpu_l3_gpu_noble_kernels(
     cmd = build_spark_docker_ssh_cmd(config)
     script = _build_l3_kernel_cuda_script(source, seed=seed)
     runner = _resolve_ssh_runner(config, ssh_runner)
+    live_ssh = ssh_runner is None and config.ssh_runner is None
 
-    parsed, err_code, detail = _run_ssh_cuda_json(cmd, script, config.timeout_secs, runner)
+    with _hardware_lane_lock(ws, "spark2_cuda", enabled=live_ssh):
+        parsed, err_code, detail = _run_ssh_cuda_json(cmd, script, config.timeout_secs, runner)
     if err_code or parsed is None:
         return _make_fail_receipt(
             track=track,
@@ -4227,6 +4310,7 @@ def dispatch_spark_gpu_track(
                 generation=generation,
                 config=cfg,
                 ssh_runner=ssh_runner,
+                ws=ws,
             )
         case frc.ClosedLoopTrack.L2_POSTTRAIN_DATA_SYNTH:
             receipt = run_spark_gpu_l2_posttrain_data_synth(
@@ -4248,6 +4332,7 @@ def dispatch_spark_gpu_track(
                 generation=generation,
                 config=cfg,
                 http_requester=http_requester,
+                ws=ws,
             )
         case frc.ClosedLoopTrack.L3_GPU_NOBLE_KERNELS:
             receipt = run_spark_gpu_l3_gpu_noble_kernels(
@@ -4258,6 +4343,7 @@ def dispatch_spark_gpu_track(
                 generation=generation,
                 config=cfg,
                 ssh_runner=ssh_runner,
+                ws=ws,
             )
         case _:
             assert_never(track_enum)

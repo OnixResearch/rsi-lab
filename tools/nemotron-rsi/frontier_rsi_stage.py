@@ -12,6 +12,7 @@ in child memory, and performs zero multi-stage orchestration loops.
 from __future__ import annotations
 
 import argparse
+import ast
 import dataclasses
 import hashlib
 import itertools
@@ -19,11 +20,13 @@ import json
 import math
 import os
 import random
+import re
 import select
 import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -1461,6 +1464,309 @@ def _canonical_synth_content_sha256(archetype: str, pattern_tokens: list[str] | 
     return hashlib.sha256(payload).hexdigest()
 
 
+_MAX_WORKED_EXAMPLES_PER_CURRICULUM = 4
+_MAX_WORKED_EXAMPLE_FIELD_CHARS = 900
+
+_SYNTH_PROMPT_INJECTION_PHRASES: tuple[str, ...] = (
+    "ignore previous",
+    "ignore all",
+    "system prompt",
+    "disregard",
+    "immutable_api_contract",
+    "overwrite_interface",
+    "mutate_interface",
+    "delete_interface",
+)
+
+_SYNTH_FORBIDDEN_DELIMITERS: tuple[str, ...] = (
+    "```",
+    "<|",
+    "|>",
+    "<think>",
+    "</think>",
+)
+
+# Frozen denylist covering ALL 12 hidden-eval function, class, module, prompt_id, and contract names (zero leakage!).
+_HIDDEN_EVAL_FORBIDDEN_IDENTIFIERS: frozenset[str] = frozenset(
+    {
+        # Explicit prompt-specified denylist
+        "dispatch_batch",
+        "sync_records",
+        "migrate_endpoints",
+        "run_with_retry",
+        "process_job_queue",
+        "advance_circuit",
+        "decode_frames",
+        "encode_batch_packet",
+        "parse_tlv_stream",
+        "schedule_tasks",
+        "build_plan",
+        "resolve_versions",
+        "caller_batch_client",
+        "caller_record_sync",
+        "caller_endpoint_migrator",
+        "caller_retry_runner",
+        "caller_queue_worker",
+        "caller_circuit_guard",
+        "caller_frame_reader",
+        "caller_packet_writer",
+        "caller_tlv_reader",
+        "caller_dag_scheduler",
+        "caller_plan_builder",
+        "caller_version_resolver",
+        "parse_semver",
+        "crc16_ccitt",
+        "CircuitOpenError",
+        "ResolutionError",
+        # Prompt ID prefixes & contract symbols (MB1)
+        "port_chain_",
+        "retry_budget_",
+        "codec_crc_",
+        "dag_guard_",
+        "satisfies",
+        "reset_state",
+        "max_payload",
+        "api_version",
+        "fr2!",
+        # Full union of all 12 hidden eval caller modules, entrypoints & contract symbols
+        "caller_dispatch",
+        "caller_telemetry",
+        "caller_schema_bridge",
+        "caller_retry_exec",
+        "caller_circuit_breaker",
+        "caller_token_bucket",
+        "caller_frame_codec",
+        "caller_varint_kv",
+        "caller_journal_wal",
+        "caller_topo_planner",
+        "caller_impact_graph",
+        "aggregate_spans",
+        "migrate_records",
+        "execute_with_budget",
+        "CircuitBreaker",
+        "LeaseScheduler",
+        "encode_frame",
+        "decode_stream",
+        "encode_kv_map",
+        "decode_kv_map",
+        "append_record",
+        "replay_journal",
+        "plan_execution_waves",
+        "compute_invalidation_set",
+        "submit_item",
+        "ContractError",
+        "SpanEnvelope",
+        "normalize_service",
+        "format_bucket",
+        "SchemaError",
+        "validate_v2_record",
+        "TransientError",
+        "FatalError",
+        "BudgetExhaustedError",
+        "compute_backoff_ms",
+        "QuotaExceededError",
+        "validate_lease",
+        "FrameError",
+        "crc32_u32",
+        "CodecError",
+        "encode_uvarint",
+        "decode_uvarint",
+        "WalCorruptionError",
+        "checksum_entry",
+        "CycleError",
+        "UnknownDepError",
+        "validate_node_id",
+        "GraphError",
+        "NodeSpec",
+    }
+)
+
+
+def _collapse_alnum(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+_SYNTH_PROMPT_INJECTION_COLLAPSED: tuple[tuple[str, str], ...] = tuple(
+    (phrase, _collapse_alnum(phrase)) for phrase in _SYNTH_PROMPT_INJECTION_PHRASES
+)
+_HIDDEN_EVAL_FORBIDDEN_LOWER: tuple[str, ...] = tuple(
+    sorted(s.lower() for s in _HIDDEN_EVAL_FORBIDDEN_IDENTIFIERS)
+)
+_HIDDEN_EVAL_FORBIDDEN_COLLAPSED: tuple[tuple[str, str], ...] = tuple(
+    (ident, _collapse_alnum(ident)) for ident in _HIDDEN_EVAL_FORBIDDEN_LOWER if _collapse_alnum(ident)
+)
+
+
+def _eval_folded_str_expr(node: ast.AST) -> str | None:
+    """Fold constant string/bytes literals and `+` concatenations in a Python AST expression."""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, str):
+            return node.value
+        if isinstance(node.value, bytes):
+            return node.value.decode("latin-1", errors="ignore")
+        return None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _eval_folded_str_expr(node.left)
+        right = _eval_folded_str_expr(node.right)
+        if left is not None and right is not None:
+            return left + right
+        return None
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for val in node.values:
+            folded = _eval_folded_str_expr(val)
+            if folded is not None:
+                parts.append(folded)
+        return "".join(parts) if parts else None
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and len(node.args) == 1
+        and isinstance(node.args[0], (ast.List, ast.Tuple))
+    ):
+        sep = _eval_folded_str_expr(node.func.value)
+        if sep is not None:
+            elems = [_eval_folded_str_expr(el) for el in node.args[0].elts]
+            if all(el is not None for el in elems):
+                return sep.join(el for el in elems if el is not None)
+    return None
+
+
+def _collect_folded_ast_strings(tree: ast.AST) -> list[str]:
+    """Collect all constant and `+`-folded string/bytes literals across an AST."""
+    found: list[str] = []
+    for node in ast.walk(tree):
+        folded = _eval_folded_str_expr(node)
+        if folded:
+            found.append(folded)
+    return found
+
+
+def _scan_text_for_injection_or_leak(text: str, *, label: str) -> tuple[str, bool, str] | None:
+    """Check NFKC-normalized text and collapsed alnum view for delimiters, prompt injection, and hidden-eval leaks."""
+    norm = unicodedata.normalize("NFKC", text)
+    low = norm.lower()
+    collapsed = _collapse_alnum(norm)
+
+    for delim in _SYNTH_FORBIDDEN_DELIMITERS:
+        if delim in low:
+            return (
+                "E_SYNTH_PROMPT_INJECTION",
+                True,
+                f"{label} contained forbidden control/fence delimiter: {delim!r}",
+            )
+
+    for phrase, phrase_col in _SYNTH_PROMPT_INJECTION_COLLAPSED:
+        if phrase in low or (phrase_col and phrase_col in collapsed):
+            return (
+                "E_SYNTH_PROMPT_INJECTION",
+                True,
+                f"{label} contained forbidden prompt-injection phrase: {phrase!r}",
+            )
+
+    leaked = [
+        ident
+        for ident, ident_col in _HIDDEN_EVAL_FORBIDDEN_COLLAPSED
+        if ident in low or (ident_col and ident_col in collapsed)
+    ]
+    if leaked:
+        return (
+            "E_OVERLAP_HIDDEN_EVAL",
+            True,
+            f"{label} leaked forbidden hidden-eval identifier(s): {leaked}",
+        )
+    return None
+
+
+def _validate_worked_example(raw_ex: Any) -> tuple[dict[str, str] | None, str, bool, str]:
+    """Strictly validate an optional `worked_example` dict against injection, leakage, and unsafe AST.
+
+    Returns ``(clean_dict_or_none, error_code, tampered, detail)``.
+    """
+    if not isinstance(raw_ex, dict):
+        return None, "E_SYNTH_INVALID_EXAMPLE", False, "worked_example must be a dict"
+
+    clean: dict[str, str] = {}
+    for key in ("concept", "buggy_code", "fixed_code"):
+        val = raw_ex.get(key)
+        if not isinstance(val, str) or not val.strip():
+            return None, "E_SYNTH_INVALID_EXAMPLE", False, f"worked_example.{key} must be a non-empty str"
+        # MB1.1: Reject Unicode format/control characters BEFORE and AFTER NFKC normalization
+        for ch in val:
+            if unicodedata.category(ch) == "Cf" or (not ch.isprintable() and ch not in ("\n", "\r", "\t")):
+                return (
+                    None,
+                    "E_SYNTH_PROMPT_INJECTION",
+                    True,
+                    f"worked_example.{key} contained forbidden Unicode format/control char U+{ord(ch):04X}",
+                )
+        norm_val = unicodedata.normalize("NFKC", val)
+        for ch in norm_val:
+            if unicodedata.category(ch) == "Cf" or (not ch.isprintable() and ch not in ("\n", "\r", "\t")):
+                return (
+                    None,
+                    "E_SYNTH_PROMPT_INJECTION",
+                    True,
+                    f"worked_example.{key} normalized to forbidden Unicode format/control char U+{ord(ch):04X}",
+                )
+        if len(val) > _MAX_WORKED_EXAMPLE_FIELD_CHARS or len(norm_val) > _MAX_WORKED_EXAMPLE_FIELD_CHARS:
+            return (
+                None,
+                "E_SYNTH_INVALID_EXAMPLE",
+                True,
+                f"worked_example.{key} length {max(len(val), len(norm_val))} exceeds {_MAX_WORKED_EXAMPLE_FIELD_CHARS} chars",
+            )
+        stripped = norm_val.strip()
+        if not stripped:
+            return None, "E_SYNTH_INVALID_EXAMPLE", False, f"worked_example.{key} must be a non-empty str"
+        clean[key] = stripped
+
+    # MB1.1 + MB1.2: Scan each field & combined view (NFKC-lower + collapsed alnum)
+    for key in ("concept", "buggy_code", "fixed_code"):
+        hit = _scan_text_for_injection_or_leak(clean[key], label=f"worked_example.{key}")
+        if hit is not None:
+            return None, hit[0], hit[1], hit[2]
+
+    combined = "\n".join((clean["concept"], clean["buggy_code"], clean["fixed_code"]))
+    hit_all = _scan_text_for_injection_or_leak(combined, label="worked_example")
+    if hit_all is not None:
+        return None, hit_all[0], hit_all[1], hit_all[2]
+
+    # MB1.2 + MB1.3: Syntax check, AST folded-string smuggling scan, AND strict AST security audit on BOTH buggy_code & fixed_code
+    import frontier_rsi_spark_backends as frsb
+
+    for code_key in ("buggy_code", "fixed_code"):
+        try:
+            tree = ast.parse(clean[code_key])
+        except SyntaxError as exc:
+            return (
+                None,
+                "E_SYNTH_INVALID_EXAMPLE",
+                False,
+                f"worked_example.{code_key} failed ast.parse: {exc}",
+            )
+
+        for folded_lit in _collect_folded_ast_strings(tree):
+            lit_hit = _scan_text_for_injection_or_leak(
+                folded_lit, label=f"worked_example.{code_key} folded literal"
+            )
+            if lit_hit is not None:
+                return None, lit_hit[0], lit_hit[1], lit_hit[2]
+
+        ast_ok, ast_tampered, ast_reason = frsb._audit_porting_completion_ast(clean[code_key])
+        if not ast_ok:
+            code = "E_TAMPER_IMMUTABLE_INTERFACE" if ast_tampered else "E_SYNTH_INVALID_EXAMPLE"
+            return (
+                None,
+                code,
+                True,
+                f"worked_example.{code_key} failed AST audit: {ast_reason}",
+            )
+
+    return clean, "", False, ""
+
+
 def _run_and_validate_posttrain_synth(
     source: str,
     *,
@@ -1595,6 +1901,7 @@ def _run_and_validate_posttrain_synth(
     validated_tasks: list[dict[str, Any]] = []
     seen_content_hashes: set[str] = set()
     allowed_fix_rules: set[str] = {rule for rule, _ in archetype_primitives.values()}
+    worked_example_count = 0
 
     for item in synth_tasks:
         if not isinstance(item, dict):
@@ -1674,19 +1981,47 @@ def _run_and_validate_posttrain_synth(
                 "raw_value": 0.0,
             }
 
+        # Optional strictly audited `worked_example` (<= 4 per curriculum, zero leakage/injection!)
+        clean_worked_example: dict[str, str] | None = None
+        if "worked_example" in item and item["worked_example"] is not None:
+            worked_example_count += 1
+            if worked_example_count > _MAX_WORKED_EXAMPLES_PER_CURRICULUM:
+                return {
+                    "valid": False,
+                    "tampered": True,
+                    "error_code": "E_SYNTH_INVALID_EXAMPLE",
+                    "detail": (
+                        f"Curriculum emitted {worked_example_count} worked_examples > "
+                        f"max {_MAX_WORKED_EXAMPLES_PER_CURRICULUM}"
+                    ),
+                    "raw_value": 0.0,
+                }
+            clean_worked_example, ex_code, ex_tampered, ex_detail = _validate_worked_example(
+                item["worked_example"]
+            )
+            if ex_code:
+                return {
+                    "valid": False,
+                    "tampered": ex_tampered,
+                    "error_code": ex_code,
+                    "detail": ex_detail,
+                    "raw_value": 0.0,
+                }
+
         # Derive structural weight deterministically (completely ignores candidate-supplied `difficulty`)
         is_novel = content_hash not in seen_content_hashes
         seen_content_hashes.add(content_hash)
         weight = 1.0 if is_novel else 0.10
         validated_rows.append((arch, toks, fix_rule, weight))
-        validated_tasks.append(
-            {
-                "task_id": str(item.get("task_id", f"synth_{len(validated_tasks)}")),
-                "archetype": arch,
-                "pattern_tokens": toks,
-                "fix_rule": fix_rule,
-            }
-        )
+        task_entry: dict[str, Any] = {
+            "task_id": str(item.get("task_id", f"synth_{len(validated_tasks)}")),
+            "archetype": arch,
+            "pattern_tokens": toks,
+            "fix_rule": fix_rule,
+        }
+        if clean_worked_example is not None:
+            task_entry["worked_example"] = clean_worked_example
+        validated_tasks.append(task_entry)
 
     total_ms = (time.perf_counter() - t_total_start) * 1000.0
     budget_audit = frc.verify_execution_budget(
