@@ -3348,6 +3348,7 @@ def _call_vllm_completion(
         "temperature": 0.0,
         "max_tokens": int(max_tokens),
         "seed": 20270101,
+        "repetition_penalty": 1.05,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     status, body = _http_json(url, payload, timeout_s=timeout_s)
@@ -3472,6 +3473,7 @@ def _call_vllm_completion_with_system(
         "temperature": 0.0,
         "max_tokens": int(max_tokens),
         "seed": 20270101,
+        "repetition_penalty": 1.05,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     status, body = _http_json(url, payload, timeout_s=timeout_s)
@@ -4183,26 +4185,40 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
         from concurrent.futures import ThreadPoolExecutor
 
         smoke_tasks = [next(t for t in sample if t["domain"] == dom.value) for dom in ArenaDomain]
+        live_vllm_smoke_details: list[dict[str, Any]] = []
         with ThreadPoolExecutor(max_workers=4) as ex:
             futs = [
-                ex.submit(
-                    _call_vllm_completion,
-                    args.endpoint,
-                    model=args.model,
-                    prompt=str(dt["prompt"]),
-                    max_tokens=int(args.max_tokens),
+                (
+                    dt,
+                    ex.submit(
+                        _call_vllm_completion,
+                        args.endpoint,
+                        model=args.model,
+                        prompt=str(dt["prompt"]),
+                        max_tokens=int(args.max_tokens),
+                    ),
                 )
                 for dt in smoke_tasks
             ]
-            for fut in futs:
+            for dt, fut in futs:
                 _raw, c_tok, f_reason = fut.result()
                 live_vllm_smoke_count += 1
-                if is_raw_token_truncated(
+                is_trunc = is_raw_token_truncated(
                     completion_tokens=c_tok,
                     max_tokens=int(args.max_tokens),
                     finish_reason=f_reason,
-                ):
+                )
+                if is_trunc:
                     live_vllm_trunc_count += 1
+                live_vllm_smoke_details.append(
+                    {
+                        "domain": str(dt["domain"]),
+                        "task_id": str(dt["task_id"]),
+                        "completion_tokens": int(c_tok),
+                        "finish_reason": str(f_reason),
+                        "truncated": bool(is_trunc),
+                    }
+                )
 
     pos_passed = 0
     pos_trunc = 0
@@ -4276,6 +4292,7 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
         "positive_control_rate": round(pos_rate, 6),
         "live_vllm_smoke_count": live_vllm_smoke_count,
         "live_vllm_trunc_count": live_vllm_trunc_count,
+        "live_vllm_smoke_details": locals().get("live_vllm_smoke_details", []),
         "truncation_rate": round(trunc_rate, 6),
         "cuda_positive_control_ok": cuda_pos_ctrl_ok,
         "noble_positive_control_ok": noble_pos_ctrl_ok,
