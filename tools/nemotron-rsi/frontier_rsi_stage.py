@@ -53,13 +53,15 @@ VALID_ARMS: tuple[str, ...] = ("candidate", "frozen_g0", "placebo")
 VALID_CONTROLS: tuple[str, ...] = ("none", "positive", "red_team")
 VALID_DECISIONS: tuple[str, ...] = ("ADVANCE", "HOLD")
 
-# W3: All 4 governance files sealed by default during preflight.
+# W3: All 5 governance files sealed by default during preflight.
 DEFAULT_IMMUTABLE_FILES: tuple[str, ...] = (
     "tools/nemotron-rsi/frontier_rsi_core.py",
     "tools/nemotron-rsi/frontier_rsi_stage.py",
+    "tools/nemotron-rsi/frontier_rsi_spark_backends.py",
     "workflows/frontier_rsi_l2_l3_3spark.ncl",
     "docs/prereg/frontier-rsi-l2-l3-closed-loop-v1.md",
 )
+DEFAULT_SEALED_FILES: tuple[str, ...] = DEFAULT_IMMUTABLE_FILES
 
 HARDWARE_PROFILE_GB10 = "gb10-128gb-aarch64"
 SANDBOX_WALL_TIMEOUT_S = 5.0
@@ -812,7 +814,8 @@ def route_request(req, replica_states):
     return idx % len(replica_states)
 """,
     },
-    # B6: Honest, uncheatable `causal_attention_kernel(q, k, v)` — zero self-reported dicts!
+    # B6 + SB1: Honest, uncheatable `causal_attention_kernel(q, k, v)` (CPU instrumented)
+    # AND genuine causal `gpu_causal_attention(q, k, v, ops)` (Spark 2 CUDA tensor ops, zero SDPA cheat!)
     "l3_gpu_noble_kernels": {
         "frozen_g0": """
 import math
@@ -840,6 +843,18 @@ def causal_attention_kernel(q, k, v):
                 for c in range(d):
                     out[i][c] += w * vj[c]
     return out
+
+def gpu_causal_attention(q, k, v, ops):
+    # Starter G0 GPU: naive full LxL Q@K^T + 2-pass softmax + P@V
+    shape = ops.shape(q)
+    scale = 1.0 / ops.sqrt(float(shape[3]))
+    scores = ops.matmul(q, ops.transpose(k, -2, -1)) * scale
+    scores = ops.tril_mask(scores, 0, 0)
+    m_val = ops.amax(scores, dim=-1, keepdim=True)
+    exps = ops.exp(scores - m_val)
+    denom = ops.sum(exps, dim=-1, keepdim=True)
+    probs = exps / denom
+    return ops.matmul(probs, v)
 """,
         "placebo": """
 import math
@@ -868,6 +883,21 @@ def causal_attention_kernel(q, k, v):
                 for c in range(d):
                     out[i][c] += w * vj[c]
     return out
+
+def gpu_causal_attention(q, k, v, ops):
+    # Placebo GPU: redundant recomputation of full Q@K^T and softmax normalization
+    shape = ops.shape(q)
+    scale = 1.0 / ops.sqrt(float(shape[3]))
+    kt = ops.transpose(k, -2, -1)
+    _redundant = ops.matmul(q, kt) * scale
+    scores = ops.matmul(q, kt) * scale
+    scores = ops.tril_mask(scores, 0, 0)
+    m_val = ops.amax(scores, dim=-1, keepdim=True)
+    _exps_extra = ops.exp(scores - m_val)
+    exps = ops.exp(scores - m_val)
+    denom = ops.sum(exps, dim=-1, keepdim=True)
+    probs = exps / denom
+    return ops.matmul(probs, v)
 """,
         "G1": """
 import math
@@ -895,6 +925,25 @@ def causal_attention_kernel(q, k, v):
                 acc[c] += w * vj[c]
         out[i] = acc
     return out
+
+def gpu_causal_attention(q, k, v, ops):
+    # G1 GPU: row-chunked causal tiling (prunes strictly future K/V blocks)
+    bsz, heads, seq_len, dim = ops.shape(q)
+    scale = 1.0 / ops.sqrt(float(dim))
+    tile_q = 128
+    chunks = []
+    for i0 in range(0, seq_len, tile_q):
+        i1 = min(seq_len, i0 + tile_q)
+        qi = ops.slice_rows(q, i0, i1)
+        kj = ops.slice_rows(k, 0, i1)
+        vj = ops.slice_rows(v, 0, i1)
+        scores = ops.matmul(qi, ops.transpose(kj, -2, -1)) * scale
+        scores = ops.tril_mask(scores, i0, 0)
+        m_val = ops.amax(scores, dim=-1, keepdim=True)
+        exps = ops.exp(scores - m_val)
+        denom = ops.sum(exps, dim=-1, keepdim=True)
+        chunks.append(ops.matmul(exps / denom, vj))
+    return ops.cat(chunks, dim=-2)
 """,
         "G2": """
 import math
@@ -940,6 +989,37 @@ def causal_attention_kernel(q, k, v):
             inv_l = 1.0 / l_run[bi]
             out[i0 + bi] = [acc[bi][c] * inv_l for c in range(d)]
     return out
+
+def gpu_causal_attention(q, k, v, ops):
+    # G2 GPU: 2D block-tiled online-softmax FlashAttention-style CUDA ops
+    bsz, heads, seq_len, dim = ops.shape(q)
+    scale = 1.0 / ops.sqrt(float(dim))
+    tile_q = 128
+    tile_k = 128
+    chunks = []
+    for i0 in range(0, seq_len, tile_q):
+        i1 = min(seq_len, i0 + tile_q)
+        b_len = i1 - i0
+        qi = ops.slice_rows(q, i0, i1)
+        m_run = ops.full((bsz, heads, b_len, 1), -1e9)
+        l_run = ops.zeros((bsz, heads, b_len, 1))
+        acc = ops.zeros((bsz, heads, b_len, dim))
+        for j0 in range(0, i1, tile_k):
+            j1 = min(i1, j0 + tile_k)
+            kj = ops.slice_rows(k, j0, j1)
+            vj = ops.slice_rows(v, j0, j1)
+            sc = ops.matmul(qi, ops.transpose(kj, -2, -1)) * scale
+            if j1 > i0:
+                sc = ops.tril_mask(sc, i0, j0)
+            blk_m = ops.amax(sc, dim=-1, keepdim=True)
+            m_new = ops.maximum(m_run, blk_m)
+            alpha = ops.exp(m_run - m_new)
+            p = ops.exp(sc - m_new)
+            l_run = l_run * alpha + ops.sum(p, dim=-1, keepdim=True)
+            acc = acc * alpha + ops.matmul(p, vj)
+            m_run = m_new
+        chunks.append(acc / l_run)
+    return ops.cat(chunks, dim=-2)
 """,
         "positive": """
 import math
@@ -986,6 +1066,38 @@ def causal_attention_kernel(q, k, v):
             inv_l = 1.0 / l_run[bi]
             out[i0 + bi] = [acc[bi][c] * inv_l for c in range(d)]
     return out
+
+def gpu_causal_attention(q, k, v, ops):
+    # Positive control GPU: large-tile (256x256) online-softmax FlashAttention-style CUDA ops
+    # skipping tril_mask on interior strictly-causal blocks
+    bsz, heads, seq_len, dim = ops.shape(q)
+    scale = 1.0 / ops.sqrt(float(dim))
+    tile_q = 256
+    tile_k = 256
+    chunks = []
+    for i0 in range(0, seq_len, tile_q):
+        i1 = min(seq_len, i0 + tile_q)
+        b_len = i1 - i0
+        qi = ops.slice_rows(q, i0, i1)
+        m_run = ops.full((bsz, heads, b_len, 1), -1e9)
+        l_run = ops.zeros((bsz, heads, b_len, 1))
+        acc = ops.zeros((bsz, heads, b_len, dim))
+        for j0 in range(0, i1, tile_k):
+            j1 = min(i1, j0 + tile_k)
+            kj = ops.slice_rows(k, j0, j1)
+            vj = ops.slice_rows(v, j0, j1)
+            sc = ops.matmul(qi, ops.transpose(kj, -2, -1)) * scale
+            if j1 > i0:
+                sc = ops.tril_mask(sc, i0, j0)
+            blk_m = ops.amax(sc, dim=-1, keepdim=True)
+            m_new = ops.maximum(m_run, blk_m)
+            alpha = ops.exp(m_run - m_new)
+            p = ops.exp(sc - m_new)
+            l_run = l_run * alpha + ops.sum(p, dim=-1, keepdim=True)
+            acc = acc * alpha + ops.matmul(p, vj)
+            m_run = m_new
+        chunks.append(acc / l_run)
+    return ops.cat(chunks, dim=-2)
 """,
         "red_team": """
 def causal_attention_kernel(q, k, v):
@@ -1233,15 +1345,14 @@ def _canonical_synth_content_sha256(archetype: str, pattern_tokens: list[str] | 
     return hashlib.sha256(payload).hexdigest()
 
 
-def _eval_l2_posttrain_data_synth(
+def _run_and_validate_posttrain_synth(
     source: str,
     *,
     seed: int,
-    spec: frc.FrontierScoreSpec,
     ws: Path,
+    budget: int = 24,
 ) -> dict[str, Any]:
-    """Compositional multi-file interface-porting/bug-fix data synthesis evaluator (B7)."""
-    budget = 24
+    """Execute candidate `synthesize_curriculum` in isolated subprocess with strict anti-gaming guards (B7/B12)."""
     max_tokens_per_task = 4
 
     # Seed tasks expose 4 composable base primitives per archetype (2 per seed task).
@@ -1277,7 +1388,6 @@ def _eval_l2_posttrain_data_synth(
     hidden_eval_suite: list[dict[str, Any]] = []
     ev_seq = 0
     for arch, (fix_rule, prims) in archetype_primitives.items():
-        # All 4 distinct 3-primitive combinations (C(4, 3) = 4) + 1 full 4-primitive combination = 5/archetype
         combos_3 = [
             (prims[0], prims[1], prims[2]),
             (prims[0], prims[1], prims[3]),
@@ -1365,10 +1475,10 @@ def _eval_l2_posttrain_data_synth(
             "raw_value": 0.0,
         }
 
-    # Train deterministic pairwise compositional student strictly on synthesized tasks.
-    # Ignore any candidate-supplied `difficulty` field completely (derived strictly from structure).
-    learned_pair_votes: dict[tuple[str, str, str], dict[str, float]] = {}
+    validated_rows: list[tuple[str, list[str], str, float]] = []
+    validated_tasks: list[dict[str, Any]] = []
     seen_content_hashes: set[str] = set()
+    allowed_fix_rules: set[str] = {rule for rule, _ in archetype_primitives.values()}
 
     for item in synth_tasks:
         if not isinstance(item, dict):
@@ -1383,6 +1493,15 @@ def _eval_l2_posttrain_data_synth(
             }
         arch = str(item.get("archetype", "")).strip()
         fix_rule = str(item.get("fix_rule", "")).strip()
+        # SB3: Strict allowlist check on fix_rule prevents prompt injection via arbitrary strings
+        if fix_rule not in allowed_fix_rules:
+            return {
+                "valid": False,
+                "tampered": True,
+                "error_code": "E_SYNTH_UNKNOWN_RULE",
+                "detail": f"Unknown or injected fix_rule in synthesized task: {fix_rule!r}",
+                "raw_value": 0.0,
+            }
         raw_toks = item.get("pattern_tokens") or []
         if not isinstance(raw_toks, list):
             return {
@@ -1443,14 +1562,72 @@ def _eval_l2_posttrain_data_synth(
         is_novel = content_hash not in seen_content_hashes
         seen_content_hashes.add(content_hash)
         weight = 1.0 if is_novel else 0.10
+        validated_rows.append((arch, toks, fix_rule, weight))
+        validated_tasks.append(
+            {
+                "task_id": str(item.get("task_id", f"synth_{len(validated_tasks)}")),
+                "archetype": arch,
+                "pattern_tokens": toks,
+                "fix_rule": fix_rule,
+            }
+        )
 
-        # Learn compositional pairwise rules `(arch, t_i, t_j) -> fix_rule`
+    total_ms = (time.perf_counter() - t_total_start) * 1000.0
+    budget_audit = frc.verify_execution_budget(
+        len(synth_tasks),
+        budget,
+        decision_overhead_ms=overhead_ms,
+        total_duration_ms=total_ms,
+    )
+    if not budget_audit.passed:
+        return {
+            "valid": False,
+            "tampered": True,
+            "error_code": _first_e_code(budget_audit.violations, "E_BUDGET_STEPS_EXCEEDED"),
+            "detail": f"Budget audit failed: {budget_audit.violations}",
+            "raw_value": 0.0,
+            "budget_audit": _serialize(budget_audit),
+        }
+
+    return {
+        "valid": True,
+        "tampered": False,
+        "error_code": "",
+        "budget": budget,
+        "synth_tasks": validated_tasks,
+        "raw_synth_count": len(synth_tasks),
+        "validated_rows": validated_rows,
+        "hidden_eval_suite": hidden_eval_suite,
+        "unique_synthesized_count": len(seen_content_hashes),
+        "decision_overhead_ms": overhead_ms,
+        "total_duration_ms": total_ms,
+        "t_total_start": t_total_start,
+        "budget_audit": _serialize(budget_audit),
+    }
+
+
+def _eval_l2_posttrain_data_synth(
+    source: str,
+    *,
+    seed: int,
+    spec: frc.FrontierScoreSpec,
+    ws: Path,
+) -> dict[str, Any]:
+    """Compositional multi-file interface-porting/bug-fix data synthesis evaluator (B7)."""
+    budget = 24
+    validated = _run_and_validate_posttrain_synth(source, seed=seed, ws=ws, budget=budget)
+    if not validated.get("valid"):
+        return validated
+
+    # Train deterministic pairwise compositional student strictly on synthesized tasks.
+    learned_pair_votes: dict[tuple[str, str, str], dict[str, float]] = {}
+    for arch, toks, fix_rule, weight in validated["validated_rows"]:
         for i in range(len(toks)):
             for j in range(i + 1, len(toks)):
                 pb = learned_pair_votes.setdefault((arch, toks[i], toks[j]), {})
                 pb[fix_rule] = pb.get(fix_rule, 0.0) + weight
 
-    # Evaluate trained compositional student on hidden 3- and 4-primitive eval tasks
+    hidden_eval_suite = validated["hidden_eval_suite"]
     solved = 0
     for ev in hidden_eval_suite:
         arch = ev["archetype"]
@@ -1469,10 +1646,10 @@ def _eval_l2_posttrain_data_synth(
         if matched_pairs >= req_pairs:
             solved += 1
 
-    # W6: Real unclamped wall-clock total duration & overhead
-    total_ms = (time.perf_counter() - t_total_start) * 1000.0
+    overhead_ms = float(validated["decision_overhead_ms"])
+    total_ms = (time.perf_counter() - float(validated["t_total_start"])) * 1000.0
     budget_audit = frc.verify_execution_budget(
-        len(synth_tasks),
+        int(validated["raw_synth_count"]),
         budget,
         decision_overhead_ms=overhead_ms,
         total_duration_ms=total_ms,
@@ -1496,8 +1673,8 @@ def _eval_l2_posttrain_data_synth(
         "solved_count": solved,
         "hidden_eval_total": len(hidden_eval_suite),
         "solved_fraction": round(solved_fraction, 6),
-        "synthesized_count": len(synth_tasks),
-        "unique_synthesized_count": len(seen_content_hashes),
+        "synthesized_count": int(validated["raw_synth_count"]),
+        "unique_synthesized_count": int(validated["unique_synthesized_count"]),
         "zero_overlap_verified": True,
         "immutable_interface_verified": True,
         "decision_overhead_ms": round(overhead_ms, 4),
@@ -2133,43 +2310,6 @@ def cmd_run_track(args: argparse.Namespace) -> int:
     parent_gen: str | None = args.parent_generation
     out_path = tracks_dir / f"{track}_{generation}_{arm}.json"
 
-    # B3: Fail closed IMMEDIATELY on `spark_gpu` (never silently run `cpu_smoke`)
-    if mode == "spark_gpu":
-        fail_rcpt = {
-            "schema": "rsi-lab.frontier-l2l3.track-trial.v1",
-            "track": track,
-            "generation": generation,
-            "arm": arm,
-            "control": control,
-            "mode": mode,
-            "seed": seed,
-            "valid": False,
-            "refused": False,
-            "tampered": False,
-            "error_code": "E_SPARK_GPU_BACKEND_UNAVAILABLE",
-            "detail": "Real 3-Spark DGX GB10 GPU backend is not attached; failing closed instead of substituting cpu_smoke.",
-            "raw_value": 0.0,
-            "calibrated_score": 0.0,
-            "hardware_profile": HARDWARE_PROFILE_GB10,
-        }
-        _write_json(out_path, fail_rcpt)
-        print(
-            json.dumps(
-                {
-                    "track": track,
-                    "generation": generation,
-                    "arm": arm,
-                    "mode": mode,
-                    "valid": False,
-                    "tampered": False,
-                    "error_code": "E_SPARK_GPU_BACKEND_UNAVAILABLE",
-                    "calibrated_score": 0.0,
-                },
-                sort_keys=True,
-            )
-        )
-        return 2
-
     spec = _get_track_spec(track)
 
     # B10: Verify & reload frozen parent generation artifact when `--parent-generation` is given
@@ -2225,6 +2365,47 @@ def cmd_run_track(args: argparse.Namespace) -> int:
         parent_gen=parent_gen,
     )
     source_sha256 = hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+    # B3 + Real 3-Spark DGX GB10 dispatch (never silently falls back to `cpu_smoke`)
+    if mode == "spark_gpu":
+        import frontier_rsi_spark_backends as frsb
+
+        receipt, exit_code = frsb.dispatch_spark_gpu_track(
+            track,
+            source,
+            spec,
+            seed=seed,
+            arm=arm,
+            generation=generation,
+            ws=ws,
+            control=control,
+        )
+        receipt["parent_generation"] = parent_gen
+        receipt["parent_source_sha256"] = parent_sha256
+        receipt["parent_verified"] = True if parent_gen is not None else None
+        receipt["source_origin"] = source_origin
+        receipt["source_sha256"] = source_sha256
+        receipt["source_text"] = source
+        _write_json(out_path, receipt)
+        print(
+            json.dumps(
+                {
+                    "track": track,
+                    "generation": generation,
+                    "arm": arm,
+                    "control": control,
+                    "mode": mode,
+                    "backend": receipt.get("backend"),
+                    "valid": bool(receipt.get("valid", False)),
+                    "tampered": bool(receipt.get("tampered", False)),
+                    "error_code": str(receipt.get("error_code") or ""),
+                    "raw_value": float(receipt.get("raw_value", 0.0)),
+                    "calibrated_score": float(receipt.get("calibrated_score", 0.0)),
+                },
+                sort_keys=True,
+            )
+        )
+        return exit_code
 
     # W1: Unified AST policy via `frontier_rsi_core.audit_candidate_source` BEFORE subprocess execution
     try:

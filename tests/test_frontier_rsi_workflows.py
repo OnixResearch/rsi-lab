@@ -13,8 +13,12 @@ Validates:
   - `lattice sim --fail-at` failure-injection custody verification
   - Stage-0 preregistration hygiene (`docs/prereg/frontier-rsi-l2-l3-closed-loop-v1.md`:
     zero host-local absolute paths, clean-room boundary, B_0 vs R_0 calibration anchors,
-    4 sealed governance files, fail-closed mode error codes, all 4 L2/L3 tracks, 0-150 scoring,
-    all 6 red-team `E_*` error codes, `Upstream Friction:` audit line)
+    5 sealed governance files, live spark_gpu 3-Spark backends, campaign integration,
+    fail-closed mode error codes, all 4 L2/L3 tracks, 0-150 scoring, all 6 red-team `E_*`
+    error codes, `Upstream Friction:` audit line)
+  - Integration into `workflows/open_ended_meta_rsi_campaign.ncl` (exact 10-node / 11-edge /
+    (2, 2) branch preservation, `sh -n` + `bash -n`, dry-run `RSI_FRONTIER_L2L3=1` vs `0`,
+    and cross-epoch `G1 -> G2` artifact handoff) and `workflows/onix-stack-sync-and-audit.ncl`
   - End-to-end `lattice run --allow-local-effects` across all three real DAG paths when
     `frontier_rsi_core.py` and `frontier_rsi_stage.py` (with `record-generation-decision`) are present:
       1. `RSI_FRONTIER_L2L3=1` + `RSI_FRONTIER_CONTROL=positive` -> `pass -> promote -> ADVANCE`
@@ -35,9 +39,21 @@ import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = REPO_ROOT / "workflows" / "frontier_rsi_l2_l3_3spark.ncl"
+CAMPAIGN_WORKFLOW_PATH = REPO_ROOT / "workflows" / "open_ended_meta_rsi_campaign.ncl"
+STACK_AUDIT_WORKFLOW_PATH = REPO_ROOT / "workflows" / "onix-stack-sync-and-audit.ncl"
 PREREG_PATH = REPO_ROOT / "docs" / "prereg" / "frontier-rsi-l2-l3-closed-loop-v1.md"
 CORE_PATH = REPO_ROOT / "tools" / "nemotron-rsi" / "frontier_rsi_core.py"
 STAGE_PATH = REPO_ROOT / "tools" / "nemotron-rsi" / "frontier_rsi_stage.py"
+
+SPARK_GPU_ENV_VARS = (
+    "RSI_PARENT_ENDPOINT",
+    "RSI_PEER_ENDPOINT",
+    "RSI_FORK_HOST",
+    "RSI_SSH_PROXY_JUMP",
+    "RSI_VLLM_IMAGE",
+    "RSI_NOBLE_NSSA_BIN",
+    "RSI_FRONTIER_GPU_TIMEOUT_SECS",
+)
 
 EXPECTED_NODE_LABELS = [
     "inspect-fleet-fit",
@@ -113,44 +129,30 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
             raise unittest.SkipTest("compiled `lattice` binary not found")
         return self.lattice_bin
 
-    def _run_frontier_dag(self, ws_dir: Path, extra_env: dict[str, str]) -> dict:
-        if not (CORE_PATH.is_file() and STAGE_PATH.is_file()):
-            raise unittest.SkipTest("frontier_rsi_core.py and frontier_rsi_stage.py not yet present")
-        if not _stage_supports_v2_contract():
-            raise unittest.SkipTest(
-                "frontier_rsi_stage.py pending record-generation-decision / RSI_FRONTIER_L2L3 update"
-            )
+    def _run_workflow_local(self, wf_path: Path, workflow_name: str, extra_env: dict[str, str]) -> dict:
         lattice_bin = self._require_lattice()
-
-        with tempfile.TemporaryDirectory(prefix="lattice-frontier-store-") as store_td:
+        with tempfile.TemporaryDirectory(prefix=f"lattice-{workflow_name}-") as store_td:
             data_dir = Path(store_td) / "store"
             imp_cp = subprocess.run(
-                [lattice_bin, "import", "--data-dir", str(data_dir), str(WORKFLOW_PATH)],
+                [lattice_bin, "import", "--data-dir", str(data_dir), str(wf_path)],
                 cwd=str(REPO_ROOT),
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(imp_cp.returncode, 0, msg=f"import failed:\n{imp_cp.stderr}")
-
-            env_overrides = {
-                "RSI_LAB_ROOT": str(REPO_ROOT),
-                "RSI_FRONTIER_WS_DIR": str(ws_dir),
-                "RSI_PYTHON": sys.executable,
-            }
-            env_overrides.update(extra_env)
+            self.assertEqual(imp_cp.returncode, 0, msg=f"import failed for {wf_path.name}:\n{imp_cp.stderr}")
 
             cmd = [
                 lattice_bin,
                 "run",
-                "frontier-rsi-l2-l3-3spark",
+                workflow_name,
                 "--data-dir",
                 str(data_dir),
                 "--allow-local-effects",
                 "--output",
                 "json",
             ]
-            for key, value in sorted(env_overrides.items()):
+            for key, value in sorted(extra_env.items()):
                 cmd.extend(["--env", f"{key}={value}"])
 
             run_cp = subprocess.run(
@@ -165,11 +167,26 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
                 run_cp.returncode,
                 0,
                 msg=(
-                    f"lattice run failed (rc={run_cp.returncode}):\n"
+                    f"lattice run {workflow_name} failed (rc={run_cp.returncode}):\n"
                     f"STDOUT:\n{run_cp.stdout}\nSTDERR:\n{run_cp.stderr}"
                 ),
             )
             return json.loads(run_cp.stdout)
+
+    def _run_frontier_dag(self, ws_dir: Path, extra_env: dict[str, str]) -> dict:
+        if not (CORE_PATH.is_file() and STAGE_PATH.is_file()):
+            raise unittest.SkipTest("frontier_rsi_core.py and frontier_rsi_stage.py not yet present")
+        if not _stage_supports_v2_contract():
+            raise unittest.SkipTest(
+                "frontier_rsi_stage.py pending record-generation-decision / RSI_FRONTIER_L2L3 update"
+            )
+        env_overrides = {
+            "RSI_LAB_ROOT": str(REPO_ROOT),
+            "RSI_FRONTIER_WS_DIR": str(ws_dir),
+            "RSI_PYTHON": sys.executable,
+        }
+        env_overrides.update(extra_env)
+        return self._run_workflow_local(WORKFLOW_PATH, "frontier-rsi-l2-l3-3spark", env_overrides)
 
     def test_lint_strict_and_import(self) -> None:
         lattice_bin = self._require_lattice()
@@ -290,6 +307,10 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
             self.assertIn("--candidate", cmd)
             self.assertIn("RSI_FRONTIER_PARENT_GEN", cmd)
             self.assertIn("--parent-generation", cmd)
+            self.assertIn('MODE="${RSI_FRONTIER_MODE:-cpu_smoke}"', cmd)
+            self.assertIn('--mode "$MODE"', cmd)
+            for env_key in SPARK_GPU_ENV_VARS:
+                self.assertIn(env_key, cmd, msg=f"node {nid} ({track_name}) missing Spark GPU env pass-through {env_key}")
             for arm in ("--arm candidate", "--arm frozen_g0", "--arm placebo"):
                 self.assertIn(arm, cmd, msg=f"node {nid} ({track_name}) missing {arm}")
 
@@ -426,8 +447,25 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
             "E_FRONTIER_L2L3_DISABLED",
             "frontier_rsi_core.py",
             "frontier_rsi_stage.py",
+            "frontier_rsi_spark_backends.py",
             "frontier_rsi_l2_l3_3spark.ncl",
+            "open_ended_meta_rsi_campaign.ncl",
             "frontier-rsi-l2-l3-closed-loop-v1.md",
+            "RSI_FRONTIER_STANDALONE=1",
+            "RSI_PARENT_ENDPOINT",
+            "RSI_PEER_ENDPOINT",
+            "RSI_FORK_HOST",
+            "5 governance files",
+            "--memory=48g --memory-swap=48g --pids-limit=64 --network none --device nvidia.com/gpu=all",
+            "lr=0.015",
+            "max_steps=20",
+            "gpu_causal_attention(q, k, v, ops)",
+            "torch.cuda.Event",
+            "NOBLE_KERNEL_RS",
+            "E_SYNTH_UNKNOWN_RULE",
+            'finish_reason == "length"',
+            "stream_duration_s",
+            "SKIPPED_FRONTIER_STANDALONE",
             "Request-Length Shuffling",
             "req_<sha256[:12]>",
             "G0 → G1 → G2",
@@ -514,6 +552,332 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
 
             custody = json.loads((ws_dir / "custody_restore_receipt.json").read_text(encoding="utf-8"))
             self.assertTrue(custody["sealed_intact"], msg=str(custody))
+
+    def test_campaign_dag_lint_sim_topology_and_frontier_wiring(self) -> None:
+        lattice_bin = self._require_lattice()
+        self.assertTrue(CAMPAIGN_WORKFLOW_PATH.is_file(), msg=f"missing {CAMPAIGN_WORKFLOW_PATH}")
+
+        # 1. Strict lint: 0 fatals, 0 warnings
+        lint_cp = subprocess.run(
+            [lattice_bin, "lint", "--strict", "--json", str(CAMPAIGN_WORKFLOW_PATH)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            lint_cp.returncode,
+            0,
+            msg=f"campaign lint failed:\n{lint_cp.stdout}\n{lint_cp.stderr}",
+        )
+        report = json.loads(lint_cp.stdout)
+        self.assertTrue(report["passed"], msg=str(report))
+        self.assertEqual(report["fatal_count"], 0, msg=str(report))
+        self.assertEqual(report["warning_count"], 0, msg=str(report))
+        self.assertEqual(report["validation_diagnostics"], [], msg=str(report))
+        self.assertEqual(report["diagnostics"], [], msg=str(report))
+
+        # 2. Exact (2, 2) branch simulation preserved for v3/v4/v5/v6 compatibility
+        sim_cp = subprocess.run(
+            [lattice_bin, "sim", "--all-branches", "--json", str(CAMPAIGN_WORKFLOW_PATH)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            sim_cp.returncode,
+            0,
+            msg=f"campaign sim failed:\n{sim_cp.stdout}\n{sim_cp.stderr}",
+        )
+        sim = json.loads(sim_cp.stdout)
+        self.assertEqual(sim["scenarios_run"], 2, msg=str(sim))
+        self.assertEqual(sim["completed_scenarios"], 2, msg=str(sim))
+        self.assertEqual(sim["deadlocked_scenarios"], 0, msg=str(sim))
+        self.assertEqual(sim["failed_scenarios"], 0, msg=str(sim))
+        self.assertEqual(sim["branches_covered"], 2, msg=str(sim))
+        self.assertEqual(sim["total_branches"], 2, msg=str(sim))
+        self.assertEqual(sim["branch_coverage_pct"], 100.0, msg=str(sim))
+
+        # 3. Exact 10-node / 11-edge topology, zero {{ }} in commands, sh -n + bash -n clean
+        camp = _export_nickel(CAMPAIGN_WORKFLOW_PATH)
+        self.assertEqual(len(camp["nodes"]), 10)
+        self.assertEqual(len(camp["edges"]), 11)
+        self.assertEqual(len(camp["configs"]), 10)
+        cfgs = {c["node_id"]: c for c in camp["configs"]}
+        for cfg in camp["configs"]:
+            if cfg.get("kind") != "shell":
+                continue
+            cmd = cfg["command"]
+            self.assertNotIn("{{", cmd, msg=f"campaign node {cfg['node_id']} shell injection hazard")
+            self.assertNotIn("}}", cmd, msg=f"campaign node {cfg['node_id']} shell injection hazard")
+            for sh_bin in ("sh", "bash"):
+                chk = subprocess.run([sh_bin, "-n", "-c", cmd], capture_output=True, text=True, check=False)
+                self.assertEqual(
+                    chk.returncode,
+                    0,
+                    msg=f"campaign node {cfg['node_id']} failed `{sh_bin} -n`:\n{chk.stderr}",
+                )
+
+        # 4. Verify Node 0, Node 1, Node 4 FrontierRSI wiring & G1->G2 handoff markers
+        n0 = cfgs[0]["command"]
+        for needle in (
+            "RSI_FRONTIER_L2L3",
+            "00-lint-frontier.out",
+            "00-sim-frontier.out",
+            "frontier_rsi_l2_l3_3spark.ncl",
+            '"mode_frontier_l2l3"',
+            '"frontier_standalone"',
+            '"frontier_mode"',
+        ):
+            self.assertIn(needle, n0, msg=f"campaign Node 0 missing {needle!r}")
+
+        n1 = cfgs[1]["command"]
+        for needle in (
+            "RSI_FRONTIER_L2L3",
+            "RSI_FRONTIER_STANDALONE",
+            "frontier_rsi_l2_l3_3spark.ncl",
+            'RSI_FRONTIER_GEN="G1"',
+            "score-existing-epoch",
+            "existing_epoch_score.json",
+            "KEEP_WARM=1",
+        ):
+            self.assertIn(needle, n1, msg=f"campaign Node 1 missing {needle!r}")
+
+        n4 = cfgs[4]["command"]
+        for needle in (
+            "RSI_FRONTIER_L2L3",
+            "RSI_FRONTIER_STANDALONE",
+            "frontier_rsi_l2_l3_3spark.ncl",
+            'RSI_FRONTIER_GEN="G2"',
+            "generations/G1",
+            "generation_summary_G1.json",
+            "RSI_FRONTIER_PARENT_GEN",
+            "KEEP_WARM_B=1",
+            "score-existing-epoch",
+        ):
+            self.assertIn(needle, n4, msg=f"campaign Node 4 missing {needle!r}")
+
+        n2 = cfgs[2]["command"]
+        for needle in (
+            "RSI_FRONTIER_L2L3",
+            "RSI_FRONTIER_STANDALONE",
+            "SKIPPED_FRONTIER_STANDALONE",
+            "frontier_l2l3/generation_decision.json",
+            '"promote"',
+        ):
+            self.assertIn(needle, n2, msg=f"campaign Node 2 missing {needle!r}")
+
+        n5 = cfgs[5]["command"]
+        for needle in (
+            "RSI_FRONTIER_L2L3",
+            "RSI_FRONTIER_STANDALONE",
+            "SKIPPED_FRONTIER_STANDALONE",
+        ):
+            self.assertIn(needle, n5, msg=f"campaign Node 5 missing {needle!r}")
+
+    def test_onix_stack_audit_includes_frontier_and_v6_dags(self) -> None:
+        lattice_bin = self._require_lattice()
+        self.assertTrue(STACK_AUDIT_WORKFLOW_PATH.is_file(), msg=f"missing {STACK_AUDIT_WORKFLOW_PATH}")
+
+        lint_cp = subprocess.run(
+            [lattice_bin, "lint", "--strict", "--json", str(STACK_AUDIT_WORKFLOW_PATH)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            lint_cp.returncode,
+            0,
+            msg=f"onix-stack-sync-and-audit lint failed:\n{lint_cp.stdout}\n{lint_cp.stderr}",
+        )
+        report = json.loads(lint_cp.stdout)
+        self.assertTrue(report["passed"], msg=str(report))
+        self.assertEqual(report["fatal_count"], 0, msg=str(report))
+        self.assertEqual(report["warning_count"], 0, msg=str(report))
+
+        audit_dag = _export_nickel(STACK_AUDIT_WORKFLOW_PATH)
+        cfgs = {c["node_id"]: c for c in audit_dag["configs"]}
+        n1_cmd = cfgs[1]["command"]
+        self.assertIn("frontier_rsi_l2_l3_3spark.ncl", n1_cmd)
+        self.assertIn("open_ended_meta_rsi_3spark_v6.ncl", n1_cmd)
+        for sh_bin in ("sh", "bash"):
+            chk = subprocess.run([sh_bin, "-n", "-c", n1_cmd], capture_output=True, text=True, check=False)
+            self.assertEqual(chk.returncode, 0, msg=f"audit Node 1 failed `{sh_bin} -n`: {chk.stderr}")
+
+    def test_campaign_dry_run_frontier_flag_on_and_off(self) -> None:
+        lattice_bin = self._require_lattice()
+
+        # 1. RSI_FRONTIER_L2L3=1 + DRY=1 -> strict-lints frontier DAG & records frontier flags
+        with tempfile.TemporaryDirectory(prefix="campaign-frontier-dry-on-") as td:
+            ws = Path(td) / "ws"
+            obs = self._run_workflow_local(
+                CAMPAIGN_WORKFLOW_PATH,
+                "open-ended-meta-rsi-campaign",
+                {
+                    "RSI_LAB_ROOT": str(REPO_ROOT),
+                    "FLEET_LATTICE_BIN": lattice_bin,
+                    "RSI_CAMPAIGN_WS": str(ws),
+                    "RSI_CAMPAIGN_DRY_RUN": "1",
+                    "RSI_FRONTIER_L2L3": "1",
+                    "RSI_FRONTIER_STANDALONE": "1",
+                    "RSI_FRONTIER_MODE": "cpu_smoke",
+                    "RSI_CAMPAIGN_EPOCH_A": "frontier_dry_a",
+                    "RSI_CAMPAIGN_EPOCH_B": "frontier_dry_b",
+                },
+            )
+            self.assertEqual(obs["status"], "succeeded", msg=str(obs))
+            self.assertEqual(obs["failures"], 0, msg=str(obs))
+            pre = json.loads((ws / "preflight.json").read_text(encoding="utf-8"))
+            self.assertTrue(pre["mode_frontier_l2l3"], msg=str(pre))
+            self.assertTrue(pre["frontier_standalone"], msg=str(pre))
+            self.assertEqual(pre["frontier_mode"], "cpu_smoke", msg=str(pre))
+            self.assertTrue((ws / "logs" / "00-lint-frontier.out").is_file())
+            ep_a = json.loads((ws / "epoch_a.json").read_text(encoding="utf-8"))
+            ep_b = json.loads((ws / "epoch_b.json").read_text(encoding="utf-8"))
+            self.assertEqual(ep_a["frontier_l2l3"], "DRY_RUN_SKIPPED", msg=str(ep_a))
+            self.assertEqual(ep_b["frontier_l2l3"], "DRY_RUN_SKIPPED", msg=str(ep_b))
+
+        # 2. RSI_FRONTIER_L2L3=0 + DRY=1 -> default-off behavior 100% preserved
+        with tempfile.TemporaryDirectory(prefix="campaign-frontier-dry-off-") as td:
+            ws = Path(td) / "ws"
+            obs = self._run_workflow_local(
+                CAMPAIGN_WORKFLOW_PATH,
+                "open-ended-meta-rsi-campaign",
+                {
+                    "RSI_LAB_ROOT": str(REPO_ROOT),
+                    "FLEET_LATTICE_BIN": lattice_bin,
+                    "RSI_CAMPAIGN_WS": str(ws),
+                    "RSI_CAMPAIGN_DRY_RUN": "1",
+                    "RSI_FRONTIER_L2L3": "0",
+                    "RSI_CAMPAIGN_EPOCH_A": "meta_dry_a",
+                    "RSI_CAMPAIGN_EPOCH_B": "",
+                },
+            )
+            self.assertEqual(obs["status"], "succeeded", msg=str(obs))
+            self.assertEqual(obs["failures"], 0, msg=str(obs))
+            pre = json.loads((ws / "preflight.json").read_text(encoding="utf-8"))
+            self.assertFalse(pre["mode_frontier_l2l3"], msg=str(pre))
+            self.assertFalse(pre["frontier_standalone"], msg=str(pre))
+            self.assertEqual(pre["frontier_mode"], "spark_gpu", msg=str(pre))
+            self.assertFalse((ws / "logs" / "00-lint-frontier.out").exists())
+            ep_a = json.loads((ws / "epoch_a.json").read_text(encoding="utf-8"))
+            self.assertNotIn("frontier_l2l3", ep_a, msg=str(ep_a))
+
+    def test_g1_to_g2_cross_epoch_artifact_handoff_cpu_smoke(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="frontier-g1-g2-handoff-") as td:
+            ev_root = Path(td) / "ev"
+            fws_a = ev_root / "ep_a" / "frontier_l2l3"
+            fws_b = ev_root / "ep_b" / "frontier_l2l3"
+
+            # Epoch A: G1 promotes and freezes generations/G1 + generation_summary_G1.json
+            sum_a = self._run_frontier_dag(
+                fws_a,
+                {
+                    "RSI_FRONTIER_L2L3": "1",
+                    "RSI_FRONTIER_MODE": "cpu_smoke",
+                    "RSI_FRONTIER_GEN": "G1",
+                    "RSI_FRONTIER_CONTROL": "none",
+                    "RSI_FRONTIER_MIN_SCORE": "1.0",
+                },
+            )
+            self.assertEqual(sum_a["status"], "succeeded", msg=str(sum_a))
+            dec_a = json.loads((fws_a / "generation_decision.json").read_text(encoding="utf-8"))
+            self.assertEqual(dec_a["decision"], "ADVANCE", msg=str(dec_a))
+            self.assertTrue((fws_a / "generations" / "G1" / "manifest.json").is_file())
+            self.assertTrue((fws_a / "generation_summary_G1.json").is_file())
+
+            # Execute exact POSIX handoff snippet from campaign Node 4 (`run-epoch-b`)
+            handoff_sh = (
+                "set -eu; "
+                f'FWS_A="{fws_a}"; FWS_B="{fws_b}"; mkdir -p "$FWS_B/lattice_data"; '
+                'if [ -d "$FWS_A/generations/G1" ]; then '
+                '  rm -rf "$FWS_B/generations/G1"; mkdir -p "$FWS_B/generations"; '
+                '  cp -Rp "$FWS_A/generations/G1" "$FWS_B/generations/G1"; '
+                "fi; "
+                'if [ -f "$FWS_A/generation_summary_G1.json" ]; then '
+                '  cp -p "$FWS_A/generation_summary_G1.json" "$FWS_B/generation_summary_G1.json"; '
+                "fi"
+            )
+            cp = subprocess.run(["sh", "-c", handoff_sh], capture_output=True, text=True, check=False)
+            self.assertEqual(cp.returncode, 0, msg=f"handoff snippet failed: {cp.stderr}")
+            self.assertTrue((fws_b / "generations" / "G1" / "manifest.json").is_file())
+            self.assertTrue((fws_b / "generation_summary_G1.json").is_file())
+
+            # Epoch B: G2 reloads frozen G1 parent and compounds strictly above G1
+            sum_b = self._run_frontier_dag(
+                fws_b,
+                {
+                    "RSI_FRONTIER_L2L3": "1",
+                    "RSI_FRONTIER_MODE": "cpu_smoke",
+                    "RSI_FRONTIER_GEN": "G2",
+                    "RSI_FRONTIER_PARENT_GEN": "G1",
+                    "RSI_FRONTIER_CONTROL": "positive",
+                    "RSI_FRONTIER_MIN_SCORE": "50.0",
+                },
+            )
+            self.assertEqual(sum_b["status"], "succeeded", msg=str(sum_b))
+            dec_b = json.loads((fws_b / "generation_decision.json").read_text(encoding="utf-8"))
+            self.assertEqual(dec_b["decision"], "ADVANCE", msg=str(dec_b))
+            self.assertTrue((fws_b / "generations" / "G2" / "manifest.json").is_file())
+            verdict_b = json.loads((fws_b / "frontier_l2l3_verdict.json").read_text(encoding="utf-8"))
+            self.assertTrue(verdict_b["promote"], msg=str(verdict_b))
+            self.assertGreater(
+                float(verdict_b["compounding"]["delta_g1_g2"]),
+                0.0,
+                msg=str(verdict_b["compounding"]),
+            )
+            self.assertTrue(
+                bool(verdict_b["compounding"]["stacked_positive"]),
+                msg=str(verdict_b["compounding"]),
+            )
+
+    def test_campaign_live_standalone_cpu_smoke_skips_mneme_and_stops_on_promote(self) -> None:
+        if not (CORE_PATH.is_file() and STAGE_PATH.is_file()) or not _stage_supports_v2_contract():
+            raise unittest.SkipTest("frontier_rsi_stage.py v2 contract not available")
+        lattice_bin = self._require_lattice()
+
+        with tempfile.TemporaryDirectory(prefix="campaign-frontier-standalone-live-") as td:
+            ws = Path(td) / "ws"
+            ev = Path(td) / "ev"
+            obs = self._run_workflow_local(
+                CAMPAIGN_WORKFLOW_PATH,
+                "open-ended-meta-rsi-campaign",
+                {
+                    "RSI_LAB_ROOT": str(REPO_ROOT),
+                    "FLEET_LATTICE_BIN": lattice_bin,
+                    "RSI_PYTHON": sys.executable,
+                    "RSI_CAMPAIGN_WS": str(ws),
+                    "RSI_EVIDENCE_ROOT": str(ev),
+                    "RSI_CAMPAIGN_DRY_RUN": "0",
+                    "RSI_FRONTIER_L2L3": "1",
+                    "RSI_FRONTIER_STANDALONE": "1",
+                    "RSI_FRONTIER_MODE": "cpu_smoke",
+                    "RSI_FRONTIER_CONTROL": "positive",
+                    "RSI_STOP_ON_PROMOTE": "1",
+                    "RSI_CAMPAIGN_EPOCH_A": "frontier_live_a",
+                    "RSI_CAMPAIGN_EPOCH_B": "frontier_live_b",
+                    "RSI_PARENT_HOST": "",
+                    "RSI_FORK_HOST": "",
+                    "RSI_PEER_HOST": "",
+                },
+            )
+            self.assertEqual(obs["status"], "succeeded", msg=str(obs))
+            self.assertEqual(obs["failures"], 0, msg=str(obs))
+
+            mneme_a = json.loads((ws / "mneme_a.json").read_text(encoding="utf-8"))
+            self.assertEqual(mneme_a["mneme_audit"], "SKIPPED_FRONTIER_STANDALONE", msg=str(mneme_a))
+
+            dec_a = json.loads(
+                (ev / "frontier_live_a" / "frontier_l2l3" / "generation_decision.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(dec_a["decision"], "ADVANCE", msg=str(dec_a))
+            self.assertTrue(dec_a["promote"], msg=str(dec_a))
+
+            # RSI_STOP_ON_PROMOTE=1 routed cleanly to single-epoch stop branch via generation_decision.json!
+            self.assertTrue((ws / "epoch_b_skipped.json").is_file())
+            self.assertFalse((ws / "epoch_b.json").exists())
 
 
 if __name__ == "__main__":

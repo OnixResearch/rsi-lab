@@ -20,7 +20,7 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
     name = "onix-stack-sync-and-audit",
     description = "Parallel Lattice DAG verifying OnixResearch stack binary provenance, strict Lattice workflow linting, Cairn + Mneme architectural consistency, and core RSI unit invariants.",
     created = "2026-12-30T04:45:00Z",
-    modified = "2026-12-30T04:45:00Z",
+    modified = "2027-01-01T00:30:00Z",
   },
   nodes = [
     L.shell_node 0 "init-stack-audit" 0 0 1,
@@ -59,7 +59,9 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
       ++ "COUNT=0; "
       ++ "for wf in "
       ++ "  \"$ROOT/workflows/open_ended_meta_rsi_3spark.ncl\" "
+      ++ "  \"$ROOT/workflows/open_ended_meta_rsi_3spark_v6.ncl\" "
       ++ "  \"$ROOT/workflows/open_ended_meta_rsi_campaign.ncl\" "
+      ++ "  \"$ROOT/workflows/frontier_rsi_l2_l3_3spark.ncl\" "
       ++ "  \"$ROOT/workflows/mneme-epistemic-audit.ncl\" "
       ++ "  \"$ROOT/workflows/mneme-wave-verify.ncl\" "
       ++ "  \"$ROOT/workflows/fleet-self-improve-rsi.ncl\" "

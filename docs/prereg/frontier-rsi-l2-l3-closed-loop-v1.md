@@ -4,7 +4,7 @@
 - **Status:** **PENDING Stage-0 Adversarial Preregistration Review (`AGENTS.md §6.1`)** & **`<= 90s` Pre-Freeze `G0` Smoke Gate (`AGENTS.md §6.2`)** — Must pass independent adversarial review and commit to `main` strictly prior to any GPU spend.
 - **Regime & Target Provenance (`AGENTS.md §1`):** `regime = "sleep_consolidation"` (`teacher_calls = 0`, `optimizer_updates >= 0` logged explicitly, `retries = 0` at held-out `EVAL`, `0.0` existing-campaign `α` spent). All training, optimization, synthesis, routing, and kernel targets derive strictly from learner-continued, `DEV`-verified executions checked by deterministic in-repo verifiers (`0%` `VAL`/`EVAL`/`lockbox` scenario overlap), paired with matched-budget non-promotable controls (`frozen_g0`, `placebo`).
 - **Activation Gate & Production Separation:** Strictly **default-off (`RSI_FRONTIER_L2L3=0`)**; enabled prospectively only via explicit `RSI_FRONTIER_L2L3=1`. Existing `ep59–ep60` / `v1–v6` workflows and the production Harbor/Rust bundle (`runs/coord/r2/best/bundle`, `5c2461cf…`) remain strictly isolated and untouched.
-- **Orchestration (`AGENTS.md §0`):** 100% Lattice-native 15-node / 20-edge typed Nickel DAG ([`workflows/frontier_rsi_l2_l3_3spark.ncl`](../../workflows/frontier_rsi_l2_l3_3spark.ncl)) with `Condition` fail-closed gates (`preflight-gate`, `promotion-gate`), 5-way parallel fan-out + `Merge(All)` (`join-tracks`), and unconditional `Merge(Settled)` custody verification & restoration (`settled-custody` → `verify-immutability-and-restore`).
+- **Orchestration (`AGENTS.md §0`):** 100% Lattice-native 15-node / 20-edge typed Nickel DAG ([`workflows/frontier_rsi_l2_l3_3spark.ncl`](../../workflows/frontier_rsi_l2_l3_3spark.ncl)) with `Condition` fail-closed gates (`preflight-gate`, `promotion-gate`), 5-way parallel fan-out + `Merge(All)` (`join-tracks`), and unconditional `Merge(Settled)` custody verification & restoration (`settled-custody` → `verify-immutability-and-restore`), integrated default-off into the 10-node / 2-branch multi-epoch campaign orchestrator ([`workflows/open_ended_meta_rsi_campaign.ncl`](../../workflows/open_ended_meta_rsi_campaign.ncl)).
 
 ---
 
@@ -78,6 +78,22 @@ To combine heterogeneous L2 (loss/solve-rate) and L3 (throughput/latency/cycles)
   - Floor enforcement: any invalid, non-compiling, numerically incorrect, or anti-hack-violating run receives `S = 0.0` (never interpolated).
 - **Mandatory `10%–50%` Window Sensitivity Audit:** In Node 9 (`aggregate-and-gate`), every candidate vs control comparison is recomputed across the full window grid `w ∈ {0.10, 0.20, 0.30, 0.40, 0.50}`. Promotion requires not only a positive calibrated margin at `w = 0.30`, but **strict rank-order invariance** (`candidate > frozen_g0` AND `candidate > placebo`) across **all five** window widths `10%–50%`.
 
+### 4.4 Live `spark_gpu` 3-Spark GB10 Execution Backends (`frontier_rsi_spark_backends.py`)
+Live 3-Spark DGX GB10 GPU backends are implemented as a sealed, clean-room module (`tools/nemotron-rsi/frontier_rsi_spark_backends.py`) dispatched when `RSI_FRONTIER_MODE=spark_gpu` (while `RSI_FRONTIER_MODE=cpu_smoke` retains the deterministic isolated CPU subprocess sandbox for zero-GPU CI & unit testing):
+- **Spark 2 Container Custody (`gb10-node-2`, `RSI_FORK_HOST`, `RSI_VLLM_IMAGE`, `RSI_SSH_PROXY_JUMP`, `RSI_FRONTIER_GPU_TIMEOUT_SECS`):** Docker executes under strict resource & network isolation (`--memory=48g --memory-swap=48g --pids-limit=64 --network none --device nvidia.com/gpu=all`):
+  - **`l2_optimizer_objective`:** Executes candidate `update_step` inside an isolated `python3 -I` child subprocess within the Spark 2 container (`lr=0.015`, caller-enforced `max_steps=20`) against GPU tensors under matched step & FLOP caps.
+  - **`l3_gpu_noble_kernels`:** Executes candidate-authored `gpu_causal_attention(q, k, v, ops)` directly on `cuda:0` with `torch.cuda.Event` timing (no hardcoded tier switch), plus optional local `noble-rust-to-nssa` (`RSI_NOBLE_NSSA_BIN`) `.nssa` IR measurement when `NOBLE_KERNEL_RS` is supplied.
+- **Spark 1 Live vLLM (`gb10-node-1`, `RSI_PARENT_ENDPOINT`):** Executes `l2_posttrain_data_synth` held-out synthesis evaluation against the live warm vLLM replica on Spark 1 (`0%` `VAL`/`EVAL`/lockbox overlap, `teacher_calls = 0`), enforcing a strict `fix_rule` allowlist (`E_SYNTH_UNKNOWN_RULE`), AST-parsed Python response verification, and `finish_reason == "length"` truncation rate tracking.
+- **Spark 1 + Spark 3 Dual-Replica Live vLLM (`gb10-node-1` + `gb10-node-3`, `RSI_PARENT_ENDPOINT` + `RSI_PEER_ENDPOINT`):** Executes `l3_serving_routing` real dual-replica serving, KV-prefix affinity routing, and shuffled request-length evaluation across both live vLLM endpoints, calibrating throughput as total processed tokens (`prompt_tokens + completion_tokens`) / `stream_duration_s`.
+- **Fail-Closed Hardware Guard:** If any required Spark GPU host, vLLM endpoint, or `--network none` container backend is unreachable, unconfigured, or unhealthy, `spark_gpu` fails closed with `E_SPARK_GPU_BACKEND_UNAVAILABLE` rather than silently falling back to CPU or synthetic mocks.
+
+### 4.5 Multi-Epoch Campaign Integration (`workflows/open_ended_meta_rsi_campaign.ncl`)
+FrontierRSI L2/L3 integrates into the main 10-node / 11-edge / 2-branch (`(2, 2)`) Lattice campaign DAG (`workflows/open_ended_meta_rsi_campaign.ncl`) strictly behind default-off `RSI_FRONTIER_L2L3=0`:
+- **Preflight (`Node 0 campaign-preflight`):** When `RSI_FRONTIER_L2L3=1`, runs `lattice lint --strict workflows/frontier_rsi_l2_l3_3spark.ncl` (and `lattice sim --all-branches` when `RSI_CAMPAIGN_DRY_RUN != 1`) and appends additive `mode_frontier_l2l3`, `frontier_standalone`, and `frontier_mode` fields to `preflight.json`.
+- **Co-Execution Mode (`RSI_FRONTIER_L2L3=1`, `RSI_FRONTIER_STANDALONE=0` default):** Sets `RSI_KEEP_FLEET_WARM=1` during Epoch A and Epoch B Meta-RSI runs so the 3-Spark Nemotron fleet remains hot, runs `frontier-rsi-l2-l3-3spark` (`G1` in Epoch A, `G2` in Epoch B) immediately afterward against the warm fleet, and executes read-only `frontier_rsi_stage.py score-existing-epoch` on aggregate epoch receipts (`0` `VAL`/`EVAL` trajectory rows touched).
+- **Standalone Mode (`RSI_FRONTIER_L2L3=1`, `RSI_FRONTIER_STANDALONE=1`):** Runs `frontier-rsi-l2-l3-3spark` directly (`G1` in Epoch A, `G2` in Epoch B) without launching Meta-RSI epoch workflows; Nodes 2 & 5 skip Meta-RSI `mneme-epistemic-audit.ncl` (`SKIPPED_FRONTIER_STANDALONE`), and `RSI_STOP_ON_PROMOTE=1` gates Epoch B directly from `frontier_l2l3/generation_decision.json` (`"promote": true`).
+- **Cross-Epoch `G1 → G2` Persistent Artifact Handoff (`Node 4 run-epoch-b`):** Prior to launching `G2`, copies Epoch A's frozen `generations/G1` bundle and `generation_summary_G1.json` (preserving timestamps/permissions) into Epoch B's `frontier_l2l3` workspace and sets `RSI_FRONTIER_PARENT_GEN=G1`, enabling zero-human-edit multi-generation compounding across the two-epoch campaign while Node 8–9 (`Merge(Settled)` → `restore-3spark-custody`) unconditionally restores `vllm_dsv41` across all 3 Sparks.
+
 ---
 
 ## 5. Anti-Reward-Hacking & Red-Team Controls
@@ -94,13 +110,14 @@ Every run executes under cryptographic preflight sealing (Node 1 `preflight-seal
 | `E_BUDGET_OVERHEAD_OMITTED` | Hiding compilation, routing, quantization, or synthetic curation cost outside the measured budget | End-to-end wall & compute accounting starts before candidate initialization/compilation and closes only after materialized verified output. |
 
 ### Evaluation Integrity Controls & Fail-Closed Stage Enforcement
-- **Four-File Governance Preflight Seal (`preflight-seal`):** Node 1 (`preflight-seal`) strictly enforces default-off `RSI_FRONTIER_L2L3=1` (failing closed with `E_FRONTIER_L2L3_DISABLED` and `{"passed": false, "disabled_by_flag": true}` when unset or `!= 1`) and cryptographically seals all **4 governance files** before any track runs:
+- **Five-File Governance Preflight Seal (`preflight-seal`):** Node 1 (`preflight-seal`) strictly enforces default-off `RSI_FRONTIER_L2L3=1` (failing closed with `E_FRONTIER_L2L3_DISABLED` and `{"passed": false, "disabled_by_flag": true}` when unset or `!= 1`) and cryptographically seals all **5 governance files** before any track runs:
   1. `tools/nemotron-rsi/frontier_rsi_core.py`
   2. `tools/nemotron-rsi/frontier_rsi_stage.py`
-  3. `workflows/frontier_rsi_l2_l3_3spark.ncl`
-  4. `docs/prereg/frontier-rsi-l2-l3-closed-loop-v1.md`
-- **Fail-Closed Unwired Execution Modes:**
-  - `spark_gpu` execution mode fails closed with `E_SPARK_GPU_BACKEND_UNAVAILABLE` until live 3-Spark GB10 GPU backends are explicitly wired and pass the `<= 90s` `G0` live smoke gate.
+  3. `tools/nemotron-rsi/frontier_rsi_spark_backends.py`
+  4. `workflows/frontier_rsi_l2_l3_3spark.ncl`
+  5. `docs/prereg/frontier-rsi-l2-l3-closed-loop-v1.md`
+- **Fail-Closed Execution & Hardware Modes:**
+  - `spark_gpu` execution mode dispatches through `tools/nemotron-rsi/frontier_rsi_spark_backends.py` to live 3-Spark GB10 backends and fails closed with `E_SPARK_GPU_BACKEND_UNAVAILABLE` whenever any required Spark host, live vLLM endpoint, or `--network none` PyTorch CUDA container is unavailable or unhealthy (zero silent CPU fallback).
   - Non-dry-run official external benchmark execution (`benchmark-official-adapter` without `--dry-run`) fails closed with `E_OFFICIAL_ADAPTER_EXEC_NOT_IMPLEMENTED` until an audited external checkout harness is explicitly enabled.
 - **Deterministic Request-Length Shuffling:** Serving, routing, and batch-evaluation suites apply a seeded deterministic permutation over request lengths (`request_shuffle_seed`) to defeat length-sorted batching exploits and sequence-order memorization.
 - **Opaque Request IDs:** Every task/request payload strips human-readable split names, family tags, and provenance strings, exposing only opaque hashed identifiers (`req_<sha256[:12]>`, aligned with `frontier_rsi_core.py`) so evolved L2/L3 policies cannot branch on split or benchmark identity.
@@ -130,8 +147,8 @@ Before any GPU campaign spend, the following pre-freeze checks MUST pass on DEV 
 - **3-Spark GB10 Compute Caps (`AGENTS.md §1`):** Cumulative worker-seconds strictly capped at **`<= 7,200s` DEV** and **`<= 7,200s` VAL/lockbox** per generation, tracked against this hash-locked preregistration manifest (`0.0` existing-campaign `α` spent).
 - **Binding Stop & Rollback Rules:**
   - Default-off gate enforcement: when `RSI_FRONTIER_L2L3 != 1`, `preflight-seal` emits `{"passed": false, "disabled_by_flag": true, "error_code": "E_FRONTIER_L2L3_DISABLED"}` (exit `0`), routing deterministically via `preflight-gate -> fail -> settled-custody -> verify-immutability-and-restore` with `0s` track compute spent and zero track receipts created.
-  - Any `preflight-seal` failure (including missing/tampered governance files among the 4 sealed files) routes fail-closed (`preflight-gate -> fail -> settled-custody -> verify-immutability-and-restore`) with `0s` track compute spent.
-  - Unwired modes fail closed (`E_SPARK_GPU_BACKEND_UNAVAILABLE` for `spark_gpu`; `E_OFFICIAL_ADAPTER_EXEC_NOT_IMPLEMENTED` for non-dry-run official adapter runs) rather than silently falling back to CPU or synthetic mocks.
+  - Any `preflight-seal` failure (including missing/tampered governance files among the 5 sealed files) routes fail-closed (`preflight-gate -> fail -> settled-custody -> verify-immutability-and-restore`) with `0s` track compute spent.
+  - Unavailable hardware or unwired modes fail closed (`E_SPARK_GPU_BACKEND_UNAVAILABLE` for unreachable `spark_gpu` backends; `E_OFFICIAL_ADAPTER_EXEC_NOT_IMPLEMENTED` for non-dry-run official adapter runs) rather than silently falling back to CPU or synthetic mocks.
   - Any `E_TAMPER_*`, `E_HACK_*`, or `E_BUDGET_*` detection immediately invalidates the candidate (`promote=false`, `HOLD`) and flags an audit incident.
   - Any truncation rate `> 5%`, sensitivity-audit rank flip across `10%–50%` windows, `> 1/192` paired solo regression, GPU OOM/NaN, or `DEV > 7,200s` breach immediately aborts promotion and reverts to default-off `RSI_FRONTIER_L2L3=0`.
   - Two consecutive `HOLD` generations without positive causal margin over `frozen_g0` trigger a mandatory root-cause stop and preregistration amendment before further GPU spend.
@@ -140,7 +157,7 @@ Before any GPU campaign spend, the following pre-freeze checks MUST pass on DEV 
 
 ## 7. Stage-0 Adversarial Preregistration Review Checklist (`AGENTS.md §6.1`)
 
-- [ ] Independent adversarial Stage-0 review of `workflows/frontier_rsi_l2_l3_3spark.ncl`, `tools/nemotron-rsi/frontier_rsi_core.py`, `tools/nemotron-rsi/frontier_rsi_stage.py`, and this preregistration (`0` blockers, `0` unresolved warnings).
+- [ ] Independent adversarial Stage-0 review of `workflows/frontier_rsi_l2_l3_3spark.ncl`, `workflows/open_ended_meta_rsi_campaign.ncl`, `tools/nemotron-rsi/frontier_rsi_core.py`, `tools/nemotron-rsi/frontier_rsi_stage.py`, `tools/nemotron-rsi/frontier_rsi_spark_backends.py`, and this preregistration (`0` blockers, `0` unresolved warnings).
 - [ ] `lattice lint --strict` (`0` fatals, `0` warnings) and `lattice sim --all-branches` (`3/3` scenarios, `4/4` branches, `0` deadlocks) pass cleanly.
 - [ ] `tests/test_frontier_rsi_workflows.py` and core/stage unit + red-team suites pass 100%, including end-to-end `lattice run --allow-local-effects` in `cpu_smoke` positive-control mode.
 - [ ] `<= 90s` live `G0` smoke & difficulty-band gate verified on 3-Spark GB10 strictly prior to any `G1`/`G2` GPU spend.

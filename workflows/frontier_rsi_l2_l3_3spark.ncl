@@ -6,7 +6,7 @@
 # `RSI_FRONTIER_L2L3=1`, `0.0` existing-campaign alpha spent, production bundle untouched):
 #
 #   0. inspect-fleet-fit            : Assess 3x DGX Spark GB10 hardware fit & initialize workspace logs
-#   1. preflight-seal               : Enforce RSI_FRONTIER_L2L3=1 & seal 4 governance files (JSON stdout)
+#   1. preflight-seal               : Enforce RSI_FRONTIER_L2L3=1 & seal 5 governance files (JSON stdout)
 #   2. preflight-gate               : Condition (`json_eq:/passed=true` -> `pass` | `else` -> `fail`)
 #   3. track-l2-optimizer           : Track 1 — L2 optimizer/objective evolution (candidate, frozen_g0, placebo)
 #   4. track-l2-posttrain-data      : Track 2 — L2 post-training data synthesis (candidate, frozen_g0, placebo)
@@ -20,6 +20,11 @@
 #  12. record-generation-hold       : Atomically persist HOLD decision receipt
 #  13. settled-custody              : Merge(Settled) unconditional custody join across all terminal paths
 #  14. verify-immutability-and-restore : Verify immutable hash seal & restore fleet custody unconditionally
+#
+# Execution modes (`RSI_FRONTIER_MODE`): `cpu_smoke` (default isolated CPU sandbox) or `spark_gpu`
+# (live 3-Spark DGX GB10 backends). Nodes 3-6 preserve & export live 3-Spark environment variables
+# when set: `RSI_PARENT_ENDPOINT`, `RSI_PEER_ENDPOINT`, `RSI_FORK_HOST`, `RSI_SSH_PROXY_JUMP`,
+# `RSI_VLLM_IMAGE`, `RSI_NOBLE_NSSA_BIN`, and `RSI_FRONTIER_GPU_TIMEOUT_SECS`.
 
 let L = import "./lib/rsi_lattice.ncl" in
 let py_init = "PY=\"${RSI_PYTHON:-python3}\"; " in
@@ -31,6 +36,13 @@ let cmd_run_track = fun track_name log_stem =>
   ++ "MODE=\"${RSI_FRONTIER_MODE:-cpu_smoke}\"; "
   ++ "GEN=\"${RSI_FRONTIER_GEN:-G1}\"; "
   ++ "CTRL=\"${RSI_FRONTIER_CONTROL:-none}\"; "
+  ++ "if [ -n \"${RSI_PARENT_ENDPOINT:-}\" ]; then export RSI_PARENT_ENDPOINT; fi; "
+  ++ "if [ -n \"${RSI_PEER_ENDPOINT:-}\" ]; then export RSI_PEER_ENDPOINT; fi; "
+  ++ "if [ -n \"${RSI_FORK_HOST:-}\" ]; then export RSI_FORK_HOST; fi; "
+  ++ "if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then export RSI_SSH_PROXY_JUMP; fi; "
+  ++ "if [ -n \"${RSI_VLLM_IMAGE:-}\" ]; then export RSI_VLLM_IMAGE; fi; "
+  ++ "if [ -n \"${RSI_NOBLE_NSSA_BIN:-}\" ]; then export RSI_NOBLE_NSSA_BIN; fi; "
+  ++ "if [ -n \"${RSI_FRONTIER_GPU_TIMEOUT_SECS:-}\" ]; then export RSI_FRONTIER_GPU_TIMEOUT_SECS; fi; "
   ++ "set -- --track " ++ track_name ++ " --ws \"$W\" --mode \"$MODE\" --generation \"$GEN\" --arm candidate --control \"$CTRL\"; "
   ++ "if [ -n \"${RSI_FRONTIER_CANDIDATE_DIR:-}\" ] && [ -f \"$RSI_FRONTIER_CANDIDATE_DIR/" ++ track_name ++ ".py\" ]; then "
   ++ "  set -- \"$@\" --candidate \"$RSI_FRONTIER_CANDIDATE_DIR/" ++ track_name ++ ".py\"; "
@@ -56,7 +68,7 @@ in
     name = "frontier-rsi-l2-l3-3spark",
     description = "FrontierRSI-aligned 15-node closed-loop L2/L3 3-Spark DGX GB10 RSI DAG: fleet fit inspection, preflight immutability seal with RSI_FRONTIER_L2L3=1 enforcement, fail-closed preflight gate, 5-way parallel fan-out (L2 optimizer/objective, L2 post-training data synthesis, L3 serving/routing, L3 GPU/Noble kernels with paired candidate/frozen_g0/placebo arms and optional candidate/parent-generation forwarding + clean-room official benchmark adapter), Merge(All) join, calibrated 0-150 aggregation & promotion gate, atomic generation advance/hold artifact freezing, Merge(Settled) custody join, and unconditional immutability verification & fleet restoration.",
     created = "2026-12-31T23:55:00Z",
-    modified = "2027-01-01T00:10:00Z",
+    modified = "2027-01-01T00:30:00Z",
   },
   nodes = [
     L.shell_node 0 "inspect-fleet-fit" 0 0 0,
@@ -115,7 +127,7 @@ in
       ++ "> \"$W/logs/00-inspect-fleet-fit.out\" 2> \"$W/logs/00-inspect-fleet-fit.err\"; "
       ++ "printf '%s' \"$W\""
     ),
-    # Node 1: Enforce RSI_FRONTIER_L2L3=1 & seal 4 governance files; emit JSON to stdout
+    # Node 1: Enforce RSI_FRONTIER_L2L3=1 & seal 5 governance files; emit JSON to stdout
     L.shell 1 120 (
       L.prologue
       ++ py_init
