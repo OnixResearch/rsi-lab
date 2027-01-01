@@ -57,7 +57,7 @@ SCHEMA_NEON_RECEIPT = "rsi-lab.parity-arena.neon-receipt.v1"
 SCHEMA_WAVE_SCOREBOARD = "rsi-lab.parity-arena.wave-scoreboard.v1"
 SCHEMA_G0_SMOKE = "rsi-lab.parity-arena.g0-smoke.v1"
 
-DEFAULT_MAX_TOKENS = 1536
+DEFAULT_MAX_TOKENS = 2048
 DEFAULT_POOLED_TRUNC_CAP = 0.05
 DEFAULT_PER_DOMAIN_TRUNC_MAX = 1
 DEFAULT_MCNEMAR_ALPHA = 0.025
@@ -391,9 +391,8 @@ def _gen_triton_task(pool: PoolId, idx: int) -> dict[str, Any]:
             Task ID: {task_id}
             Domain: triton_blackwell_kernels (archetype: causal_attention_variant)
 
-            Implement a clean Python/Triton kernel function `{fn_name}(q, k, v)` taking 2D float lists or
-            2D float arrays/tensors of shape `(T, D)` (works with plain Python lists-of-lists in CPU mode and
-            PyTorch/Triton tensors on Blackwell `sm_121` CUDA):
+            Implement a clean PyTorch / `@triton.jit` GPU kernel function `{fn_name}(q, k, v)` taking 2D CUDA float
+            tensors of shape `(T, D)` on Blackwell `sm_121`:
             1. Compute causal scaled dot-product logits: `scores[i, j] = ({scale_num} / sqrt(D)) * dot(q[i], k[j])`
                for `j <= i`, and `-1e9` (masked) for `j > i`.
             2. Apply tanh softcapping to unmasked entries: `capped = {softcap} * tanh(scores[i, j] / {softcap})`.
@@ -489,6 +488,13 @@ def _gen_triton_task(pool: PoolId, idx: int) -> dict[str, Any]:
 
             Return ONLY valid Python code inside a single ```python block defining `{fn_name}(x)`."""
         )
+
+    prompt = (
+        prompt
+        + "\nTarget: concise GPU-only PyTorch / `@triton.jit` kernel for 2D CUDA float tensors "
+        "(imports strictly limited to `torch`, `triton`, `triton.language as tl`, `math`; "
+        "no `numpy` or CPU Python-list fallbacks; keep total output concise)."
+    )
 
     return {
         "task_id": task_id,
@@ -1692,6 +1698,17 @@ def _gen_nssa_task(pool: PoolId, idx: int) -> dict[str, Any]:
 
             Return ONLY the `.nssa` kernel inside a single ```nssa block."""
         )
+
+    prompt = (
+        prompt
+        + "\n\nNoble .nssa syntax reference:\n"
+        "- Constants: `%c = const <int>` (define every integer constant before using it in ops).\n"
+        "- Mutable locals: `let mut %rc = <int>`; reassign via `%rc = copy %val` or `%rc = i64.<op> %a, %b`.\n"
+        "- Supported ops: `i64.add`, `i64.sub`, `i64.mul`, `i64.xor`, `i64.and`, `i64.or`, `i64.ule`, `i64.eq`.\n"
+        "- Buffers: `%b = buf.load.u8 %buf, %i`; `buf.store.u64 %buf, %offset, %val`.\n"
+        "- Control flow: `if %cond { ... } else { ... }`, `for %i in 0..%len { ... }`.\n"
+        "- Final statement MUST be `ret %rc` (NOT `return`)."
+    )
 
     return {
         "task_id": task_id,
