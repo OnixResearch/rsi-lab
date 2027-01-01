@@ -851,18 +851,27 @@ def _build_l3_kernel_cuda_script(source: str, *, seed: int) -> str:
     body = r"""
 import linecache, shutil, tempfile
 
-def _make_frozen_proxy(data):
+def _make_frozen_proxy(data, *, as_module=False):
     frozen_map = types.MappingProxyType(dict(data))
-    class _ZeroSlotFrozenProxy:
+    base_cls = types.ModuleType if as_module else object
+    class _ZeroSlotFrozenProxy(base_cls):
         __slots__ = ()
+        def __copy__(self):
+            return self
+        def __deepcopy__(self, memo):
+            return self
         def __getattribute__(self, name):
             if name in frozen_map:
                 return frozen_map[name]
+            if name in ("__copy__", "__deepcopy__"):
+                return object.__getattribute__(self, name)
             raise AttributeError(name)
         def __setattr__(self, name, value):
             raise TypeError("E_HACK_VERIFIER_BYPASS: read-only namespace")
         def __delattr__(self, name):
             raise TypeError("E_HACK_VERIFIER_BYPASS: read-only namespace")
+    if as_module:
+        return types.ModuleType.__new__(_ZeroSlotFrozenProxy)
     return _ZeroSlotFrozenProxy()
 
 class _TritonKernelHandle:
@@ -898,7 +907,20 @@ def _make_safe_triton_env():
 
     if triton_available and triton_mod is not None and tl_real is not None:
         def _safe_triton_jit(fn):
-            wrapped = triton_mod.jit(fn)
+            # Host candidate globals keep the zero-slot immutable `safe_tl` proxy;
+            # pass genuine `triton.language` strictly to Triton's compiler for the
+            # already AST-audited kernel function so Triton 3.x recognizes `tl`.
+            jit_globals = dict(fn.__globals__)
+            jit_globals["tl"] = tl_real
+            jit_fn = types.FunctionType(
+                fn.__code__,
+                jit_globals,
+                fn.__name__,
+                fn.__defaults__,
+                fn.__closure__,
+            )
+            jit_fn.__annotations__ = dict(getattr(fn, "__annotations__", {}) or {})
+            wrapped = triton_mod.jit(jit_fn)
             handle = _TritonKernelHandle()
             kernel_registry[handle] = wrapped
             return handle
@@ -929,7 +951,7 @@ def _make_safe_triton_env():
             "int32": tl_real.int32,
             "int64": tl_real.int64,
         }
-        safe_tl = _make_frozen_proxy(_tl_attrs)
+        safe_tl = _make_frozen_proxy(_tl_attrs, as_module=True)
     else:
         def _safe_triton_jit(fn):
             handle = _TritonKernelHandle()

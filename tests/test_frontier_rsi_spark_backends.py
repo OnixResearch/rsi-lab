@@ -2089,7 +2089,7 @@ def test_v2_audit_v2b3_v2b4_v2w1_v2w3_kernel_proxies_triton_handle_and_warmup() 
     script = frsb._build_l3_kernel_cuda_script(pos_src, seed=42)
 
     # V2B3 + V2B4 + V2B6 + V2W1 structural invariants in Spark 2 CUDA kernel script
-    assert "def _make_frozen_proxy(data):" in script
+    assert "def _make_frozen_proxy(data, *, as_module=False):" in script
     assert "types.MappingProxyType" in script
     assert "class _TritonKernelHandle:" in script
     assert "_ALLOWED_TRITON_META_KWARGS" in script
@@ -2223,6 +2223,16 @@ def test_v2_audit_v2b3_v2b4_v2w1_v2w3_kernel_proxies_triton_handle_and_warmup() 
     assert wo_rcpt["gpu_telemetry"]["warmup_ok"] is True
     assert len(seen_dispatch_payloads) == 14  # 2 warmups + 12 routed requests
     assert all(p.get("chat_template_kwargs") == {"enable_thinking": False} for p in seen_dispatch_payloads)
+
+
+def test_live_gb10_triton3_jit_globals_and_deepcopy_proxy() -> None:
+    """Verify Triton 3.x safe_tl proxy supports deepcopy + host triton.cdiv + isolated jit_globals."""
+    pos_src = frs._CANDIDATES["l3_gpu_noble_kernels"]["positive"]
+    script = frsb._build_l3_kernel_cuda_script(pos_src, seed=42)
+    assert 'getattr(triton_mod, "cdiv"' in script
+    assert "def __deepcopy__(self, memo):" in script
+    assert 'jit_globals["tl"] = tl_real' in script
+    assert "as_module=True" in script
 
 
 def test_dispatch_unknown_track_raises_value_error() -> None:
