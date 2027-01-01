@@ -878,7 +878,7 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--remote-work-dir", default="", help="Spark 2 container working dir for trainer manifest paths")
     vc.add_argument("--mode", choices=["cpu_smoke", "spark_gpu"], default="cpu_smoke")
     vc.add_argument("--teacher-calls", type=int, default=0)
-    vc.add_argument("--max-tokens", type=int, default=2048)
+    vc.add_argument("--max-tokens", type=int, default=3072)
     vc.add_argument("--max-steps", type=int, default=40)
     vc.set_defaults(func=cmd_verify_dev_corpus)
 

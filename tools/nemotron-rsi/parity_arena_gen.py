@@ -57,7 +57,7 @@ SCHEMA_NEON_RECEIPT = "rsi-lab.parity-arena.neon-receipt.v1"
 SCHEMA_WAVE_SCOREBOARD = "rsi-lab.parity-arena.wave-scoreboard.v1"
 SCHEMA_G0_SMOKE = "rsi-lab.parity-arena.g0-smoke.v1"
 
-DEFAULT_MAX_TOKENS = 2048
+DEFAULT_MAX_TOKENS = 3072
 DEFAULT_POOLED_TRUNC_CAP = 0.05
 DEFAULT_PER_DOMAIN_TRUNC_MAX = 1
 DEFAULT_MCNEMAR_ALPHA = 0.025
