@@ -11,10 +11,21 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import argparse
 import json
+import os
+from pathlib import Path
 import re
+import sys
+import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
+import urllib.error
+import urllib.request
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
 
 import bootstrap_nemotron as bn
 from phase3c_synthesis_tasks import P3C_UNIFIED_ENABLE_THINKING, P3C_UNIFIED_MAX_TOKENS
@@ -155,43 +166,208 @@ def build_held_out_retention_24() -> list[RetentionTask]:
     ]
 
 
-def eval_held_out_retention_24(endpoint: str, *, max_workers: int = 8) -> dict[str, Any]:
+def _fetch_served_model_ids(
+    endpoint: str,
+    *,
+    timeout_s: float = 20.0,
+    api_key: str = "EMPTY",
+) -> tuple[str, list[str]]:
+    """Query `GET {endpoint}/models` (normalized to `/v1/models`) and return `(models_url, model_ids)`."""
+    base_root = bn.normalize_v1_base_url(endpoint)
+    models_url = f"{base_root}/v1/models"
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(models_url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            raw = resp.read().decode("utf-8")
+            parsed = json.loads(raw)
+    except Exception as exc:
+        raise RuntimeError(
+            f"E_MODEL_NOT_SERVED: failed to query served models at {models_url}: {exc}"
+        ) from exc
+    if not isinstance(parsed, Mapping):
+        raise RuntimeError(f"E_MODEL_NOT_SERVED: malformed /models response at {models_url}: {parsed!r}")
+    data = parsed.get("data")
+    if not isinstance(data, list):
+        raise RuntimeError(f"E_MODEL_NOT_SERVED: missing 'data' list at {models_url}: {parsed!r}")
+    model_ids = [
+        str(entry["id"]).strip()
+        for entry in data
+        if isinstance(entry, Mapping) and isinstance(entry.get("id"), str) and entry["id"].strip()
+    ]
+    return models_url, model_ids
+
+
+def resolve_and_verify_served_model(
+    endpoint: str,
+    model: str | None = None,
+    *,
+    timeout_s: float = 20.0,
+    api_key: str = "EMPTY",
+) -> str:
+    """Resolve requested model (explicit arg or `RSI_SERVED_MODEL`) and fail-closed verify presence in `/models`.
+
+    When an explicit model (not `None`/`""`/`"auto"`) is requested, verifies it exists in
+    `GET {endpoint}/models` (`data[*]["id"]`), raising `RuntimeError("E_MODEL_NOT_SERVED: ...")`
+    if absent — NEVER silently falling back to `data[0]["id"]`.
+    """
+    env_model = os.environ.get("RSI_SERVED_MODEL", "").strip()
+    requested = (model if model is not None else env_model).strip()
+    if not requested or requested.lower() == "auto":
+        return "auto"
+
+    models_url, served_ids = _fetch_served_model_ids(
+        endpoint, timeout_s=timeout_s, api_key=api_key
+    )
+    if requested not in served_ids:
+        raise RuntimeError(
+            f"E_MODEL_NOT_SERVED: requested model {requested!r} is not present in "
+            f"{models_url} (served={served_ids!r})"
+        )
+    return requested
+
+
+def eval_held_out_retention_24(
+    endpoint: str,
+    *,
+    model: str | None = None,
+    max_workers: int = 8,
+) -> dict[str, Any]:
     """Evaluate `HELD_OUT_RETENTION_24` under the unified Phase-3c decode cap."""
     t0 = time.perf_counter()
+    resolved_model = resolve_and_verify_served_model(endpoint, model)
     tasks = build_held_out_retention_24()
     client = bn.LiveNemotronClient(
         endpoint,
-        model="auto",
+        model=resolved_model,
         timeout_s=120.0,
         enable_thinking=P3C_UNIFIED_ENABLE_THINKING,
     )
 
-    def _one(t: RetentionTask) -> tuple[str, str, bool]:
+    tl_state = threading.local()
+    trunc_obj = getattr(client, "truncation", None)
+    orig_record = getattr(trunc_obj, "record", None)
+    if callable(orig_record):
+        def _tracking_record(
+            *,
+            finish_reason: str | None,
+            content: str,
+            reasoning: str = "",
+            enable_thinking: bool = False,
+        ) -> None:
+            tl_state.last_finish_reason = str(finish_reason or "").lower()
+            orig_record(
+                finish_reason=finish_reason,
+                content=content,
+                reasoning=reasoning,
+                enable_thinking=enable_thinking,
+            )
+
+        trunc_obj.record = _tracking_record
+
+    max_tokens = int(P3C_UNIFIED_MAX_TOKENS)
+
+    def _one(t: RetentionTask) -> tuple[str, str, bool, bool]:
+        tl_state.last_finish_reason = ""
         r = client.complete(
             "ret24",
             [
                 {"role": "system", "content": "Answer accurately and concisely. Follow the requested output format exactly."},
                 {"role": "user", "content": t.prompt},
             ],
-            max_tokens=P3C_UNIFIED_MAX_TOKENS,
+            max_tokens=max_tokens,
             temperature=0.0,
             seed=20261203,
         )
-        return t.task_id, t.category, bool(t.checker(r.content))
+        finish_reason = str(
+            getattr(tl_state, "last_finish_reason", "")
+            or getattr(r, "finish_reason", "")
+            or ""
+        ).lower()
+        comp_tokens = int(getattr(r, "completion_tokens", 0) or 0)
+        is_length_stopped = (comp_tokens >= max_tokens) or (finish_reason == "length")
+        return t.task_id, t.category, bool(t.checker(r.content)), is_length_stopped
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         rows = list(pool.map(_one, tasks))
 
-    per_id_ok = {tid: ok for tid, _, ok in rows}
+    per_id_ok = {tid: ok for tid, _, ok, _ in rows}
     passed = sum(1 for ok in per_id_ok.values() if ok)
+    length_stopped_count = sum(1 for _, _, _, stopped in rows if stopped)
+    truncation_rate = round(length_stopped_count / len(tasks), 6) if tasks else 0.0
+    served_model = str(getattr(client, "model", resolved_model))
     return {
         "n_tasks": len(tasks),
         "passed": passed,
         "pass_rate": round(passed / len(tasks), 6) if tasks else 0.0,
+        "served_model": served_model,
+        "length_stopped_count": length_stopped_count,
+        "truncation_rate": truncation_rate,
         "per_id_ok": per_id_ok,
         "truncation": client.truncation.to_dict(),
         "wall_s": round(time.perf_counter() - t0, 2),
     }
 
 
-__all__ = ["RetentionTask", "build_held_out_retention_24", "eval_held_out_retention_24"]
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="held_out_retention.py",
+        description="Evaluate HELD_OUT_RETENTION_24 against a live OpenAI-compatible vLLM endpoint.",
+    )
+    parser.add_argument(
+        "--endpoint",
+        default=os.environ.get("RSI_PARENT_ENDPOINT", ""),
+        help="OpenAI-compatible vLLM endpoint URL (defaults to $RSI_PARENT_ENDPOINT).",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Explicit served model or LoRA adapter ID (defaults to $RSI_SERVED_MODEL or auto).",
+    )
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=8,
+        help="Concurrent worker threads (default: 8).",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="Optional output JSON receipt path.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    endpoint = str(args.endpoint or "").strip()
+    if not endpoint:
+        raise SystemExit("E_ENDPOINT_REQUIRED: pass --endpoint or set RSI_PARENT_ENDPOINT")
+    result = eval_held_out_retention_24(
+        endpoint,
+        model=args.model,
+        max_workers=int(args.max_workers),
+    )
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    if args.out:
+        out_path = Path(args.out).resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+    print(text, end="")
+    return 0
+
+
+__all__ = [
+    "RetentionTask",
+    "build_held_out_retention_24",
+    "build_parser",
+    "eval_held_out_retention_24",
+    "main",
+    "resolve_and_verify_served_model",
+]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

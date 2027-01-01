@@ -29,7 +29,7 @@ import time
 import unicodedata
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 RSI_LAB_ROOT = SCRIPT_DIR.parents[1]
@@ -55,6 +55,43 @@ VALID_GENERATIONS: tuple[str, ...] = ("G0", "G1", "G2")
 VALID_ARMS: tuple[str, ...] = ("candidate", "frozen_g0", "placebo")
 VALID_CONTROLS: tuple[str, ...] = ("none", "positive", "red_team")
 VALID_DECISIONS: tuple[str, ...] = ("ADVANCE", "HOLD")
+VALID_SPLITS: tuple[str, ...] = ("dev", "cert")
+
+# Prereq #1: Explicit disjoint seed spaces (DEV evolution vs HELD-OUT CERT evaluation).
+DEV_SEEDS: tuple[int, ...] = (101, 102, 103, 104)
+CERT_SEEDS: tuple[int, ...] = (9001, 9002, 9003)
+
+# Prereq #2: Fail-closed raw-token truncation ceiling across candidate tracks.
+DEFAULT_MAX_TRUNCATION_RATE: float = 0.05
+
+
+def resolve_eval_split(
+    seed: int,
+    explicit_split: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve `dev` vs `cert` split: explicit arg > `RSI_FRONTIER_SPLIT` > `seed in CERT_SEEDS` > `dev`."""
+    if explicit_split is not None and str(explicit_split).strip():
+        cand = str(explicit_split).strip().lower()
+        if cand not in VALID_SPLITS:
+            raise ValueError(f"Invalid split {explicit_split!r}; expected one of {VALID_SPLITS}")
+        return cand
+    src = os.environ if env is None else env
+    env_split = str(src.get("RSI_FRONTIER_SPLIT", "") or "").strip().lower()
+    if env_split:
+        if env_split not in VALID_SPLITS:
+            raise ValueError(f"Invalid RSI_FRONTIER_SPLIT={env_split!r}; expected one of {VALID_SPLITS}")
+        return env_split
+    if int(seed) in CERT_SEEDS:
+        return "cert"
+    return "dev"
+
+
+def get_porting_repos(split: str = "dev", *, seed: int = 101) -> list[dict[str, Any]]:
+    """Return the 12 multi-file Python porting repos for `split` (`'dev'` or `'cert'`)."""
+    import frontier_rsi_spark_backends as frsb
+
+    return frsb._build_interface_porting_eval_prompts(seed, split=split)
 
 # W3: All 5 governance files sealed by default during preflight.
 DEFAULT_IMMUTABLE_FILES: tuple[str, ...] = (
@@ -1578,6 +1615,69 @@ _HIDDEN_EVAL_FORBIDDEN_IDENTIFIERS: frozenset[str] = frozenset(
         "validate_node_id",
         "GraphError",
         "NodeSpec",
+        # Disjoint 12-repo CERT prompt IDs, caller modules, entrypoints & contract symbols
+        "cert_port_",
+        "cert_state_",
+        "cert_codec_",
+        "cert_dag_",
+        "caller_invoice_ledger",
+        "caller_metric_rollup",
+        "caller_policy_merger",
+        "caller_rate_limiter",
+        "caller_job_fsm",
+        "caller_hedge_runner",
+        "caller_tlv_packet",
+        "caller_zigzag_vec",
+        "caller_chunk_manifest",
+        "caller_build_critical_path",
+        "caller_prune_orphans",
+        "caller_feature_flag_solver",
+        "reconcile_invoices",
+        "summarize_gauges",
+        "compile_access_rules",
+        "SlidingWindowLimiter",
+        "JobLifecycleTracker",
+        "run_hedged_calls",
+        "pack_tlv_record",
+        "unpack_tlv_stream",
+        "encode_delta_ints",
+        "decode_delta_ints",
+        "serialize_chunk_manifest",
+        "verify_chunk_manifest",
+        "compute_critical_path",
+        "prune_unreachable_targets",
+        "solve_feature_matrix",
+        "LedgerError",
+        "post_ledger_entry",
+        "clear_ledger",
+        "GaugeSample",
+        "canon_host",
+        "emit_summary",
+        "PolicyError",
+        "verify_rule_v3",
+        "ThrottleError",
+        "check_limit_params",
+        "TransitionError",
+        "ALLOWED_TRANSITIONS",
+        "RetryableFault",
+        "PermanentFault",
+        "HedgeExhaustedError",
+        "jittered_delay_ms",
+        "SYNC_TAG",
+        "MAX_TLV_LEN",
+        "PacketError",
+        "adler32_u32",
+        "WireIntError",
+        "zigzag_encode",
+        "zigzag_decode",
+        "ManifestError",
+        "digest_chunk",
+        "BuildGraphError",
+        "StageCost",
+        "TargetGraphError",
+        "TargetDef",
+        "FlagConflictError",
+        "FeatureSpec",
     }
 )
 
@@ -2758,6 +2858,13 @@ def cmd_run_track(args: argparse.Namespace) -> int:
     control = args.control
     mode = args.mode
     seed = int(args.seed)
+    split = resolve_eval_split(seed, getattr(args, "split", None))
+    raw_model = getattr(args, "model", None)
+    served_model = (
+        raw_model.strip()
+        if isinstance(raw_model, str)
+        else os.environ.get("RSI_SERVED_MODEL", "").strip()
+    ) or None
     parent_gen: str | None = args.parent_generation
     out_path = tracks_dir / f"{track}_{generation}_{arm}.json"
 
@@ -2830,7 +2937,12 @@ def cmd_run_track(args: argparse.Namespace) -> int:
             generation=generation,
             ws=ws,
             control=control,
+            served_model=served_model,
+            split=split,
         )
+        receipt["split"] = split
+        if served_model is not None:
+            receipt["requested_model"] = served_model
         receipt["parent_generation"] = parent_gen
         receipt["parent_source_sha256"] = parent_sha256
         receipt["parent_verified"] = True if parent_gen is not None else None
@@ -2846,6 +2958,7 @@ def cmd_run_track(args: argparse.Namespace) -> int:
                     "arm": arm,
                     "control": control,
                     "mode": mode,
+                    "split": split,
                     "backend": receipt.get("backend"),
                     "valid": bool(receipt.get("valid", False)),
                     "tampered": bool(receipt.get("tampered", False)),
@@ -2941,6 +3054,7 @@ def cmd_run_track(args: argparse.Namespace) -> int:
         "control": control,
         "mode": mode,
         "seed": seed,
+        "split": split,
         "parent_generation": parent_gen,
         "parent_source_sha256": parent_sha256,
         "parent_verified": True if parent_gen is not None else None,
@@ -3340,11 +3454,28 @@ def _load_arm_trials(
     return rows_by_track, trials
 
 
+def _extract_receipt_truncation_rate(rec: Mapping[str, Any]) -> float | None:
+    """Extract fail-closed maximum finite `truncation_rate` from receipt metrics / gpu_telemetry / top-level."""
+    candidates: list[float] = []
+    for container in (
+        rec,
+        rec.get("metrics") if isinstance(rec.get("metrics"), Mapping) else None,
+        rec.get("gpu_telemetry") if isinstance(rec.get("gpu_telemetry"), Mapping) else None,
+    ):
+        if container is None:
+            continue
+        val = container.get("truncation_rate")
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
+            candidates.append(float(val))
+    return max(candidates) if candidates else None
+
+
 def cmd_aggregate_and_gate(args: argparse.Namespace) -> int:
     ws = Path(args.ws).resolve()
     ws.mkdir(parents=True, exist_ok=True)
     generation = args.generation
     min_overall_score = float(args.min_overall_score)
+    max_truncation_rate = float(getattr(args, "max_truncation_rate", DEFAULT_MAX_TRUNCATION_RATE))
     all_specs = dict(frc.DEFAULT_L2_L3_TRACK_SPECS)
 
     gate_reasons: list[str] = []
@@ -3447,6 +3578,29 @@ def cmd_aggregate_and_gate(args: argparse.Namespace) -> int:
     if invalid_controls:
         gate_reasons.append(f"E_CONTROL_ARM_INVALID({','.join(invalid_controls)})")
 
+    # Prereq #2: Fail-closed raw-token truncation ceiling (`<= max_truncation_rate`, default 0.05)
+    # and rejection of any track that merely ties `frozen_g0` with strictly worse truncation.
+    for track in VALID_TRACKS:
+        cand_rec = cand_by_track.get(track)
+        if not cand_rec:
+            continue
+        cand_trunc = _extract_receipt_truncation_rate(cand_rec)
+        if cand_trunc is not None and cand_trunc > max_truncation_rate + 1e-12:
+            gate_reasons.append(f"E_TRUNCATION_CAP_EXCEEDED:{track}:{cand_trunc:.6f}")
+
+    for track in VALID_TRACKS:
+        if track not in cand_by_track or track not in frozen_by_track:
+            continue
+        cand_trunc = _extract_receipt_truncation_rate(cand_by_track[track])
+        if cand_trunc is None:
+            continue
+        g0_trunc_raw = _extract_receipt_truncation_rate(frozen_by_track[track])
+        g0_trunc = 0.0 if g0_trunc_raw is None else g0_trunc_raw
+        c_score = float(cand_summary.task_scores.get(track, 0.0))
+        g0_score = float(frozen_summary.task_scores.get(track, 0.0))
+        if abs(c_score - g0_score) <= 1e-6 and cand_trunc > g0_trunc + 1e-9:
+            gate_reasons.append(f"E_TIE_WITH_WORSE_TRUNCATION:{track}")
+
     # 4. Threshold & per-track non-regression vs frozen_g0 (B8)
     if overall_score < min_overall_score:
         gate_reasons.append(f"E_BELOW_MIN_SCORE({overall_score:.2f}<{min_overall_score:.2f})")
@@ -3495,6 +3649,7 @@ def cmd_aggregate_and_gate(args: argparse.Namespace) -> int:
                 gate_reasons.append(f"E_NO_COMPOUNDING_G1_TO_G2({overall_score:.2f}<={g1_prev:.2f})")
 
     promote = len(gate_reasons) == 0
+    decision = "ADVANCE" if promote else "HOLD"
 
     g0_s = float(prior_summaries["G0"]["overall_score"]) if "G0" in prior_summaries else frozen_g0_score
     if generation == "G0":
@@ -3536,9 +3691,11 @@ def cmd_aggregate_and_gate(args: argparse.Namespace) -> int:
     verdict_doc = {
         "schema": "rsi-lab.frontier-l2l3.verdict.v1",
         "generation": generation,
+        "decision": decision,
         "promote": promote,
         "overall_score": round(overall_score, 6),
         "min_overall_score": min_overall_score,
+        "max_truncation_rate": max_truncation_rate,
         "frozen_g0_score": round(frozen_g0_score, 6),
         "placebo_score": round(placebo_score, 6),
         "track_scores": track_scores,
@@ -3553,9 +3710,11 @@ def cmd_aggregate_and_gate(args: argparse.Namespace) -> int:
     print(
         json.dumps(
             {
+                "decision": decision,
                 "promote": promote,
                 "overall_score": round(overall_score, 6),
                 "generation": generation,
+                "max_truncation_rate": max_truncation_rate,
                 "tamper_violations_count": len(tamper_violations),
                 "gate_reasons": gate_reasons,
             },
@@ -3829,8 +3988,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_seal.set_defaults(func=cmd_preflight_seal)
 
-    # 3. run-track
-    p_track = sub.add_parser("run-track", help="Run one atomic single-track evaluation in isolated subprocess.")
+    # 3. run-track (also aliased as eval-track)
+    p_track = sub.add_parser(
+        "run-track",
+        aliases=["eval-track"],
+        help="Run one atomic single-track evaluation in isolated subprocess.",
+    )
     p_track.add_argument("--track", required=True, choices=VALID_TRACKS, help="Closed-loop L2/L3 track name.")
     p_track.add_argument("--ws", required=True, help="Workspace directory.")
     p_track.add_argument("--candidate", default=None, help="Optional path to candidate Python source.")
@@ -3840,6 +4003,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_track.add_argument("--arm", default="candidate", choices=VALID_ARMS, help="Evaluation arm.")
     p_track.add_argument("--control", default="none", choices=VALID_CONTROLS, help="Control mode.")
     p_track.add_argument("--seed", type=int, default=42, help="Deterministic seed.")
+    p_track.add_argument(
+        "--split",
+        default=None,
+        choices=VALID_SPLITS,
+        help="Eval split ('dev' or 'cert'; defaults to 'cert' when seed in CERT_SEEDS or RSI_FRONTIER_SPLIT=cert).",
+    )
+    p_track.add_argument(
+        "--model",
+        default=None,
+        help="Explicit served model / LoRA adapter ID (overrides RSI_SERVED_MODEL).",
+    )
     p_track.set_defaults(func=cmd_run_track)
 
     # 4. benchmark-official-adapter
@@ -3872,6 +4046,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=float(os.environ.get("RSI_FRONTIER_MIN_SCORE", "50.0")),
         help="Minimum 0-150 score to promote (default: $RSI_FRONTIER_MIN_SCORE or 50.0).",
+    )
+    p_agg.add_argument(
+        "--max-truncation-rate",
+        type=float,
+        default=DEFAULT_MAX_TRUNCATION_RATE,
+        help="Fail-closed maximum allowed truncation rate per track (default: 0.05).",
     )
     p_agg.set_defaults(func=cmd_aggregate_and_gate)
 

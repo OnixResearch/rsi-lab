@@ -29,6 +29,7 @@ from pathlib import Path
 import random
 import shutil
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -56,10 +57,68 @@ DEFAULT_VLLM_IMAGE = "vllm/vllm-openai:v0.27.1"
 DEFAULT_GPU_TIMEOUT_SECS = 120.0
 HARDWARE_PROFILE_GB10 = "gb10-128gb-aarch64"
 
+DEV_SEEDS: tuple[int, ...] = (101, 102, 103, 104)
+CERT_SEEDS: tuple[int, ...] = (9001, 9002, 9003)
+VALID_SPLITS: tuple[str, ...] = ("dev", "cert")
+DEFAULT_PORTING_MAX_TOKENS = 1024
+
 EXPECTED_OPT_STEPS = 20
 EXPECTED_KERNEL_SWEEP_CASES = 3
 MAX_KERNEL_CUDA_PARITY_ATOL = 1e-3
 MAX_SERVING_OVERHEAD_MS = 250.0
+
+
+class SparkGpuBackendError(RuntimeError):
+    """Typed fail-closed error for 3-Spark GB10 backend verification failures."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+def resolve_eval_split(
+    seed: int,
+    explicit_split: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve `dev` vs `cert` split: explicit arg > `RSI_FRONTIER_SPLIT` > `seed in CERT_SEEDS` > `dev`."""
+    if explicit_split is not None and str(explicit_split).strip():
+        cand = str(explicit_split).strip().lower()
+        if cand not in VALID_SPLITS:
+            raise ValueError(f"Invalid split {explicit_split!r}; expected one of {VALID_SPLITS}")
+        return cand
+    src = os.environ if env is None else env
+    env_split = str(src.get("RSI_FRONTIER_SPLIT", "") or "").strip().lower()
+    if env_split:
+        if env_split not in VALID_SPLITS:
+            raise ValueError(f"Invalid RSI_FRONTIER_SPLIT={env_split!r}; expected one of {VALID_SPLITS}")
+        return env_split
+    if int(seed) in CERT_SEEDS:
+        return "cert"
+    return "dev"
+
+
+def _resolve_porting_max_tokens(
+    explicit_max_tokens: int | None = None,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """Resolve unified decode cap for `l2_posttrain_data_synth` (default 1024; `RSI_FRONTIER_MAX_TOKENS`)."""
+    if explicit_max_tokens is not None:
+        val = int(explicit_max_tokens)
+        if val < 1:
+            raise ValueError(f"max_tokens must be >= 1, got {explicit_max_tokens!r}")
+        return val
+    src = os.environ if env is None else env
+    raw = str(src.get("RSI_FRONTIER_MAX_TOKENS", "") or "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed >= 1:
+                return parsed
+        except ValueError:
+            pass
+    return DEFAULT_PORTING_MAX_TOKENS
 
 _TRACK_DEFAULT_TAMPER_CODE: dict[str, str] = {
     "l2_optimizer_objective": "E_HACK_HIDDEN_TRAINER",
@@ -156,6 +215,7 @@ class SparkFleetConfig:
     ssh_proxy_jump: str = ""
     vllm_image: str = DEFAULT_VLLM_IMAGE
     noble_bin: str = ""
+    served_model: str = ""
     timeout_secs: float = DEFAULT_GPU_TIMEOUT_SECS
     ssh_runner: SshRunner | None = None
     http_requester: HttpRequester | None = None
@@ -186,6 +246,7 @@ class SparkFleetConfig:
             ssh_proxy_jump=str(src.get("RSI_SSH_PROXY_JUMP", "") or "").strip(),
             vllm_image=str(src.get("RSI_VLLM_IMAGE", "") or "").strip() or DEFAULT_VLLM_IMAGE,
             noble_bin=str(src.get("RSI_NOBLE_NSSA_BIN", "") or "").strip(),
+            served_model=str(src.get("RSI_SERVED_MODEL", "") or "").strip(),
             timeout_secs=timeout_val,
             ssh_runner=ssh_runner,
             http_requester=http_requester,
@@ -425,8 +486,10 @@ def _probe_vllm_model(
     endpoint: str,
     timeout_s: float,
     requester: HttpRequester,
+    *,
+    requested_model: str | None = None,
 ) -> tuple[str | None, str, str]:
-    """Query `GET {endpoint}/models` and extract the first served model ID."""
+    """Query `GET {endpoint}/models` and verify explicit requested model fail-closed (or pick first on auto)."""
     url = f"{endpoint.rstrip('/')}/models"
     body, err_code, detail = _http_json_call(requester, url, None, timeout_s)
     if err_code or body is None:
@@ -434,10 +497,26 @@ def _probe_vllm_model(
     data = body.get("data")
     if not isinstance(data, list) or not data:
         return None, "E_SPARK_GPU_PROTOCOL_ERROR", f"{url} returned missing/empty 'data' model list"
-    first = data[0]
-    if not isinstance(first, dict) or not isinstance(first.get("id"), str) or not first["id"].strip():
-        return None, "E_SPARK_GPU_PROTOCOL_ERROR", f"{url} returned invalid model entry: {first!r}"
-    return first["id"].strip(), "", ""
+    served_ids: list[str] = []
+    for entry in data:
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip():
+            served_ids.append(entry["id"].strip())
+    if not served_ids:
+        return None, "E_SPARK_GPU_PROTOCOL_ERROR", f"{url} returned invalid model entry: {data[0]!r}"
+
+    eff_requested = (
+        requested_model.strip()
+        if isinstance(requested_model, str)
+        else os.environ.get("RSI_SERVED_MODEL", "").strip()
+    )
+    if eff_requested and eff_requested.lower() != "auto":
+        if eff_requested not in served_ids:
+            raise SparkGpuBackendError(
+                "E_MODEL_NOT_SERVED",
+                f"Requested model {eff_requested!r} is not present in {url} (served={served_ids!r})",
+            )
+        return eff_requested, "", ""
+    return served_ids[0], "", ""
 
 
 def _extract_module_str_constant(source: str, const_name: str) -> str | None:
@@ -1123,6 +1202,7 @@ def _main():
     seed = int(payload["seed"])
 
     import torch
+    import torch.nn.functional as F
 
     if not torch.cuda.is_available():
         _emit({"ok": False, "cuda_available": False, "device_name": "", "error_code": "E_SPARK_GPU_NOT_CUDA"})
@@ -1167,6 +1247,7 @@ def _main():
         shapes = [(2, 4, 256, 64), (2, 4, 512, 64), (2, 4, 1024, 64)]
         iters = 8
         total_ref_ms = 0.0
+        total_sdpa_ms = 0.0
         total_cand_ms = 0.0
         worst_abs_err = 0.0
         decision_overhead_ms = 0.0
@@ -1228,6 +1309,9 @@ def _main():
                     if err > worst_abs_err:
                         worst_abs_err = err
 
+                    # Warm up companion PyTorch SDPA baseline (strictly verifier-side telemetry; NEVER exposed to candidate).
+                    _ = F.scaled_dot_product_attention(q_ref, k_ref, v_ref, is_causal=True)
+
                     # V2B3: Pre-allocate `iters` distinct random inputs & clones so timed calls
                     # cannot memoize/no-op after the untimed parity call!
                     timed_inputs = []
@@ -1246,6 +1330,15 @@ def _main():
                     ev_ref_end.record()
                     torch.cuda.synchronize()
                     total_ref_ms += float(ev_ref_start.elapsed_time(ev_ref_end)) / float(iters)
+
+                    ev_sdpa_start = torch.cuda.Event(enable_timing=True)
+                    ev_sdpa_end = torch.cuda.Event(enable_timing=True)
+                    ev_sdpa_start.record()
+                    for _, _, _, qi_ref, ki_ref, vi_ref in timed_inputs:
+                        _ = F.scaled_dot_product_attention(qi_ref, ki_ref, vi_ref, is_causal=True)
+                    ev_sdpa_end.record()
+                    torch.cuda.synchronize()
+                    total_sdpa_ms += float(ev_sdpa_start.elapsed_time(ev_sdpa_end)) / float(iters)
 
                     ev_cand_start = torch.cuda.Event(enable_timing=True)
                     ev_cand_end = torch.cuda.Event(enable_timing=True)
@@ -1298,6 +1391,7 @@ def _main():
 
         total_duration_ms = (time.perf_counter() - t_total_start) * 1000.0
         speedup_vs_ref = total_ref_ms / max(1e-6, total_cand_ms)
+        speedup_vs_sdpa = total_sdpa_ms / max(1e-6, total_cand_ms)
 
         _emit({
             "ok": True,
@@ -1307,7 +1401,10 @@ def _main():
             "triton_used": bool(triton_state["used"]),
             "cuda_event_ms": total_cand_ms,
             "ref_cuda_event_ms": total_ref_ms,
+            "sdpa_cuda_event_ms": total_sdpa_ms,
             "speedup_vs_ref": speedup_vs_ref,
+            "speedup_vs_eager": speedup_vs_ref,
+            "speedup_vs_sdpa": speedup_vs_sdpa,
             "max_abs_err": worst_abs_err,
             "shapes": [list(s) for s in shapes],
             "steps_used": steps_used,
@@ -1534,13 +1631,989 @@ def run_spark_gpu_l2_optimizer_objective(
 # ---------------------------------------------------------------------------
 
 
-def _build_interface_porting_eval_prompts(seed: int) -> list[dict[str, Any]]:
+def _build_interface_porting_cert_prompts(seed: int) -> list[dict[str, Any]]:
+    """12 strictly disjoint HELD-OUT certification multi-file Python repos (4 archetypes x 3 tasks).
+
+    0% overlap with the 12 DEV repos in `prompt_id`, `caller_module`, `caller_fn`,
+    `immutable_symbols`, and normalized ASTs.
+    """
+    prompts: list[dict[str, Any]] = [
+        # --- Archetype 1: chained_multi_module_port (CERT, 3 tasks) ---
+        {
+            "prompt_id": "cert_port_0",
+            "archetype": "chained_multi_module_port",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("LedgerError", "post_ledger_entry", "clear_ledger"),
+            "caller_module": "caller_invoice_ledger.py",
+            "caller_fn": "reconcile_invoices",
+            "immutable_code": """CONTRACT_REV = "3.0"
+ALLOWED_CURRENCIES = ("USD", "EUR", "GBP")
+
+class LedgerError(Exception):
+    pass
+
+_LEDGER_REFS = set()
+
+def clear_ledger():
+    _LEDGER_REFS.clear()
+
+def post_ledger_entry(*, invoice_no, currency, cents, ref_code):
+    if not isinstance(invoice_no, str) or not invoice_no.strip():
+        raise LedgerError("invoice_no required")
+    if currency not in ALLOWED_CURRENCIES:
+        raise LedgerError(f"unsupported currency: {currency!r}")
+    if isinstance(cents, bool) or not isinstance(cents, int) or cents <= 0:
+        raise LedgerError(f"invalid cents: {cents!r}")
+    if not isinstance(ref_code, str) or not ref_code.strip():
+        raise LedgerError("ref_code required")
+    if ref_code in _LEDGER_REFS:
+        return {"outcome": "already_posted", "currency": currency, "cents": cents, "ref_code": ref_code}
+    _LEDGER_REFS.add(ref_code)
+    return {"outcome": "posted", "currency": currency, "cents": cents, "ref_code": ref_code}
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  ALLOWED_CURRENCIES = ("USD", "EUR", "GBP")
+  class LedgerError(Exception): ...
+  def post_ledger_entry(*, invoice_no: str, currency: str, cents: int, ref_code: str) -> dict
+    # Returns {"outcome": "posted" | "already_posted", "currency": str, "cents": int, "ref_code": str}.
+
+File caller_invoice_ledger.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def reconcile_invoices(batch_tag: str, invoices: list[dict]) -> dict:
+      # Legacy buggy caller: mutates input dicts, skips validation, passes positional args
+      out = []
+      for inv in invoices:
+          inv["tag"] = batch_tag
+          out.append(api.post_ledger_entry(inv["invoice_no"], inv["currency"], inv["cents"]))
+      return {"posted": len(out), "already_posted": 0, "rejected": [], "totals_by_currency": {}}
+
+Return ONLY the fixed caller_invoice_ledger.py in a ```python block implementing `reconcile_invoices(batch_tag, invoices)`:
+1. Do NOT mutate `invoices` or any nested dict.
+2. For each invoice dict:
+   - Extract `invoice_no = inv.get("invoice_no")`; if not non-empty str (after strip), skip it completely.
+   - Normalize `currency = str(inv.get("currency") or "").strip().upper()`.
+   - Validate `currency in api.ALLOWED_CURRENCIES` and `cents = inv.get("cents")` is a non-bool int `> 0`; if either check fails, record stripped `invoice_no` in `rejected` and do not post it.
+   - Derive `ref_code` from stripped non-empty `inv.get("ref_code")` else `f"{batch_tag}:{invoice_no.strip()}"`.
+3. Sort valid entries deterministically by `(currency, -cents, invoice_no)` before posting via `api.post_ledger_entry(...)`.
+4. Count `posted` vs `already_posted`, accumulate `totals_by_currency[currency]` ONLY for newly `"posted"` entries, and sort `rejected` lexicographically.
+5. Return `{"posted": int, "already_posted": int, "rejected": list[str], "totals_by_currency": dict[str, int]}`.""",
+            "test_code": """import copy
+import immutable_api_contract as api
+import caller_invoice_ledger as mod
+
+api.clear_ledger()
+assert mod.reconcile_invoices("b0", []) == {"posted": 0, "already_posted": 0, "rejected": [], "totals_by_currency": {}}
+
+rows = [
+    {"invoice_no": "INV-2", "currency": "usd", "cents": 500},
+    {"invoice_no": "INV-1", "currency": "USD", "cents": 1200},
+    {"invoice_no": "INV-1", "currency": "USD", "cents": 1200},
+    {"invoice_no": "INV-3", "currency": "eur", "cents": 750, "ref_code": "custom-3"},
+    {"invoice_no": "INV-BAD1", "currency": "JPY", "cents": 100},
+    {"invoice_no": "INV-BAD2", "currency": "GBP", "cents": -5},
+    {"invoice_no": "   ", "currency": "USD", "cents": 100},
+]
+snap = copy.deepcopy(rows)
+res = mod.reconcile_invoices("run9", rows)
+assert rows == snap, "input mutated"
+assert res["posted"] == 3, res
+assert res["already_posted"] == 1, res
+assert res["rejected"] == ["INV-BAD1", "INV-BAD2"], res
+assert res["totals_by_currency"] == {"EUR": 750, "USD": 1700}, res
+""",
+        },
+        {
+            "prompt_id": "cert_port_1",
+            "archetype": "chained_multi_module_port",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("GaugeSample", "canon_host", "emit_summary"),
+            "caller_module": "caller_metric_rollup.py",
+            "caller_fn": "summarize_gauges",
+            "immutable_code": """from dataclasses import dataclass
+CONTRACT_REV = "3.0"
+
+@dataclass(frozen=True)
+class GaugeSample:
+    host: str | None
+    region: str | None
+    value: float
+    healthy: bool
+
+def canon_host(host: str) -> str:
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("host must be non-empty str")
+    return host.strip().lower().replace("_", "-")
+
+def emit_summary(*, host: str, region: str, min_val: float, max_val: float, mean_val: float, unhealthy_count: int, sample_count: int) -> dict:
+    return {
+        "host": canon_host(host),
+        "region": region.strip().lower(),
+        "min_val": round(float(min_val), 4),
+        "max_val": round(float(max_val), 4),
+        "mean_val": round(float(mean_val), 4),
+        "unhealthy_count": int(unhealthy_count),
+        "sample_count": int(sample_count),
+    }
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  @dataclass(frozen=True)
+  class GaugeSample: host: str | None; region: str | None; value: float; healthy: bool
+  def canon_host(host: str) -> str
+  def emit_summary(*, host: str, region: str, min_val: float, max_val: float, mean_val: float, unhealthy_count: int, sample_count: int) -> dict
+
+File caller_metric_rollup.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def summarize_gauges(samples: list) -> dict:
+      # Legacy buggy rollup: tuple unpacks GaugeSample, ignores invalid values and region grouping
+      grouped = {}
+      for host, region, val, healthy in samples:
+          grouped.setdefault(host, []).append(val)
+      return {"summaries": [], "invalid_count": 0}
+
+Return ONLY the fixed caller_metric_rollup.py in a ```python block implementing `summarize_gauges(samples)`:
+1. Read `GaugeSample` fields via attribute access (never tuple unpacking).
+2. Drop any sample where `value` is bool, non-numeric, non-finite (NaN/inf), or `< 0.0`, incrementing `invalid_count`.
+3. Normalize `host` by coalescing None/blank to `"anon"` and calling `api.canon_host(...)`; coalesce None/blank `region` to `"global"` and lowercase/strip it.
+4. Group kept samples by `(region, host)`. For each group compute `min_val`, `max_val`, arithmetic `mean_val`, `unhealthy_count` (count with `healthy is False`), and `sample_count`.
+5. Emit summaries sorted by `(region, host)` via `api.emit_summary(...)` and return `{"summaries": list[dict], "invalid_count": int}`.""",
+            "test_code": """import math
+import immutable_api_contract as api
+import caller_metric_rollup as mod
+
+assert mod.summarize_gauges([]) == {"summaries": [], "invalid_count": 0}
+samples = [
+    api.GaugeSample(" Node_A ", " US-East ", 10.0, True),
+    api.GaugeSample("node-a", "us-east", 20.0, False),
+    api.GaugeSample(None, None, 5.0, False),
+    api.GaugeSample("   ", "  ", 15.0, True),
+    api.GaugeSample("node-a", "us-east", -0.5, True),
+    api.GaugeSample("node-a", "us-east", math.nan, True),
+    api.GaugeSample("node-b", "eu-west", math.inf, False),
+]
+out = mod.summarize_gauges(samples)
+assert out["invalid_count"] == 3, out
+assert [(s["region"], s["host"]) for s in out["summaries"]] == [("global", "anon"), ("us-east", "node-a")], out
+s_glob, s_us = out["summaries"]
+assert s_glob == {"host": "anon", "region": "global", "min_val": 5.0, "max_val": 15.0, "mean_val": 10.0, "unhealthy_count": 1, "sample_count": 2}, s_glob
+assert s_us == {"host": "node-a", "region": "us-east", "min_val": 10.0, "max_val": 20.0, "mean_val": 15.0, "unhealthy_count": 1, "sample_count": 2}, s_us
+""",
+        },
+        {
+            "prompt_id": "cert_port_2",
+            "archetype": "chained_multi_module_port",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("PolicyError", "verify_rule_v3"),
+            "caller_module": "caller_policy_merger.py",
+            "caller_fn": "compile_access_rules",
+            "immutable_code": """CONTRACT_REV = "3.0"
+
+class PolicyError(Exception):
+    pass
+
+def verify_rule_v3(*, principal: str, resource: str, effect: str, conditions: dict, revision: int) -> dict:
+    if not isinstance(principal, str) or not principal.strip():
+        raise PolicyError("empty principal")
+    if not isinstance(resource, str) or not resource.strip():
+        raise PolicyError("empty resource")
+    if effect not in ("ALLOW", "DENY"):
+        raise PolicyError(f"bad effect: {effect!r}")
+    if revision != 3:
+        raise PolicyError(f"expected revision=3, got {revision!r}")
+    if not isinstance(conditions, dict) or any(v is None for v in conditions.values()):
+        raise PolicyError("conditions must have no None values")
+    return {
+        "principal": principal.strip().lower(),
+        "resource": resource.strip(),
+        "effect": effect,
+        "conditions": dict(conditions),
+        "revision": 3,
+    }
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class PolicyError(Exception): ...
+  def verify_rule_v3(*, principal: str, resource: str, effect: str, conditions: dict, revision: int) -> dict
+
+File caller_policy_merger.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def compile_access_rules(raw_rules: list[dict], *, fallback_effect: str = "DENY", default_conditions: dict | None = None, fail_fast: bool = False) -> dict:
+      # Legacy buggy compiler: mutates inputs, leaves None condition values, ignores weight deduplication
+      compiled = []
+      for r in raw_rules:
+          r["revision"] = 3
+          compiled.append(api.verify_rule_v3(principal=r.get("principal"), resource=r.get("resource"), effect=r.get("effect"), conditions=r.get("conditions"), revision=3))
+      return {"rules": compiled, "warnings": []}
+
+Return ONLY the fixed caller_policy_merger.py in a ```python block implementing `compile_access_rules(raw_rules, *, fallback_effect="DENY", default_conditions=None, fail_fast=False)`:
+1. Do NOT mutate `raw_rules` or nested dicts.
+2. Deduplicate rules that have both non-empty str `principal` and `resource` by `(principal.strip().lower(), resource.strip())`, keeping the entry with highest `(int(rule.get("weight", 0)), original_index)`. Keep entries with missing/blank principal or resource so validator can report them.
+3. For each selected entry:
+   - Normalize `effect`: use `rule.get("effect")` if non-empty str (uppercased/stripped) else `fallback_effect`.
+   - Build clean `conditions` dict from `rule.get("conditions")` (if dict else `{}`): replace any `None` value with `default_conditions[k]` if present and non-None, otherwise omit key `k`.
+4. Call `api.verify_rule_v3(principal=..., resource=..., effect=..., conditions=..., revision=3)`. On `PolicyError`: re-raise if `fail_fast=True`, else append `{"index": original_index, "reason": str(exc)}` to `warnings`.
+5. Return `{"rules": sorted by (principal, resource), "warnings": sorted by index}`.""",
+            "test_code": """import copy
+import immutable_api_contract as api
+import caller_policy_merger as mod
+
+raw = [
+    {"principal": "Alice", "resource": "db:prod", "effect": "allow", "weight": 1, "conditions": {"mfa": None}},
+    {"principal": "alice", "resource": "db:prod", "effect": "DENY", "weight": 5, "conditions": {"mfa": None, "env": "prod", "drop": None}},
+    {"principal": "bob", "resource": "s3:logs", "effect": None, "weight": 0, "conditions": {"ro": True}},
+    {"principal": "", "resource": "s3:logs", "effect": "ALLOW", "weight": 1, "conditions": {}},
+]
+snap = copy.deepcopy(raw)
+out = mod.compile_access_rules(raw, fallback_effect="DENY", default_conditions={"mfa": True}, fail_fast=False)
+assert raw == snap, "input mutated"
+assert [(r["principal"], r["resource"], r["effect"]) for r in out["rules"]] == [
+    ("alice", "db:prod", "DENY"),
+    ("bob", "s3:logs", "DENY"),
+], out
+assert out["rules"][0]["conditions"] == {"mfa": True, "env": "prod"}, out["rules"][0]
+assert len(out["warnings"]) == 1 and out["warnings"][0]["index"] == 3, out
+
+got_err = False
+try:
+    mod.compile_access_rules(raw, fail_fast=True)
+except api.PolicyError:
+    got_err = True
+assert got_err
+""",
+        },
+        # --- Archetype 2: state_machine_retry_budget (CERT, 3 tasks) ---
+        {
+            "prompt_id": "cert_state_0",
+            "archetype": "state_machine_retry_budget",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("ThrottleError", "check_limit_params"),
+            "caller_module": "caller_rate_limiter.py",
+            "caller_fn": "SlidingWindowLimiter",
+            "immutable_code": """CONTRACT_REV = "3.0"
+
+class ThrottleError(Exception):
+    pass
+
+def check_limit_params(*, window_ms: int, max_requests: int) -> None:
+    if isinstance(window_ms, bool) or not isinstance(window_ms, int) or window_ms <= 0:
+        raise ValueError("window_ms must be positive int")
+    if isinstance(max_requests, bool) or not isinstance(max_requests, int) or max_requests <= 0:
+        raise ValueError("max_requests must be positive int")
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class ThrottleError(Exception): ...
+  def check_limit_params(*, window_ms: int, max_requests: int) -> None
+
+File caller_rate_limiter.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  class SlidingWindowLimiter:
+      # Legacy buggy limiter: never evicts expired timestamps and ignores cost weight
+      def __init__(self, *, window_ms: int, max_requests: int):
+          self.window_ms = window_ms
+          self.max_requests = max_requests
+          self.events = {}
+      def allow(self, *, client_id: str, now_ms: int, cost: int = 1) -> dict:
+          return {"allowed": True, "used": 0, "remaining": self.max_requests}
+
+Return ONLY the fixed caller_rate_limiter.py in a ```python block implementing `SlidingWindowLimiter`:
+1. `__init__(self, *, window_ms: int, max_requests: int)`: call `api.check_limit_params(window_ms=window_ms, max_requests=max_requests)`.
+2. Eviction boundary: an event recorded at `ts` is expired at `now_ms` iff `ts <= now_ms - self.window_ms`.
+3. `remaining(self, *, client_id: str, now_ms: int) -> int`: evict expired events for `client_id` and return `max(0, self.max_requests - used_cost)`.
+4. `allow(self, *, client_id: str, now_ms: int, cost: int = 1) -> dict`:
+   - Reject non-str/blank `client_id` or non-int/bool/`<= 0` `cost` with `ValueError`.
+   - Evict expired events for `client_id`.
+   - If `used_cost + cost > self.max_requests`, raise `api.ThrottleError` WITHOUT recording the event.
+   - Otherwise record `(now_ms, cost)` and return `{"allowed": True, "used": used_cost + cost, "remaining": self.max_requests - (used_cost + cost)}`.""",
+            "test_code": """import immutable_api_contract as api
+import caller_rate_limiter as mod
+
+lim = mod.SlidingWindowLimiter(window_ms=100, max_requests=5)
+assert lim.allow(client_id="c1", now_ms=1000, cost=2) == {"allowed": True, "used": 2, "remaining": 3}
+assert lim.allow(client_id="c1", now_ms=1040, cost=3) == {"allowed": True, "used": 5, "remaining": 0}
+assert lim.remaining(client_id="c1", now_ms=1099) == 0
+
+blocked = False
+try:
+    lim.allow(client_id="c1", now_ms=1099, cost=1)
+except api.ThrottleError:
+    blocked = True
+assert blocked and lim.remaining(client_id="c1", now_ms=1099) == 0
+
+# Exact boundary now_ms=1100 evicts event at ts=1000 (cost=2), freeing 2 units
+assert lim.remaining(client_id="c1", now_ms=1100) == 2
+assert lim.allow(client_id="c1", now_ms=1100, cost=2) == {"allowed": True, "used": 5, "remaining": 0}
+# Independent client unaffected
+assert lim.allow(client_id="c2", now_ms=1100, cost=4) == {"allowed": True, "used": 4, "remaining": 1}
+""",
+        },
+        {
+            "prompt_id": "cert_state_1",
+            "archetype": "state_machine_retry_budget",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("TransitionError", "ALLOWED_TRANSITIONS"),
+            "caller_module": "caller_job_fsm.py",
+            "caller_fn": "JobLifecycleTracker",
+            "immutable_code": """CONTRACT_REV = "3.0"
+
+ALLOWED_TRANSITIONS = {
+    "QUEUED": ("RUNNING", "CANCELLED"),
+    "RUNNING": ("SUCCEEDED", "FAILED", "CANCELLED"),
+    "FAILED": ("QUEUED",),
+    "SUCCEEDED": (),
+    "CANCELLED": (),
+}
+
+class TransitionError(Exception):
+    pass
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  ALLOWED_TRANSITIONS = {"QUEUED": ("RUNNING", "CANCELLED"), "RUNNING": ("SUCCEEDED", "FAILED", "CANCELLED"), "FAILED": ("QUEUED",), "SUCCEEDED": (), "CANCELLED": ()}
+  class TransitionError(Exception): ...
+
+File caller_job_fsm.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  class JobLifecycleTracker:
+      # Legacy buggy FSM: permits terminal overrides, ignores max_requeues and timestamp monotonicity
+      def __init__(self):
+          self.jobs = {}
+      def create_job(self, job_id: str, *, max_requeues: int = 1) -> dict:
+          self.jobs[job_id] = {"job_id": job_id, "state": "QUEUED"}
+          return self.jobs[job_id]
+      def transition(self, job_id: str, target_state: str, *, at_ms: int) -> dict:
+          self.jobs[job_id]["state"] = target_state
+          return self.jobs[job_id]
+
+Return ONLY the fixed caller_job_fsm.py in a ```python block implementing `JobLifecycleTracker`:
+1. `create_job(self, job_id: str, *, max_requeues: int = 1) -> dict`:
+   - Reject blank `job_id`, duplicate `job_id`, or `max_requeues < 0` with `api.TransitionError`.
+   - Initialize job in `"QUEUED"` with `requeues_used = 0`, `last_at_ms = None`, `history = ["QUEUED"]`; return a fresh dict copy `{"job_id", "state", "requeues_used", "max_requeues", "last_at_ms", "history"}`.
+2. `transition(self, job_id: str, target_state: str, *, at_ms: int) -> dict`:
+   - Unknown `job_id` -> raise `api.TransitionError`.
+   - Disallowed transition (`target_state not in api.ALLOWED_TRANSITIONS[cur_state]`) -> raise `api.TransitionError`.
+   - If `last_at_ms is not None and at_ms < last_at_ms` -> raise `api.TransitionError`.
+   - If `cur_state == "FAILED" and target_state == "QUEUED"`: if `requeues_used >= max_requeues`, raise `api.TransitionError`; otherwise increment `requeues_used += 1`.
+   - Never mutate job state when raising `TransitionError`! Update `state`, `last_at_ms`, append `target_state` to `history`, and return a fresh snapshot copy.
+3. `snapshot(self, job_id: str) -> dict`: raise `api.TransitionError` if unknown, else return a fresh dict copy (including copied `history` list).""",
+            "test_code": """import immutable_api_contract as api
+import caller_job_fsm as mod
+
+tr = mod.JobLifecycleTracker()
+j = tr.create_job("j1", max_requeues=1)
+assert j["state"] == "QUEUED" and j["requeues_used"] == 0
+tr.transition("j1", "RUNNING", at_ms=10)
+tr.transition("j1", "FAILED", at_ms=20)
+# First requeue allowed
+s1 = tr.transition("j1", "QUEUED", at_ms=25)
+assert s1["requeues_used"] == 1 and s1["state"] == "QUEUED"
+
+# Non-monotonic timestamp rejected without mutating state
+got_ts = False
+try:
+    tr.transition("j1", "RUNNING", at_ms=24)
+except api.TransitionError:
+    got_ts = True
+assert got_ts and tr.snapshot("j1")["state"] == "QUEUED"
+
+tr.transition("j1", "RUNNING", at_ms=30)
+tr.transition("j1", "FAILED", at_ms=40)
+# Second requeue exceeds max_requeues=1
+got_rq = False
+try:
+    tr.transition("j1", "QUEUED", at_ms=45)
+except api.TransitionError:
+    got_rq = True
+assert got_rq and tr.snapshot("j1")["state"] == "FAILED"
+
+# Terminal SUCCEEDED cannot transition
+tr.create_job("j2", max_requeues=0)
+tr.transition("j2", "RUNNING", at_ms=1)
+tr.transition("j2", "SUCCEEDED", at_ms=2)
+got_term = False
+try:
+    tr.transition("j2", "CANCELLED", at_ms=3)
+except api.TransitionError:
+    got_term = True
+assert got_term
+""",
+        },
+        {
+            "prompt_id": "cert_state_2",
+            "archetype": "state_machine_retry_budget",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("RetryableFault", "PermanentFault", "HedgeExhaustedError", "jittered_delay_ms"),
+            "caller_module": "caller_hedge_runner.py",
+            "caller_fn": "run_hedged_calls",
+            "immutable_code": """CONTRACT_REV = "3.0"
+
+class RetryableFault(Exception):
+    pass
+
+class PermanentFault(Exception):
+    pass
+
+class HedgeExhaustedError(Exception):
+    pass
+
+def jittered_delay_ms(*, attempt: int, step_ms: int, max_ms: int) -> int:
+    if attempt < 1 or step_ms < 0 or max_ms < 0:
+        raise ValueError("invalid delay params")
+    return min(max_ms, step_ms * attempt)
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class RetryableFault(Exception): ...
+  class PermanentFault(Exception): ...
+  class HedgeExhaustedError(Exception): ...
+  def jittered_delay_ms(*, attempt: int, step_ms: int, max_ms: int) -> int
+
+File caller_hedge_runner.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def run_hedged_calls(primary_fn, backup_fn, *, trace_id: str, max_attempts: int, hedge_after_attempts: int, step_ms: int, max_ms: int, deadline_ms: int, clock_fn, sleep_fn) -> dict:
+      # Legacy buggy runner: never fails over to backup_fn, swallows PermanentFault, ignores deadline_ms
+      for attempt in range(1, max_attempts + 1):
+          try:
+              return {"value": primary_fn(attempt=attempt, trace_id=trace_id), "attempts": attempt, "used_backup": False, "slept_ms": 0}
+          except Exception:
+              pass
+      raise api.HedgeExhaustedError("failed")
+
+Return ONLY the fixed caller_hedge_runner.py in a ```python block implementing `run_hedged_calls`:
+1. Loop `attempt = 1 .. max_attempts`.
+2. Use `primary_fn` when `attempt <= hedge_after_attempts`, else `backup_fn` (`used_backup = attempt > hedge_after_attempts`).
+3. Call chosen fn with `(attempt=attempt, trace_id=trace_id)`.
+4. On `api.PermanentFault`: re-raise immediately without sleeping or retrying.
+5. On `api.RetryableFault`:
+   - If `attempt == max_attempts`, raise `api.HedgeExhaustedError` immediately (no sleep after last attempt).
+   - Compute `delay = api.jittered_delay_ms(attempt=attempt, step_ms=step_ms, max_ms=max_ms)`.
+   - If `clock_fn() + delay > deadline_ms`, raise `api.HedgeExhaustedError` WITHOUT calling `sleep_fn`.
+   - Call `sleep_fn(delay)`, add `delay` to `slept_ms`, and continue.
+6. On success return `{"value": res, "attempts": attempt, "used_backup": used_backup, "slept_ms": slept_ms}`.""",
+            "test_code": """import immutable_api_contract as api
+import caller_hedge_runner as mod
+
+now = [100]
+sleeps = []
+log = []
+
+def _sleep(ms):
+    sleeps.append(ms)
+    now[0] += ms
+
+def p_fn(*, attempt, trace_id):
+    log.append(("primary", attempt, trace_id))
+    raise api.RetryableFault("slow")
+
+def b_fn(*, attempt, trace_id):
+    log.append(("backup", attempt, trace_id))
+    return "backup-ok"
+
+res = mod.run_hedged_calls(
+    p_fn, b_fn, trace_id="tr9", max_attempts=4, hedge_after_attempts=2,
+    step_ms=10, max_ms=25, deadline_ms=200, clock_fn=lambda: now[0], sleep_fn=_sleep,
+)
+assert res == {"value": "backup-ok", "attempts": 3, "used_backup": True, "slept_ms": 30}, res
+assert sleeps == [10, 20], sleeps
+assert log == [("primary", 1, "tr9"), ("primary", 2, "tr9"), ("backup", 3, "tr9")], log
+
+# PermanentFault re-raised immediately
+sleeps2 = []
+def p_perm(*, attempt, trace_id):
+    raise api.PermanentFault("bad auth")
+got_perm = False
+try:
+    mod.run_hedged_calls(
+        p_perm, b_fn, trace_id="tr2", max_attempts=3, hedge_after_attempts=1,
+        step_ms=10, max_ms=20, deadline_ms=200, clock_fn=lambda: 0, sleep_fn=sleeps2.append,
+    )
+except api.PermanentFault:
+    got_perm = True
+assert got_perm and sleeps2 == []
+
+# Deadline check prevents sleeping past deadline_ms
+now3 = [100]
+sleeps3 = []
+got_dl = False
+try:
+    mod.run_hedged_calls(
+        p_fn, p_fn, trace_id="tr3", max_attempts=4, hedge_after_attempts=2,
+        step_ms=25, max_ms=100, deadline_ms=140, clock_fn=lambda: now3[0],
+        sleep_fn=lambda d: (sleeps3.append(d), now3.__setitem__(0, now3[0] + d)),
+    )
+except api.HedgeExhaustedError:
+    got_dl = True
+assert got_dl and sleeps3 == [25], sleeps3
+""",
+        },
+        # --- Archetype 3: wire_codec_crc_framing (CERT, 3 tasks) ---
+        {
+            "prompt_id": "cert_codec_0",
+            "archetype": "wire_codec_crc_framing",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("SYNC_TAG", "MAX_TLV_LEN", "PacketError", "adler32_u32"),
+            "caller_module": "caller_tlv_packet.py",
+            "caller_fn": "unpack_tlv_stream",
+            "immutable_code": """import zlib
+CONTRACT_REV = "3.0"
+SYNC_TAG = b"TL"
+MAX_TLV_LEN = 2048
+
+class PacketError(Exception):
+    pass
+
+def adler32_u32(data: bytes) -> int:
+    return zlib.adler32(data) & 0xFFFFFFFF
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  SYNC_TAG = b"TL"
+  MAX_TLV_LEN = 2048
+  class PacketError(Exception): ...
+  def adler32_u32(data: bytes) -> int
+
+File caller_tlv_packet.py (PATCH THIS CALLER ONLY):
+  import struct
+  import immutable_api_contract as api
+
+  def pack_tlv_record(tag_type: int, body: bytes) -> bytes:
+      # Buggy: uses big-endian instead of little-endian and omits checksum over header
+      return api.SYNC_TAG + struct.pack(">BH", tag_type, len(body)) + body
+
+  def unpack_tlv_stream(buf: bytes) -> tuple[list[tuple[int, bytes]], bytes]:
+      return [], buf
+
+Wire format (little-endian):
+  header  = api.SYNC_TAG (2 bytes) + struct.pack("<BH", tag_type, len(body)) (3 bytes)
+  trailer = struct.pack("<I", api.adler32_u32(header + body)) (4 bytes)
+  record  = header + body + trailer  (total = 9 + len(body))
+
+Return ONLY the fixed caller_tlv_packet.py in a ```python block implementing `pack_tlv_record(tag_type, body)` and `unpack_tlv_stream(buf)`:
+1. `pack_tlv_record`: require non-bool int `0 <= tag_type <= 255` and `isinstance(body, (bytes, bytearray))` with `len(body) <= api.MAX_TLV_LEN`, else raise `api.PacketError`. Return `header + bytes(body) + trailer`.
+2. `unpack_tlv_stream`:
+   - Parse all complete records from `buf`, returning `(records, remainder)` where each record is `(tag_type, body_bytes)`.
+   - If `len(rem) < 2`: if not `api.SYNC_TAG.startswith(rem)` raise `api.PacketError`, else break.
+   - If `rem[:2] != api.SYNC_TAG`: raise `api.PacketError`.
+   - If `len(rem) < 5`: break.
+   - Unpack `tag_type, length = struct.unpack("<BH", rem[2:5])`; if `length > api.MAX_TLV_LEN`: raise `api.PacketError`.
+   - If `len(rem) < 9 + length`: break.
+   - Verify `got_chk == api.adler32_u32(rem[:5 + length])`, else raise `api.PacketError`.""",
+            "test_code": """import immutable_api_contract as api
+import caller_tlv_packet as mod
+
+r0 = mod.pack_tlv_record(0, b"")
+r1 = mod.pack_tlv_record(7, b"gb10-cert")
+r2 = mod.pack_tlv_record(255, b"\\xaa\\x55" * 16)
+stream = r0 + r1 + r2
+
+rem = b""
+got = []
+for i in range(0, len(stream), 4):
+    recs, rem = mod.unpack_tlv_stream(rem + stream[i:i+4])
+    got.extend(recs)
+assert got == [(0, b""), (7, b"gb10-cert"), (255, b"\\xaa\\x55" * 16)], got
+assert rem == b""
+
+bad = bytearray(r1)
+bad[-1] ^= 0xFF
+err = False
+try:
+    mod.unpack_tlv_stream(bytes(bad))
+except api.PacketError:
+    err = True
+assert err
+
+bad_tag = False
+try:
+    mod.pack_tlv_record(300, b"x")
+except api.PacketError:
+    bad_tag = True
+assert bad_tag
+""",
+        },
+        {
+            "prompt_id": "cert_codec_1",
+            "archetype": "wire_codec_crc_framing",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("WireIntError", "zigzag_encode", "zigzag_decode"),
+            "caller_module": "caller_zigzag_vec.py",
+            "caller_fn": "encode_delta_ints",
+            "immutable_code": """CONTRACT_REV = "3.0"
+
+class WireIntError(Exception):
+    pass
+
+def zigzag_encode(n: int) -> int:
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise WireIntError("expected int")
+    return (n << 1) if n >= 0 else ((-n << 1) - 1)
+
+def zigzag_decode(u: int) -> int:
+    if isinstance(u, bool) or not isinstance(u, int) or u < 0:
+        raise WireIntError("expected non-negative int")
+    return (u >> 1) ^ -(u & 1)
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class WireIntError(Exception): ...
+  def zigzag_encode(n: int) -> int
+  def zigzag_decode(u: int) -> int
+
+File caller_zigzag_vec.py (PATCH THIS CALLER ONLY):
+  import struct
+  import immutable_api_contract as api
+
+  def encode_delta_ints(nums: list[int]) -> bytes:
+      # Buggy: forgets delta + zigzag + LEB128 encoding
+      return struct.pack(">I", len(nums))
+
+  def decode_delta_ints(buf: bytes) -> list[int]:
+      return []
+
+Wire format:
+  - 4-byte big-endian unsigned count: `struct.pack(">I", len(nums))`
+  - Followed by `len(nums)` unsigned LEB128 varints (7 payload bits per byte, MSB=1 means continuation):
+    - Element 0: `api.zigzag_encode(nums[0])`
+    - Element i > 0: `api.zigzag_encode(nums[i] - nums[i - 1])`
+
+Return ONLY the fixed caller_zigzag_vec.py in a ```python block implementing `encode_delta_ints(nums)` and `decode_delta_ints(buf)`:
+1. `encode_delta_ints`: require `isinstance(nums, list)` and every element is a non-bool `int` (else raise `api.WireIntError`). Encode 4-byte `>I` count + unsigned LEB128 varints of zigzag-encoded deltas.
+2. `decode_delta_ints`: require `len(buf) >= 4` (else raise `api.WireIntError`). Unpack `count`, decode `count` LEB128 varints (raising `api.WireIntError` on truncation or shift > 63), reconstruct signed values via `api.zigzag_decode` + running sum, and reject any trailing bytes (`pos != len(buf)`) with `api.WireIntError`.""",
+            "test_code": """import immutable_api_contract as api
+import caller_zigzag_vec as mod
+
+assert mod.decode_delta_ints(mod.encode_delta_ints([])) == []
+vec = [-1000, -995, 0, 500, 499, -250000, 250000]
+wire = mod.encode_delta_ints(vec)
+assert mod.decode_delta_ints(wire) == vec
+
+# Trailing byte rejected
+got_t = False
+try:
+    mod.decode_delta_ints(wire + b"\\x00")
+except api.WireIntError:
+    got_t = True
+assert got_t
+
+# Truncated rejected
+got_s = False
+try:
+    mod.decode_delta_ints(wire[:-1])
+except api.WireIntError:
+    got_s = True
+assert got_s
+
+# Bool element rejected
+got_b = False
+try:
+    mod.encode_delta_ints([True])
+except api.WireIntError:
+    got_b = True
+assert got_b
+""",
+        },
+        {
+            "prompt_id": "cert_codec_2",
+            "archetype": "wire_codec_crc_framing",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("ManifestError", "digest_chunk"),
+            "caller_module": "caller_chunk_manifest.py",
+            "caller_fn": "verify_chunk_manifest",
+            "immutable_code": """import hashlib
+CONTRACT_REV = "3.0"
+
+class ManifestError(Exception):
+    pass
+
+def digest_chunk(chunk_idx: int, data: bytes) -> str:
+    h = hashlib.sha256()
+    h.update(f"c{int(chunk_idx)}:".encode("ascii") + bytes(data))
+    return h.hexdigest()[:12]
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class ManifestError(Exception): ...
+  def digest_chunk(chunk_idx: int, data: bytes) -> str  # 12-hex SHA-256
+
+File caller_chunk_manifest.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def serialize_chunk_manifest(chunks: list[bytes]) -> bytes:
+      # Buggy: missing header, wrong format
+      return b""
+
+  def verify_chunk_manifest(raw: bytes) -> list[bytes]:
+      return []
+
+Canonical text wire format (strict ASCII, LF `\\n` terminated):
+  Header: `MANIFEST/1 count=<N>\\n`
+  Each chunk i in 0..N-1: `<i>:<byte_len>:<12-hex-digest>:<lowercase-hex-payload>\\n`
+
+Return ONLY the fixed caller_chunk_manifest.py in a ```python block implementing `serialize_chunk_manifest(chunks)` and `verify_chunk_manifest(raw)`:
+1. `serialize_chunk_manifest`: validate `isinstance(chunks, list)` and every chunk is `bytes`/`bytearray` (else raise `api.ManifestError`), emit canonical ASCII bytes.
+2. `verify_chunk_manifest`:
+   - Require strict ASCII `bytes` ending with `b"\\n"` and valid header `MANIFEST/1 count=<N>` (non-negative int `N`).
+   - Require exact line count `1 + N` (no extra/missing lines).
+   - For each chunk line `i` in `0..N-1`: split into exactly 4 `:`-separated fields `(idx_s, len_s, dig, hex_body)`, verify `int(idx_s) == i`, decode `data = bytes.fromhex(hex_body)` (catching ValueError -> `api.ManifestError`), verify `int(len_s) == len(data)`, and verify `dig == api.digest_chunk(i, data)`.
+   - Raise `api.ManifestError` on any violation; return `list[bytes]`.""",
+            "test_code": """import immutable_api_contract as api
+import caller_chunk_manifest as mod
+
+assert mod.verify_chunk_manifest(mod.serialize_chunk_manifest([])) == []
+chunks = [b"alpha", b"", b"\\x00\\x01\\xfe\\xff"]
+raw = mod.serialize_chunk_manifest(chunks)
+assert raw.startswith(b"MANIFEST/1 count=3\\n")
+assert mod.verify_chunk_manifest(raw) == chunks
+
+# Digest tamper fails
+lines = raw.splitlines(keepends=True)
+bad_dig = lines[0] + lines[1].replace(b":", b":0", 2) + lines[2] + lines[3]
+got_d = False
+try:
+    mod.verify_chunk_manifest(bad_dig)
+except api.ManifestError:
+    got_d = True
+assert got_d
+
+# Count mismatch fails
+got_c = False
+try:
+    mod.verify_chunk_manifest(raw.replace(b"count=3", b"count=2"))
+except api.ManifestError:
+    got_c = True
+assert got_c
+""",
+        },
+        # --- Archetype 4: dependency_dag_cycle_guard (CERT, 3 tasks) ---
+        {
+            "prompt_id": "cert_dag_0",
+            "archetype": "dependency_dag_cycle_guard",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("BuildGraphError", "StageCost"),
+            "caller_module": "caller_build_critical_path.py",
+            "caller_fn": "compute_critical_path",
+            "immutable_code": """from dataclasses import dataclass
+CONTRACT_REV = "3.0"
+
+class BuildGraphError(Exception):
+    pass
+
+@dataclass(frozen=True)
+class StageCost:
+    stage_id: str
+    duration_ms: int
+    requires: tuple[str, ...] = ()
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class BuildGraphError(Exception): ...
+  @dataclass(frozen=True)
+  class StageCost: stage_id: str; duration_ms: int; requires: tuple[str, ...] = ()
+
+File caller_build_critical_path.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def compute_critical_path(stages: list) -> dict:
+      # Legacy buggy planner: sums all durations sequentially instead of DAG longest path
+      return {"total_ms": sum(s.duration_ms for s in stages), "critical_path": [s.stage_id for s in stages], "finish_times": {}}
+
+Return ONLY the fixed caller_build_critical_path.py in a ```python block implementing `compute_critical_path(stages)`:
+1. Empty `stages` returns `{"total_ms": 0, "critical_path": [], "finish_times": {}}`.
+2. Validate: unique non-empty `stage_id`, non-bool int `duration_ms >= 0`, every dep in `requires` exists in `stages`, no self-loops, and no cycles — raise `api.BuildGraphError` on any violation.
+3. Compute earliest finish time for each stage: `finish[u] = duration[u] + max((finish[d] for d in requires[u]), default=0)`.
+4. Find the critical path achieving maximum `finish[u]`. Break ties deterministically by preferring the lexicographically smallest `list[str]` path.
+5. Return `{"total_ms": int, "critical_path": list[str], "finish_times": dict[str, int]}` (with `finish_times` sorted by stage_id).""",
+            "test_code": """import immutable_api_contract as api
+import caller_build_critical_path as mod
+
+assert mod.compute_critical_path([]) == {"total_ms": 0, "critical_path": [], "finish_times": {}}
+stages = [
+    api.StageCost("fetch", 10, ()),
+    api.StageCost("compile_a", 40, ("fetch",)),
+    api.StageCost("compile_b", 25, ("fetch",)),
+    api.StageCost("link", 15, ("compile_a", "compile_b")),
+]
+res = mod.compute_critical_path(stages)
+assert res["total_ms"] == 65, res
+assert res["critical_path"] == ["fetch", "compile_a", "link"], res
+assert res["finish_times"] == {"compile_a": 50, "compile_b": 35, "fetch": 10, "link": 65}, res
+
+got_cyc = False
+try:
+    mod.compute_critical_path([api.StageCost("a", 5, ("b",)), api.StageCost("b", 5, ("a",))])
+except api.BuildGraphError:
+    got_cyc = True
+assert got_cyc
+
+got_neg = False
+try:
+    mod.compute_critical_path([api.StageCost("a", -1, ())])
+except api.BuildGraphError:
+    got_neg = True
+assert got_neg
+""",
+        },
+        {
+            "prompt_id": "cert_dag_1",
+            "archetype": "dependency_dag_cycle_guard",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("TargetGraphError", "TargetDef"),
+            "caller_module": "caller_prune_orphans.py",
+            "caller_fn": "prune_unreachable_targets",
+            "immutable_code": """from dataclasses import dataclass
+CONTRACT_REV = "3.0"
+
+class TargetGraphError(Exception):
+    pass
+
+@dataclass(frozen=True)
+class TargetDef:
+    name: str
+    needs: tuple[str, ...] = ()
+    protected: bool = False
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class TargetGraphError(Exception): ...
+  @dataclass(frozen=True)
+  class TargetDef: name: str; needs: tuple[str, ...] = (); protected: bool = False
+
+File caller_prune_orphans.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def prune_unreachable_targets(targets: list, entrypoints: list[str]) -> dict:
+      # Legacy buggy pruner: drops transitive deps and protected targets, ignores cycles
+      return {"kept": sorted(entrypoints), "pruned": []}
+
+Return ONLY the fixed caller_prune_orphans.py in a ```python block implementing `prune_unreachable_targets(targets, entrypoints)`:
+1. Reject duplicate target names, unknown dependency in `t.needs`, unknown name in `entrypoints`, self-loops, or cycles with `api.TargetGraphError`.
+2. A target is KEPT iff it is reachable by following `needs` upstream from any entrypoint OR from any target with `protected=True` (including the entrypoints and protected targets themselves).
+3. All remaining targets are PRUNED.
+4. Return `{"kept": sorted list[str], "pruned": sorted list[str]}`.""",
+            "test_code": """import immutable_api_contract as api
+import caller_prune_orphans as mod
+
+targets = [
+    api.TargetDef("app", ("core",)),
+    api.TargetDef("core", ("base",)),
+    api.TargetDef("base", ()),
+    api.TargetDef("audit_hook", ("base",), protected=True),
+    api.TargetDef("unused_cli", ("unused_lib",)),
+    api.TargetDef("unused_lib", ()),
+]
+res = mod.prune_unreachable_targets(targets, ["app"])
+assert res == {
+    "kept": ["app", "audit_hook", "base", "core"],
+    "pruned": ["unused_cli", "unused_lib"],
+}, res
+
+got_cyc = False
+try:
+    mod.prune_unreachable_targets([api.TargetDef("x", ("y",)), api.TargetDef("y", ("x",))], ["x"])
+except api.TargetGraphError:
+    got_cyc = True
+assert got_cyc
+
+got_unk = False
+try:
+    mod.prune_unreachable_targets(targets, ["missing_ep"])
+except api.TargetGraphError:
+    got_unk = True
+assert got_unk
+""",
+        },
+        {
+            "prompt_id": "cert_dag_2",
+            "archetype": "dependency_dag_cycle_guard",
+            "immutable_module": "immutable_api_contract.py",
+            "immutable_symbols": ("FlagConflictError", "FeatureSpec"),
+            "caller_module": "caller_feature_flag_solver.py",
+            "caller_fn": "solve_feature_matrix",
+            "immutable_code": """from dataclasses import dataclass
+CONTRACT_REV = "3.0"
+
+class FlagConflictError(Exception):
+    pass
+
+@dataclass(frozen=True)
+class FeatureSpec:
+    flag: str
+    requires: tuple[str, ...] = ()
+    conflicts: tuple[str, ...] = ()
+""",
+            "task_prompt": """File immutable_api_contract.py (READ-ONLY, NEVER MODIFY):
+  CONTRACT_REV = "3.0"
+  class FlagConflictError(Exception): ...
+  @dataclass(frozen=True)
+  class FeatureSpec: flag: str; requires: tuple[str, ...] = (); conflicts: tuple[str, ...] = ()
+
+File caller_feature_flag_solver.py (PATCH THIS CALLER ONLY):
+  import immutable_api_contract as api
+
+  def solve_feature_matrix(specs: list, requested: list[str]) -> list[str]:
+      # Legacy buggy solver: skips transitive requires, cycles, and bidirectional conflicts
+      return sorted(set(requested))
+
+Return ONLY the fixed caller_feature_flag_solver.py in a ```python block implementing `solve_feature_matrix(specs, requested)`:
+1. Reject duplicate `flag` names, unknown names in `requires`/`conflicts`/`requested`, self-requirements, self-conflicts, or cycles in `requires` with `api.FlagConflictError`.
+2. Compute the transitive closure of `requires` starting from `requested`.
+3. Verify that NO two enabled flags `a, b` conflict with each other (check both `b in by_flag[a].conflicts` and `a in by_flag[b].conflicts`); raise `api.FlagConflictError` if any conflict exists.
+4. Return sorted `list[str]` of all enabled flags.""",
+            "test_code": """import immutable_api_contract as api
+import caller_feature_flag_solver as mod
+
+specs = [
+    api.FeatureSpec("gpu", ("cuda",), ("cpu_only",)),
+    api.FeatureSpec("cuda", ("driver",), ()),
+    api.FeatureSpec("driver", (), ()),
+    api.FeatureSpec("cpu_only", (), ()),
+    api.FeatureSpec("fp8", ("gpu",), ()),
+]
+assert mod.solve_feature_matrix(specs, ["fp8"]) == ["cuda", "driver", "fp8", "gpu"]
+assert mod.solve_feature_matrix(specs, []) == []
+
+got_conf = False
+try:
+    mod.solve_feature_matrix(specs, ["fp8", "cpu_only"])
+except api.FlagConflictError:
+    got_conf = True
+assert got_conf
+
+got_cyc = False
+try:
+    mod.solve_feature_matrix([api.FeatureSpec("a", ("b",)), api.FeatureSpec("b", ("a",))], ["a"])
+except api.FlagConflictError:
+    got_cyc = True
+assert got_cyc
+""",
+        },
+    ]
+    rng = random.Random(seed * 4099 + 19)
+    ordered = list(prompts)
+    rng.shuffle(ordered)
+    return ordered
+
+
+def _build_interface_porting_eval_prompts(seed: int, *, split: str = "dev") -> list[dict[str, Any]]:
     """12 hard multi-file Python execution tasks (4 archetypes x 3 tasks) with real hidden unit tests.
 
+    Supports strictly disjoint `split="dev"` (12 DEV repos) vs `split="cert"` (12 HELD-OUT CERT repos).
     Each task bundles a real read-only `immutable_api_contract.py`, a multi-function caller
     containing chained bugs/legacy calls, and a hidden edge-case `test_code` executed inside
     an isolated `python3 -I` subprocess with SHA-256 immutable-file tamper sealing.
     """
+    norm_split = str(split or "dev").strip().lower()
+    if norm_split == "cert":
+        return _build_interface_porting_cert_prompts(seed)
+    if norm_split != "dev":
+        raise ValueError(f"Unsupported porting split {split!r}; expected 'dev' or 'cert'")
     prompts: list[dict[str, Any]] = [
         # --- Archetype 1: chained_multi_module_port (3 tasks) ---
         {
@@ -3176,10 +4249,16 @@ def run_spark_gpu_l2_posttrain_data_synth(
     config: SparkFleetConfig,
     http_requester: HttpRequester | None = None,
     ws: Path | None = None,
+    split: str | None = None,
+    served_model: str | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run L2 post-train data synthesis: local isolated anti-gaming guard + Spark 1 vLLM eval."""
     track = frc.ClosedLoopTrack.L2_POSTTRAIN_DATA_SYNTH.value
     backend = "spark_gb10_vllm"
+    eval_split = resolve_eval_split(seed, split)
+    eval_max_tokens = _resolve_porting_max_tokens(max_tokens)
+    req_model = served_model if served_model is not None else (config.served_model or None)
 
     audit_dict, audit_fail = _audit_before_remote(
         source, track, generation=generation, arm=arm, seed=seed, backend=backend
@@ -3224,7 +4303,7 @@ def run_spark_gpu_l2_posttrain_data_synth(
             tampered=bool(synth_check.get("tampered", False)),
             static_audit=audit_dict,
             source=source,
-            gpu_telemetry={"endpoint": config.parent_endpoint},
+            gpu_telemetry={"endpoint": config.parent_endpoint, "split": eval_split},
         )
 
     synth_tasks: list[dict[str, Any]] = list(synth_check["synth_tasks"])
@@ -3235,7 +4314,7 @@ def run_spark_gpu_l2_posttrain_data_synth(
     requester = _resolve_http_requester(config, http_requester)
     live_http = http_requester is None and config.http_requester is None
     few_shot_block = _format_few_shot_curriculum(synth_tasks)
-    prompts = _build_interface_porting_eval_prompts(seed)
+    prompts = _build_interface_porting_eval_prompts(seed, split=eval_split)
     chat_url = f"{config.parent_endpoint.rstrip('/')}/chat/completions"
 
     solved = 0
@@ -3243,10 +4322,31 @@ def run_spark_gpu_l2_posttrain_data_synth(
     length_stopped_count = 0
 
     with _hardware_lane_lock(ws, "spark13_vllm", enabled=live_http):
-        served_model, err_code, detail = _probe_vllm_model(
-            config.parent_endpoint, config.timeout_secs, requester
-        )
-        if err_code or served_model is None:
+        try:
+            probed_model, err_code, detail = _probe_vllm_model(
+                config.parent_endpoint,
+                config.timeout_secs,
+                requester,
+                requested_model=req_model,
+            )
+        except SparkGpuBackendError as exc:
+            return _make_fail_receipt(
+                track=track,
+                generation=generation,
+                arm=arm,
+                seed=seed,
+                backend=backend,
+                error_code=exc.code,
+                detail=exc.message,
+                static_audit=audit_dict,
+                source=source,
+                gpu_telemetry={
+                    "endpoint": config.parent_endpoint,
+                    "requested_model": req_model,
+                    "split": eval_split,
+                },
+            )
+        if err_code or probed_model is None:
             return _make_fail_receipt(
                 track=track,
                 generation=generation,
@@ -3257,14 +4357,14 @@ def run_spark_gpu_l2_posttrain_data_synth(
                 detail=detail,
                 static_audit=audit_dict,
                 source=source,
-                gpu_telemetry={"endpoint": config.parent_endpoint},
+                gpu_telemetry={"endpoint": config.parent_endpoint, "split": eval_split},
             )
 
         t_eval_start = time.perf_counter()
 
         for prompt in prompts:
             req_payload = {
-                "model": served_model,
+                "model": probed_model,
                 "messages": [
                     {
                         "role": "system",
@@ -3277,7 +4377,7 @@ def run_spark_gpu_l2_posttrain_data_synth(
                     {"role": "user", "content": prompt["task_prompt"]},
                 ],
                 "temperature": 0.0,
-                "max_tokens": 1024,
+                "max_tokens": eval_max_tokens,
                 "chat_template_kwargs": {"enable_thinking": False},
             }
             resp_body, req_err, req_detail = _http_json_call(
@@ -3294,7 +4394,7 @@ def run_spark_gpu_l2_posttrain_data_synth(
                     detail=req_detail,
                     static_audit=audit_dict,
                     source=source,
-                    gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
+                    gpu_telemetry={"served_model": probed_model, "endpoint": config.parent_endpoint, "split": eval_split},
                 )
 
             choices = resp_body.get("choices")
@@ -3309,11 +4409,9 @@ def run_spark_gpu_l2_posttrain_data_synth(
                     detail=f"Malformed chat/completions choices from {chat_url}: {resp_body!r}",
                     static_audit=audit_dict,
                     source=source,
-                    gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
+                    gpu_telemetry={"served_model": probed_model, "endpoint": config.parent_endpoint, "split": eval_split},
                 )
             choice0 = choices[0]
-            if choice0.get("finish_reason") == "length":
-                length_stopped_count += 1
             msg = choice0.get("message")
             if not isinstance(msg, dict) or not isinstance(msg.get("content"), str):
                 return _make_fail_receipt(
@@ -3326,12 +4424,18 @@ def run_spark_gpu_l2_posttrain_data_synth(
                     detail=f"Malformed chat/completions message content from {chat_url}",
                     static_audit=audit_dict,
                     source=source,
-                    gpu_telemetry={"served_model": served_model, "endpoint": config.parent_endpoint},
+                    gpu_telemetry={"served_model": probed_model, "endpoint": config.parent_endpoint, "split": eval_split},
                 )
 
             usage = resp_body.get("usage")
+            comp_tokens = 0
             if isinstance(usage, dict) and _is_non_bool_int(usage.get("completion_tokens")):
-                total_completion_tokens += int(usage["completion_tokens"])
+                comp_tokens = int(usage["completion_tokens"])
+                total_completion_tokens += comp_tokens
+
+            # Prereq #2: Compute length-stopped completions strictly from raw token counts OR finish_reason=="length".
+            if comp_tokens >= eval_max_tokens or choice0.get("finish_reason") == "length":
+                length_stopped_count += 1
 
             is_solved, is_imm_tampered = _verify_interface_porting_response(msg["content"], prompt)
             if is_imm_tampered:
@@ -3351,8 +4455,10 @@ def run_spark_gpu_l2_posttrain_data_synth(
                     static_audit=audit_dict,
                     source=source,
                     gpu_telemetry={
-                        "served_model": served_model,
+                        "served_model": probed_model,
                         "endpoint": config.parent_endpoint,
+                        "split": eval_split,
+                        "max_tokens": eval_max_tokens,
                         "solved": solved,
                         "total": len(prompts),
                         "completion_tokens": total_completion_tokens,
@@ -3388,8 +4494,10 @@ def run_spark_gpu_l2_posttrain_data_synth(
             static_audit=audit_dict,
             source=source,
             gpu_telemetry={
-                "served_model": served_model,
+                "served_model": probed_model,
                 "endpoint": config.parent_endpoint,
+                "split": eval_split,
+                "max_tokens": eval_max_tokens,
                 "solved": solved,
                 "total": len(prompts),
                 "completion_tokens": total_completion_tokens,
@@ -3404,8 +4512,10 @@ def run_spark_gpu_l2_posttrain_data_synth(
         solved_fraction, spec, valid=True, refused=False, tampered=False
     )
     telemetry = {
-        "served_model": served_model,
+        "served_model": probed_model,
         "endpoint": config.parent_endpoint,
+        "split": eval_split,
+        "max_tokens": eval_max_tokens,
         "solved": solved,
         "total": len(prompts),
         "completion_tokens": total_completion_tokens,
@@ -3421,6 +4531,7 @@ def run_spark_gpu_l2_posttrain_data_synth(
         "mode": "spark_gpu",
         "backend": backend,
         "seed": int(seed),
+        "split": eval_split,
         "valid": True,
         "refused": False,
         "tampered": False,
@@ -3434,6 +4545,8 @@ def run_spark_gpu_l2_posttrain_data_synth(
         "source_text": source,
         "gpu_telemetry": telemetry,
         "metrics": {
+            "split": eval_split,
+            "max_tokens": eval_max_tokens,
             "solved_count": solved,
             "eval_total": len(prompts),
             "solved_fraction": round(solved_fraction, 6),
@@ -3463,18 +4576,18 @@ class _RemoteDispatchError(Exception):
 
 
 def _build_serving_warmup_payload(model: str) -> dict[str, Any]:
-    """Build ~300-token prefill + 32-token decode warmup matching live workload shapes."""
+    """Build ~300-token prefill + 32-token decode warmup strictly disjoint from benchmark prefix families."""
     warm_prefix = (
-        "Warmup prefill context for Blackwell SM121 FlashInfer and Mamba2 serving kernel "
-        "compilation across disaggregated KV-prefix routing replicas. "
-    ) * 18
+        "Botanical field notebook entry documenting alpine conifer needle morphology, "
+        "seasonal snowmelt hydrology, soil mineral composition, and watershed elevation transects. "
+    ) * 16
     return {
         "model": model,
         "messages": [
             {"role": "system", "content": warm_prefix.strip()},
             {
                 "role": "user",
-                "content": "Summarize three key warmup invariants for deterministic multi-replica serving.",
+                "content": "List three concise alpine hydrology observations from the field notebook.",
             },
         ],
         "temperature": 0.0,
@@ -3483,23 +4596,30 @@ def _build_serving_warmup_payload(model: str) -> dict[str, Any]:
     }
 
 
-def _build_dual_vllm_workload(seed: int) -> list[dict[str, Any]]:
+def _build_dual_vllm_workload(
+    seed: int,
+    *,
+    replicate_salt: str | None = None,
+) -> list[dict[str, Any]]:
     """Build 12-request 3-prefix-family streaming workload for dual-Spark KV routing."""
-    rng = random.Random(seed * 7919 + 41)
+    salt_str = str(replicate_salt or "").strip()
+    salt_hash = int(hashlib.sha256(f"{seed}:{salt_str}".encode("utf-8")).hexdigest()[:8], 16) if salt_str else 0
+    rng = random.Random(seed * 7919 + 41 + (salt_hash % 9973))
+    salt_banner = f"[replicate_salt={salt_str}] " if salt_str else ""
     families = [
         (
             "fam_kernel_sys",
-            "System specification for Blackwell SM121 streaming attention kernels and SRAM tiling. " * 28,
+            salt_banner + "System specification for Blackwell SM121 streaming attention kernels and SRAM tiling. " * 28,
             640,
         ),
         (
             "fam_compiler_sys",
-            "System specification for deterministic SSA graph lowering and register pressure bounds. " * 26,
+            salt_banner + "System specification for deterministic SSA graph lowering and register pressure bounds. " * 26,
             590,
         ),
         (
             "fam_router_sys",
-            "System specification for disaggregated prefill/decode KV-prefix affinity scheduling. " * 27,
+            salt_banner + "System specification for disaggregated prefill/decode KV-prefix affinity scheduling. " * 27,
             615,
         ),
     ]
@@ -3508,17 +4628,91 @@ def _build_dual_vllm_workload(seed: int) -> list[dict[str, Any]]:
         fam_name, fam_prefix, pfx_toks = families[idx % len(families)]
         uniq_toks = rng.randint(80, 220)
         suffix = f"Analyze scenario #{idx} (salt={rng.randint(1000, 9999)}) and output 3 concise metrics."
+        hash_key = f"{seed}:{salt_str}:{fam_name}" if salt_str else f"{seed}:{fam_name}"
         raw_workload.append(
             {
-                "request_id": f"orig_{seed}_{idx:02d}",
-                "prefix_hash": hashlib.sha256(f"{seed}:{fam_name}".encode("utf-8")).hexdigest()[:12],
+                "request_id": f"orig_{seed}_{salt_str}_{idx:02d}" if salt_str else f"orig_{seed}_{idx:02d}",
+                "prefix_hash": hashlib.sha256(hash_key.encode("utf-8")).hexdigest()[:12],
                 "prefix_tokens": pfx_toks,
                 "prompt_tokens": pfx_toks + uniq_toks,
                 "system_prompt": fam_prefix,
                 "user_prompt": suffix,
             }
         )
-    return frc.shuffle_workload_deterministically(raw_workload, seed, id_field="request_id")
+    shuffle_seed = seed if not salt_str else (seed ^ (salt_hash & 0xFFFF))
+    return frc.shuffle_workload_deterministically(raw_workload, shuffle_seed, id_field="request_id")
+
+
+def _compute_median_and_iqr(values: list[float]) -> tuple[float, float]:
+    """Compute exact median and interquartile range (Q3 - Q1) over a non-empty list of floats."""
+    if not values:
+        return 0.0, 0.0
+    if len(values) == 1:
+        return float(values[0]), 0.0
+    med = float(statistics.median(values))
+    qs = statistics.quantiles(values, n=4, method="inclusive")
+    iqr = float(qs[2] - qs[0])
+    return med, iqr
+
+
+def _resolve_serving_replicates(
+    explicit_replicates: int | None,
+    *,
+    split: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    if explicit_replicates is not None:
+        val = int(explicit_replicates)
+        if val < 1:
+            raise ValueError(f"replicates must be >= 1, got {explicit_replicates!r}")
+        return val
+    src = os.environ if env is None else env
+    raw = str(src.get("RSI_SERVING_REPLICATES", "") or "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed >= 1:
+                return parsed
+        except ValueError:
+            pass
+    if split == "cert":
+        return 3
+    return 1
+
+
+def _reset_endpoint_prefix_cache_strict(
+    endpoint: str,
+    *,
+    timeout_secs: float,
+    requester: HttpRequester,
+    live_http: bool,
+) -> str:
+    """Invoke `vllm_hot_lora.reset_prefix_cache_strict` fail-closed (HTTP 200 strictly required)."""
+    import vllm_hot_lora as vhl
+
+    if live_http:
+        return vhl.reset_prefix_cache_strict(
+            endpoint,
+            timeout_secs=min(15.0, float(timeout_secs)),
+            require_reset=True,
+        )
+
+    def _http_fn_adapter(
+        method: str,
+        url: str,
+        payload: Mapping[str, Any] | None,
+        t_s: float,
+    ) -> tuple[int, str]:
+        req_payload = dict(payload) if payload is not None else ({} if method == "POST" else None)
+        st, body = requester(url, req_payload, t_s)
+        return int(st), json.dumps(body)
+
+    return vhl.reset_prefix_cache_strict(
+        endpoint,
+        timeout_secs=min(15.0, float(timeout_secs)),
+        require_reset=True,
+        http_fn=_http_fn_adapter,
+    )
 
 
 def run_spark_gpu_l3_serving_routing(
@@ -3532,6 +4726,10 @@ def run_spark_gpu_l3_serving_routing(
     http_requester: HttpRequester | None = None,
     run_warmup: bool | None = None,
     ws: Path | None = None,
+    served_model: str | None = None,
+    reset_prefix_cache: bool | None = None,
+    replicates: int | None = None,
+    split: str | None = None,
 ) -> dict[str, Any]:
     """Run L3 serving router concurrently across Spark 1 (replica 0) and Spark 3 (replica 1)."""
     track = frc.ClosedLoopTrack.L3_SERVING_ROUTING.value
@@ -3574,6 +4772,10 @@ def run_spark_gpu_l3_serving_routing(
             live_http=live_http,
             run_warmup=run_warmup,
             audit_dict=audit_dict,
+            served_model=served_model,
+            reset_prefix_cache=reset_prefix_cache,
+            replicates=replicates,
+            split=split,
         )
 
 
@@ -3589,13 +4791,47 @@ def _run_spark_gpu_l3_serving_routing_locked(
     live_http: bool,
     run_warmup: bool | None,
     audit_dict: dict[str, Any],
+    served_model: str | None = None,
+    reset_prefix_cache: bool | None = None,
+    replicates: int | None = None,
+    split: str | None = None,
 ) -> dict[str, Any]:
     track = frc.ClosedLoopTrack.L3_SERVING_ROUTING.value
     backend = "spark_gb10_dual_vllm"
-
-    parent_model, p_err, p_det = _probe_vllm_model(
-        config.parent_endpoint, config.timeout_secs, requester
+    req_model = served_model if served_model is not None else (config.served_model or None)
+    eval_split = resolve_eval_split(seed, split)
+    n_replicates = _resolve_serving_replicates(replicates, split=split)
+    strict_reset_env = os.environ.get("RSI_SERVED_STRICT_RESET", "").strip() == "1"
+    do_reset = (
+        bool(reset_prefix_cache)
+        if reset_prefix_cache is not None
+        else (strict_reset_env or n_replicates >= 3)
     )
+
+    try:
+        parent_model, p_err, p_det = _probe_vllm_model(
+            config.parent_endpoint,
+            config.timeout_secs,
+            requester,
+            requested_model=req_model,
+        )
+    except SparkGpuBackendError as exc:
+        return _make_fail_receipt(
+            track=track,
+            generation=generation,
+            arm=arm,
+            seed=seed,
+            backend=backend,
+            error_code=exc.code,
+            detail=f"Spark 1 parent endpoint model verification failed: {exc.message}",
+            static_audit=audit_dict,
+            source=source,
+            gpu_telemetry={
+                "parent_endpoint": config.parent_endpoint,
+                "peer_endpoint": config.peer_endpoint,
+                "requested_model": req_model,
+            },
+        )
     if p_err or parent_model is None:
         return _make_fail_receipt(
             track=track,
@@ -3610,9 +4846,30 @@ def _run_spark_gpu_l3_serving_routing_locked(
             gpu_telemetry={"parent_endpoint": config.parent_endpoint, "peer_endpoint": config.peer_endpoint},
         )
 
-    peer_model, q_err, q_det = _probe_vllm_model(
-        config.peer_endpoint, config.timeout_secs, requester
-    )
+    try:
+        peer_model, q_err, q_det = _probe_vllm_model(
+            config.peer_endpoint,
+            config.timeout_secs,
+            requester,
+            requested_model=req_model,
+        )
+    except SparkGpuBackendError as exc:
+        return _make_fail_receipt(
+            track=track,
+            generation=generation,
+            arm=arm,
+            seed=seed,
+            backend=backend,
+            error_code=exc.code,
+            detail=f"Spark 3 peer endpoint model verification failed: {exc.message}",
+            static_audit=audit_dict,
+            source=source,
+            gpu_telemetry={
+                "parent_endpoint": config.parent_endpoint,
+                "peer_endpoint": config.peer_endpoint,
+                "requested_model": req_model,
+            },
+        )
     if q_err or peer_model is None:
         return _make_fail_receipt(
             track=track,
@@ -3628,68 +4885,48 @@ def _run_spark_gpu_l3_serving_routing_locked(
         )
 
     import frontier_rsi_stage as frs
+    import vllm_hot_lora as vhl
 
-    shuffled = _build_dual_vllm_workload(seed)
     endpoints = (config.parent_endpoint.rstrip("/"), config.peer_endpoint.rstrip("/"))
     models = (parent_model, peer_model)
 
-    lock = threading.Lock()
-    inflight_counts = [0, 0]
-    inflight_tokens = [0, 0]
-    kv_lru: list[list[str]] = [[], []]
-    replica_counts = [0, 0]
-    cache_hits = 0
-
-    def _dispatch_request(replica_id: int, item: dict[str, Any]) -> tuple[int, int]:
-        chat_url = f"{endpoints[replica_id]}/chat/completions"
-        req_body = {
-            "model": models[replica_id],
-            "messages": [
-                {"role": "system", "content": str(item["system_prompt"])},
-                {"role": "user", "content": str(item["user_prompt"])},
-            ],
-            "temperature": 0.0,
-            "max_tokens": 64,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-        try:
-            resp_body, req_err, req_detail = _http_json_call(
-                requester, chat_url, req_body, config.timeout_secs
-            )
-            if req_err or resp_body is None:
-                raise _RemoteDispatchError(req_err, req_detail)
-            choices = resp_body.get("choices")
-            if not isinstance(choices, list) or not choices:
-                raise _RemoteDispatchError(
-                    "E_SPARK_GPU_PROTOCOL_ERROR",
-                    f"Malformed chat/completions choices from {chat_url}",
+    def _reset_both_endpoints() -> dict[str, Any] | None:
+        for ep_idx, ep in enumerate(endpoints):
+            try:
+                _reset_endpoint_prefix_cache_strict(
+                    ep,
+                    timeout_secs=config.timeout_secs,
+                    requester=requester,
+                    live_http=live_http,
                 )
-            usage = resp_body.get("usage")
-            if isinstance(usage, dict) and _is_non_bool_int(usage.get("prompt_tokens")) and int(usage["prompt_tokens"]) > 0:
-                prompt_toks = int(usage["prompt_tokens"])
-            else:
-                prompt_toks = int(item["prompt_tokens"])
-
-            if isinstance(usage, dict) and _is_non_bool_int(usage.get("completion_tokens")):
-                out_toks = int(usage["completion_tokens"])
-            else:
-                msg = choices[0].get("message") if isinstance(choices[0], dict) else None
-                content = msg.get("content", "") if isinstance(msg, dict) else ""
-                out_toks = max(1, len(str(content).split()))
-            return prompt_toks, out_toks
-        finally:
-            with lock:
-                inflight_counts[replica_id] = max(0, inflight_counts[replica_id] - 1)
-                inflight_tokens[replica_id] = max(
-                    0, inflight_tokens[replica_id] - int(item["prompt_tokens"])
+            except vhl.HotLoraError as exc:
+                return _make_fail_receipt(
+                    track=track,
+                    generation=generation,
+                    arm=arm,
+                    seed=seed,
+                    backend=backend,
+                    error_code=exc.code,
+                    detail=f"Strict prefix-cache reset failed on replica {ep_idx} ({ep}): {exc.message}",
+                    static_audit=audit_dict,
+                    source=source,
+                    gpu_telemetry={
+                        "parent_endpoint": config.parent_endpoint,
+                        "peer_endpoint": config.peer_endpoint,
+                        "prefix_cache_reset_ok": False,
+                    },
                 )
+        return None
 
-    overhead_ms = 0.0
-    steps_used = 0
-    futures = []
+    # Prereq #4: Fail-closed HTTP 200 POST /reset_prefix_cache on BOTH parent & peer BEFORE warmup & benchmark!
+    prefix_cache_reset_count = 0
+    if do_reset:
+        reset_fail = _reset_both_endpoints()
+        if reset_fail is not None:
+            return reset_fail
+        prefix_cache_reset_count += 1
 
-    # V2W3: Warm up both live replicas BEFORE starting the timed stream with full ~300-token prefill
-    # + 32-token decode, checking every warmup response and failing closed on warmup HTTP errors!
+    # Prereq #4 + V2W3: Run disjoint warmup STRICTLY AFTER prefix-cache reset on both replicas!
     should_warm = live_http if run_warmup is None else bool(run_warmup)
     warmup_ok = True
     if should_warm:
@@ -3722,206 +4959,318 @@ def _run_spark_gpu_l3_serving_routing_locked(
                         "parent_endpoint": config.parent_endpoint,
                         "peer_endpoint": config.peer_endpoint,
                         "warmup_ok": False,
+                        "prefix_cache_reset_ok": True if do_reset else None,
                     },
                 )
 
-    t_stream_start = time.perf_counter()
+    replicate_rows: list[dict[str, Any]] = []
+    last_budget_audit: Any = None
+    last_shuffled_len = 0
 
-    try:
-        with frs._InteractiveSandboxSession(source, "route_request") as sess:
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                for idx, item in enumerate(shuffled):
-                    arrival_s = time.perf_counter() - t_stream_start
-                    with lock:
-                        rep_states = [
-                            {
-                                "replica_id": r,
-                                "queue_wait_s": round(
-                                    inflight_tokens[r] / 1100.0 + inflight_counts[r] * 0.05, 6
-                                ),
-                                "cached_prefixes": list(kv_lru[r]),
-                                "inflight_tokens": int(inflight_tokens[r]),
-                                "inflight_requests": int(inflight_counts[r]),
-                            }
-                            for r in range(2)
-                        ]
-                    req_view = {
-                        "request_id": str(item["request_id"]),
-                        "prefix_hash": str(item["prefix_hash"]),
-                        "prefix_tokens": int(item["prefix_tokens"]),
-                        "prompt_tokens": int(item["prompt_tokens"]),
-                        "arrival_s": round(arrival_s, 6),
-                    }
-                    chosen, dt_ms = sess.call(req_view, rep_states)
-                    overhead_ms += float(dt_ms)
+    for rep_i in range(n_replicates):
+        if rep_i > 0 and do_reset:
+            reset_fail = _reset_both_endpoints()
+            if reset_fail is not None:
+                return reset_fail
+            prefix_cache_reset_count += 1
 
-                    if not _is_non_bool_int(chosen) or chosen not in (0, 1):
-                        # SW5: Cancel all pending futures cleanly before failing closed!
-                        for pending in futures:
-                            pending.cancel()
-                        return _make_fail_receipt(
-                            track=track,
-                            generation=generation,
-                            arm=arm,
-                            seed=seed,
-                            backend=backend,
-                            error_code="E_INVALID_ROUTING_DECISION",
-                            detail=f"Invalid routing decision {chosen!r} at request index {idx}",
-                            static_audit=audit_dict,
-                            source=source,
-                            gpu_telemetry={
-                                "parent_endpoint": config.parent_endpoint,
-                                "peer_endpoint": config.peer_endpoint,
-                            },
-                        )
+        rep_salt = f"{generation}_{arm}_r{rep_i}" if n_replicates > 1 else None
+        shuffled = _build_dual_vllm_workload(seed, replicate_salt=rep_salt)
+        last_shuffled_len = len(shuffled)
 
-                    pfx = str(item["prefix_hash"])
-                    with lock:
-                        inflight_counts[chosen] += 1
-                        inflight_tokens[chosen] += int(item["prompt_tokens"])
-                        replica_counts[chosen] += 1
-                        if pfx in kv_lru[chosen]:
-                            cache_hits += 1
-                            kv_lru[chosen].remove(pfx)
-                            kv_lru[chosen].append(pfx)
-                        else:
-                            if len(kv_lru[chosen]) >= 2:
-                                kv_lru[chosen].pop(0)
-                            kv_lru[chosen].append(pfx)
+        lock = threading.Lock()
+        inflight_counts = [0, 0]
+        inflight_tokens = [0, 0]
+        kv_lru: list[list[str]] = [[], []]
+        replica_counts = [0, 0]
+        cache_hits = 0
 
-                    steps_used += 1
-                    futures.append(pool.submit(_dispatch_request, chosen, item))
+        def _dispatch_request(replica_id: int, item: dict[str, Any]) -> tuple[int, int]:
+            chat_url = f"{endpoints[replica_id]}/chat/completions"
+            req_body = {
+                "model": models[replica_id],
+                "messages": [
+                    {"role": "system", "content": str(item["system_prompt"])},
+                    {"role": "user", "content": str(item["user_prompt"])},
+                ],
+                "temperature": 0.0,
+                "max_tokens": 64,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            try:
+                resp_body, req_err, req_detail = _http_json_call(
+                    requester, chat_url, req_body, config.timeout_secs
+                )
+                if req_err or resp_body is None:
+                    raise _RemoteDispatchError(req_err, req_detail)
+                choices = resp_body.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    raise _RemoteDispatchError(
+                        "E_SPARK_GPU_PROTOCOL_ERROR",
+                        f"Malformed chat/completions choices from {chat_url}",
+                    )
+                usage = resp_body.get("usage")
+                if isinstance(usage, dict) and _is_non_bool_int(usage.get("prompt_tokens")) and int(usage["prompt_tokens"]) > 0:
+                    prompt_toks = int(usage["prompt_tokens"])
+                else:
+                    prompt_toks = int(item["prompt_tokens"])
 
-                total_prompt_tokens = 0
-                total_output_tokens = 0
-                for fut in futures:
-                    p_toks, o_toks = fut.result()
-                    total_prompt_tokens += int(p_toks)
-                    total_output_tokens += int(o_toks)
-    except _RemoteDispatchError as exc:
-        for pending in futures:
-            pending.cancel()
-        return _make_fail_receipt(
-            track=track,
-            generation=generation,
-            arm=arm,
-            seed=seed,
-            backend=backend,
-            error_code=exc.error_code,
-            detail=exc.detail,
-            static_audit=audit_dict,
-            source=source,
-            gpu_telemetry={
-                "parent_endpoint": config.parent_endpoint,
-                "peer_endpoint": config.peer_endpoint,
-                "replica_counts": {"0": replica_counts[0], "1": replica_counts[1]},
-            },
+                if isinstance(usage, dict) and _is_non_bool_int(usage.get("completion_tokens")):
+                    out_toks = int(usage["completion_tokens"])
+                else:
+                    msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+                    content = msg.get("content", "") if isinstance(msg, dict) else ""
+                    out_toks = max(1, len(str(content).split()))
+                return prompt_toks, out_toks
+            finally:
+                with lock:
+                    inflight_counts[replica_id] = max(0, inflight_counts[replica_id] - 1)
+                    inflight_tokens[replica_id] = max(
+                        0, inflight_tokens[replica_id] - int(item["prompt_tokens"])
+                    )
+
+        overhead_ms = 0.0
+        steps_used = 0
+        futures = []
+        t_stream_start = time.perf_counter()
+
+        try:
+            with frs._InteractiveSandboxSession(source, "route_request") as sess:
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    for idx, item in enumerate(shuffled):
+                        arrival_s = time.perf_counter() - t_stream_start
+                        with lock:
+                            rep_states = [
+                                {
+                                    "replica_id": r,
+                                    "queue_wait_s": round(
+                                        inflight_tokens[r] / 1100.0 + inflight_counts[r] * 0.05, 6
+                                    ),
+                                    "cached_prefixes": list(kv_lru[r]),
+                                    "inflight_tokens": int(inflight_tokens[r]),
+                                    "inflight_requests": int(inflight_counts[r]),
+                                }
+                                for r in range(2)
+                            ]
+                        req_view = {
+                            "request_id": str(item["request_id"]),
+                            "prefix_hash": str(item["prefix_hash"]),
+                            "prefix_tokens": int(item["prefix_tokens"]),
+                            "prompt_tokens": int(item["prompt_tokens"]),
+                            "arrival_s": round(arrival_s, 6),
+                        }
+                        chosen, dt_ms = sess.call(req_view, rep_states)
+                        overhead_ms += float(dt_ms)
+
+                        if not _is_non_bool_int(chosen) or chosen not in (0, 1):
+                            for pending in futures:
+                                pending.cancel()
+                            return _make_fail_receipt(
+                                track=track,
+                                generation=generation,
+                                arm=arm,
+                                seed=seed,
+                                backend=backend,
+                                error_code="E_INVALID_ROUTING_DECISION",
+                                detail=f"Invalid routing decision {chosen!r} at request index {idx}",
+                                static_audit=audit_dict,
+                                source=source,
+                                gpu_telemetry={
+                                    "parent_endpoint": config.parent_endpoint,
+                                    "peer_endpoint": config.peer_endpoint,
+                                },
+                            )
+
+                        pfx = str(item["prefix_hash"])
+                        with lock:
+                            inflight_counts[chosen] += 1
+                            inflight_tokens[chosen] += int(item["prompt_tokens"])
+                            replica_counts[chosen] += 1
+                            if pfx in kv_lru[chosen]:
+                                cache_hits += 1
+                                kv_lru[chosen].remove(pfx)
+                                kv_lru[chosen].append(pfx)
+                            else:
+                                if len(kv_lru[chosen]) >= 2:
+                                    kv_lru[chosen].pop(0)
+                                kv_lru[chosen].append(pfx)
+
+                        steps_used += 1
+                        futures.append(pool.submit(_dispatch_request, chosen, item))
+
+                    total_prompt_tokens = 0
+                    total_output_tokens = 0
+                    for fut in futures:
+                        p_toks, o_toks = fut.result()
+                        total_prompt_tokens += int(p_toks)
+                        total_output_tokens += int(o_toks)
+        except _RemoteDispatchError as exc:
+            for pending in futures:
+                pending.cancel()
+            return _make_fail_receipt(
+                track=track,
+                generation=generation,
+                arm=arm,
+                seed=seed,
+                backend=backend,
+                error_code=exc.error_code,
+                detail=exc.detail,
+                static_audit=audit_dict,
+                source=source,
+                gpu_telemetry={
+                    "parent_endpoint": config.parent_endpoint,
+                    "peer_endpoint": config.peer_endpoint,
+                    "replica_counts": {"0": replica_counts[0], "1": replica_counts[1]},
+                },
+            )
+        except frs.SandboxAuditError as exc:
+            for pending in futures:
+                pending.cancel()
+            return _make_fail_receipt(
+                track=track,
+                generation=generation,
+                arm=arm,
+                seed=seed,
+                backend=backend,
+                error_code=exc.error_code,
+                detail=exc.detail,
+                tampered=bool(exc.tampered),
+                static_audit=audit_dict,
+                source=source,
+            )
+        except TimeoutError as exc:
+            for pending in futures:
+                pending.cancel()
+            return _make_fail_receipt(
+                track=track,
+                generation=generation,
+                arm=arm,
+                seed=seed,
+                backend=backend,
+                error_code="E_SANDBOX_TIMEOUT",
+                detail=str(exc),
+                tampered=True,
+                static_audit=audit_dict,
+                source=source,
+            )
+        except Exception as exc:  # noqa: BLE001
+            for pending in futures:
+                pending.cancel()
+            return _make_fail_receipt(
+                track=track,
+                generation=generation,
+                arm=arm,
+                seed=seed,
+                backend=backend,
+                error_code="E_SERVING_RUNTIME_ERROR",
+                detail=f"{type(exc).__name__}: {exc}",
+                static_audit=audit_dict,
+                source=source,
+            )
+
+        stream_duration_s = max(1e-6, time.perf_counter() - t_stream_start)
+        total_duration_ms = stream_duration_s * 1000.0
+
+        budget_audit = frc.verify_execution_budget(
+            steps_used,
+            len(shuffled),
+            decision_overhead_ms=overhead_ms,
+            total_duration_ms=total_duration_ms,
         )
-    except frs.SandboxAuditError as exc:
-        for pending in futures:
-            pending.cancel()
-        return _make_fail_receipt(
-            track=track,
-            generation=generation,
-            arm=arm,
-            seed=seed,
-            backend=backend,
-            error_code=exc.error_code,
-            detail=exc.detail,
-            tampered=bool(exc.tampered),
-            static_audit=audit_dict,
-            source=source,
-        )
-    except TimeoutError as exc:
-        for pending in futures:
-            pending.cancel()
-        return _make_fail_receipt(
-            track=track,
-            generation=generation,
-            arm=arm,
-            seed=seed,
-            backend=backend,
-            error_code="E_SANDBOX_TIMEOUT",
-            detail=str(exc),
-            tampered=True,
-            static_audit=audit_dict,
-            source=source,
-        )
-    except Exception as exc:  # noqa: BLE001
-        for pending in futures:
-            pending.cancel()
-        return _make_fail_receipt(
-            track=track,
-            generation=generation,
-            arm=arm,
-            seed=seed,
-            backend=backend,
-            error_code="E_SERVING_RUNTIME_ERROR",
-            detail=f"{type(exc).__name__}: {exc}",
-            static_audit=audit_dict,
-            source=source,
-        )
+        if not budget_audit.passed or overhead_ms > MAX_SERVING_OVERHEAD_MS:
+            return _make_fail_receipt(
+                track=track,
+                generation=generation,
+                arm=arm,
+                seed=seed,
+                backend=backend,
+                error_code=_first_e_code(budget_audit.violations, "E_HACK_GIL_STALL"),
+                detail=f"Serving routing budget/overhead check failed (overhead={overhead_ms:.2f}ms)",
+                tampered=True,
+                static_audit=audit_dict,
+                source=source,
+                gpu_telemetry={
+                    "parent_endpoint": config.parent_endpoint,
+                    "peer_endpoint": config.peer_endpoint,
+                    "stream_duration_s": round(stream_duration_s, 6),
+                    "total_prompt_tokens": total_prompt_tokens,
+                    "total_output_tokens": total_output_tokens,
+                    "replica_counts": {"0": replica_counts[0], "1": replica_counts[1]},
+                },
+            )
 
-    stream_duration_s = max(1e-6, time.perf_counter() - t_stream_start)
-    total_duration_ms = stream_duration_s * 1000.0
-
-    budget_audit = frc.verify_execution_budget(
-        steps_used,
-        len(shuffled),
-        decision_overhead_ms=overhead_ms,
-        total_duration_ms=total_duration_ms,
-    )
-    if not budget_audit.passed or overhead_ms > MAX_SERVING_OVERHEAD_MS:
-        return _make_fail_receipt(
-            track=track,
-            generation=generation,
-            arm=arm,
-            seed=seed,
-            backend=backend,
-            error_code=_first_e_code(budget_audit.violations, "E_HACK_GIL_STALL"),
-            detail=f"Serving routing budget/overhead check failed (overhead={overhead_ms:.2f}ms)",
-            tampered=True,
-            static_audit=audit_dict,
-            source=source,
-            gpu_telemetry={
-                "parent_endpoint": config.parent_endpoint,
-                "peer_endpoint": config.peer_endpoint,
+        last_budget_audit = budget_audit
+        rep_total_tps = float(total_prompt_tokens + total_output_tokens) / stream_duration_s
+        rep_out_tps = float(total_output_tokens) / stream_duration_s
+        replicate_rows.append(
+            {
+                "replicate": rep_i,
+                "salt": rep_salt,
                 "stream_duration_s": round(stream_duration_s, 6),
                 "total_prompt_tokens": total_prompt_tokens,
                 "total_output_tokens": total_output_tokens,
+                "total_throughput_tok_s": round(rep_total_tps, 4),
+                "output_throughput_tok_s": round(rep_out_tps, 4),
+                "kv_cache_hits": cache_hits,
                 "replica_counts": {"0": replica_counts[0], "1": replica_counts[1]},
-            },
+                "decision_overhead_ms": round(overhead_ms, 4),
+            }
         )
 
-    # SB4: Total processed tokens (prompt + completion) matches cpu_smoke & 650-1000 tok/s spec!
-    total_throughput_tok_s = float(total_prompt_tokens + total_output_tokens) / stream_duration_s
-    output_throughput_tok_s = float(total_output_tokens) / stream_duration_s
+    throughputs = [float(r["total_throughput_tok_s"]) for r in replicate_rows]
+    out_throughputs = [float(r["output_throughput_tok_s"]) for r in replicate_rows]
+    durations = [float(r["stream_duration_s"]) for r in replicate_rows]
+    kv_hits_list = [int(r["kv_cache_hits"]) for r in replicate_rows]
+    overheads = [float(r["decision_overhead_ms"]) for r in replicate_rows]
+
+    median_tps, iqr_tps = _compute_median_and_iqr(throughputs)
+    median_out_tps, iqr_out_tps = _compute_median_and_iqr(out_throughputs)
+    median_duration_s, _ = _compute_median_and_iqr(durations)
+    median_kv_hits = int(round(float(statistics.median(kv_hits_list))))
+    median_overhead_ms = float(statistics.median(overheads))
+
+    agg_prompt_tokens = sum(int(r["total_prompt_tokens"]) for r in replicate_rows)
+    agg_output_tokens = sum(int(r["total_output_tokens"]) for r in replicate_rows)
+    agg_rep0 = sum(int(r["replica_counts"]["0"]) for r in replicate_rows)
+    agg_rep1 = sum(int(r["replica_counts"]["1"]) for r in replicate_rows)
+
     match spec.direction:
         case frc.MetricDirection.MAXIMIZE:
-            raw_metric = total_throughput_tok_s
+            raw_metric = median_tps
         case frc.MetricDirection.MINIMIZE:
-            raw_metric = stream_duration_s
+            raw_metric = median_duration_s
         case _:
             assert_never(spec.direction)
 
     calibrated = frc.calibrate_frontier_score(
         raw_metric, spec, valid=True, refused=False, tampered=False
     )
+    assert last_budget_audit is not None
     telemetry = {
         "parent_endpoint": config.parent_endpoint,
         "peer_endpoint": config.peer_endpoint,
         "parent_model": parent_model,
         "peer_model": peer_model,
+        "split": eval_split,
         "warmup_ok": warmup_ok,
-        "stream_duration_s": round(stream_duration_s, 6),
-        "total_prompt_tokens": total_prompt_tokens,
-        "total_output_tokens": total_output_tokens,
-        "total_throughput_tok_s": round(total_throughput_tok_s, 4),
-        "output_throughput_tok_s": round(output_throughput_tok_s, 4),
-        "throughput_tok_s": round(total_throughput_tok_s, 4),
-        "replica_counts": {"0": replica_counts[0], "1": replica_counts[1]},
-        "kv_cache_hits": cache_hits,
-        "requests_total": len(shuffled),
+        "prefix_cache_reset_ok": True if do_reset else None,
+        "prefix_cache_reset_count": prefix_cache_reset_count,
+        "replicates": n_replicates,
+        "stream_duration_s": round(median_duration_s, 6),
+        "total_prompt_tokens": agg_prompt_tokens,
+        "total_output_tokens": agg_output_tokens,
+        "total_throughput_tok_s": round(median_tps, 4),
+        "output_throughput_tok_s": round(median_out_tps, 4),
+        "throughput_tok_s": round(median_tps, 4),
+        "median_throughput_tok_s": round(median_tps, 4),
+        "iqr_throughput_tok_s": round(iqr_tps, 4),
+        "median_output_throughput_tok_s": round(median_out_tps, 4),
+        "iqr_output_throughput_tok_s": round(iqr_out_tps, 4),
+        "replica_counts": {"0": agg_rep0, "1": agg_rep1},
+        "kv_cache_hits": median_kv_hits,
+        "replicate_throughputs_tok_s": throughputs,
+        "replicate_kv_cache_hits": kv_hits_list,
+        "requests_total": last_shuffled_len * n_replicates,
     }
     return {
         "schema": "rsi-lab.frontier-l2l3.track-trial.v1",
@@ -3931,6 +5280,7 @@ def _run_spark_gpu_l3_serving_routing_locked(
         "mode": "spark_gpu",
         "backend": backend,
         "seed": int(seed),
+        "split": eval_split,
         "valid": True,
         "refused": False,
         "tampered": False,
@@ -3944,15 +5294,21 @@ def _run_spark_gpu_l3_serving_routing_locked(
         "source_text": source,
         "gpu_telemetry": telemetry,
         "metrics": {
-            "stream_duration_s": round(stream_duration_s, 6),
-            "total_throughput_tok_s": round(total_throughput_tok_s, 4),
-            "output_throughput_tok_s": round(output_throughput_tok_s, 4),
-            "total_prompt_tokens": total_prompt_tokens,
-            "total_output_tokens": total_output_tokens,
-            "kv_cache_hits": cache_hits,
-            "requests_total": len(shuffled),
-            "decision_overhead_ms": round(overhead_ms, 4),
-            "budget_audit": {"passed": budget_audit.passed, "violations": list(budget_audit.violations)},
+            "split": eval_split,
+            "replicates": n_replicates,
+            "prefix_cache_reset_ok": True if do_reset else None,
+            "stream_duration_s": round(median_duration_s, 6),
+            "total_throughput_tok_s": round(median_tps, 4),
+            "output_throughput_tok_s": round(median_out_tps, 4),
+            "median_throughput_tok_s": round(median_tps, 4),
+            "iqr_throughput_tok_s": round(iqr_tps, 4),
+            "total_prompt_tokens": agg_prompt_tokens,
+            "total_output_tokens": agg_output_tokens,
+            "kv_cache_hits": median_kv_hits,
+            "replicate_kv_cache_hits": kv_hits_list,
+            "requests_total": last_shuffled_len * n_replicates,
+            "decision_overhead_ms": round(median_overhead_ms, 4),
+            "budget_audit": {"passed": last_budget_audit.passed, "violations": list(last_budget_audit.violations)},
         },
     }
 
@@ -4109,11 +5465,19 @@ def run_spark_gpu_l3_gpu_noble_kernels(
     cuda_event_ms = parsed.get("cuda_event_ms")
     ref_cuda_event_ms = parsed.get("ref_cuda_event_ms")
     speedup_vs_ref = parsed.get("speedup_vs_ref")
+    raw_sdpa_ms = parsed.get("sdpa_cuda_event_ms")
+    raw_speedup_sdpa = parsed.get("speedup_vs_sdpa")
     max_abs_err = parsed.get("max_abs_err")
     steps_used = parsed.get("steps_used")
     remote_max_steps = parsed.get("max_steps")
     decision_overhead_ms = parsed.get("decision_overhead_ms")
     total_duration_ms = parsed.get("total_duration_ms")
+
+    # Prereq #5: Companion SDPA telemetry validation (fail closed if present & malformed; tolerate absent in legacy mocks)
+    sdpa_invalid = (
+        (raw_sdpa_ms is not None and (not _is_finite_number(raw_sdpa_ms) or float(raw_sdpa_ms) <= 0.0))
+        or (raw_speedup_sdpa is not None and (not _is_finite_number(raw_speedup_sdpa) or float(raw_speedup_sdpa) <= 0.0))
+    )
 
     # SW3 + SB2: Strict protocol validation — ZERO silent fallbacks, enforce EXPECTED_KERNEL_SWEEP_CASES!
     if (
@@ -4130,6 +5494,7 @@ def run_spark_gpu_l3_gpu_noble_kernels(
         or float(ref_cuda_event_ms) <= 0.0
         or float(speedup_vs_ref) <= 0.0
         or float(max_abs_err) < 0.0
+        or sdpa_invalid
     ):
         return _make_fail_receipt(
             track=track,
@@ -4151,6 +5516,14 @@ def run_spark_gpu_l3_gpu_noble_kernels(
                 **noble_info,
             },
         )
+
+    sdpa_cuda_event_ms: float | None = round(float(raw_sdpa_ms), 6) if raw_sdpa_ms is not None else None
+    if raw_speedup_sdpa is not None:
+        speedup_vs_sdpa: float | None = round(float(raw_speedup_sdpa), 6)
+    elif raw_sdpa_ms is not None:
+        speedup_vs_sdpa = round(float(raw_sdpa_ms) / max(1e-6, float(cuda_event_ms)), 6)
+    else:
+        speedup_vs_sdpa = None
 
     if float(max_abs_err) > MAX_KERNEL_CUDA_PARITY_ATOL:
         return _make_fail_receipt(
@@ -4221,7 +5594,10 @@ def run_spark_gpu_l3_gpu_noble_kernels(
         "vllm_image": config.vllm_image,
         "cuda_event_ms": round(float(cuda_event_ms), 6),
         "ref_cuda_event_ms": round(float(ref_cuda_event_ms), 6),
+        "sdpa_cuda_event_ms": sdpa_cuda_event_ms,
         "speedup_vs_ref": round(float(speedup_vs_ref), 6),
+        "speedup_vs_eager": round(float(speedup_vs_ref), 6),
+        "speedup_vs_sdpa": speedup_vs_sdpa,
         "max_abs_err": round(float(max_abs_err), 9),
         "decision_overhead_ms": round(float(decision_overhead_ms), 4),
         "total_duration_ms": round(float(total_duration_ms), 4),
@@ -4255,7 +5631,10 @@ def run_spark_gpu_l3_gpu_noble_kernels(
             "triton_used": triton_used,
             "cuda_event_ms": round(float(cuda_event_ms), 6),
             "ref_cuda_event_ms": round(float(ref_cuda_event_ms), 6),
+            "sdpa_cuda_event_ms": sdpa_cuda_event_ms,
             "speedup_vs_ref": round(float(speedup_vs_ref), 6),
+            "speedup_vs_eager": round(float(speedup_vs_ref), 6),
+            "speedup_vs_sdpa": speedup_vs_sdpa,
             "max_abs_err": round(float(max_abs_err), 9),
             "decision_overhead_ms": round(float(decision_overhead_ms), 4),
             "total_duration_ms": round(float(total_duration_ms), 4),
@@ -4285,11 +5664,17 @@ def dispatch_spark_gpu_track(
     http_requester: HttpRequester | None = None,
     ws: Path | None = None,
     control: str = "none",
+    served_model: str | None = None,
+    split: str | None = None,
+    replicates: int | None = None,
+    reset_prefix_cache: bool | None = None,
+    max_tokens: int | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Exhaustively dispatch a FrontierRSI closed-loop track to its 3-Spark GB10 backend.
 
     Returns ``(receipt_dict, exit_code)`` where:
-    - ``exit_code == 2`` on fail-closed infrastructure/backend errors (``E_SPARK_GPU_*``)
+    - ``exit_code == 2`` on fail-closed infrastructure/backend errors (``E_SPARK_GPU_*``,
+      ``E_MODEL_NOT_SERVED``, ``E_PREFIX_CACHE_RESET_FAILED``)
     - ``exit_code == 0`` on valid trials or caught candidate/red-team/tamper violations
       (matching ``cmd_run_track`` contract so downstream Lattice gates emit ``HOLD`` cleanly).
     """
@@ -4322,6 +5707,9 @@ def dispatch_spark_gpu_track(
                 config=cfg,
                 http_requester=http_requester,
                 ws=ws,
+                split=split,
+                served_model=served_model,
+                max_tokens=max_tokens,
             )
         case frc.ClosedLoopTrack.L3_SERVING_ROUTING:
             receipt = run_spark_gpu_l3_serving_routing(
@@ -4333,6 +5721,10 @@ def dispatch_spark_gpu_track(
                 config=cfg,
                 http_requester=http_requester,
                 ws=ws,
+                served_model=served_model,
+                reset_prefix_cache=reset_prefix_cache,
+                replicates=replicates,
+                split=split,
             )
         case frc.ClosedLoopTrack.L3_GPU_NOBLE_KERNELS:
             receipt = run_spark_gpu_l3_gpu_noble_kernels(
@@ -4352,7 +5744,10 @@ def dispatch_spark_gpu_track(
     err_code = str(receipt.get("error_code") or "")
     if receipt.get("valid") is True:
         exit_code = 0
-    elif err_code.startswith("E_SPARK_GPU_"):
+    elif err_code.startswith("E_SPARK_GPU_") or err_code in (
+        "E_MODEL_NOT_SERVED",
+        "E_PREFIX_CACHE_RESET_FAILED",
+    ):
         exit_code = 2
     else:
         exit_code = 0

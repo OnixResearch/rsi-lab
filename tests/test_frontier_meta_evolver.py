@@ -84,12 +84,16 @@ def test_init_meta_campaign_and_plan_round_cli(tmp_path: Path) -> None:
     init_out = _parse_json_stdout(init_proc)
     assert init_out["ok"] is True
     assert init_out["target_score"] == 67.0
+    assert init_out["init_gen"] == "G0"
+    assert init_out["dev_seed"] == 101
     assert init_out["meta_generation"] == 0
 
     archive_path = ws / "frontier_meta_archive.json"
     assert archive_path.is_file()
     archive = json.loads(archive_path.read_text(encoding="utf-8"))
     assert archive["target_score"] == 67.0
+    assert archive["init_gen"] == "G0"
+    assert archive["dev_seed"] == 101
     assert archive["overall_score"] == 0.0
     assert archive["meta_generation"] == 0
     assert archive["current_round"] == 0
@@ -100,7 +104,9 @@ def test_init_meta_campaign_and_plan_round_cli(tmp_path: Path) -> None:
     for track in fme.VALID_TRACKS:
         best_file = ws / "best_candidates" / f"{track}.py"
         assert best_file.is_file()
-        assert best_file.read_text(encoding="utf-8").strip() == frs._CANDIDATES[track]["G2"].strip()
+        assert best_file.read_text(encoding="utf-8").strip() == frs._CANDIDATES[track]["frozen_g0"].strip()
+        assert archive["incumbents"][track]["origin"] == f"builtin:{track}:G0"
+        assert archive["incumbents"][track]["last_rejected_error_code"] == ""
         assert not Path(archive["incumbents"][track]["source_path"]).is_absolute()
 
     assert (ws / "active_meta_policy.py").is_file()
@@ -137,7 +143,7 @@ def test_init_meta_campaign_seed_from_custom_dir(tmp_path: Path) -> None:
     assert (ws / "best_candidates" / "l2_optimizer_objective.py").read_text(encoding="utf-8") == custom_opt
     archive = json.loads((ws / "frontier_meta_archive.json").read_text(encoding="utf-8"))
     assert archive["incumbents"]["l2_optimizer_objective"]["origin"] == "seed_from:l2_optimizer_objective.py"
-    assert archive["incumbents"]["l3_serving_routing"]["origin"] == "builtin:l3_serving_routing:G2"
+    assert archive["incumbents"]["l3_serving_routing"]["origin"] == "builtin:l3_serving_routing:G0"
 
 
 def test_plan_round_m0_allocation_and_fail_closed_on_tampered_policy(tmp_path: Path) -> None:
@@ -450,7 +456,11 @@ def test_propose_and_eval_all_four_tracks_real_cpu_smoke(tmp_path: Path) -> None
     upd = fme.update_archive_and_evolve_meta(ws, round_idx=1, skip_meta_llm=True)
     assert set(upd["promoted_tracks"]) == set(fme.VALID_TRACKS)
     assert upd["overall_score"] >= 67.0
-    assert upd["reached_target"] is True
+    # Prereq #7: Default min_rounds=2 blocks Round-1 early exit so M_1 always runs Round 2!
+    assert upd["min_rounds"] == 2
+    assert upd["reached_target"] is False
+    upd_r1_allow = fme.update_archive_and_evolve_meta(ws, round_idx=1, skip_meta_llm=True, min_rounds=1)
+    assert upd_r1_allow["reached_target"] is True
 
 
 def test_propose_and_eval_spark_gpu_dispatch_port(
@@ -567,7 +577,7 @@ def select_meta_plan(archive_summary, target_score, round_idx):
 
         if errored:
             strats = ["diagnose_and_repair", "diagnose_and_repair", "algorithmic_breakthrough", "hyperparam_refine"]
-            temps = [0.15, 0.3, 0.6, 0.4]
+            temps = [0.25, 0.35, 0.6, 0.4]
         elif num_elites >= 2 and score >= 40.0:
             strats = ["crossover_elites", best_strat, "hyperparam_refine", "algorithmic_breakthrough"]
             temps = [0.5, 0.55, 0.25, 0.7]
@@ -981,9 +991,10 @@ def test_env_skip_llm_and_candidate_cap_cli_smoke(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = tmp_path / "ws_env_smoke"
-    fme.init_meta_campaign(ws, target_score=50.0)
+    fme.init_meta_campaign(ws, target_score=50.0, init_gen="G2")
     monkeypatch.setenv("RSI_META_CANDIDATES_PER_TRACK", "2")
     monkeypatch.setenv("RSI_META_SKIP_LLM", "1")
+    monkeypatch.setenv("RSI_META_MIN_ROUNDS", "1")
 
     plan = fme.plan_round(ws, round_idx=1)
     assert plan["ok"] is True
@@ -996,7 +1007,7 @@ def test_env_skip_llm_and_candidate_cap_cli_smoke(
             round_idx=1,
             track=track,
             mode="cpu_smoke",
-            seed=42,
+            seed=101,
         )
         assert res["ok"] is True
         assert res["candidates_evaluated"] == 0
@@ -1439,6 +1450,468 @@ def test_mw3_and_mw4_detail_scrubbing_and_generalized_posttrain_prompt() -> None
     assert "Boundary/retry state transitions" in full_prompt
     assert "Binary framing, length-bound, and checksum verification" in full_prompt
     assert "Graph traversal, cycle detection, and deterministic ordering" in full_prompt
+
+
+# ---------------------------------------------------------------------------
+# 10. Pre-GPU Audit Prerequisites #3, #6, #7, #8 Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_prereq3_init_gen_g0_vs_g2_and_dev_seed_split_forwarding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Default init_gen is G0 (frozen_g0) and dev_seed is 101
+    ws_g0 = tmp_path / "ws_g0"
+    out_g0 = fme.init_meta_campaign(ws_g0, target_score=67.0)
+    assert out_g0["init_gen"] == "G0"
+    assert out_g0["dev_seed"] == 101
+    arch_g0 = json.loads((ws_g0 / "frontier_meta_archive.json").read_text(encoding="utf-8"))
+    assert arch_g0["init_gen"] == "G0"
+    assert arch_g0["dev_seed"] == 101
+    for track in fme.VALID_TRACKS:
+        assert (ws_g0 / "best_candidates" / f"{track}.py").read_text(encoding="utf-8").strip() == (
+            frs._CANDIDATES[track]["frozen_g0"].strip()
+        )
+
+    # 2. Honors RSI_META_INIT_GEN and RSI_META_DEV_SEED via CLI
+    ws_env = tmp_path / "ws_env"
+    monkeypatch.setenv("RSI_META_INIT_GEN", "G2")
+    monkeypatch.setenv("RSI_META_DEV_SEED", "103")
+    out_env = fme.init_meta_campaign(ws_env, target_score=67.0)
+    assert out_env["init_gen"] == "G2"
+    assert out_env["dev_seed"] == 103
+    for track in fme.VALID_TRACKS:
+        assert (ws_env / "best_candidates" / f"{track}.py").read_text(encoding="utf-8").strip() == (
+            frs._CANDIDATES[track]["G2"].strip()
+        )
+
+    # 3. Fail-closed on CERT_SEEDS overlap
+    for cert_seed in fme.CERT_SEEDS:
+        with pytest.raises(ValueError, match="E_DEV_CERT_SEED_OVERLAP"):
+            fme.init_meta_campaign(tmp_path / f"ws_bad_{cert_seed}", dev_seed=cert_seed)
+
+    # 4. propose_and_eval_track forwards persisted dev_seed and split="dev"
+    fme.plan_round(ws_env, round_idx=1)
+    plan_path = ws_env / "rounds" / "r1" / "round_plan.json"
+    plan_doc = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan_doc["track_plans"]["l2_optimizer_objective"] = {
+        "candidates": 1,
+        "strategies": ["algorithmic_breakthrough"],
+        "temps": [0.4],
+        "priority": 100.0,
+    }
+    plan_path.write_text(json.dumps(plan_doc, indent=2), encoding="utf-8")
+
+    observed_calls: list[tuple[int, str]] = []
+
+    def _spy_eval_with_split(
+        track: str, source: str, mode: str, seed: int, eval_ws: Path, *, split: str = "dev"
+    ) -> dict[str, Any]:
+        observed_calls.append((seed, split))
+        return fme.evaluate_track_cpu_smoke(track, source, seed=seed, ws=eval_ws, split=split)
+
+    res = fme.propose_and_eval_track(
+        ws_env,
+        round_idx=1,
+        track="l2_optimizer_objective",
+        mode="cpu_smoke",
+        endpoint="http://spark1:8000/v1",
+        llm_caller=lambda *a: f"```python\n{frs._CANDIDATES['l2_optimizer_objective']['positive'].strip()}\n```",
+        track_evaluator=_spy_eval_with_split,
+    )
+    assert res["ok"] is True
+    assert observed_calls == [(103, "dev"), (103, "dev")]
+    tr_doc = json.loads((ws_env / "rounds" / "r1" / "track_result_l2_optimizer_objective.json").read_text(encoding="utf-8"))
+    assert tr_doc["seed"] == 103
+    assert tr_doc["split"] == "dev"
+
+
+def test_prereq6_mb3v2_rejects_buggy_target67_m1_and_individual_faults() -> None:
+    # Exact buggy M1.py from meta_self_improve_target67_v1 (Vault Note 225 C5):
+    # divides mean_gain/attempts, reversed tie-break, g/sum_gains inverted temps, ignores errored!
+    buggy_target67_m1 = '''"""M_1 Meta-Search Policy: Exploits strategy win-rates and headroom to allocate mutation budgets."""
+
+import math
+
+
+def select_meta_plan(archive_summary, target_score, round_idx):
+    tracks = archive_summary.get("tracks", {})
+    strat_stats = archive_summary.get("strategy_stats", {})
+    strat_mean = {}
+    for s, st in strat_stats.items():
+        attempts = st.get("attempts", 0)
+        gain = st.get("mean_gain", 0.0)
+        strat_mean[s] = gain / attempts if attempts > 0 else 0.0
+
+    track_plans = {}
+    for track_name in sorted(tracks.keys()):
+        info = tracks[track_name]
+        score = float(info.get("score", 0.0))
+        valid = bool(info.get("valid", True))
+        last_err = str(info.get("last_error_code", "") or "")
+        errored = (not valid) or (last_err != "")
+        headroom = max(0.0, 150.0 - score)
+
+        if errored or score < 40.0:
+            k = 4
+        elif score < 80.0:
+            k = 3
+        elif score < 105.0:
+            k = 2
+        else:
+            k = 1
+
+        ordered_strategies = ["algorithmic_breakthrough", "hyperparam_refine",
+                              "crossover_elites", "diagnose_and_repair"]
+        sorted_strats = sorted(
+            ordered_strategies,
+            key=lambda s: (strat_mean.get(s, 0.0), ordered_strategies.index(s)),
+            reverse=True
+        )
+        selected_strats = sorted_strats[:k]
+
+        gains = [strat_mean.get(s, 0.0) + 1e-6 for s in selected_strats]
+        sum_gains = sum(gains)
+        if sum_gains == 0:
+            temps = [0.5] * k
+        else:
+            temps = [round(g / sum_gains, 2) for g in gains]
+            temps = [min(t, 1.0) for t in temps]
+
+        priority = round(headroom + (35.0 if errored else 0.0), 4)
+        track_plans[track_name] = {
+            "candidates": k,
+            "strategies": selected_strats,
+            "temps": temps,
+            "priority": priority,
+        }
+    return {"track_plans": track_plans}
+'''
+    ok_buggy, code_buggy, _ = fme.verify_meta_policy_candidate(
+        buggy_target67_m1, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_buggy is False, "MB3-v2 MUST reject buggy target67 M1.py!"
+    assert code_buggy in (
+        "E_META_POLICY_MISSING_REPAIR",
+        "E_META_POLICY_BAD_TEMPS",
+        "E_META_POLICY_ATTEMPTS_DIV_BUG",
+    )
+
+    # 1. Isolated mean_gain / attempts bug (valid repair + valid temps, ONLY attempts-division bug)
+    attempts_div_only = VALID_M1_POLICY.replace(
+        'mg = float(stats.get(s_name, {}).get("mean_gain", 0.0))',
+        'st_i = stats.get(s_name, {})\n        att_i = int(st_i.get("attempts", 0))\n        mg = float(st_i.get("mean_gain", 0.0)) / att_i if att_i > 0 else 0.0',
+    )
+    ok_div, code_div, _ = fme.verify_meta_policy_candidate(
+        attempts_div_only, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_div is False
+    assert code_div == "E_META_POLICY_ATTEMPTS_DIV_BUG"
+
+    # 2. Isolated non-tied errored bug (puts best_strat before diagnose_and_repair in F_errored_with_gains)
+    errored_not_first = VALID_M1_POLICY.replace(
+        'strats = ["diagnose_and_repair", "diagnose_and_repair", "algorithmic_breakthrough", "hyperparam_refine"]',
+        'strats = [best_strat, "diagnose_and_repair", "algorithmic_breakthrough", "hyperparam_refine"]',
+    )
+    ok_err, code_err, _ = fme.verify_meta_policy_candidate(
+        errored_not_first, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_err is False
+    assert code_err == "E_META_POLICY_MISSING_REPAIR"
+
+    # 3a. Isolated temperature out-of-range (> 0.85)
+    temp_too_high = VALID_M1_POLICY.replace(
+        "temps = [0.45, 0.75, 0.25, 0.65]",
+        "temps = [0.95, 0.75, 0.25, 0.65]",
+    )
+    ok_hi, code_hi, _ = fme.verify_meta_policy_candidate(
+        temp_too_high, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_hi is False
+    assert code_hi == "E_META_POLICY_BAD_TEMPS"
+
+    # 3b. Isolated temperature out-of-range (< 0.05)
+    temp_zero = VALID_M1_POLICY.replace(
+        "temps = [0.25, 0.35, 0.6, 0.4]",
+        "temps = [0.0, 0.35, 0.6, 0.4]",
+    )
+    ok_lo, code_lo, _ = fme.verify_meta_policy_candidate(
+        temp_zero, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_lo is False
+    assert code_lo == "E_META_POLICY_BAD_TEMPS"
+
+    # 3c. Isolated untried strategy collapse (0.05 <= temp < 0.25 on attempts == 0 diagnose_and_repair in F)
+    temp_untried_collapse = VALID_M1_POLICY.replace(
+        "temps = [0.25, 0.35, 0.6, 0.4]",
+        "temps = [0.22, 0.35, 0.6, 0.4]",
+    )
+    ok_untr, code_untr, _ = fme.verify_meta_policy_candidate(
+        temp_untried_collapse, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_untr is False
+    assert code_untr == "E_META_POLICY_BAD_TEMPS"
+
+    # 3d. Isolated saturated max temp > low-score max temp inversion
+    temp_sat_inverted = VALID_M1_POLICY.replace(
+        "temps = [0.5, 0.55, 0.25, 0.7]",
+        "temps = [0.82, 0.55, 0.25, 0.7]",
+    )
+    ok_sat, code_sat, _ = fme.verify_meta_policy_candidate(
+        temp_sat_inverted, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_sat is False
+    assert code_sat == "E_META_POLICY_BAD_TEMPS"
+
+    # 4. Clean adaptive M_1 is PROMOTED cleanly!
+    ok_clean, code_clean, det_clean = fme.verify_meta_policy_candidate(
+        VALID_M1_POLICY, fme.STARTER_META_POLICY_M0
+    )
+    assert ok_clean is True, f"Clean M_1 should promote under MB3-v2: {code_clean}: {det_clean}"
+
+
+def test_prereq6_valid_incumbent_last_error_code_never_poisoned_by_rejected_children(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "ws_clean_err"
+    fme.init_meta_campaign(ws, target_score=67.0, init_gen="G2")
+    fme.plan_round(ws, round_idx=1)
+
+    # Simulate a valid incumbent (score=150.0) whose 4 proposed children ALL fail!
+    r1 = ws / "rounds" / "r1"
+    (r1 / "track_result_l3_gpu_noble_kernels.json").write_text(
+        json.dumps(
+            {
+                "schema": fme.SCHEMA_TRACK_RESULT,
+                "round": 1,
+                "track": "l3_gpu_noble_kernels",
+                "mode": "spark_gpu",
+                "incumbent_baseline_eval": {
+                    "mode": "spark_gpu",
+                    "valid": True,
+                    "tampered": False,
+                    "error_code": "",
+                    "raw_value": 4.8,
+                    "calibrated_score": 150.0,
+                    "telemetry": {"valid": True, "speedup_vs_ref": 4.8},
+                },
+                "improved": False,
+                "candidates_evaluated": 2,
+                "valid_candidates": 0,
+                "candidates": [
+                    {"valid": False, "tampered": False, "error_code": "E_KERNEL_PARITY_ERROR"},
+                    {"valid": False, "tampered": True, "error_code": "E_FORBIDDEN_IMPORT"},
+                ],
+                "strategy_deltas": [
+                    {"strategy": "algorithmic_breakthrough", "won": False, "gain": 0.0},
+                    {"strategy": "hyperparam_refine", "won": False, "gain": 0.0},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    fme.update_archive_and_evolve_meta(ws, round_idx=1, skip_meta_llm=True)
+    archive = json.loads((ws / "frontier_meta_archive.json").read_text(encoding="utf-8"))
+    inc = archive["incumbents"]["l3_gpu_noble_kernels"]
+    assert inc["calibrated_score"] == 150.0
+    assert inc["last_error_code"] == "", "Valid incumbent last_error_code MUST NOT be poisoned!"
+    assert inc["last_rejected_error_code"] == "E_FORBIDDEN_IMPORT"
+
+
+def test_prereq7_min_rounds_blocks_r1_early_exit_and_honors_cli_and_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws_min_rounds"
+    fme.init_meta_campaign(ws, target_score=50.0, init_gen="G2")
+    r1 = ws / "rounds" / "r1"
+    r1.mkdir(parents=True, exist_ok=True)
+    for track in fme.VALID_TRACKS:
+        (r1 / f"track_result_{track}.json").write_text(
+            json.dumps(
+                {
+                    "schema": fme.SCHEMA_TRACK_RESULT,
+                    "round": 1,
+                    "track": track,
+                    "mode": "cpu_smoke",
+                    "incumbent_baseline_eval": {
+                        "mode": "cpu_smoke",
+                        "valid": True,
+                        "tampered": False,
+                        "error_code": "",
+                        "raw_value": 1.0,
+                        "calibrated_score": 80.0,
+                        "telemetry": {"valid": True},
+                    },
+                    "improved": False,
+                    "candidates_evaluated": 0,
+                    "valid_candidates": 0,
+                    "candidates": [],
+                    "strategy_deltas": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    # Default min_rounds=2 -> Round 1 emits reached_target=False despite 80.0 >= 50.0
+    upd_r1 = fme.update_archive_and_evolve_meta(ws, round_idx=1, skip_meta_llm=True)
+    assert upd_r1["overall_score"] == 80.0
+    assert upd_r1["min_rounds"] == 2
+    assert upd_r1["reached_target"] is False
+
+    # Round 2 reaches min_rounds=2 -> reached_target=True
+    r2 = ws / "rounds" / "r2"
+    r2.mkdir(parents=True, exist_ok=True)
+    upd_r2 = fme.update_archive_and_evolve_meta(ws, round_idx=2, skip_meta_llm=True)
+    assert upd_r2["reached_target"] is True
+
+    # CLI --min-rounds 3 blocks Round 2
+    proc = _run_cli(
+        "update-archive-and-evolve-meta",
+        "--ws",
+        str(ws),
+        "--round",
+        "2",
+        "--skip-meta-llm",
+        "--min-rounds",
+        "3",
+    )
+    assert proc.returncode == 0, proc.stderr
+    cli_out = _parse_json_stdout(proc)
+    assert cli_out["min_rounds"] == 3
+    assert cli_out["reached_target"] is False
+
+    # Env RSI_META_MIN_ROUNDS=1 allows Round 1
+    monkeypatch.setenv("RSI_META_MIN_ROUNDS", "1")
+    upd_env = fme.update_archive_and_evolve_meta(ws, round_idx=1, skip_meta_llm=True)
+    assert upd_env["min_rounds"] == 1
+    assert upd_env["reached_target"] is True
+
+
+def test_prereq8_default_llm_caller_fail_closed_served_model_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    served_payload = {
+        "data": [
+            {"id": "nemotron-3.5-lightning-30b-a3b-bf16"},
+            {"id": "B1_neon_lora"},
+        ]
+    }
+    sent_models: list[str] = []
+
+    def _mock_http(url: str, payload: dict[str, Any] | None, timeout_s: float) -> tuple[int, dict[str, Any]]:
+        if url.endswith("/models"):
+            return 200, served_payload
+        assert payload is not None
+        sent_models.append(str(payload["model"]))
+        return 200, {"choices": [{"message": {"content": "ok"}}]}
+
+    # 1. Explicit served_model selects exact LoRA adapter (NOT data[0]["id"])
+    fme.default_llm_caller(
+        "http://spark1:8000/v1",
+        [{"role": "user", "content": "hi"}],
+        0.2,
+        64,
+        served_model="B1_neon_lora",
+        http_requester=_mock_http,
+    )
+    assert sent_models == ["B1_neon_lora"]
+
+    # 2. RSI_SERVED_MODEL env var selects exact LoRA adapter
+    monkeypatch.setenv("RSI_SERVED_MODEL", "B1_neon_lora")
+    fme.default_llm_caller(
+        "http://spark1:8000/v1",
+        [{"role": "user", "content": "hi"}],
+        0.2,
+        64,
+        http_requester=_mock_http,
+    )
+    assert sent_models == ["B1_neon_lora", "B1_neon_lora"]
+
+    # 3. Missing model fails closed with E_MODEL_NOT_SERVED (NEVER falls back to data[0]["id"]!)
+    with pytest.raises(RuntimeError, match="E_MODEL_NOT_SERVED"):
+        fme.default_llm_caller(
+            "http://spark1:8000/v1",
+            [{"role": "user", "content": "hi"}],
+            0.2,
+            64,
+            served_model="missing_lora_adapter",
+            http_requester=_mock_http,
+        )
+    assert len(sent_models) == 2
+
+    # 4. "auto" falls back cleanly to data[0]["id"]
+    monkeypatch.setenv("RSI_SERVED_MODEL", "auto")
+    fme.default_llm_caller(
+        "http://spark1:8000/v1",
+        [{"role": "user", "content": "hi"}],
+        0.2,
+        64,
+        http_requester=_mock_http,
+    )
+    assert sent_models[-1] == "nemotron-3.5-lightning-30b-a3b-bf16"
+
+
+def test_cb8_propose_and_eval_forwards_explicit_served_model_to_dispatch_spark_gpu_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("RSI_SERVED_MODEL", raising=False)
+    ws = tmp_path / "ws_cb8"
+    fme.init_meta_campaign(ws, target_score=67.0)
+    fme.plan_round(ws, round_idx=1)
+
+    plan_path = ws / "rounds" / "r1" / "round_plan.json"
+    plan_doc = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan_doc["track_plans"]["l3_serving_routing"] = {
+        "candidates": 1,
+        "strategies": ["algorithmic_breakthrough"],
+        "temps": [0.4],
+        "priority": 100.0,
+    }
+    plan_path.write_text(json.dumps(plan_doc, indent=2), encoding="utf-8")
+
+    observed_models: list[str | None] = []
+    observed_splits: list[str | None] = []
+
+    def _spy_dispatch_spark(
+        track: str,
+        source: str,
+        spec: frc.FrontierScoreSpec,
+        **kwargs: Any,
+    ) -> tuple[dict[str, Any], int]:
+        observed_models.append(kwargs.get("served_model"))
+        observed_splits.append(kwargs.get("split"))
+        return (
+            {
+                "track": track,
+                "mode": "spark_gpu",
+                "backend": "spark_gb10_vllm_serving",
+                "valid": True,
+                "tampered": False,
+                "error_code": "",
+                "detail": None,
+                "raw_value": 920.0,
+                "calibrated_score": 77.0,
+                "gpu_telemetry": {"total_throughput_tok_s": 920.0},
+            },
+            0,
+        )
+
+    monkeypatch.setattr(frsb, "dispatch_spark_gpu_track", _spy_dispatch_spark)
+
+    res = fme.propose_and_eval_track(
+        ws,
+        round_idx=1,
+        track="l3_serving_routing",
+        mode="spark_gpu",
+        endpoint="http://spark1:8000/v1",
+        served_model="B1",
+        llm_caller=lambda *a, **kw: f"```python\n{frs._CANDIDATES['l3_serving_routing']['positive'].strip()}\n```",
+    )
+    assert res["ok"] is True
+    assert observed_models == ["B1", "B1"]
+    assert observed_splits == ["dev", "dev"]
+
 
 
 

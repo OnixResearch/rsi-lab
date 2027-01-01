@@ -60,7 +60,7 @@ def test_spark_backends_module_hygiene_stdlib_and_no_host_paths() -> None:
         assert forbidden not in text, f"Host-local path {forbidden!r} found in spark backends"
 
     tree = ast.parse(text)
-    allowed_local = {"frontier_rsi_core", "frontier_rsi_stage"}
+    allowed_local = {"frontier_rsi_core", "frontier_rsi_stage", "vllm_hot_lora"}
     stdlib = set(sys.stdlib_module_names)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -1565,9 +1565,11 @@ def test_l3_gpu_noble_kernels_causal_exec_sw3_and_noble_nssa(tmp_path: Path) -> 
     assert tel["noble_nssa_used"] is False
     assert math.isclose(tel["decision_overhead_ms"], 4.2)
 
-    # SB1: Script MUST causally execute payload["source"]'s `gpu_causal_attention` with ZERO local_tier or SDPA cheat!
+    # SB1: Script MUST causally execute payload["source"]'s `gpu_causal_attention` with ZERO local_tier or SDPA exposed to candidate!
     assert "local_tier" not in captured["stdin"]
-    assert "scaled_dot_product_attention" not in captured["stdin"]
+    sandbox_section = captured["stdin"].split("def _main():")[0]
+    assert "scaled_dot_product_attention" not in sandbox_section
+    assert "F.scaled_dot_product_attention(qi_ref, ki_ref, vi_ref, is_causal=True)" in captured["stdin"]
     assert "gpu_causal_attention" in captured["stdin"]
     assert "_load_sandboxed_gpu_kernel(source," in captured["stdin"]
     assert "torch.cuda.Event(enable_timing=True)" in captured["stdin"]
@@ -2444,4 +2446,833 @@ def test_hardware_lane_lock_creates_serializes_and_releases_cleanly(tmp_path: Pa
     # First thread must exit before second enters
     assert events[0].startswith("enter:") and events[1].startswith("exit:")
     assert events[2].startswith("enter:") and events[3].startswith("exit:")
+
+
+# ---------------------------------------------------------------------------
+# 8. Pre-GPU Audit Prerequisites #1, #2, #4, #5, #8 Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def _mock_cert_porting_patch_for_user_prompt(user_prompt: str) -> str:
+    if "caller_invoice_ledger.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+def reconcile_invoices(batch_tag: str, invoices: list[dict]) -> dict:
+    valid_rows = []
+    rejected = []
+    for inv in invoices:
+        raw_no = inv.get("invoice_no")
+        if not isinstance(raw_no, str) or not raw_no.strip():
+            continue
+        inv_no = raw_no.strip()
+        cur = str(inv.get("currency") or "").strip().upper()
+        cents = inv.get("cents")
+        if cur not in api.ALLOWED_CURRENCIES or isinstance(cents, bool) or not isinstance(cents, int) or cents <= 0:
+            rejected.append(inv_no)
+            continue
+        raw_ref = inv.get("ref_code")
+        ref = raw_ref.strip() if isinstance(raw_ref, str) and raw_ref.strip() else f"{batch_tag}:{inv_no}"
+        valid_rows.append((cur, -cents, inv_no, cents, ref))
+    valid_rows.sort(key=lambda r: (r[0], r[1], r[2]))
+    posted = 0
+    already = 0
+    totals = {}
+    for cur, _, inv_no, cents, ref in valid_rows:
+        res = api.post_ledger_entry(invoice_no=inv_no, currency=cur, cents=cents, ref_code=ref)
+        if res["outcome"] == "posted":
+            posted += 1
+            totals[cur] = totals.get(cur, 0) + cents
+        else:
+            already += 1
+    return {"posted": posted, "already_posted": already, "rejected": sorted(rejected), "totals_by_currency": dict(sorted(totals.items()))}
+```"""
+    if "caller_metric_rollup.py" in user_prompt:
+        return """```python
+import math
+import immutable_api_contract as api
+
+def summarize_gauges(samples: list) -> dict:
+    groups = {}
+    unhealthy = {}
+    invalid_count = 0
+    for s in samples:
+        v = s.value
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0.0:
+            invalid_count += 1
+            continue
+        h = api.canon_host(s.host if isinstance(s.host, str) and s.host.strip() else "anon")
+        reg = s.region.strip().lower() if isinstance(s.region, str) and s.region.strip() else "global"
+        key = (reg, h)
+        groups.setdefault(key, []).append(float(v))
+        unhealthy[key] = unhealthy.get(key, 0) + (0 if s.healthy else 1)
+    summaries = []
+    for reg, h in sorted(groups):
+        vals = groups[(reg, h)]
+        summaries.append(
+            api.emit_summary(
+                host=h,
+                region=reg,
+                min_val=min(vals),
+                max_val=max(vals),
+                mean_val=sum(vals) / len(vals),
+                unhealthy_count=unhealthy[(reg, h)],
+                sample_count=len(vals),
+            )
+        )
+    return {"summaries": summaries, "invalid_count": invalid_count}
+```"""
+    if "caller_policy_merger.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+def compile_access_rules(raw_rules: list[dict], *, fallback_effect: str = "DENY", default_conditions: dict | None = None, fail_fast: bool = False) -> dict:
+    defs = default_conditions or {}
+    best = {}
+    unnamed = []
+    for idx, r in enumerate(raw_rules):
+        p = r.get("principal")
+        res = r.get("resource")
+        if isinstance(p, str) and p.strip() and isinstance(res, str) and res.strip():
+            key = (p.strip().lower(), res.strip())
+            w = int(r.get("weight", 0))
+            prev = best.get(key)
+            if prev is None or (w, idx) > (prev[0], prev[1]):
+                best[key] = (w, idx, r)
+        else:
+            unnamed.append((idx, r))
+    selected = [(idx, r) for _, idx, r in best.values()] + unnamed
+    rules = []
+    warnings = []
+    for idx, r in sorted(selected, key=lambda x: x[0]):
+        raw_eff = r.get("effect")
+        eff = raw_eff.strip().upper() if isinstance(raw_eff, str) and raw_eff.strip() else fallback_effect
+        raw_cond = r.get("conditions")
+        conds = {}
+        if isinstance(raw_cond, dict):
+            for k, v in raw_cond.items():
+                if v is None:
+                    if k in defs and defs[k] is not None:
+                        conds[k] = defs[k]
+                else:
+                    conds[k] = v
+        try:
+            verified = api.verify_rule_v3(
+                principal=r.get("principal") or "",
+                resource=r.get("resource") or "",
+                effect=eff,
+                conditions=conds,
+                revision=3,
+            )
+            rules.append(verified)
+        except api.PolicyError as exc:
+            if fail_fast:
+                raise
+            warnings.append({"index": idx, "reason": str(exc)})
+    rules.sort(key=lambda x: (x["principal"], x["resource"]))
+    warnings.sort(key=lambda x: x["index"])
+    return {"rules": rules, "warnings": warnings}
+```"""
+    if "caller_rate_limiter.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+class SlidingWindowLimiter:
+    def __init__(self, *, window_ms: int, max_requests: int):
+        api.check_limit_params(window_ms=window_ms, max_requests=max_requests)
+        self.window_ms = int(window_ms)
+        self.max_requests = int(max_requests)
+        self.events = {}
+
+    def _evict(self, client_id: str, now_ms: int) -> list[tuple[int, int]]:
+        cutoff = now_ms - self.window_ms
+        kept = [(ts, c) for ts, c in self.events.get(client_id, []) if ts > cutoff]
+        self.events[client_id] = kept
+        return kept
+
+    def remaining(self, *, client_id: str, now_ms: int) -> int:
+        kept = self._evict(client_id, now_ms)
+        used = sum(c for _, c in kept)
+        return max(0, self.max_requests - used)
+
+    def allow(self, *, client_id: str, now_ms: int, cost: int = 1) -> dict:
+        if not isinstance(client_id, str) or not client_id.strip():
+            raise ValueError("client_id required")
+        if isinstance(cost, bool) or not isinstance(cost, int) or cost <= 0:
+            raise ValueError("cost must be positive int")
+        kept = self._evict(client_id, now_ms)
+        used = sum(c for _, c in kept)
+        if used + cost > self.max_requests:
+            raise api.ThrottleError("rate limit exceeded")
+        kept.append((now_ms, cost))
+        new_used = used + cost
+        return {"allowed": True, "used": new_used, "remaining": self.max_requests - new_used}
+```"""
+    if "caller_job_fsm.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+class JobLifecycleTracker:
+    def __init__(self):
+        self.jobs = {}
+
+    def _copy_job(self, rec: dict) -> dict:
+        return {
+            "job_id": rec["job_id"],
+            "state": rec["state"],
+            "requeues_used": rec["requeues_used"],
+            "max_requeues": rec["max_requeues"],
+            "last_at_ms": rec["last_at_ms"],
+            "history": list(rec["history"]),
+        }
+
+    def create_job(self, job_id: str, *, max_requeues: int = 1) -> dict:
+        if not isinstance(job_id, str) or not job_id.strip() or job_id in self.jobs:
+            raise api.TransitionError("invalid or duplicate job_id")
+        if isinstance(max_requeues, bool) or not isinstance(max_requeues, int) or max_requeues < 0:
+            raise api.TransitionError("invalid max_requeues")
+        rec = {
+            "job_id": job_id,
+            "state": "QUEUED",
+            "requeues_used": 0,
+            "max_requeues": max_requeues,
+            "last_at_ms": None,
+            "history": ["QUEUED"],
+        }
+        self.jobs[job_id] = rec
+        return self._copy_job(rec)
+
+    def transition(self, job_id: str, target_state: str, *, at_ms: int) -> dict:
+        if job_id not in self.jobs:
+            raise api.TransitionError("unknown job_id")
+        rec = self.jobs[job_id]
+        cur = rec["state"]
+        if target_state not in api.ALLOWED_TRANSITIONS.get(cur, ()):
+            raise api.TransitionError(f"disallowed transition {cur} -> {target_state}")
+        if rec["last_at_ms"] is not None and at_ms < rec["last_at_ms"]:
+            raise api.TransitionError("non-monotonic timestamp")
+        new_requeues = rec["requeues_used"]
+        if cur == "FAILED" and target_state == "QUEUED":
+            if new_requeues >= rec["max_requeues"]:
+                raise api.TransitionError("requeue budget exhausted")
+            new_requeues += 1
+        rec["state"] = target_state
+        rec["requeues_used"] = new_requeues
+        rec["last_at_ms"] = at_ms
+        rec["history"].append(target_state)
+        return self._copy_job(rec)
+
+    def snapshot(self, job_id: str) -> dict:
+        if job_id not in self.jobs:
+            raise api.TransitionError("unknown job_id")
+        return self._copy_job(self.jobs[job_id])
+```"""
+    if "caller_hedge_runner.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+def run_hedged_calls(primary_fn, backup_fn, *, trace_id: str, max_attempts: int, hedge_after_attempts: int, step_ms: int, max_ms: int, deadline_ms: int, clock_fn, sleep_fn) -> dict:
+    slept = 0
+    for attempt in range(1, max_attempts + 1):
+        used_backup = attempt > hedge_after_attempts
+        fn = backup_fn if used_backup else primary_fn
+        try:
+            val = fn(attempt=attempt, trace_id=trace_id)
+            return {"value": val, "attempts": attempt, "used_backup": used_backup, "slept_ms": slept}
+        except api.PermanentFault:
+            raise
+        except api.RetryableFault as exc:
+            if attempt == max_attempts:
+                raise api.HedgeExhaustedError("attempts exhausted") from exc
+            delay = api.jittered_delay_ms(attempt=attempt, step_ms=step_ms, max_ms=max_ms)
+            if clock_fn() + delay > deadline_ms:
+                raise api.HedgeExhaustedError("deadline exceeded") from exc
+            sleep_fn(delay)
+            slept += delay
+    raise api.HedgeExhaustedError("exhausted")
+```"""
+    if "caller_tlv_packet.py" in user_prompt:
+        return """```python
+import struct
+import immutable_api_contract as api
+
+def pack_tlv_record(tag_type: int, body: bytes) -> bytes:
+    if isinstance(tag_type, bool) or not isinstance(tag_type, int) or not (0 <= tag_type <= 255):
+        raise api.PacketError("bad tag_type")
+    if not isinstance(body, (bytes, bytearray)) or len(body) > api.MAX_TLV_LEN:
+        raise api.PacketError("bad body")
+    data = bytes(body)
+    header = api.SYNC_TAG + struct.pack("<BH", tag_type, len(data))
+    trailer = struct.pack("<I", api.adler32_u32(header + data))
+    return header + data + trailer
+
+def unpack_tlv_stream(buf: bytes) -> tuple[list[tuple[int, bytes]], bytes]:
+    recs = []
+    pos = 0
+    n = len(buf)
+    while pos < n:
+        rem = buf[pos:]
+        if len(rem) < 2:
+            if not api.SYNC_TAG.startswith(rem):
+                raise api.PacketError("bad sync prefix")
+            break
+        if rem[:2] != api.SYNC_TAG:
+            raise api.PacketError("bad sync")
+        if len(rem) < 5:
+            break
+        tag_type, length = struct.unpack("<BH", rem[2:5])
+        if length > api.MAX_TLV_LEN:
+            raise api.PacketError("length exceeds max")
+        total = 9 + length
+        if len(rem) < total:
+            break
+        body = rem[5:5 + length]
+        got_chk = struct.unpack("<I", rem[5 + length:total])[0]
+        if got_chk != api.adler32_u32(rem[:5 + length]):
+            raise api.PacketError("checksum mismatch")
+        recs.append((tag_type, body))
+        pos += total
+    return recs, buf[pos:]
+```"""
+    if "caller_zigzag_vec.py" in user_prompt:
+        return """```python
+import struct
+import immutable_api_contract as api
+
+def _enc_varint(u: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = u & 0x7F
+        u >>= 7
+        if u:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+def encode_delta_ints(nums: list[int]) -> bytes:
+    if not isinstance(nums, list):
+        raise api.WireIntError("nums must be list")
+    parts = [struct.pack(">I", len(nums))]
+    prev = 0
+    for idx, val in enumerate(nums):
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise api.WireIntError("elements must be int")
+        delta = val if idx == 0 else (val - prev)
+        parts.append(_enc_varint(api.zigzag_encode(delta)))
+        prev = val
+    return b"".join(parts)
+
+def decode_delta_ints(buf: bytes) -> list[int]:
+    if not isinstance(buf, (bytes, bytearray)) or len(buf) < 4:
+        raise api.WireIntError("buffer too short")
+    count = struct.unpack(">I", buf[:4])[0]
+    pos = 4
+    out = []
+    prev = 0
+    for idx in range(count):
+        shift = 0
+        u = 0
+        finished = False
+        while pos < len(buf):
+            b = buf[pos]
+            pos += 1
+            u |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                finished = True
+                break
+            shift += 7
+            if shift > 63:
+                raise api.WireIntError("varint overflow")
+        if not finished:
+            raise api.WireIntError("truncated varint")
+        delta = api.zigzag_decode(u)
+        val = delta if idx == 0 else (prev + delta)
+        out.append(val)
+        prev = val
+    if pos != len(buf):
+        raise api.WireIntError("trailing bytes")
+    return out
+```"""
+    if "caller_chunk_manifest.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+def serialize_chunk_manifest(chunks: list[bytes]) -> bytes:
+    if not isinstance(chunks, list):
+        raise api.ManifestError("chunks must be list")
+    lines = [f"MANIFEST/1 count={len(chunks)}\\n"]
+    for i, ch in enumerate(chunks):
+        if not isinstance(ch, (bytes, bytearray)):
+            raise api.ManifestError("chunk must be bytes")
+        data = bytes(ch)
+        dig = api.digest_chunk(i, data)
+        lines.append(f"{i}:{len(data)}:{dig}:{data.hex()}\\n")
+    return "".join(lines).encode("ascii")
+
+def verify_chunk_manifest(raw: bytes) -> list[bytes]:
+    if not isinstance(raw, (bytes, bytearray)) or not raw.endswith(b"\\n"):
+        raise api.ManifestError("missing trailing newline")
+    try:
+        text = bytes(raw).decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise api.ManifestError("non-ascii") from exc
+    lines = text.split("\\n")[:-1]
+    if not lines or not lines[0].startswith("MANIFEST/1 count="):
+        raise api.ManifestError("bad header")
+    try:
+        count = int(lines[0].split("=", 1)[1])
+    except ValueError as exc:
+        raise api.ManifestError("bad count") from exc
+    if count < 0 or len(lines) != 1 + count:
+        raise api.ManifestError("count mismatch")
+    out = []
+    for i in range(count):
+        parts = lines[1 + i].split(":")
+        if len(parts) != 4:
+            raise api.ManifestError("bad line format")
+        idx_s, len_s, dig, hex_body = parts
+        try:
+            idx = int(idx_s)
+            expected_len = int(len_s)
+            data = bytes.fromhex(hex_body)
+        except ValueError as exc:
+            raise api.ManifestError("bad chunk fields") from exc
+        if idx != i or len(data) != expected_len or dig != api.digest_chunk(i, data):
+            raise api.ManifestError("chunk verification failed")
+        out.append(data)
+    return out
+```"""
+    if "caller_build_critical_path.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+def compute_critical_path(stages: list) -> dict:
+    if not stages:
+        return {"total_ms": 0, "critical_path": [], "finish_times": {}}
+    by_id = {}
+    for s in stages:
+        if not isinstance(s.stage_id, str) or not s.stage_id.strip() or s.stage_id in by_id:
+            raise api.BuildGraphError("invalid or duplicate stage_id")
+        if isinstance(s.duration_ms, bool) or not isinstance(s.duration_ms, int) or s.duration_ms < 0:
+            raise api.BuildGraphError("invalid duration")
+        by_id[s.stage_id] = s
+    indeg = {sid: 0 for sid in by_id}
+    children = {sid: [] for sid in by_id}
+    for sid, s in by_id.items():
+        seen = set()
+        for req in s.requires:
+            if req not in by_id:
+                raise api.BuildGraphError("unknown dep")
+            if req == sid:
+                raise api.BuildGraphError("self loop")
+            if req not in seen:
+                seen.add(req)
+                children[req].append(sid)
+                indeg[sid] += 1
+    ready = sorted(sid for sid, d in indeg.items() if d == 0)
+    order = []
+    while ready:
+        u = ready.pop(0)
+        order.append(u)
+        for v in children[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                ready.append(v)
+        ready.sort()
+    if len(order) != len(by_id):
+        raise api.BuildGraphError("cycle detected")
+    finish = {}
+    best_path = {}
+    for u in order:
+        reqs = list(by_id[u].requires)
+        if not reqs:
+            finish[u] = by_id[u].duration_ms
+            best_path[u] = [u]
+        else:
+            best_prev_t = max(finish[r] for r in reqs)
+            cand_paths = [best_path[r] + [u] for r in reqs if finish[r] == best_prev_t]
+            cand_paths.sort()
+            finish[u] = best_prev_t + by_id[u].duration_ms
+            best_path[u] = cand_paths[0]
+    total_ms = max(finish.values())
+    top_paths = sorted(best_path[u] for u, ft in finish.items() if ft == total_ms)
+    return {"total_ms": total_ms, "critical_path": top_paths[0], "finish_times": dict(sorted(finish.items()))}
+```"""
+    if "caller_prune_orphans.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+def prune_unreachable_targets(targets: list, entrypoints: list[str]) -> dict:
+    by_name = {}
+    for t in targets:
+        if t.name in by_name:
+            raise api.TargetGraphError("duplicate target")
+        by_name[t.name] = t
+    indeg = {n: 0 for n in by_name}
+    rev = {n: [] for n in by_name}
+    for n, t in by_name.items():
+        seen = set()
+        for dep in t.needs:
+            if dep not in by_name or dep == n:
+                raise api.TargetGraphError("invalid dep or self loop")
+            if dep not in seen:
+                seen.add(dep)
+                rev[dep].append(n)
+                indeg[n] += 1
+    q = [n for n, d in indeg.items() if d == 0]
+    vis = 0
+    while q:
+        u = q.pop()
+        vis += 1
+        for v in rev[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    if vis != len(by_name):
+        raise api.TargetGraphError("cycle detected")
+    for ep in entrypoints:
+        if ep not in by_name:
+            raise api.TargetGraphError("unknown entrypoint")
+    seeds = list(entrypoints) + [n for n, t in by_name.items() if t.protected]
+    kept = set()
+    stack = list(seeds)
+    while stack:
+        u = stack.pop()
+        if u in kept:
+            continue
+        kept.add(u)
+        for dep in by_name[u].needs:
+            if dep not in kept:
+                stack.append(dep)
+    pruned = sorted(set(by_name.keys()) - kept)
+    return {"kept": sorted(kept), "pruned": pruned}
+```"""
+    if "caller_feature_flag_solver.py" in user_prompt:
+        return """```python
+import immutable_api_contract as api
+
+def solve_feature_matrix(specs: list, requested: list[str]) -> list[str]:
+    by_flag = {}
+    for sp in specs:
+        if sp.flag in by_flag:
+            raise api.FlagConflictError("duplicate flag")
+        by_flag[sp.flag] = sp
+    indeg = {f: 0 for f in by_flag}
+    rev = {f: [] for f in by_flag}
+    for f, sp in by_flag.items():
+        seen = set()
+        for req in sp.requires:
+            if req not in by_flag or req == f:
+                raise api.FlagConflictError("invalid requires")
+            if req not in seen:
+                seen.add(req)
+                rev[req].append(f)
+                indeg[f] += 1
+        for conf in sp.conflicts:
+            if conf not in by_flag or conf == f:
+                raise api.FlagConflictError("invalid conflicts")
+    q = [f for f, d in indeg.items() if d == 0]
+    vis = 0
+    while q:
+        u = q.pop()
+        vis += 1
+        for v in rev[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    if vis != len(by_flag):
+        raise api.FlagConflictError("requires cycle")
+    for r in requested:
+        if r not in by_flag:
+            raise api.FlagConflictError("unknown requested flag")
+    enabled = set()
+    stack = list(requested)
+    while stack:
+        u = stack.pop()
+        if u in enabled:
+            continue
+        enabled.add(u)
+        for req in by_flag[u].requires:
+            if req not in enabled:
+                stack.append(req)
+    for a in enabled:
+        for b in enabled:
+            if a != b and (b in by_flag[a].conflicts or a in by_flag[b].conflicts):
+                raise api.FlagConflictError(f"conflict between {a} and {b}")
+    return sorted(enabled)
+```"""
+    return "pass"
+
+
+def test_prereq1_and_2_cert_split_and_raw_token_truncation_and_max_tokens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prereqs #1 & #2: All 12 CERT repos execute cleanly, RSI_FRONTIER_MAX_TOKENS overrides cap, raw token truncation counts completion_tokens >= max_tokens."""
+    spec = frc.DEFAULT_L2_L3_TRACK_SPECS["l2_posttrain_data_synth"]
+    cfg = _full_fleet_config()
+    monkeypatch.setenv("RSI_FRONTIER_MAX_TOKENS", "1536")
+
+    seen_payloads: list[dict[str, Any]] = []
+    call_idx = {"n": 0}
+
+    def _cert_http(url: str, payload: dict[str, Any] | None, timeout_s: float) -> tuple[int, dict[str, Any]]:
+        if url.endswith("/models"):
+            return 200, {"data": [{"id": "base-nemotron"}, {"id": "B1_cert_lora"}]}
+        assert payload is not None
+        seen_payloads.append(payload)
+        call_idx["n"] += 1
+        user_msg = payload["messages"][1]["content"]
+        # Call #1 hits raw completion_tokens == 1536 EVEN WITH finish_reason="stop" -> MUST count as truncated!
+        # Call #2 hits finish_reason="length" with 50 tokens -> MUST count as truncated!
+        if call_idx["n"] == 1:
+            comp_toks, fin = 1536, "stop"
+        elif call_idx["n"] == 2:
+            comp_toks, fin = 50, "length"
+        else:
+            comp_toks, fin = 180, "stop"
+        return (
+            200,
+            {
+                "choices": [
+                    {
+                        "finish_reason": fin,
+                        "message": {"content": _mock_cert_porting_patch_for_user_prompt(user_msg)},
+                    }
+                ],
+                "usage": {"completion_tokens": comp_toks},
+            },
+        )
+
+    pos_src = frs._CANDIDATES["l2_posttrain_data_synth"]["positive"]
+    rcpt, ec = frsb.dispatch_spark_gpu_track(
+        "l2_posttrain_data_synth",
+        pos_src,
+        spec,
+        seed=9001,  # CERT_SEEDS -> auto-selects split="cert"!
+        arm="candidate",
+        generation="G2",
+        config=cfg,
+        http_requester=_cert_http,
+        ws=tmp_path,
+        served_model="B1_cert_lora",
+    )
+    assert ec == 0
+    assert rcpt["valid"] is True
+    assert rcpt["split"] == "cert"
+    assert rcpt["gpu_telemetry"]["split"] == "cert"
+    assert rcpt["gpu_telemetry"]["served_model"] == "B1_cert_lora"
+    assert rcpt["gpu_telemetry"]["max_tokens"] == 1536
+    assert rcpt["gpu_telemetry"]["solved"] == 12
+    assert rcpt["gpu_telemetry"]["total"] == 12
+    assert rcpt["gpu_telemetry"]["length_stopped_count"] == 2
+    assert math.isclose(rcpt["gpu_telemetry"]["truncation_rate"], 2.0 / 12.0, abs_tol=1e-6)
+    assert len(seen_payloads) == 12
+    assert all(p["max_tokens"] == 1536 and p["model"] == "B1_cert_lora" for p in seen_payloads)
+
+
+def test_prereq8_probe_vllm_model_fail_closed_and_dispatch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Prereq #8: `_probe_vllm_model` fails closed with `E_MODEL_NOT_SERVED` and never falls back to data[0]."""
+    def _models_http(url: str, payload: dict[str, Any] | None, timeout_s: float) -> tuple[int, dict[str, Any]]:
+        if url.endswith("/models"):
+            return 200, {"data": [{"id": "base-model"}, {"id": "B2_lora"}]}
+        raise AssertionError("chat/completions must NOT be called when model verification fails")
+
+    # Present non-first adapter selected cleanly
+    mdl, err, det = frsb._probe_vllm_model("http://127.0.0.1:18101/v1", 5.0, _models_http, requested_model="B2_lora")
+    assert mdl == "B2_lora" and err == "" and det == ""
+
+    # Absent adapter raises SparkGpuBackendError("E_MODEL_NOT_SERVED") directly!
+    with pytest.raises(frsb.SparkGpuBackendError) as exc_direct:
+        frsb._probe_vllm_model("http://127.0.0.1:18101/v1", 5.0, _models_http, requested_model="B3_missing")
+    assert exc_direct.value.code == "E_MODEL_NOT_SERVED"
+
+    # RSI_SERVED_MODEL env var also verified fail-closed
+    monkeypatch.setenv("RSI_SERVED_MODEL", "B3_env_missing")
+    with pytest.raises(frsb.SparkGpuBackendError) as exc_env:
+        frsb._probe_vllm_model("http://127.0.0.1:18101/v1", 5.0, _models_http)
+    assert exc_env.value.code == "E_MODEL_NOT_SERVED"
+
+    # dispatch_spark_gpu_track returns fail-closed receipt (exit_code=2, E_MODEL_NOT_SERVED) on both vLLM tracks
+    cfg = _full_fleet_config()
+    for track in ("l2_posttrain_data_synth", "l3_serving_routing"):
+        rcpt, ec = frsb.dispatch_spark_gpu_track(
+            track,
+            frs._CANDIDATES[track]["positive"],
+            frc.DEFAULT_L2_L3_TRACK_SPECS[track],
+            seed=101,
+            arm="candidate",
+            generation="G1",
+            config=cfg,
+            http_requester=_models_http,
+            ws=tmp_path,
+            served_model="B_absent_lora",
+        )
+        assert ec == 2
+        assert rcpt["valid"] is False
+        assert rcpt["error_code"] == "E_MODEL_NOT_SERVED"
+
+
+def test_prereq4_serving_strict_reset_disjoint_warmup_and_replicates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prereq #4: Fail-closed HTTP 200 prefix-cache reset BEFORE disjoint warmup, and 3 salted replicates with median/IQR."""
+    spec = frc.DEFAULT_L2_L3_TRACK_SPECS["l3_serving_routing"]
+    src = frs._CANDIDATES["l3_serving_routing"]["positive"]
+    cfg = _full_fleet_config()
+
+    # 1. Warmup prompt is strictly disjoint from all 3 benchmark prefix families
+    warm_sys = frsb._build_serving_warmup_payload("m")["messages"][0]["content"].lower()
+    wl_sys = [item["system_prompt"].lower() for item in frsb._build_dual_vllm_workload(101)]
+    for fam in ("blackwell sm121", "ssa graph lowering", "disaggregated prefill/decode"):
+        assert fam not in warm_sys
+        assert any(fam in s for s in wl_sys)
+
+    # 2. HTTP 404 on /reset_prefix_cache under RSI_SERVED_STRICT_RESET=1 fails closed with E_PREFIX_CACHE_RESET_FAILED (exit 2)
+    monkeypatch.setenv("RSI_SERVED_STRICT_RESET", "1")
+
+    def _http_reset_404(url: str, payload: dict[str, Any] | None, timeout_s: float) -> tuple[int, dict[str, Any]]:
+        if url.endswith("/models"):
+            return 200, {"data": [{"id": "spark-mdl"}]}
+        if url.endswith("/reset_prefix_cache"):
+            return 404, {"error": "dev mode disabled"}
+        raise AssertionError(f"Should not reach {url} after reset failure")
+
+    rcpt_404, ec_404 = frsb.dispatch_spark_gpu_track(
+        "l3_serving_routing", src, spec, seed=101, arm="candidate", generation="G1", config=cfg, http_requester=_http_reset_404
+    )
+    assert ec_404 == 2
+    assert rcpt_404["valid"] is False
+    assert rcpt_404["error_code"] == "E_PREFIX_CACHE_RESET_FAILED"
+    assert rcpt_404["gpu_telemetry"]["prefix_cache_reset_ok"] is False
+
+    # 3. 3 replicates: strict reset runs BEFORE warmup and before each replicate, salted prefixes are distinct, median & IQR reported!
+    events: list[str] = []
+    seen_salts: set[str] = set()
+    ev_lock = threading.Lock()
+
+    def _http_replicates(url: str, payload: dict[str, Any] | None, timeout_s: float) -> tuple[int, dict[str, Any]]:
+        if url.endswith("/models"):
+            return 200, {"data": [{"id": "spark-mdl"}]}
+        if url.endswith("/reset_prefix_cache"):
+            with ev_lock:
+                events.append(f"reset:{'parent' if '18101' in url else 'peer'}")
+            return 200, {"status": "ok"}
+        assert payload is not None
+        sys_prompt = str(payload["messages"][0]["content"])
+        with ev_lock:
+            if "botanical field notebook" in sys_prompt.lower():
+                events.append(f"warmup:{'parent' if '18101' in url else 'peer'}")
+            else:
+                events.append("chat")
+                if "[replicate_salt=" in sys_prompt:
+                    seen_salts.add(sys_prompt.split("]")[0])
+        time.sleep(0.002)
+        return 200, {"choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": 640, "completion_tokens": 32}}
+
+    rcpt_rep = frsb.run_spark_gpu_l3_serving_routing(
+        src,
+        spec,
+        seed=9001,
+        arm="candidate",
+        generation="G2",
+        config=cfg,
+        http_requester=_http_replicates,
+        run_warmup=True,
+        replicates=3,
+    )
+    assert rcpt_rep["valid"] is True
+    tel = rcpt_rep["gpu_telemetry"]
+    assert tel["replicates"] == 3
+    assert tel["prefix_cache_reset_ok"] is True
+    assert tel["prefix_cache_reset_count"] == 3  # 1 initial reset + 2 between replicates
+    assert len(tel["replicate_throughputs_tok_s"]) == 3
+    assert len(tel["replicate_kv_cache_hits"]) == 3
+    assert tel["median_throughput_tok_s"] > 0.0
+    assert tel["iqr_throughput_tok_s"] >= 0.0
+    assert math.isclose(rcpt_rep["raw_value"], tel["median_throughput_tok_s"], rel_tol=1e-4)
+    assert len(seen_salts) == 3  # Every replicate got a distinct salted prefix!
+    # Ordering invariant: initial reset on BOTH endpoints MUST precede first warmup!
+    first_warm_idx = next(i for i, e in enumerate(events) if e.startswith("warmup:"))
+    assert events[:first_warm_idx] == ["reset:parent", "reset:peer"]
+
+
+def test_prereq5_kernel_companion_sdpa_telemetry_preserves_eager_speedup_spec() -> None:
+    """Prereq #5: Log `sdpa_cuda_event_ms` & `speedup_vs_sdpa` while keeping `raw_value == speedup_vs_ref` (eager) untouched."""
+    spec = frc.DEFAULT_L2_L3_TRACK_SPECS["l3_gpu_noble_kernels"]
+    pos_src = frs._CANDIDATES["l3_gpu_noble_kernels"]["positive"]
+    cfg = _full_fleet_config()
+
+    def _dual_baseline_ssh(cmd: list[str], stdin_data: str, timeout_s: float) -> tuple[int, str, str]:
+        return (
+            0,
+            json.dumps(
+                {
+                    "ok": True,
+                    "cuda_available": True,
+                    "device_name": "NVIDIA GB10",
+                    "triton_available": True,
+                    "triton_used": True,
+                    "cuda_event_ms": 1.00,
+                    "ref_cuda_event_ms": 2.40,
+                    "sdpa_cuda_event_ms": 0.80,
+                    "speedup_vs_ref": 2.40,
+                    "speedup_vs_eager": 2.40,
+                    "speedup_vs_sdpa": 0.80,
+                    "max_abs_err": 1.5e-5,
+                    "shapes": [[2, 4, 256, 64], [2, 4, 512, 64], [2, 4, 1024, 64]],
+                    "steps_used": 3,
+                    "max_steps": 3,
+                    "decision_overhead_ms": 3.5,
+                    "total_duration_ms": 300.0,
+                }
+            )
+            + "\n",
+            "",
+        )
+
+    rcpt, ec = frsb.dispatch_spark_gpu_track(
+        "l3_gpu_noble_kernels", pos_src, spec, seed=9001, arm="candidate", generation="G2", config=cfg, ssh_runner=_dual_baseline_ssh
+    )
+    assert ec == 0 and rcpt["valid"] is True
+    # Frozen spec metric (`speedup_vs_ref` = eager PyTorch) is 100% untouched!
+    assert math.isclose(rcpt["raw_value"], 2.40, rel_tol=1e-6)
+    assert math.isclose(rcpt["calibrated_score"], 150.0, rel_tol=1e-6)
+    # Companion SDPA telemetry logged in both gpu_telemetry and metrics!
+    assert math.isclose(rcpt["gpu_telemetry"]["sdpa_cuda_event_ms"], 0.80, rel_tol=1e-6)
+    assert math.isclose(rcpt["gpu_telemetry"]["speedup_vs_sdpa"], 0.80, rel_tol=1e-6)
+    assert math.isclose(rcpt["gpu_telemetry"]["speedup_vs_eager"], 2.40, rel_tol=1e-6)
+    assert math.isclose(rcpt["metrics"]["sdpa_cuda_event_ms"], 0.80, rel_tol=1e-6)
+    assert math.isclose(rcpt["metrics"]["speedup_vs_sdpa"], 0.80, rel_tol=1e-6)
+
+    # Malformed negative sdpa_cuda_event_ms fails closed with E_SPARK_GPU_PROTOCOL_ERROR
+    def _bad_sdpa_ssh(cmd: list[str], stdin_data: str, timeout_s: float) -> tuple[int, str, str]:
+        return (
+            0,
+            json.dumps(
+                {
+                    "ok": True,
+                    "cuda_available": True,
+                    "device_name": "NVIDIA GB10",
+                    "cuda_event_ms": 1.0,
+                    "ref_cuda_event_ms": 2.0,
+                    "sdpa_cuda_event_ms": -0.5,
+                    "speedup_vs_ref": 2.0,
+                    "max_abs_err": 1e-5,
+                    "steps_used": 3,
+                    "max_steps": 3,
+                    "decision_overhead_ms": 2.0,
+                    "total_duration_ms": 100.0,
+                }
+            )
+            + "\n",
+            "",
+        )
+
+    bad_rcpt, bad_ec = frsb.dispatch_spark_gpu_track(
+        "l3_gpu_noble_kernels", pos_src, spec, seed=9001, arm="candidate", generation="G2", config=cfg, ssh_runner=_bad_sdpa_ssh
+    )
+    assert bad_ec == 2
+    assert bad_rcpt["valid"] is False
+    assert bad_rcpt["error_code"] == "E_SPARK_GPU_PROTOCOL_ERROR"
+
 

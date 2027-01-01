@@ -167,6 +167,8 @@ STUB_EVOLVER_PY = textwrap.dedent(
         p0 = sub.add_parser("init-meta-campaign")
         p0.add_argument("--ws", required=True)
         p0.add_argument("--target-score", type=float, default=67.0)
+        p0.add_argument("--init-gen", default="G0")
+        p0.add_argument("--dev-seed", type=int, default=101)
         p1 = sub.add_parser("plan-round")
         p1.add_argument("--ws", required=True)
         p1.add_argument("--round", type=int, required=True)
@@ -175,15 +177,27 @@ STUB_EVOLVER_PY = textwrap.dedent(
         p2.add_argument("--round", type=int, required=True)
         p2.add_argument("--track", required=True)
         p2.add_argument("--mode", default="cpu_smoke")
+        p2.add_argument("--seed", type=int, default=101)
         p3 = sub.add_parser("update-archive-and-evolve-meta")
         p3.add_argument("--ws", required=True)
         p3.add_argument("--round", type=int, required=True)
+        p3.add_argument("--min-rounds", type=int, default=2)
         args = ap.parse_args()
         ws = Path(args.ws)
         ws.mkdir(parents=True, exist_ok=True)
         if args.cmd == "init-meta-campaign":
-            (ws / "meta_state.json").write_text(json.dumps({"target_score": args.target_score, "rounds": []}), encoding="utf-8")
-            print(json.dumps({"status": "initialized", "target_score": args.target_score}))
+            (ws / "meta_state.json").write_text(
+                json.dumps(
+                    {
+                        "target_score": args.target_score,
+                        "init_gen": args.init_gen,
+                        "dev_seed": args.dev_seed,
+                        "rounds": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            print(json.dumps({"status": "initialized", "target_score": args.target_score, "init_gen": args.init_gen, "dev_seed": args.dev_seed}))
         elif args.cmd == "plan-round":
             (ws / f"plan_r{args.round}.json").write_text(json.dumps({"round": args.round}), encoding="utf-8")
             print(json.dumps({"round": args.round, "planned": True}))
@@ -195,16 +209,26 @@ STUB_EVOLVER_PY = textwrap.dedent(
             best_dir.mkdir(parents=True, exist_ok=True)
             (best_dir / f"{args.track}.py").write_text(POSITIVE_CANDIDATES[args.track].lstrip(), encoding="utf-8")
             (ws / f"track_r{args.round}_{args.track}.json").write_text(
-                json.dumps({"round": args.round, "track": args.track, "mode": args.mode, "ok": True}), encoding="utf-8"
+                json.dumps(
+                    {
+                        "round": args.round,
+                        "track": args.track,
+                        "mode": args.mode,
+                        "seed": args.seed,
+                        "split": os.environ.get("RSI_FRONTIER_SPLIT", ""),
+                        "ok": True,
+                    }
+                ),
+                encoding="utf-8",
             )
             print(json.dumps({"round": args.round, "track": args.track, "ok": True}))
         elif args.cmd == "update-archive-and-evolve-meta":
             reach_round = int(os.environ.get("STUB_REACH_TARGET_ROUND", "1"))
-            reached = args.round >= reach_round
+            reached = args.round >= reach_round and args.round >= args.min_rounds
             st = json.loads((ws / "meta_state.json").read_text(encoding="utf-8"))
             st["rounds"].append(args.round)
             (ws / "meta_state.json").write_text(json.dumps(st), encoding="utf-8")
-            print(json.dumps({"round": args.round, "reached_target": reached}))
+            print(json.dumps({"round": args.round, "min_rounds": args.min_rounds, "reached_target": reached}))
 
     if __name__ == "__main__":
         main()
@@ -413,8 +437,24 @@ class TestFrontierMetaWorkflows(unittest.TestCase):
         self.assertIn("Restart=always", cfg_by_id[0]["command"])
         self.assertIn("rsi-spark-tunnel-18101", cfg_by_id[0]["command"])
         self.assertIn("rsi-spark-tunnel-18103", cfg_by_id[0]["command"])
+        self.assertIn("RSI_EXTERNAL_CUSTODY", cfg_by_id[0]["command"])
+        self.assertIn("BOOT_EXTERNAL_CUSTODY=1", cfg_by_id[0]["command"])
         self.assertIn("init-meta-campaign", cfg_by_id[1]["command"])
         self.assertIn("${RSI_META_TARGET_SCORE:-67.0}", cfg_by_id[1]["command"])
+        self.assertIn('--init-gen "${RSI_META_INIT_GEN:-G0}"', cfg_by_id[1]["command"])
+        self.assertIn('--dev-seed "${RSI_META_DEV_SEED:-101}"', cfg_by_id[1]["command"])
+        self.assertIn('--min-rounds "${RSI_META_MIN_ROUNDS:-2}"', cfg_by_id[8]["command"])
+        for env_key in (
+            "RSI_SERVED_MODEL",
+            "RSI_EXTERNAL_CUSTODY",
+            "RSI_META_INIT_GEN",
+            "RSI_META_MIN_ROUNDS",
+            "RSI_META_DEV_SEED",
+            "RSI_FRONTIER_CERT_SEED",
+            "RSI_SERVING_REPLICATES",
+            "RSI_SERVED_STRICT_RESET",
+        ):
+            self.assertIn(env_key, cfg_by_id[3]["command"], msg=f"Node 3 missing {env_key!r}")
 
         cert_cmd = cfg_by_id[26]["command"]
         for needle in (
@@ -422,6 +462,10 @@ class TestFrontierMetaWorkflows(unittest.TestCase):
             "RSI_FRONTIER_L2L3=1",
             'RSI_FRONTIER_GEN="G1"',
             'RSI_FRONTIER_CONTROL="none"',
+            'RSI_FRONTIER_SPLIT="cert"',
+            'RSI_FRONTIER_SEED="${RSI_FRONTIER_CERT_SEED:-9001}"',
+            "RSI_EXTERNAL_CUSTODY=1",
+            'RSI_SERVED_MODEL="${RSI_SERVED_MODEL:-}"',
             'RSI_FRONTIER_CANDIDATE_DIR="$W/best_candidates"',
             'RSI_FRONTIER_MIN_SCORE="${RSI_META_TARGET_SCORE:-67.0}"',
         ):
@@ -432,6 +476,9 @@ class TestFrontierMetaWorkflows(unittest.TestCase):
             "rsi-spark-tunnel-18101.service",
             "rsi-spark-tunnel-18103.service",
             "vllm_dsv41",
+            "external_managed",
+            "RSI_EXTERNAL_CUSTODY",
+            "sealed_intact",
             "meta_campaign_summary.json",
         ):
             self.assertIn(needle, restore_cmd, msg=f"Node 28 missing {needle!r}")
@@ -563,21 +610,57 @@ class TestFrontierMetaWorkflows(unittest.TestCase):
                     (tools_dir / fname).symlink_to(src)
             (tools_dir / "frontier_meta_evolver.py").write_text(STUB_EVOLVER_PY, encoding="utf-8")
 
-            # Case 1: Early exit at Round 1 -> certified eval -> custody restore
+            # Case 1: Early exit at Round 1 (with explicit RSI_META_MIN_ROUNDS=1) -> certified eval -> custody restore
             ws_r1 = Path(td) / "ws_r1"
             res_r1 = self._run_meta_dag(
                 ws_r1,
-                {"STUB_REACH_TARGET_ROUND": "1", "RSI_META_TARGET_SCORE": "50.0"},
+                {
+                    "STUB_REACH_TARGET_ROUND": "1",
+                    "RSI_META_MIN_ROUNDS": "1",
+                    "RSI_META_TARGET_SCORE": "50.0",
+                },
                 cwd=fake_root,
             )
             self.assertEqual(res_r1["status"], "succeeded", msg=str(res_r1))
             self.assertEqual(res_r1["failures"], 0, msg=str(res_r1))
             st_r1 = json.loads((ws_r1 / "meta_state.json").read_text(encoding="utf-8"))
             self.assertEqual(st_r1["rounds"], [1], msg=str(st_r1))
+            self.assertEqual(st_r1["init_gen"], "G0", msg=str(st_r1))
+            self.assertEqual(st_r1["dev_seed"], 101, msg=str(st_r1))
             sum_r1 = json.loads((ws_r1 / "meta_campaign_summary.json").read_text(encoding="utf-8"))
             self.assertEqual(sum_r1["fleet_custody"], "skipped_cpu_smoke", msg=str(sum_r1))
+            self.assertTrue(sum_r1["sealed_intact"], msg=str(sum_r1))
             self.assertTrue(sum_r1["certified_verdict_present"], msg=str(sum_r1))
             self.assertTrue(sum_r1["certified_decision_present"], msg=str(sum_r1))
+            # Node 26 passes RSI_EXTERNAL_CUSTODY=1 + RSI_FRONTIER_SEED=9001 into certified_eval
+            cert_custody_r1 = json.loads(
+                (ws_r1 / "certified_eval" / "custody_restore_receipt.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(cert_custody_r1["fleet_custody"], "external_managed", msg=str(cert_custody_r1))
+            self.assertTrue(cert_custody_r1["sealed_intact"], msg=str(cert_custody_r1))
+            cert_track_r1 = json.loads(
+                (ws_r1 / "certified_eval" / "tracks" / "l2_optimizer_objective_G1_candidate.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(cert_track_r1["seed"], 9001, msg=str(cert_track_r1))
+
+            # Case 1b: Default RSI_META_MIN_ROUNDS=2 prevents Round-1 early exit + RSI_EXTERNAL_CUSTODY=1
+            ws_r2_min = Path(td) / "ws_r2_min"
+            res_r2_min = self._run_meta_dag(
+                ws_r2_min,
+                {
+                    "STUB_REACH_TARGET_ROUND": "1",
+                    "RSI_EXTERNAL_CUSTODY": "1",
+                    "RSI_META_TARGET_SCORE": "50.0",
+                },
+                cwd=fake_root,
+            )
+            self.assertEqual(res_r2_min["status"], "succeeded", msg=str(res_r2_min))
+            st_r2_min = json.loads((ws_r2_min / "meta_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(st_r2_min["rounds"], [1, 2], msg=str(st_r2_min))
+            self.assertIn("BOOT_EXTERNAL_CUSTODY=1", (ws_r2_min / "logs" / "00-boot.out").read_text(encoding="utf-8"))
+            sum_r2_min = json.loads((ws_r2_min / "meta_campaign_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(sum_r2_min["fleet_custody"], "external_managed", msg=str(sum_r2_min))
+            self.assertTrue(sum_r2_min["sealed_intact"], msg=str(sum_r2_min))
 
             # Case 2: Full 3-round progression (R1 -> R2 -> R3) -> certified eval -> custody restore
             ws_r3 = Path(td) / "ws_r3"

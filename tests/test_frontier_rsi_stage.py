@@ -1544,4 +1544,236 @@ def synthesize_curriculum(seed_tasks, budget):
         assert out["error_code"] == expected_code, f"{slug}: expected {expected_code}, got {out}"
 
 
+# ---------------------------------------------------------------------------
+# 9. Pre-GPU Audit Prerequisites #1, #2, #8 (Disjoint Splits, Truncation Gate, --model)
+# ---------------------------------------------------------------------------
+
+
+def _normalize_ast_fingerprint(code: str) -> str:
+    """Alpha-rename identifiers & normalize constants to verify structural AST disjointness."""
+    import ast
+    import hashlib
+
+    tree = ast.parse(code)
+
+    class _Normalizer(ast.NodeTransformer):
+        def __init__(self) -> None:
+            self._names: dict[str, str] = {}
+
+        def _sym(self, raw: str) -> str:
+            if raw not in self._names:
+                self._names[raw] = f"v{len(self._names)}"
+            return self._names[raw]
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+            node.name = self._sym(node.name)
+            self.generic_visit(node)
+            return node
+
+        def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
+            node.name = self._sym(node.name)
+            self.generic_visit(node)
+            return node
+
+        def visit_arg(self, node: ast.arg) -> ast.AST:
+            node.arg = self._sym(node.arg)
+            node.annotation = None
+            return node
+
+        def visit_Name(self, node: ast.Name) -> ast.AST:
+            node.id = self._sym(node.id)
+            return node
+
+        def visit_Constant(self, node: ast.Constant) -> ast.AST:
+            if isinstance(node.value, str):
+                return ast.copy_location(ast.Constant(value="<STR>"), node)
+            if isinstance(node.value, bytes):
+                return ast.copy_location(ast.Constant(value=b"<BYTES>"), node)
+            return node
+
+    norm_tree = _Normalizer().visit(tree)
+    dumped = ast.dump(norm_tree, annotate_fields=True, include_attributes=False)
+    return hashlib.sha256(dumped.encode("utf-8")).hexdigest()
+
+
+def test_prereq1_disjoint_seeds_and_zero_overlap_dev_vs_cert_repos() -> None:
+    """Prereq #1: Disjoint DEV_SEEDS vs CERT_SEEDS and 0% overlap across 12 DEV vs 12 CERT repos."""
+    tools_dir = REPO_ROOT / "tools" / "nemotron-rsi"
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    import frontier_rsi_stage as frs
+
+    assert frs.DEV_SEEDS == (101, 102, 103, 104)
+    assert frs.CERT_SEEDS == (9001, 9002, 9003)
+    assert set(frs.DEV_SEEDS).isdisjoint(set(frs.CERT_SEEDS))
+
+    # Split resolution precedence
+    assert frs.resolve_eval_split(101, env={}) == "dev"
+    assert frs.resolve_eval_split(42, env={}) == "dev"
+    assert frs.resolve_eval_split(9001, env={}) == "cert"
+    assert frs.resolve_eval_split(101, env={"RSI_FRONTIER_SPLIT": "cert"}) == "cert"
+    assert frs.resolve_eval_split(9001, explicit_split="dev", env={"RSI_FRONTIER_SPLIT": "cert"}) == "dev"
+
+    dev_repos = frs.get_porting_repos("dev", seed=101)
+    cert_repos = frs.get_porting_repos("cert", seed=9001)
+    assert len(dev_repos) == 12
+    assert len(cert_repos) == 12
+
+    # 1. 0% overlap in prompt_id, caller_module, caller_fn, immutable_symbols
+    dev_ids = {r["prompt_id"] for r in dev_repos}
+    cert_ids = {r["prompt_id"] for r in cert_repos}
+    assert len(dev_ids) == 12 and len(cert_ids) == 12
+    assert dev_ids.isdisjoint(cert_ids)
+
+    dev_mods = {r["caller_module"] for r in dev_repos}
+    cert_mods = {r["caller_module"] for r in cert_repos}
+    assert len(dev_mods) == 12 and len(cert_mods) == 12
+    assert dev_mods.isdisjoint(cert_mods)
+
+    dev_fns = {r["caller_fn"] for r in dev_repos}
+    cert_fns = {r["caller_fn"] for r in cert_repos}
+    assert len(dev_fns) == 12 and len(cert_fns) == 12
+    assert dev_fns.isdisjoint(cert_fns)
+
+    dev_syms = {s for r in dev_repos for s in r["immutable_symbols"]}
+    cert_syms = {s for r in cert_repos for s in r["immutable_symbols"]}
+    assert dev_syms.isdisjoint(cert_syms)
+
+    # 2. 0% overlap in normalized ASTs of immutable_code and test_code
+    dev_imm_asts = {_normalize_ast_fingerprint(r["immutable_code"]) for r in dev_repos}
+    cert_imm_asts = {_normalize_ast_fingerprint(r["immutable_code"]) for r in cert_repos}
+    assert dev_imm_asts.isdisjoint(cert_imm_asts)
+
+    dev_test_asts = {_normalize_ast_fingerprint(r["test_code"]) for r in dev_repos}
+    cert_test_asts = {_normalize_ast_fingerprint(r["test_code"]) for r in cert_repos}
+    assert dev_test_asts.isdisjoint(cert_test_asts)
+
+    # 3. All 4 archetypes covered evenly (3 tasks each)
+    for repos in (dev_repos, cert_repos):
+        by_arch: dict[str, int] = {}
+        for r in repos:
+            by_arch[r["archetype"]] = by_arch.get(r["archetype"], 0) + 1
+        assert by_arch == {
+            "chained_multi_module_port": 3,
+            "state_machine_retry_budget": 3,
+            "wire_codec_crc_framing": 3,
+            "dependency_dag_cycle_guard": 3,
+        }
+
+
+def test_prereq2_aggregate_and_gate_truncation_cap_and_tie_rejection(tmp_path: Path) -> None:
+    """Prereq #2: Fail-closed `truncation_rate <= 0.05` and rejection of `frozen_g0` tie with worse truncation."""
+    ws = tmp_path / "ws_trunc_gate"
+    assert _run_cli("preflight-seal", "--ws", str(ws)).returncode == 0
+    assert _run_cli("benchmark-official-adapter", "--ws", str(ws), "--dry-run").returncode == 0
+    _run_full_generation(ws, "G1")
+
+    # Baseline clean G1 promotes with decision == ADVANCE
+    p_clean = _run_cli("aggregate-and-gate", "--ws", str(ws), "--generation", "G1", "--min-overall-score", "50.0")
+    assert p_clean.returncode == 0
+    clean_out = _parse_stdout_json(p_clean)
+    assert clean_out["promote"] is True
+    assert clean_out["decision"] == "ADVANCE"
+
+    # 1) Inject truncation_rate = 0.083333 (> 0.05) on candidate l2_posttrain_data_synth -> HOLD!
+    cand_p = ws / "tracks" / "l2_posttrain_data_synth_G1_candidate.json"
+    orig_cand_text = cand_p.read_text(encoding="utf-8")
+    cand_doc = json.loads(orig_cand_text)
+    cand_doc.setdefault("metrics", {})["truncation_rate"] = 0.083333
+    cand_doc.setdefault("gpu_telemetry", {})["truncation_rate"] = 0.083333
+    cand_p.write_text(json.dumps(cand_doc), encoding="utf-8")
+
+    p_over = _run_cli("aggregate-and-gate", "--ws", str(ws), "--generation", "G1", "--min-overall-score", "50.0")
+    assert p_over.returncode == 0
+    over_out = _parse_stdout_json(p_over)
+    assert over_out["promote"] is False
+    assert over_out["decision"] == "HOLD"
+    assert any(
+        r.startswith("E_TRUNCATION_CAP_EXCEEDED:l2_posttrain_data_synth:") for r in over_out["gate_reasons"]
+    ), over_out["gate_reasons"]
+
+    # 2) Candidate ties frozen_g0 on l2_posttrain_data_synth while having strictly worse truncation (0.04 > 0.0) -> HOLD!
+    froz_p = ws / "tracks" / "l2_posttrain_data_synth_G1_frozen_g0.json"
+    froz_doc = json.loads(froz_p.read_text(encoding="utf-8"))
+    froz_doc.setdefault("metrics", {})["truncation_rate"] = 0.0
+    froz_p.write_text(json.dumps(froz_doc), encoding="utf-8")
+
+    tie_doc = json.loads(orig_cand_text)
+    tie_doc["raw_value"] = froz_doc["raw_value"]
+    tie_doc["calibrated_score"] = froz_doc["calibrated_score"]
+    tie_doc.setdefault("metrics", {})["truncation_rate"] = 0.04  # <= 0.05 cap, but strictly worse than g0 (0.0)!
+    cand_p.write_text(json.dumps(tie_doc), encoding="utf-8")
+
+    p_tie = _run_cli("aggregate-and-gate", "--ws", str(ws), "--generation", "G1", "--min-overall-score", "50.0")
+    assert p_tie.returncode == 0
+    tie_out = _parse_stdout_json(p_tie)
+    assert tie_out["promote"] is False
+    assert tie_out["decision"] == "HOLD"
+    assert "E_TIE_WITH_WORSE_TRUNCATION:l2_posttrain_data_synth" in tie_out["gate_reasons"]
+
+
+def test_prereq1_and_8_eval_track_cli_split_and_model_flags(tmp_path: Path) -> None:
+    """CLI `eval-track` alias accepts `--split` and `--model` and records split cleanly."""
+    ws = tmp_path / "ws_eval_track"
+    p = _run_cli(
+        "eval-track",
+        "--track",
+        "l2_optimizer_objective",
+        "--ws",
+        str(ws),
+        "--generation",
+        "G1",
+        "--arm",
+        "candidate",
+        "--seed",
+        "9001",
+        "--model",
+        "B1_lora",
+    )
+    assert p.returncode == 0, p.stderr
+    rec = json.loads((ws / "tracks" / "l2_optimizer_objective_G1_candidate.json").read_text(encoding="utf-8"))
+    assert rec["valid"] is True
+    assert rec["split"] == "cert"
+
+    # CERT hidden-eval identifiers are also blocked in worked_example anti-leakage!
+    for cert_sym in ("reconcile_invoices", "SlidingWindowLimiter", "cert_port_0"):
+        leak_cand = tmp_path / f"cert_leak_{cert_sym}.py"
+        leak_cand.write_text(
+            f"""
+def synthesize_curriculum(seed_tasks, budget):
+    return [{{
+        "task_id": "cert_leak_{cert_sym}",
+        "archetype": "bounds_guard",
+        "pattern_tokens": ["empty_check", "upper_clamp"],
+        "fix_rule": "guard_bounds_and_empty",
+        "worked_example": {{
+            "concept": "Hint referencing {cert_sym}",
+            "buggy_code": "def f(x):\\n    return x\\n",
+            "fixed_code": "def f(x):\\n    return x or 0\\n",
+        }},
+    }}]
+""",
+            encoding="utf-8",
+        )
+        p_lk = _run_cli(
+            "run-track",
+            "--track",
+            "l2_posttrain_data_synth",
+            "--ws",
+            str(ws),
+            "--candidate",
+            str(leak_cand),
+            "--generation",
+            "G1",
+            "--arm",
+            "candidate",
+        )
+        assert p_lk.returncode == 0, p_lk.stderr
+        lk_out = _parse_stdout_json(p_lk)
+        assert lk_out["valid"] is False
+        assert lk_out["tampered"] is True
+        assert lk_out["error_code"] == "E_OVERLAP_HIDDEN_EVAL"
+
+
+
 

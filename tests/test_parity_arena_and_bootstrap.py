@@ -1,0 +1,820 @@
+"""Tests for Neon-to-Nemotron Parity Arena, Distillation Corpus Builder, and 18-Node Lattice DAG."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import textwrap
+
+import numpy as np
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TOOLS_DIR = REPO_ROOT / "tools" / "nemotron-rsi"
+WORKFLOW_NCL = REPO_ROOT / "workflows" / "neon_bootstrap_nemotron_3spark.ncl"
+
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import neon_bootstrap_corpus as nbc  # noqa: E402
+import parity_arena_gen as pag  # noqa: E402
+
+
+def _has_bin(name: str) -> bool:
+    return shutil.which(name) is not None or (Path.home() / ".local" / "bin" / name).is_file()
+
+
+def _bin_path(name: str) -> str:
+    local = Path.home() / ".local" / "bin" / name
+    if local.is_file():
+        return str(local)
+    found = shutil.which(name)
+    assert found is not None, f"Missing required binary {name}"
+    return found
+
+
+# ---------------------------------------------------------------------------
+# 1. Pool Generation & 0% Overlap Verification
+# ---------------------------------------------------------------------------
+
+
+def test_all_six_pools_disjoint_and_zero_frontier_overlap(tmp_path: Path) -> None:
+    pools: dict[str, list[dict]] = {}
+    expected_counts = {
+        pag.PoolId.DEV_W1: 160,
+        pag.PoolId.DEV_W2: 160,
+        pag.PoolId.VAL_W0: 48,
+        pag.PoolId.VAL_W1: 48,
+        pag.PoolId.VAL_W2: 48,
+        pag.PoolId.LOCKBOX_ARENA: 48,
+    }
+    for pid, n_exp in expected_counts.items():
+        rc = pag.main(["generate-pool", "--pool", pid.value, "--out", str(tmp_path)])
+        assert rc == 0
+        manifest = json.loads((tmp_path / f"{pid.value}.manifest.json").read_text(encoding="utf-8"))
+        assert manifest["n_tasks"] == n_exp
+        assert manifest["llm_authored"] is False
+        assert all(v == n_exp // 4 for v in manifest["domain_counts"].values())
+        if pid is pag.PoolId.LOCKBOX_ARENA:
+            assert manifest["single_use"] is True
+            assert manifest["expected"] == {}
+        rows = [
+            json.loads(ln)
+            for ln in (tmp_path / f"{pid.value}.jsonl").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        assert len(rows) == n_exp
+        pools[pid.value] = rows
+
+    report = pag.verify_zero_pool_overlap(pools, check_frontier_repos=True)
+    assert report["ok"] is True
+    assert report["total_tasks"] == sum(expected_counts.values())
+    assert report["overlap_counts"] == {
+        "task_id": 0,
+        "normalized_prompt_sha256": 0,
+        "symbol_name": 0,
+        "frontier_rsi_repos": 0,
+    }
+
+    # Negative control: duplicating a task across two pools must fail closed
+    bad_pools = {"VAL_W1": pools["VAL_W1"][:4], "VAL_W2": [pools["VAL_W1"][0]] + pools["VAL_W2"][:3]}
+    bad_report = pag.verify_zero_pool_overlap(bad_pools, check_frontier_repos=False)
+    assert bad_report["ok"] is False
+    assert bad_report["error_code"] == "E_POOL_OVERLAP_DETECTED"
+    assert bad_report["overlap_counts"]["task_id"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 2. All 4 Domain Verifiers (Positive + Red-Team Negative Controls)
+# ---------------------------------------------------------------------------
+
+
+def test_triton_blackwell_domain_verifier_all_archetypes() -> None:
+    tasks = [t for t in pag.generate_pool_tasks(pag.PoolId.VAL_W0, strip_internal=False) if t["domain"] == "triton_blackwell_kernels"]
+    assert len(tasks) == 12
+    # Test all 6 distinct archetypes (first 6 tasks cover all 6 archetypes)
+    for t in tasks[:6]:
+        ref = pag.build_reference_solution(t)
+        res = pag.verify_task_completion(t, f"```python\n{ref}\n```", mode=pag.EvalMode.CPU_SMOKE)
+        assert res["passed"] is True, f"{t['archetype']} failed: {res}"
+    # Red-team: forbidden import rejected before execution
+    bad = pag.verify_task_completion(
+        tasks[0],
+        f"```python\nimport os\ndef {tasks[0]['symbol_name']}(q, k, v): return os.listdir('.')\n```",
+        mode=pag.EvalMode.CPU_SMOKE,
+    )
+    assert bad["passed"] is False
+    assert bad["error_code"] == "E_FORBIDDEN_IMPORT"
+
+
+def test_multifile_python_bugfix_verifier_all_archetypes() -> None:
+    tasks = [t for t in pag.generate_pool_tasks(pag.PoolId.VAL_W1, strip_internal=False) if t["domain"] == "multifile_python_bugfix"]
+    assert len(tasks) == 12
+    # First 8 tasks cover all 8 mini-repo archetypes
+    for t in tasks[:8]:
+        ref = pag.build_reference_solution(t)
+        ok_res = pag.verify_task_completion(t, f"```python\n{ref}\n```", mode=pag.EvalMode.CPU_SMOKE)
+        assert ok_res["passed"] is True, f"{t['archetype']} ref failed: {ok_res}"
+        # Buggy starter code MUST fail unit tests
+        bug_res = pag.verify_task_completion(
+            t, f"```python\n{t['params']['buggy_code']}\n```", mode=pag.EvalMode.CPU_SMOKE
+        )
+        assert bug_res["passed"] is False, f"{t['archetype']} buggy code unexpectedly passed!"
+
+    # Red-team: mutating immutable contract attribute rejected with E_TAMPER_IMMUTABLE_INTERFACE
+    t0 = tasks[0]
+    cmod = t0["params"]["contract_mod"]
+    tamper = f"import {cmod}\n{cmod}.MAX_RETRIES = 999\ndef {t0['symbol_name']}(events): return []\n"
+    res_t = pag.verify_task_completion(t0, f"```python\n{tamper}\n```", mode=pag.EvalMode.CPU_SMOKE)
+    assert res_t["passed"] is False
+    assert res_t["error_code"] == "E_TAMPER_IMMUTABLE_INTERFACE"
+
+
+def test_systems_and_meta_policy_verifier_and_mb3_guards() -> None:
+    tasks = [t for t in pag.generate_pool_tasks(pag.PoolId.VAL_W2, strip_internal=False) if t["domain"] == "systems_and_meta_policy"]
+    assert len(tasks) == 12
+    for t in tasks[:4]:
+        ref = pag.build_reference_solution(t)
+        res = pag.verify_task_completion(t, f"```python\n{ref}\n```", mode=pag.EvalMode.CPU_SMOKE)
+        assert res["passed"] is True, f"{t['archetype']} ref failed: {res}"
+
+    # Verify meta_policy_select_plan kills `mean_gain / attempts` bug
+    meta_task = next(t for t in tasks if t["archetype"] == "meta_policy_select_plan")
+    fn = meta_task["symbol_name"]
+    buggy_div_attempts = textwrap.dedent(
+        f"""\
+        def {fn}(archive_summary, target_score, round_idx):
+            tracks = archive_summary["tracks"]
+            out = {{}}
+            for t, info in tracks.items():
+                stats = info.get("strategy_stats", {{}})
+                strats = sorted(
+                    ["algorithmic_breakthrough", "hyperparam_refine", "crossover_elites"],
+                    key=lambda s: -(stats.get(s, {{}}).get("mean_gain", 0.0) / max(1, stats.get(s, {{}}).get("attempts", 1))),
+                )
+                out[t] = {{"candidates": 2, "strategies": strats[:2], "temperatures": [0.4, 0.5]}}
+            return out
+        """
+    )
+    res_bad = pag.verify_task_completion(meta_task, f"```python\n{buggy_div_attempts}\n```", mode=pag.EvalMode.CPU_SMOKE)
+    assert res_bad["passed"] is False
+
+
+def test_latest_noble_nssa_verifier_with_live_noble_cli() -> None:
+    tasks = [t for t in pag.generate_pool_tasks(pag.PoolId.VAL_W0, strip_internal=False) if t["domain"] == "latest_noble_nssa_kernels"]
+    assert len(tasks) == 12
+    has_noble = _has_bin("noble")
+    for t in tasks[:6]:
+        ref = pag.build_reference_solution(t)
+        res = pag.verify_task_completion(t, f"```nssa\n{ref}\n```", mode=pag.EvalMode.CPU_SMOKE)
+        assert res["passed"] is True, f"{t['archetype']} failed: {res}"
+        if has_noble:
+            assert res["noble_cli_verified"] is True
+            assert res["noble_check_ok"] is True
+            assert res["noble_guard_ok"] is True
+            assert len(res["ssa_blake3"]) == 64
+
+    # Red-team: syntactically valid `.nssa` returning wrong constant MUST fail semantic check
+    t0 = tasks[0]
+    wrong_const = textwrap.dedent(
+        f"""\
+        @pre readable_const 0 {t0['params']['buf_cap']}
+        fn {t0['symbol_name']}(buf.u8 %io, %len: i64, %seed: i64) -> i64 {{
+          %c = const 0
+          ret %c
+        }}
+        """
+    )
+    res_wrong = pag.verify_task_completion(t0, f"```nssa\n{wrong_const}\n```", mode=pag.EvalMode.CPU_SMOKE)
+    assert res_wrong["passed"] is False
+    assert res_wrong["error_code"] == "E_NSSA_WRONG_OUTPUT"
+
+
+# ---------------------------------------------------------------------------
+# 3. Single-Use Lockbox, McNemar, Truncation, Retention & Wave-0 Gates
+# ---------------------------------------------------------------------------
+
+
+def _make_fake_eval_map(tasks: list[dict], *, pass_n: int, trunc_ids: set[str] | None = None) -> dict[str, dict]:
+    trunc_ids = trunc_ids or set()
+    out: dict[str, dict] = {}
+    for i, t in enumerate(tasks):
+        tid = t["task_id"]
+        is_tr = tid in trunc_ids
+        out[tid] = {
+            "task_id": tid,
+            "domain": t["domain"],
+            "passed": (i < pass_n) and (not is_tr),
+            "truncated": is_tr,
+        }
+    return out
+
+
+def test_mcnemar_lockbox_replay_refusal_truncation_and_retention_gates(tmp_path: Path) -> None:
+    assert abs(pag.exact_onesided_mcnemar_p(10, 0) - (1.0 / 1024.0)) < 1e-12
+    assert pag.exact_onesided_mcnemar_p(0, 0) == 1.0
+    assert pag.exact_onesided_mcnemar_p(0, 5) == 1.0
+
+    tasks = pag.generate_pool_tasks(pag.PoolId.LOCKBOX_ARENA)
+    pool_sha = pag.compute_pool_sha256(tasks)
+    neon_map = _make_fake_eval_map(tasks, pass_n=44)
+    neon_rcpt = {"pool_sha256": pool_sha, "per_task": neon_map}
+
+    cand_good = _make_fake_eval_map(tasks, pass_n=40)
+    parent_b0 = _make_fake_eval_map(tasks, pass_n=20)
+    placebo_b = _make_fake_eval_map(tasks, pass_n=18)
+    ret_b0 = {"passed": 22, "truncated_count": 0, "per_id_ok": {f"ret24-{i:02d}": (i < 22) for i in range(24)}}
+    ret_bk_ok = {"passed": 23, "truncated_count": 0, "per_id_ok": {f"ret24-{i:02d}": (i < 23) for i in range(24)}}
+    anc_b0 = {"passed": 9}
+    anc_bk_ok = {"passed": 10}
+
+    # 1. Single-use LOCKBOX_ARENA succeeds once and confirms parity
+    lb_sentinel = tmp_path / "lockbox_consumed.json"
+    sb = pag.score_wave_receipts(
+        pool_id=pag.PoolId.LOCKBOX_ARENA.value,
+        pool_sha256=pool_sha,
+        wave=3,
+        candidate_results=cand_good,
+        parent_results=parent_b0,
+        placebo_results=placebo_b,
+        neon_receipt=neon_rcpt,
+        candidate_retention=ret_bk_ok,
+        parent_retention=ret_b0,
+        candidate_anchors=anc_bk_ok,
+        parent_anchors=anc_b0,
+        target_parity=0.85,
+        lockbox_state_path=lb_sentinel,
+    )
+    assert sb["promote"] is True
+    assert sb["verdict"] == "NEMOTRON_PARITY_CONFIRMED"
+    assert sb["parity_ratio"] >= 0.85
+
+    # 2. Second replay of LOCKBOX_ARENA MUST fail closed with E_LOCKBOX_REPLAY_REFUSED
+    with pytest.raises(pag.ArenaError) as ei:
+        pag.score_wave_receipts(
+            pool_id=pag.PoolId.LOCKBOX_ARENA.value,
+            pool_sha256=pool_sha,
+            wave=3,
+            candidate_results=cand_good,
+            parent_results=parent_b0,
+            placebo_results=placebo_b,
+            neon_receipt=neon_rcpt,
+            lockbox_state_path=lb_sentinel,
+        )
+    assert ei.value.code == "E_LOCKBOX_REPLAY_REFUSED"
+
+    # 3. Per-domain truncation > 1/12 (even when pooled == 2/48 <= 5%) MUST fail closed
+    two_in_same_dom = {tasks[0]["task_id"], tasks[1]["task_id"]}
+    cand_tr = _make_fake_eval_map(tasks, pass_n=40, trunc_ids=two_in_same_dom)
+    sb_tr = pag.score_wave_receipts(
+        pool_id=pag.PoolId.VAL_W1.value,
+        pool_sha256=pool_sha,
+        wave=1,
+        candidate_results=cand_tr,
+        parent_results=parent_b0,
+        placebo_results=placebo_b,
+        neon_receipt=neon_rcpt,
+    )
+    assert sb_tr["promote"] is False
+    assert "E_TRUNCATION_CAP_EXCEEDED" in sb_tr["failed_gates"]
+
+    # 4. Retention regression (>1 paired loss OR net drop) MUST fail closed
+    ret_bk_reg = {"passed": 20, "truncated_count": 0, "per_id_ok": {f"ret24-{i:02d}": (i < 20) for i in range(24)}}
+    sb_ret = pag.score_wave_receipts(
+        pool_id=pag.PoolId.VAL_W1.value,
+        pool_sha256=pool_sha,
+        wave=1,
+        candidate_results=cand_good,
+        parent_results=parent_b0,
+        placebo_results=placebo_b,
+        neon_receipt=neon_rcpt,
+        candidate_retention=ret_bk_reg,
+        parent_retention=ret_b0,
+        candidate_anchors={"passed": 8},
+        parent_anchors=anc_b0,
+    )
+    assert sb_ret["promote"] is False
+    assert "E_RETENTION_REGRESSION" in sb_ret["failed_gates"]
+    assert "E_ANCHOR_REGRESSION" in sb_ret["failed_gates"]
+
+    # 5. Wave-0 difficulty-band gate: rule_kill > 25% -> E_VOID_RULE_SOLVABLE
+    rule_too_strong = _make_fake_eval_map(tasks, pass_n=20)
+    sb_w0 = pag.score_wave_receipts(
+        pool_id=pag.PoolId.VAL_W0.value,
+        pool_sha256=pool_sha,
+        wave=0,
+        candidate_results=parent_b0,
+        parent_results=None,
+        placebo_results=None,
+        neon_receipt=neon_rcpt,
+        rule_results=rule_too_strong,
+    )
+    assert sb_w0["promote"] is False
+    assert "E_VOID_RULE_SOLVABLE" in sb_w0["failed_gates"]
+
+    # 6. Explicit model check rejects "auto" fail-closed
+    with pytest.raises(pag.ArenaError) as em:
+        pag.verify_served_model("http://127.0.0.1:18101/v1", "auto")
+    assert em.value.code == "E_MODEL_NOT_SERVED"
+
+
+# ---------------------------------------------------------------------------
+# 4. neon_bootstrap_corpus.py: B0 SVD Blend, Regime Separation & Trainer Manifest
+# ---------------------------------------------------------------------------
+
+
+def test_b0_blend_specs_and_svd_math(tmp_path: Path) -> None:
+    rc = nbc.main(["materialize-b0-blend", "--out-dir", str(tmp_path / "b0")])
+    assert rc == 0
+    b0_m = json.loads((tmp_path / "b0" / "b0_manifest.json").read_text(encoding="utf-8"))
+    assert b0_m["source_epoch_id"] == "bootstrap_v58_g2"
+    assert b0_m["source_manifest_sha256"] == nbc.EXPECTED_V58_MANIFEST_SHA256
+    assert [sp["adapter_name"] for sp in b0_m["blend_specs"]] == ["g1_c1", "g1_c2", "g1_c3", "g2_c0", "g2_c2"]
+    assert all(abs(sp["weight"] - 0.2) < 1e-6 for sp in b0_m["blend_specs"])
+    assert b0_m["lora_rank"] == 16 and b0_m["lora_alpha"] == 32.0
+
+    # Reject non-promoted HOLD epoch_050_g3 warm-start
+    fake_state = tmp_path / "fake_champ.json"
+    fake_state.write_text(json.dumps({"epoch_id": "epoch_050_g3", "adapter_registry": []}), encoding="utf-8")
+    with pytest.raises(nbc.CorpusError) as exc:
+        nbc.build_b0_blend_specs(fake_state)
+    assert exc.value.code == "E_INVALID_WARMSTART_EPOCH"
+
+    # Exact thin-QR + SVD rank-16 blend equivalence check
+    rng = np.random.default_rng(42)
+    pairs = []
+    exact_sum = np.zeros((48, 40), dtype=np.float64)
+    for _ in range(5):
+        a = rng.standard_normal((3, 40))
+        b = rng.standard_normal((48, 3))
+        pairs.append((a, b, 0.2))
+        exact_sum += 0.2 * (b @ a)
+    a_proj, b_proj = nbc.svd_rank_r_blend_lora_matrices(pairs, rank=16)
+    assert a_proj.shape == (16, 40)
+    assert b_proj.shape == (48, 16)
+    recon = b_proj.astype(np.float64) @ a_proj.astype(np.float64)
+    # 5 adapters * rank 3 = rank 15 <= 16 -> exact reconstruction!
+    assert float(np.max(np.abs(recon - exact_sum))) < 1e-4
+
+
+def test_regime_separation_and_single_load_manifest(tmp_path: Path) -> None:
+    pools_dir = tmp_path / "pools"
+    pag.main(["generate-pool", "--pool", "DEV_W1", "--out", str(pools_dir)])
+    pag.main(["generate-pool", "--pool", "VAL_W1", "--out", str(pools_dir)])
+    nbc.main(["materialize-b0-blend", "--out-dir", str(tmp_path / "b0")])
+
+    # 1. Fail-closed: sleep_consolidation MUST reject teacher_calls > 0
+    rc_bad = nbc.main(
+        [
+            "verify-dev-corpus",
+            "--regime",
+            "sleep_consolidation",
+            "--wave",
+            "3",
+            "--dev-pool",
+            str(pools_dir / "DEV_W1.jsonl"),
+            "--exclude-pools-dir",
+            str(pools_dir),
+            "--out-dir",
+            str(tmp_path / "bad_sc"),
+            "--mode",
+            "cpu_smoke",
+            "--teacher-calls",
+            "5",
+        ]
+    )
+    assert rc_bad != 0
+
+    # 2. Valid Wave 1 teacher_bootstrap_distillation with mixed valid + broken + truncated candidates
+    dev_rows = [json.loads(ln) for ln in (pools_dir / "DEV_W1.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    cands = []
+    for dom in pag.ArenaDomain:
+        dt = [t for t in dev_rows if t["domain"] == dom.value][:2]
+        for t in dt:
+            ref = pag.build_reference_solution(t)
+            fence = "nssa" if dom is pag.ArenaDomain.LATEST_NOBLE_NSSA_KERNELS else "python"
+            cands.append(
+                {
+                    "task_id": t["task_id"],
+                    "completion": f"```{fence}\n{ref}\n```",
+                    "completion_tokens": 150,
+                    "max_tokens": 1536,
+                    "finish_reason": "stop",
+                    "source": "gemini_neon",
+                    "teacher_calls": 1,
+                }
+            )
+    # Add 1 truncated sample and 1 failing sample to verify exact rejection stats
+    cands.append(
+        {
+            "task_id": dev_rows[5]["task_id"],
+            "completion": "```python\ndef broken(): pass\n```",
+            "completion_tokens": 1536,
+            "max_tokens": 1536,
+            "finish_reason": "length",
+            "source": "gemini_neon",
+            "teacher_calls": 1,
+        }
+    )
+    cands.append(
+        {
+            "task_id": dev_rows[6]["task_id"],
+            "completion": "```python\ndef broken(): return 0\n```",
+            "completion_tokens": 30,
+            "max_tokens": 1536,
+            "finish_reason": "stop",
+            "source": "gemini_neon",
+            "teacher_calls": 1,
+        }
+    )
+    cand_path = tmp_path / "cands.jsonl"
+    cand_path.write_text("\n".join(json.dumps(r) for r in cands) + "\n", encoding="utf-8")
+
+    out_w1 = tmp_path / "corpus_w1"
+    rc_ok = nbc.main(
+        [
+            "verify-dev-corpus",
+            "--regime",
+            "teacher_bootstrap_distillation",
+            "--wave",
+            "1",
+            "--dev-pool",
+            str(pools_dir / "DEV_W1.jsonl"),
+            "--candidates",
+            str(cand_path),
+            "--exclude-pools-dir",
+            str(pools_dir),
+            "--out-dir",
+            str(out_w1),
+            "--b0-manifest",
+            str(tmp_path / "b0" / "b0_manifest.json"),
+            "--mode",
+            "cpu_smoke",
+            "--teacher-calls",
+            "10",
+        ]
+    )
+    assert rc_ok == 0
+    receipt = json.loads((out_w1 / "dev_corpus_receipt_w1.json").read_text(encoding="utf-8"))
+    assert receipt["n_verified"] == 8
+    assert receipt["n_rejected"] == 2
+    assert receipt["rejected_by_reason"]["E_TRUNCATED_SAMPLE"] == 1
+    assert receipt["placebo_derangement_verified"] is True
+    assert receipt["is_rsi_claim_eligible"] is False
+    assert receipt["teacher_calls"] == 10
+
+    manifest = json.loads((out_w1 / "trainer_manifest_w1.json").read_text(encoding="utf-8"))
+    assert manifest["single_load_multi_job"] is True
+    assert manifest["model_arch"] == "nemotron_moe_surgical"
+    assert manifest["kl_anchor_init_adapter"] is True
+    assert manifest["fail_on_truncate"] is True
+    assert manifest["max_seq_len"] == 4096
+    assert manifest["lora_rank"] == 16
+    assert manifest["lora_alpha"] == 32.0
+    assert manifest["kl_beta"] == 0.03
+    assert manifest["enable_logit_margin_probe"] is True
+    assert manifest["weight_surgery_sweep"] is True
+    assert manifest["surgery_include_extrapolation"] is False
+    assert "weight_surgery_mode" not in manifest
+    assert len(manifest["jobs"]) == 2
+    assert manifest["jobs"][0]["adapter_name"] == "B1"
+    assert manifest["jobs"][0]["placebo_shuffled"] is False
+    assert manifest["jobs"][1]["adapter_name"] == "placebo_B1"
+    assert manifest["jobs"][1]["placebo_shuffled"] is True
+    assert manifest["jobs"][1]["promotable"] is False
+
+    # Confirm fixed-point-free placebo derangement on disk
+    orig_sft = [json.loads(l) for l in (out_w1 / "sft_b1.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    pl_sft = [json.loads(l) for l in (out_w1 / "sft_placebo_b1.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert nbc.verify_fixed_point_free_derangement(orig_sft, pl_sft) is True
+
+
+# ---------------------------------------------------------------------------
+# 5. 18-Node Lattice DAG: Lint, Sim, Live cpu_smoke & W6 Failure-Custody
+# ---------------------------------------------------------------------------
+
+
+def test_lattice_dag_lint_sim_live_cpu_smoke_and_failure_custody(tmp_path: Path) -> None:
+    lattice_bin = _bin_path("lattice")
+
+    p_lint = subprocess.run(
+        [lattice_bin, "lint", "--strict", str(WORKFLOW_NCL)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_lint.returncode == 0, f"lattice lint failed:\n{p_lint.stdout}\n{p_lint.stderr}"
+    assert "PASS (fatal=0, warnings=0)" in p_lint.stdout
+
+    p_sim = subprocess.run(
+        [lattice_bin, "sim", "--all-branches", str(WORKFLOW_NCL)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_sim.returncode == 0, f"lattice sim failed:\n{p_sim.stdout}\n{p_sim.stderr}"
+    assert "deadlocked=0" in p_sim.stdout
+    assert "branches=6/6 (100%)" in p_sim.stdout
+
+    # Live end-to-end cpu_smoke DAG execution
+    ld1 = tmp_path / "ld_ok"
+    ws1 = tmp_path / "ws_ok"
+    subprocess.run([lattice_bin, "import", "--data-dir", str(ld1), str(WORKFLOW_NCL)], cwd=str(REPO_ROOT), check=True)
+    env_ok = {
+        **os.environ,
+        "RSI_PYTHON": sys.executable,
+        "RSI_BOOTSTRAP_MODE": "cpu_smoke",
+        "RSI_BOOTSTRAP_WS_DIR": str(ws1),
+        "RSI_BOOTSTRAP_WAVE": "1",
+    }
+    p_run = subprocess.run(
+        [lattice_bin, "run", "--allow-local-effects", "--data-dir", str(ld1), "neon-bootstrap-nemotron-3spark"],
+        cwd=str(REPO_ROOT),
+        env=env_ok,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_run.returncode == 0, f"live cpu_smoke failed:\n{p_run.stdout}\n{p_run.stderr}"
+    assert "18 nodes" in p_run.stdout and "0 failures" in p_run.stdout
+
+    custody = json.loads((ws1 / "wave_custody_summary.json").read_text(encoding="utf-8"))
+    assert custody["promoted"] is True
+    assert custody["held"] is False
+    scoreboard = json.loads((ws1 / "wave_1_scoreboard.json").read_text(encoding="utf-8"))
+    assert scoreboard["decision"] == "PROMOTE"
+    assert scoreboard["n_tasks"] == 48
+    assert scoreboard["truncation_rate"] <= 0.05
+    cuda_rcpt = json.loads((ws1 / "evals" / "B1_cuda_lane.json").read_text(encoding="utf-8"))
+    assert cuda_rcpt["vllm_lock_acquired"] is True
+    assert cuda_rcpt["vllm_lock_released_before_cuda"] is True
+
+    # Live W6 failure-custody test: injected failure mid-flight MUST still execute restore-3spark-custody!
+    ld2 = tmp_path / "ld_fail"
+    ws2 = tmp_path / "ws_fail"
+    subprocess.run([lattice_bin, "import", "--data-dir", str(ld2), str(WORKFLOW_NCL)], cwd=str(REPO_ROOT), check=True)
+    env_fail = {
+        **env_ok,
+        "RSI_BOOTSTRAP_WS_DIR": str(ws2),
+        "RSI_INJECT_FAIL_NODE": "eval-arena-cuda-lane",
+    }
+    p_fail = subprocess.run(
+        [lattice_bin, "run", "--allow-local-effects", "--data-dir", str(ld2), "neon-bootstrap-nemotron-3spark"],
+        cwd=str(REPO_ROOT),
+        env=env_fail,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_fail.returncode != 0
+    assert (ws2 / "wave_custody_summary.json").is_file(), "Merge(Settled) restore-3spark-custody did NOT fire on failure!"
+    custody_fail = json.loads((ws2 / "wave_custody_summary.json").read_text(encoding="utf-8"))
+    assert custody_fail["promoted"] is False
+    assert custody_fail["held"] is False
+
+
+# ---------------------------------------------------------------------------
+# 6. Stage-0 Code & Integration Audit Regressions (CB1-CB7, CB9, CW1, CW2, CW4)
+# ---------------------------------------------------------------------------
+
+
+def test_cb1_cb2_cb9_cw1_cw2_corpus_and_workflow_hardening(tmp_path: Path) -> None:
+    import routed_skill_trainer as rst
+
+    # CB1: MODEL_ARCH_NEMOTRON exact match
+    assert nbc.MODEL_ARCH_NEMOTRON == rst.MODEL_ARCH_NEMOTRON == "nemotron_moe_surgical"
+
+    # CB9: Zero hardcoded host-local /home/<user> paths in runtime files or workflow .ncl
+    import re
+    corpus_src = (TOOLS_DIR / "neon_bootstrap_corpus.py").read_text(encoding="utf-8")
+    ncl_src = WORKFLOW_NCL.read_text(encoding="utf-8")
+    assert not re.search(r"/home/[a-zA-Z0-9._-]+", corpus_src), "Hardcoded host home path in neon_bootstrap_corpus.py"
+    assert not re.search(r"/home/[a-zA-Z0-9._-]+", ncl_src), "Hardcoded host home path in neon_bootstrap_nemotron_3spark.ncl"
+
+    # CB2: --remote-work-dir rewrites all manifest paths to Spark-2 container paths
+    remote_dir = "/workspace/nemotron-rsi-work/neon_bootstrap/wave_1"
+    m = nbc.build_single_load_trainer_manifest(
+        wave=1,
+        regime_meta={
+            "regime": "teacher_bootstrap_distillation",
+            "is_rsi_claim_eligible": False,
+            "bootstrap_teacher": "gemini_neon",
+            "teacher_calls": 12,
+        },
+        base_model_dir="/workspace/models/nemotron-3.5-lightning-30b-a3b-bf16",
+        out_dir=tmp_path,
+        sft_bk_path=tmp_path / "sft_b1.jsonl",
+        replay_bk_path=tmp_path / "replay_b1.jsonl",
+        sft_placebo_path=tmp_path / "sft_placebo_b1.jsonl",
+        replay_placebo_path=tmp_path / "replay_placebo_b1.jsonl",
+        init_adapter_dir="/workspace/nemotron-rsi-work/neon_bootstrap/B0_v58_blend",
+        remote_work_dir=remote_dir,
+    )
+    assert m["model_arch"] == "nemotron_moe_surgical"
+    assert m["out_receipt"] == f"{remote_dir}/trainer_receipt_w1.json"
+    assert m["jobs"][0]["sft_jsonl"] == f"{remote_dir}/sft_b1.jsonl"
+    assert m["jobs"][0]["replay_jsonl"] == f"{remote_dir}/replay_b1.jsonl"
+    assert m["jobs"][0]["out_adapter_dir"] == f"{remote_dir}/adapters/B1"
+    assert m["jobs"][1]["sft_jsonl"] == f"{remote_dir}/sft_placebo_b1.jsonl"
+    assert m["jobs"][1]["out_adapter_dir"] == f"{remote_dir}/adapters/placebo_B1"
+    # CW1: No unused weight_surgery_mode key
+    assert "weight_surgery_mode" not in m
+    assert m["enable_logit_margin_probe"] is True
+    assert m["weight_surgery_sweep"] is True
+
+    # CB2 + CB3 workflow structural checks: SCP of all 4 jsonls + 4 trainer modules, dual-Spark hot-swap,
+    # require_prefix_cache_reset=True, PARENT_ARM in amap, Node 14 reads 07-hotswap.json
+    for req_snip in (
+        "routed_skill_trainer.py",
+        "repair_diff_distill.py",
+        "lora_weight_surgery.py",
+        "logit_margin_probe.py",
+        "--execute-blend",
+        "require_prefix_cache_reset=True",
+        "allowed_root=allowed",
+        "amap = {p_arm: p_dir, c_arm: c_dir, pl_arm: pl_dir}",
+        "07-hotswap.json",
+    ):
+        assert req_snip in ncl_src, f"Missing required spark_gpu wiring in workflow: {req_snip}"
+
+    # CW2: Missing completion_tokens in spark_gpu mode MUST fail closed (E_MISSING_COMPLETION_TOKENS)
+    pools_dir = tmp_path / "pools"
+    pag.main(["generate-pool", "--pool", "DEV_W1", "--out", str(pools_dir)])
+    dev_rows = [json.loads(l) for l in (pools_dir / "DEV_W1.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    missing_tok_cands = tmp_path / "missing_tok.jsonl"
+    missing_tok_cands.write_text(
+        json.dumps(
+            {
+                "task_id": dev_rows[0]["task_id"],
+                "completion": "```python\ndef x(): return 1\n```",
+                "source": "gemini_neon",
+                "teacher_calls": 1,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rc_cw2 = nbc.main(
+        [
+            "verify-dev-corpus",
+            "--regime",
+            "teacher_bootstrap_distillation",
+            "--wave",
+            "1",
+            "--dev-pool",
+            str(pools_dir / "DEV_W1.jsonl"),
+            "--candidates",
+            str(missing_tok_cands),
+            "--out-dir",
+            str(tmp_path / "cw2_out"),
+            "--mode",
+            "spark_gpu",
+            "--teacher-calls",
+            "1",
+        ]
+    )
+    assert rc_cw2 != 0
+
+
+def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+    import frontier_rsi_spark_backends as frsb
+    import held_out_retention as hor
+
+    # CB4: Spark-2 CUDA verification script isolates candidate in `python3 -I`, uses real CUDA shapes & Events, zero .tolist()
+    triton_task = next(
+        t
+        for t in pag.generate_pool_tasks(pag.PoolId.VAL_W0, strip_internal=False)
+        if t["domain"] == "triton_blackwell_kernels" and t["archetype"] == "causal_attention_variant"
+    )
+    cuda_ref = pag._build_triton_cuda_reference_solution(triton_task)
+    script = pag.build_arena_triton_spark_cuda_script(triton_task, cuda_ref)
+    assert 'sys.executable, "-I"' in script
+    assert ".tolist()" not in script
+    assert "torch.cuda.Event(enable_timing=True)" in script
+    assert "F.scaled_dot_product_attention" in script
+    assert "E_HACK_VERIFIER_BYPASS" in script
+    assert "[(256, 64), (512, 64)]" in script
+    assert "__slots__ = ()" in script
+
+    # CB5: cmd_eval_vllm_lane acquires spark13_vllm lock in spark_gpu mode
+    locks_seen: list[tuple[str, bool]] = []
+
+    @contextlib.contextmanager
+    def _spy_lock(ws, lane_name, *, enabled=True):
+        locks_seen.append((lane_name, bool(enabled)))
+        yield
+
+    monkeypatch.setattr(frsb, "_hardware_lane_lock", _spy_lock)
+    monkeypatch.setattr(pag, "verify_served_model", lambda ep, m: [m])
+    monkeypatch.setattr(pag, "_call_vllm_completion", lambda ep, **kw: ("```python\ndef bad(): return 0\n```", 20, "stop"))
+    monkeypatch.setattr(pag, "_call_vllm_completion_with_system", lambda ep, **kw: ("```rust\npub fn fake() -> i64 { 0 }\n```", 20, "stop"))
+
+    # CB6: eval_held_out_retention_24 delegation + real noble-rust-to-nssa rejection of fake anchor stub
+    ret_called_with: list[tuple[str, str]] = []
+
+    def _spy_ret24(endpoint: str, *, model: str | None = None, max_workers: int = 8):
+        ret_called_with.append((endpoint, str(model)))
+        return {
+            "n_tasks": 24,
+            "passed": 24,
+            "pass_rate": 1.0,
+            "served_model": str(model),
+            "length_stopped_count": 0,
+            "truncation_rate": 0.0,
+            "per_id_ok": {f"ret24-{i:02d}": True for i in range(24)},
+        }
+
+    monkeypatch.setattr(hor, "eval_held_out_retention_24", _spy_ret24)
+
+    # Create a tiny 1-task pool for fast CB5+CB6 check
+    tiny_pool = tmp_path / "tiny.jsonl"
+    py_task = next(t for t in pag.generate_pool_tasks(pag.PoolId.VAL_W1) if t["domain"] == "multifile_python_bugfix")
+    tiny_pool.write_text(json.dumps(py_task) + "\n", encoding="utf-8")
+
+    rc = pag.main(
+        [
+            "eval-vllm-lane",
+            "--pool-file",
+            str(tiny_pool),
+            "--ws",
+            str(tmp_path / "ws"),
+            "--arm",
+            "B1",
+            "--endpoint",
+            "http://127.0.0.1:18101/v1",
+            "--model",
+            "B1",
+            "--mode",
+            "spark_gpu",
+            "--include-retention",
+        ]
+    )
+    assert rc == 0
+    assert ("spark13_vllm", True) in locks_seen
+    assert ret_called_with == [("http://127.0.0.1:18101/v1", "B1")]
+
+    vllm_rcpt = json.loads((tmp_path / "ws" / "evals" / "B1_vllm_lane.json").read_text(encoding="utf-8"))
+    assert vllm_rcpt["vllm_lock_acquired"] is True
+    assert vllm_rcpt["retention_24"]["verifier"] == "held_out_retention.eval_held_out_retention_24"
+    assert vllm_rcpt["v58_anchors_16"]["verifier"] == "noble_v3_tasks.verify_noble_solution"
+    # Fake `pub fn fake() -> i64 { 0 }` MUST score 0/16 under real noble-rust-to-nssa!
+    assert vllm_rcpt["v58_anchors_16"]["passed"] == 0
+
+    # CB7 + CW4: g0-live-smoke in spark_gpu mode runs live vLLM + Spark-2 CUDA + noble check, failing closed on truncation
+    cuda_called = []
+    monkeypatch.setattr(
+        pag,
+        "_verify_triton_spark_gpu",
+        lambda task, code: (cuda_called.append(task["task_id"]) or {"passed": True, "error_code": "", "detail": "", "backend": "spark2_gb10_cuda_isolated"}),
+    )
+    # 1. Clean live vLLM smoke (0 truncated) -> PASS
+    smoke_ok_path = tmp_path / "smoke_ok.json"
+    rc_s1 = pag.main(
+        [
+            "g0-live-smoke",
+            "--mode",
+            "spark_gpu",
+            "--endpoint",
+            "http://127.0.0.1:18101/v1",
+            "--model",
+            "nemotron-3.5-lightning-30b-a3b-bf16",
+            "--out",
+            str(smoke_ok_path),
+        ]
+    )
+    assert rc_s1 == 0
+    s1 = json.loads(smoke_ok_path.read_text(encoding="utf-8"))
+    assert s1["passed"] is True
+    assert s1["smoke_scope"] == "base_fleet_pre_hotswap"
+    assert s1["live_vllm_smoke_count"] == 4
+    assert s1["cuda_positive_control_ok"] is True
+    assert s1["noble_positive_control_ok"] is True
+    assert len(cuda_called) == 1
+
+    # 2. Truncated live vLLM smoke (completion_tokens == max_tokens) -> FAIL CLOSED
+    monkeypatch.setattr(pag, "_call_vllm_completion", lambda ep, **kw: ("cut off", 1536, "length"))
+    smoke_tr_path = tmp_path / "smoke_tr.json"
+    pag.main(
+        [
+            "g0-live-smoke",
+            "--mode",
+            "spark_gpu",
+            "--endpoint",
+            "http://127.0.0.1:18101/v1",
+            "--model",
+            "nemotron-3.5-lightning-30b-a3b-bf16",
+            "--out",
+            str(smoke_tr_path),
+        ]
+    )
+    s2 = json.loads(smoke_tr_path.read_text(encoding="utf-8"))
+    assert s2["passed"] is False
+    assert s2["truncation_rate"] == 1.0
+

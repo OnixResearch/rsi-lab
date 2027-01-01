@@ -354,14 +354,59 @@ def _list_live_models(endpoint: str, *, http_fn: HttpJsonFn, timeout_s: float) -
         raise HotLoraError("E_VLLM_HOT_LORA_HTTP_FAIL", f"Malformed /models response: {exc}") from exc
 
 
-def _try_reset_prefix_cache(endpoint: str, *, http_fn: HttpJsonFn, timeout_s: float) -> str:
+def _try_reset_prefix_cache(
+    endpoint: str,
+    *,
+    http_fn: HttpJsonFn,
+    timeout_s: float,
+    require_reset: bool = False,
+) -> str:
     root = _server_root_url(endpoint)
-    st, body = http_fn("POST", f"{root}/reset_prefix_cache", None, timeout_s)
+    try:
+        st, body = http_fn("POST", f"{root}/reset_prefix_cache", None, timeout_s)
+    except HotLoraError as exc:
+        if require_reset:
+            raise HotLoraError(
+                "E_PREFIX_CACHE_RESET_FAILED",
+                f"POST {root}/reset_prefix_cache failed: {exc.message}",
+            ) from exc
+        raise
+    except Exception as exc:
+        if require_reset:
+            raise HotLoraError(
+                "E_PREFIX_CACHE_RESET_FAILED",
+                f"POST {root}/reset_prefix_cache error: {type(exc).__name__}: {exc}",
+            ) from exc
+        raise HotLoraError(
+            "E_VLLM_HOT_LORA_HTTP_FAIL",
+            f"POST {root}/reset_prefix_cache error: {type(exc).__name__}: {exc}",
+        ) from exc
     if st == 200:
         return "ok"
+    if require_reset:
+        raise HotLoraError(
+            "E_PREFIX_CACHE_RESET_FAILED",
+            f"POST {root}/reset_prefix_cache returned HTTP {st} (strict HTTP 200 required): {body[:300]}",
+        )
     if st in (404, 405):
         return "dev_endpoint_not_enabled"
     raise HotLoraError("E_VLLM_HOT_LORA_HTTP_FAIL", f"POST {root}/reset_prefix_cache returned {st}: {body[:300]}")
+
+
+def reset_prefix_cache_strict(
+    endpoint: str,
+    timeout_secs: float = 15.0,
+    *,
+    require_reset: bool = True,
+    http_fn: HttpJsonFn = _default_http_json,
+) -> str:
+    """Issue `POST /reset_prefix_cache` on a vLLM endpoint; fails closed on non-200 when `require_reset=True`."""
+    return _try_reset_prefix_cache(
+        endpoint,
+        http_fn=http_fn,
+        timeout_s=timeout_secs,
+        require_reset=require_reset,
+    )
 
 
 def hot_swap_lora_adapters(
@@ -372,6 +417,7 @@ def hot_swap_lora_adapters(
     max_loras: int = DEFAULT_MAX_LORAS,
     unload_stale: bool = True,
     reset_prefix_cache: bool = True,
+    require_prefix_cache_reset: bool = False,
     allowed_root: str = DEFAULT_ALLOWED_ROOT,
     timeout_s: float = 60.0,
     http_fn: HttpJsonFn = _default_http_json,
@@ -409,7 +455,16 @@ def hot_swap_lora_adapters(
             )
     after_models = _list_live_models(ep, http_fn=http_fn, timeout_s=timeout_s)
     verified_live = verify_loaded_models(after_models, plan)
-    pc_status = _try_reset_prefix_cache(ep, http_fn=http_fn, timeout_s=timeout_s) if reset_prefix_cache else "skipped"
+    pc_status = (
+        _try_reset_prefix_cache(
+            ep,
+            http_fn=http_fn,
+            timeout_s=timeout_s,
+            require_reset=require_prefix_cache_reset,
+        )
+        if reset_prefix_cache
+        else "skipped"
+    )
     elapsed = round(time.perf_counter() - t0, 3)
     return {
         "endpoint": ep,
@@ -434,6 +489,7 @@ def sync_and_hot_swap(
     max_loras: int = DEFAULT_MAX_LORAS,
     unload_stale: bool = True,
     reset_prefix_cache: bool = True,
+    require_prefix_cache_reset: bool = False,
     allowed_root: str = DEFAULT_ALLOWED_ROOT,
     ssh_fn: SshRunFn = _default_ssh_run,
     pipe_fn: PipeCopyFn = _default_pipe_copy,
@@ -481,6 +537,7 @@ def sync_and_hot_swap(
         max_loras=max_loras,
         unload_stale=False,
         reset_prefix_cache=reset_prefix_cache,
+        require_prefix_cache_reset=require_prefix_cache_reset,
         allowed_root=allowed_root,
         http_fn=http_fn,
     )

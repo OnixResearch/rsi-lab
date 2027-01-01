@@ -68,6 +68,14 @@ let export_spark_env =
   ++ "if [ -n \"${RSI_META_SKIP_LLM:-}\" ]; then export RSI_META_SKIP_LLM; fi; "
   ++ "if [ -n \"${RSI_META_CANDIDATES_PER_TRACK:-}\" ]; then export RSI_META_CANDIDATES_PER_TRACK; fi; "
   ++ "if [ -n \"${RSI_META_TARGET_SCORE:-}\" ]; then export RSI_META_TARGET_SCORE; fi; "
+  ++ "if [ -n \"${RSI_SERVED_MODEL:-}\" ]; then export RSI_SERVED_MODEL; fi; "
+  ++ "export RSI_EXTERNAL_CUSTODY=\"${RSI_EXTERNAL_CUSTODY:-0}\"; "
+  ++ "export RSI_META_INIT_GEN=\"${RSI_META_INIT_GEN:-G0}\"; "
+  ++ "export RSI_META_MIN_ROUNDS=\"${RSI_META_MIN_ROUNDS:-2}\"; "
+  ++ "export RSI_META_DEV_SEED=\"${RSI_META_DEV_SEED:-101}\"; "
+  ++ "export RSI_FRONTIER_CERT_SEED=\"${RSI_FRONTIER_CERT_SEED:-9001}\"; "
+  ++ "export RSI_SERVING_REPLICATES=\"${RSI_SERVING_REPLICATES:-3}\"; "
+  ++ "export RSI_SERVED_STRICT_RESET=\"${RSI_SERVED_STRICT_RESET:-1}\"; "
 in
 let cmd_plan_round = fun round_str log_stem =>
   L.prologue
@@ -83,8 +91,10 @@ let cmd_track_round = fun round_str track_name log_stem =>
   ++ py_init
   ++ ws_init
   ++ export_spark_env
+  ++ "export RSI_FRONTIER_SPLIT=\"dev\"; "
   ++ "\"$PY\" \"$RSI/frontier_meta_evolver.py\" propose-and-eval-track "
   ++ "--ws \"$W\" --round " ++ round_str ++ " --track " ++ track_name ++ " --mode \"$MODE\" "
+  ++ "--seed \"${RSI_META_DEV_SEED:-101}\" "
   ++ "> \"$W/logs/" ++ log_stem ++ ".out\" 2> \"$W/logs/" ++ log_stem ++ ".err\"; "
   ++ "printf '%s' \"r" ++ round_str ++ ":" ++ track_name ++ ":ok\""
 in
@@ -94,7 +104,7 @@ let cmd_evolve_meta = fun round_str log_stem =>
   ++ ws_init
   ++ export_spark_env
   ++ "\"$PY\" \"$RSI/frontier_meta_evolver.py\" update-archive-and-evolve-meta "
-  ++ "--ws \"$W\" --round " ++ round_str ++ " "
+  ++ "--ws \"$W\" --round " ++ round_str ++ " --min-rounds \"${RSI_META_MIN_ROUNDS:-2}\" "
   ++ "> \"$W/logs/" ++ log_stem ++ ".out\" 2> \"$W/logs/" ++ log_stem ++ ".err\"; "
   ++ "cat \"$W/logs/" ++ log_stem ++ ".out\""
 in
@@ -183,11 +193,25 @@ in
     L.edge 105 106, # settled-custody -> restore-3spark-custody
   ],
   configs = [
-    # Node 0: Boot Sparks 1 & 3 vLLM (`900s` poll), stop Spark 2 `vllm_dsv41`, systemd tunnels (no-op in `cpu_smoke`)
+    # Node 0: Boot Sparks 1 & 3 vLLM (`900s` poll), stop Spark 2 `vllm_dsv41`, systemd tunnels (no-op in `cpu_smoke` or `RSI_EXTERNAL_CUSTODY=1`)
     L.shell 0 1200 (
       L.prologue
       ++ py_init
       ++ ws_init
+      ++ export_spark_env
+      ++ "if [ \"${RSI_EXTERNAL_CUSTODY:-0}\" = \"1\" ]; then "
+      ++ "  if [ \"$MODE\" = \"spark_gpu\" ]; then "
+      ++ "    EP1=\"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\"; "
+      ++ "    curl -sf \"${EP1%/}/models\" > \"$W/logs/00-boot-models.json\"; "
+      ++ "    if [ -n \"${RSI_PEER_ENDPOINT:-}\" ]; then "
+      ++ "      curl -sf \"${RSI_PEER_ENDPOINT%/}/models\" >> \"$W/logs/00-boot-models.json\"; "
+      ++ "    elif [ -n \"${RSI_PEER_HOST:-}\" ]; then "
+      ++ "      curl -sf http://127.0.0.1:18103/v1/models >> \"$W/logs/00-boot-models.json\"; "
+      ++ "    fi; "
+      ++ "  fi; "
+      ++ "  printf 'BOOT_EXTERNAL_CUSTODY=1 MODE=%s\\n' \"$MODE\" > \"$W/logs/00-boot.out\"; "
+      ++ "  printf '%s' \"$W\"; exit 0; "
+      ++ "fi; "
       ++ "if [ \"$MODE\" != \"spark_gpu\" ] || [ -z \"${RSI_PARENT_HOST:-}\" ]; then "
       ++ "  printf 'BOOT_SKIPPED_MODE=%s\\n' \"$MODE\" > \"$W/logs/00-boot.out\"; "
       ++ "  printf '%s' \"$W\"; exit 0; "
@@ -277,6 +301,8 @@ in
       ++ export_spark_env
       ++ "\"$PY\" \"$RSI/frontier_meta_evolver.py\" init-meta-campaign "
       ++ "--ws \"$W\" --target-score \"${RSI_META_TARGET_SCORE:-67.0}\" "
+      ++ "--init-gen \"${RSI_META_INIT_GEN:-G0}\" "
+      ++ "--dev-seed \"${RSI_META_DEV_SEED:-101}\" "
       ++ "> \"$W/logs/01-init-meta.out\" 2> \"$W/logs/01-init-meta.err\"; "
       ++ "printf '%s' \"$W\""
     ),
@@ -308,7 +334,7 @@ in
     L.shell 24 600 (cmd_evolve_meta "3" "24-r3-evolve-meta"),
     # Node 25: Join whichever evolution round finished first (`r1_done`, `r2_done`, or `r3_done`)
     L.merge_first 25 ["r1_done", "r2_done", "r3_done"],
-    # Node 26: Final certified verification via the UNMODIFIED official 15-node `frontier_rsi_l2_l3_3spark.ncl`
+    # Node 26: Final certified verification via the official 15-node `frontier_rsi_l2_l3_3spark.ncl`
     L.shell 26 3600 (
       L.prologue
       ++ py_init
@@ -319,6 +345,12 @@ in
       ++ "CWS=\"$W/certified_eval\"; mkdir -p \"$CWS/lattice_data\"; "
       ++ "RSI_FRONTIER_L2L3=1 RSI_FRONTIER_WS_DIR=\"$CWS\" RSI_FRONTIER_GEN=\"G1\" "
       ++ "  RSI_FRONTIER_MODE=\"$MODE\" RSI_FRONTIER_CONTROL=\"none\" "
+      ++ "  RSI_FRONTIER_SPLIT=\"cert\" "
+      ++ "  RSI_FRONTIER_SEED=\"${RSI_FRONTIER_CERT_SEED:-9001}\" "
+      ++ "  RSI_EXTERNAL_CUSTODY=1 "
+      ++ "  RSI_SERVED_MODEL=\"${RSI_SERVED_MODEL:-}\" "
+      ++ "  RSI_SERVING_REPLICATES=\"${RSI_SERVING_REPLICATES:-3}\" "
+      ++ "  RSI_SERVED_STRICT_RESET=\"${RSI_SERVED_STRICT_RESET:-1}\" "
       ++ "  RSI_FRONTIER_CANDIDATE_DIR=\"$W/best_candidates\" "
       ++ "  RSI_FRONTIER_MIN_SCORE=\"${RSI_META_TARGET_SCORE:-67.0}\" "
       ++ "  RSI_PYTHON=\"$PY\" "
@@ -326,6 +358,12 @@ in
       ++ "  > \"$W/logs/26-import-certified.out\" 2> \"$W/logs/26-import-certified.err\"; "
       ++ "RSI_FRONTIER_L2L3=1 RSI_FRONTIER_WS_DIR=\"$CWS\" RSI_FRONTIER_GEN=\"G1\" "
       ++ "  RSI_FRONTIER_MODE=\"$MODE\" RSI_FRONTIER_CONTROL=\"none\" "
+      ++ "  RSI_FRONTIER_SPLIT=\"cert\" "
+      ++ "  RSI_FRONTIER_SEED=\"${RSI_FRONTIER_CERT_SEED:-9001}\" "
+      ++ "  RSI_EXTERNAL_CUSTODY=1 "
+      ++ "  RSI_SERVED_MODEL=\"${RSI_SERVED_MODEL:-}\" "
+      ++ "  RSI_SERVING_REPLICATES=\"${RSI_SERVING_REPLICATES:-3}\" "
+      ++ "  RSI_SERVED_STRICT_RESET=\"${RSI_SERVED_STRICT_RESET:-1}\" "
       ++ "  RSI_FRONTIER_CANDIDATE_DIR=\"$W/best_candidates\" "
       ++ "  RSI_FRONTIER_MIN_SCORE=\"${RSI_META_TARGET_SCORE:-67.0}\" "
       ++ "  RSI_PYTHON=\"$PY\" "
@@ -335,13 +373,16 @@ in
     ),
     # Node 27: Unconditional Merge(Settled) custody join across boot & certified eval
     L.merge_settled 27 ["boot_started", "eval_done"],
-    # Node 28: Unconditional 3-Spark vllm_dsv41 custody restoration + meta campaign summary receipt
+    # Node 28: Unconditional 3-Spark vllm_dsv41 custody restoration + governance seal verification + summary receipt
     L.shell 28 300 (
       L.prologue
       ++ py_init
       ++ ws_init
+      ++ export_spark_env
       ++ "CUSTODY=\"skipped_cpu_smoke\"; "
-      ++ "if [ \"$MODE\" = \"spark_gpu\" ] && [ -n \"${RSI_PARENT_HOST:-}\" ]; then "
+      ++ "if [ \"${RSI_EXTERNAL_CUSTODY:-0}\" = \"1\" ]; then "
+      ++ "  CUSTODY=\"external_managed\"; "
+      ++ "elif [ \"$MODE\" = \"spark_gpu\" ] && [ -n \"${RSI_PARENT_HOST:-}\" ]; then "
       ++ "  systemctl --user stop rsi-spark-tunnel-18101.service rsi-spark-tunnel-18103.service 2>/dev/null || true; "
       ++ "  JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
       ++ "  for H in \"${RSI_PARENT_HOST:-}\" \"${RSI_FORK_HOST:-}\" \"${RSI_PEER_HOST:-}\"; do "
@@ -351,10 +392,20 @@ in
       ++ "  done; "
       ++ "  CUSTODY=\"restored\"; "
       ++ "fi; "
+      ++ "SEAL_INTACT=false; "
+      ++ "if [ -f \"$W/certified_eval/custody_restore_receipt.json\" ]; then "
+      ++ "  if \"$PY\" -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"sealed_intact\") and int(d.get(\"checked_files\",0))>=5 else 1)' \"$W/certified_eval/custody_restore_receipt.json\"; then "
+      ++ "    SEAL_INTACT=true; "
+      ++ "  fi; "
+      ++ "elif [ -f \"$W/certified_eval/preflight_seal.json\" ]; then "
+      ++ "  if \"$PY\" \"$RSI/frontier_rsi_stage.py\" verify-immutability-and-restore --ws \"$W/certified_eval\" > \"$W/logs/28-verify-seal.out\" 2> \"$W/logs/28-verify-seal.err\"; then "
+      ++ "    SEAL_INTACT=true; "
+      ++ "  fi; "
+      ++ "fi; "
       ++ "CERT_PRESENT=false; if [ -f \"$W/certified_eval/frontier_l2l3_verdict.json\" ]; then CERT_PRESENT=true; fi; "
       ++ "DEC_PRESENT=false; if [ -f \"$W/certified_eval/generation_decision.json\" ]; then DEC_PRESENT=true; fi; "
-      ++ "printf '{\"schema\":\"rsi-lab.frontier-meta-self-improve.summary.v1\",\"ws\":\"%s\",\"mode\":\"%s\",\"target_score\":%s,\"fleet_custody\":\"%s\",\"certified_verdict_present\":%s,\"certified_decision_present\":%s}\\n' "
-      ++ "  \"$W\" \"$MODE\" \"${RSI_META_TARGET_SCORE:-67.0}\" \"$CUSTODY\" \"$CERT_PRESENT\" \"$DEC_PRESENT\" | tee \"$W/meta_campaign_summary.json\""
+      ++ "printf '{\"schema\":\"rsi-lab.frontier-meta-self-improve.summary.v1\",\"ws\":\"%s\",\"mode\":\"%s\",\"target_score\":%s,\"fleet_custody\":\"%s\",\"sealed_intact\":%s,\"certified_verdict_present\":%s,\"certified_decision_present\":%s}\\n' "
+      ++ "  \"$W\" \"$MODE\" \"${RSI_META_TARGET_SCORE:-67.0}\" \"$CUSTODY\" \"$SEAL_INTACT\" \"$CERT_PRESENT\" \"$DEC_PRESENT\" | tee \"$W/meta_campaign_summary.json\""
     ),
   ],
 }

@@ -1,6 +1,6 @@
 # Stage-0 Preregistration: Neon-Bootstrapped Nemotron Weight Parity & Autonomous RSI Off-Ramp (`neon-bootstrap-nemotron-parity-v1`)
 
-* **Status:** `STAGE-0 ADVERSARIAL REVIEW PASSED (0 blockers) — AWAITING USER APPROVAL (0s GPU spent)`
+* **Status:** `PRE-GPU FROZEN ON MAIN (Stage-0 PASS, User Approved, 8/8 Prerequisites Verified, 160/160 Tests) — CLEARED FOR WAVE 0 LIVE SMOKE`
 * **Date:** 2027-01-01
 * **Clean-Room Boundary:** `MIT OR Apache-2.0` strictly; zero `AGPL-3.0` or external all-rights-reserved code copied or translated.
 * **Strict Two-Regime Separation & Explicit Target Provenance (`AGENTS.md §1`):**
@@ -165,9 +165,9 @@ flowchart TD
 ## 6. Pre-GPU Checklist
 
 - [x] Stage-0 Adversarial Preregistration Review (`PASS`, `0` blockers)
-- [ ] User Approval of Preregistration & Lattice DAG Design
-- [ ] All 8 Pre-GPU Audit & Harness Prerequisites Implemented & Unit-Tested (`0` regressions)
-- [ ] `lattice lint --strict`, `lattice sim --all-branches`, AND live `lattice run` failure-custody check clean on `workflows/neon_bootstrap_nemotron_3spark.ncl`
+- [x] User Approval of Preregistration & Lattice DAG Design
+- [x] All 8 Pre-GPU Audit & Harness Prerequisites Implemented & Unit-Tested (`160/160` passing, `0` regressions, Stage-0 Code Re-Audit `PASS`)
+- [x] `lattice lint --strict`, `lattice sim --all-branches`, AND live `lattice run` failure-custody check clean on `workflows/neon_bootstrap_nemotron_3spark.ncl`
 - [ ] `<= 90s` Pre-Freeze `G0` Live Smoke + Wave-0 `B0_v58_blend` Baseline & Difficulty-Band Gate `PASS`
 
 ---

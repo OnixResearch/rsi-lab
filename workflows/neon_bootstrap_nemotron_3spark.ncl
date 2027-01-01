@@ -1,0 +1,447 @@
+# Neon-to-Nemotron Weight-Bootstrap Parity Arena 3-Spark DAG (`workflows/neon_bootstrap_nemotron_3spark.ncl`)
+#
+# Clean-room MIT OR Apache-2.0 typed 18-node Lattice Nickel DAG implementing
+# `docs/prereg/neon-bootstrap-nemotron-parity-v1.md §4`:
+#   - Supports `RSI_BOOTSTRAP_MODE=cpu_smoke` (end-to-end local real-verifier dry run in <15s)
+#     and `RSI_BOOTSTRAP_MODE=spark_gpu` (real 3-Spark DGX GB10 execution).
+#   - Zero hardcoded host paths (`$RSI_REMOTE_HOME` or dynamically queried remote `$HOME`).
+#   - Strict regime separation (`teacher_bootstrap_distillation` for Waves 1-2 with explicit
+#     `teacher_calls > 0`; `sleep_consolidation` with `teacher_calls == 0` fail-closed for Wave 3).
+#   - Single 60 GB BF16 model load per wave on Spark 2 training BOTH `B_k` and `placebo_B_k`
+#     (`model_arch="nemotron_moe_surgical"`, `kl_anchor_init_adapter=true`, `fail_on_truncate=true`,
+#     `max_seq_len=4096`), failing closed if any trainer job is skipped or missing an adapter dir.
+#   - Node 7 hot-swaps `PARENT_ARM`, `CAND_ARM`, and `PLACEBO_ARM` onto BOTH Sparks 1 & 3 with
+#     fail-closed `require_prefix_cache_reset=True` and SHA-256 verification.
+#   - Explicit `_hardware_lane_lock(ws, "spark13_vllm")` around vLLM calls in BOTH Nodes 8 & 9.
+#   - Unconditional `Merge(Settled)` 3-Spark `vllm_dsv41` custody restoration (respecting
+#     `RSI_EXTERNAL_CUSTODY=1`).
+#
+# Topology (18 nodes, 23 edges, strictly acyclic):
+#    0. boot-3spark-fleet           : Boot Sparks 1 & 3 vLLM (--enable-lora), free Spark 2
+#    1. seal-and-verify-b0          : Generate/audit 0% pool overlap + materialize/seal B0_v58_blend SHA-256
+#    2. seal-gate                   : Condition (pass -> 3 | fail -> 16)
+#    3. g0-live-smoke-gate          : <=90s base-fleet live smoke (vLLM + Spark 2 CUDA + noble check + red-team)
+#    4. smoke-gate                  : Condition (pass -> 5 | fail -> 16)
+#    5. verify-dev-corpus           : Verify DEV_Wk + 30% B_{k-1} + 15% OOF_36 + single-load Spark-2 manifest
+#    6. train-bk-and-placebo-spark2 : SCP corpus+trainer -> Single-load BF16 trainer on Spark 2 -> verify receipt
+#    7. hotswap-adapters-sparks13   : vllm_hot_lora SHA-256 sync (PARENT+CAND+PLACEBO) onto Sparks 1 & 3 + HTTP 200 reset
+#    8. eval-arena-vllm-lane        : Sparks 1 & 3 Python+Systems+Noble Arena + Retention-24 + v58_anchors_16 (locked)
+#    9. eval-arena-cuda-lane        : vLLM kernel gen under spark13_vllm lock -> Spark 2 CUDA vs eager & SDPA
+#   10. eval-neon-reference         : Score/verify sealed zero-tool Neon receipt bound to VAL_Wk pool_sha256
+#   11. join-wave-evals             : Merge(All) ["vllm_done", "cuda_done", "neon_done"]
+#   12. emit-parity-scoreboard      : Paired McNemar, trunc<=5%, retention>=B0, parity ratio vs Neon
+#   13. wave-promotion-gate         : Condition (promote -> 14 | hold -> 15)
+#   14. freeze-bk-champion          : Seal B_k safetensors SHA-256 from 07-hotswap.json + update wave lineage receipt
+#   15. write-hold-diagnostics      : Log DEV_DIAG error taxonomy only (zero VAL trajectories)
+#   16. settled-custody             : Merge(Settled) ["boot_started","seal_failed","smoke_failed","promoted","held"]
+#   17. restore-3spark-custody      : Unconditional tunnels stop + vllm_dsv41 restore + custody receipt
+
+let L = import "./lib/rsi_lattice.ncl" in
+let py_init = "PY=\"${RSI_PYTHON:-python3}\"; " in
+let ws_init =
+  "W=\"${RSI_BOOTSTRAP_WS_DIR:?set RSI_BOOTSTRAP_WS_DIR}\"; "
+  ++ "mkdir -p \"$W/logs\" \"$W/pools\" \"$W/evals\" \"$W/b0_v58_blend\"; "
+  ++ "MODE=\"${RSI_BOOTSTRAP_MODE:-spark_gpu}\"; "
+  ++ "WAVE=\"${RSI_BOOTSTRAP_WAVE:-1}\"; "
+  ++ "PREV_WAVE=$((WAVE - 1)); "
+  ++ "DEFAULT_PARENT=\"B$PREV_WAVE\"; if [ \"$WAVE\" -eq 1 ]; then DEFAULT_PARENT=\"B0_v58_blend\"; fi; "
+  ++ "PARENT_ARM=\"${RSI_PARENT_ARM:-$DEFAULT_PARENT}\"; "
+  ++ "CAND_ARM=\"${RSI_CAND_ARM:-B$WAVE}\"; "
+  ++ "PLACEBO_ARM=\"${RSI_PLACEBO_ARM:-placebo_B$WAVE}\"; "
+  ++ "POOL_ID=\"${RSI_EVAL_POOL_ID:-VAL_W$WAVE}\"; "
+  ++ "DEV_POOL_ID=\"${RSI_DEV_POOL_ID:-DEV_W$WAVE}\"; "
+  ++ "REGIME=\"${RSI_BOOTSTRAP_REGIME:-teacher_bootstrap_distillation}\"; "
+  ++ "BASE_MODEL=\"${RSI_BASE_MODEL_NAME:-nemotron-3.5-lightning-30b-a3b-bf16}\"; "
+  ++ "ENDPOINT=\"${RSI_PARENT_ENDPOINT:-http://127.0.0.1:18101/v1}\"; "
+  ++ "PEER_ENDPOINT=\"${RSI_PEER_ENDPOINT:-http://127.0.0.1:18103/v1}\"; "
+  ++ "TRAIN_IMG=\"${RSI_TRAINER_IMAGE:-vllm/vllm-openai:v0.27.1}\"; "
+  ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
+  ++ "export RSI_BOOTSTRAP_MODE=\"$MODE\"; "
+in
+let resolve_rh =
+  "RH=\"${RSI_REMOTE_HOME:-}\"; "
+  ++ "if [ \"$MODE\" = \"spark_gpu\" ] && [ -z \"$RH\" ]; then "
+  ++ "  _RH_HOST=\"${RSI_FORK_HOST:-}\"; if [ -z \"$_RH_HOST\" ]; then _RH_HOST=\"${RSI_PARENT_HOST:-}\"; fi; "
+  ++ "  if [ -n \"$_RH_HOST\" ]; then RH=$(ssh -o BatchMode=yes $JOPT \"$_RH_HOST\" 'printf %s \"$HOME\"'); fi; "
+  ++ "fi; "
+in
+let inject_fail = fun node_name =>
+  "if [ \"${RSI_INJECT_FAIL_NODE:-}\" = \"" ++ node_name ++ "\" ]; then "
+  ++ "  echo 'INJECTED_FAILURE:" ++ node_name ++ "' >&2; exit 99; "
+  ++ "fi; "
+in
+(
+{
+  meta = {
+    name = "neon-bootstrap-nemotron-3spark",
+    description = "18-node Neon-to-Nemotron staged weight-bootstrap & Parity Arena 3-Spark DGX GB10 DAG with 0%-overlap parametric benchmark pools, Spark-2 B0 SVD materialization, base-fleet live smoke, single-load multi-job LoRA + placebo training on Spark 2, dual-Spark hot-swap (PARENT+CAND+PLACEBO) with fail-closed prefix-cache reset, locked spark13_vllm lanes, zero-tool Neon reference scoring, paired McNemar/retention promotion gating, and unconditional Merge(Settled) 3-Spark custody restoration.",
+    created = "2027-01-01T10:05:00Z",
+    modified = "2027-01-01T10:25:00Z",
+  },
+  nodes = [
+    L.shell_node 0 "boot-3spark-fleet" 0 0 1,
+    L.shell_node 1 "seal-and-verify-b0" 4 1 1,
+    L.condition_node 2 "seal-gate" 8 ["pass", "fail"] 2 1,
+    L.shell_node 3 "g0-live-smoke-gate" 11 3 1,
+    L.condition_node 4 "smoke-gate" 15 ["pass", "fail"] 4 1,
+    L.shell_node 5 "verify-dev-corpus" 18 5 1,
+    L.shell_node 6 "train-bk-and-placebo-spark2" 22 6 1,
+    L.shell_node 7 "hotswap-adapters-sparks13" 26 7 1,
+    L.shell_node 8 "eval-arena-vllm-lane" 30 8 0,
+    L.shell_node 9 "eval-arena-cuda-lane" 34 8 1,
+    L.shell_node 10 "eval-neon-reference" 38 8 2,
+    L.merge_node 11 "join-wave-evals" 42 ["vllm_done", "cuda_done", "neon_done"] 9 1,
+    L.shell_node 12 "emit-parity-scoreboard" 46 10 1,
+    L.condition_node 13 "wave-promotion-gate" 50 ["promote", "hold"] 11 1,
+    L.shell_node 14 "freeze-bk-champion" 53 12 0,
+    L.shell_node 15 "write-hold-diagnostics" 57 12 2,
+    L.merge_node 16 "settled-custody" 61 ["boot_started", "seal_failed", "smoke_failed", "promoted", "held"] 13 1,
+    L.shell_node 17 "restore-3spark-custody" 67 14 1,
+  ],
+  edges = [
+    L.edge 1 4,    # 0:boot-3spark-fleet -> 1:seal-and-verify-b0
+    L.edge 1 61,   # 0:boot-3spark-fleet -> 16:settled-custody.boot_started
+    L.edge 5 8,    # 1:seal-and-verify-b0 -> 2:seal-gate
+    L.edge 9 11,   # 2:seal-gate.pass -> 3:g0-live-smoke-gate
+    L.edge 10 62,  # 2:seal-gate.fail -> 16:settled-custody.seal_failed
+    L.edge 12 15,  # 3:g0-live-smoke-gate -> 4:smoke-gate
+    L.edge 16 18,  # 4:smoke-gate.pass -> 5:verify-dev-corpus
+    L.edge 17 63,  # 4:smoke-gate.fail -> 16:settled-custody.smoke_failed
+    L.edge 19 22,  # 5:verify-dev-corpus -> 6:train-bk-and-placebo-spark2
+    L.edge 23 26,  # 6:train-bk-and-placebo-spark2 -> 7:hotswap-adapters-sparks13
+    L.edge 27 30,  # 7:hotswap-adapters-sparks13 -> 8:eval-arena-vllm-lane
+    L.edge 27 34,  # 7:hotswap-adapters-sparks13 -> 9:eval-arena-cuda-lane
+    L.edge 27 38,  # 7:hotswap-adapters-sparks13 -> 10:eval-neon-reference
+    L.edge 31 42,  # 8:eval-arena-vllm-lane -> 11:join-wave-evals.vllm_done
+    L.edge 35 43,  # 9:eval-arena-cuda-lane -> 11:join-wave-evals.cuda_done
+    L.edge 39 44,  # 10:eval-neon-reference -> 11:join-wave-evals.neon_done
+    L.edge 45 46,  # 11:join-wave-evals -> 12:emit-parity-scoreboard
+    L.edge 47 50,  # 12:emit-parity-scoreboard -> 13:wave-promotion-gate
+    L.edge 51 53,  # 13:wave-promotion-gate.promote -> 14:freeze-bk-champion
+    L.edge 52 57,  # 13:wave-promotion-gate.hold -> 15:write-hold-diagnostics
+    L.edge 54 64,  # 14:freeze-bk-champion -> 16:settled-custody.promoted
+    L.edge 58 65,  # 15:write-hold-diagnostics -> 16:settled-custody.held
+    L.edge 66 67,  # 16:settled-custody -> 17:restore-3spark-custody
+  ],
+  configs = [
+    # Node 0: Boot Sparks 1 & 3 vLLM (--enable-lora --max-loras 8 --max-lora-rank 16), free Spark 2
+    L.shell 0 1200 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ inject_fail "boot-3spark-fleet"
+      ++ "if [ \"$MODE\" != \"spark_gpu\" ] || [ -z \"${RSI_PARENT_HOST:-}\" ] || [ \"${RSI_EXTERNAL_CUSTODY:-0}\" = \"1\" ]; then "
+      ++ "  printf 'BOOT_SKIPPED_MODE=%s\\n' \"$MODE\" > \"$W/logs/00-boot.out\"; "
+      ++ "  printf '%s' \"$W\"; exit 0; "
+      ++ "fi; "
+      ++ "H1=\"${RSI_PARENT_HOST}\"; H2=\"${RSI_FORK_HOST:-}\"; H3=\"${RSI_PEER_HOST:-}\"; "
+      ++ "RH=\"${RSI_REMOTE_HOME:-}\"; IMG=\"${RSI_VLLM_IMAGE:-vllm/vllm-openai:v0.27.1}\"; "
+      ++ "MDIR=\"${RSI_BASE_MODEL_DIR:-}\"; "
+      ++ "boot_vllm() { "
+      ++ "  _H=\"$1\"; _C=\"$2\"; _P=\"$3\"; _LOG=\"$4\"; "
+      ++ "  ssh -o BatchMode=yes $JOPT \"$_H\" bash -s -- \"$_C\" \"$_P\" \"$IMG\" \"$RH\" \"$MDIR\" \"$BASE_MODEL\" <<'EOF_BOOT' > \"$_LOG.out\" 2> \"$_LOG.err\"\n"
+      ++ "set -eu\n"
+      ++ "CNAME=\"$1\"; PORT=\"$2\"; IMG=\"$3\"; RH=\"$4\"; MDIR=\"$5\"; BNAME=\"$6\"\n"
+      ++ "if [ -z \"$RH\" ]; then RH=\"$HOME\"; fi\n"
+      ++ "if [ -z \"$MDIR\" ]; then MDIR=\"$RH/models/$BNAME\"; fi\n"
+      ++ "if [ -n \"$(docker ps -q --filter name=^/${CNAME}$)\" ] && curl -sf \"http://127.0.0.1:${PORT}/v1/models\" >/dev/null 2>&1; then\n"
+      ++ "  echo \"REUSED_HOT $CNAME\"; exit 0\n"
+      ++ "fi\n"
+      ++ "docker stop vllm_dsv41 2>/dev/null || true\n"
+      ++ "docker rm -f \"$CNAME\" 2>/dev/null || true\n"
+      ++ "sleep 2\n"
+      ++ "docker run -d --name \"$CNAME\" --device nvidia.com/gpu=all --ipc=host --network host "
+      ++ "-e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e VLLM_USAGE_STATS_DISABLED=1 "
+      ++ "-e VLLM_ALLOW_RUNTIME_LORA_UPDATING=True -e VLLM_SERVER_DEV_MODE=1 "
+      ++ "-v \"$RH/models:$RH/models:ro\" -v \"$RH/nemotron-rsi-work:$RH/nemotron-rsi-work\" "
+      ++ "-v \"$RH/.cache/vllm:/root/.cache/vllm\" -v \"$RH/.cache/flashinfer:/root/.cache/flashinfer\" "
+      ++ "\"$IMG\" --model \"$MDIR\" --served-model-name \"$BNAME\" "
+      ++ "--host 127.0.0.1 --port \"$PORT\" --dtype bfloat16 --gpu-memory-utilization 0.72 "
+      ++ "--max-model-len 16384 --max-num-seqs 16 --mamba-backend flashinfer "
+      ++ "--mamba-ssm-cache-dtype float16 --enable-prefix-caching --reasoning-parser nemotron_v3 "
+      ++ "--enable-lora --max-loras 8 --max-cpu-loras 16 --max-lora-rank 16\n"
+      ++ "for i in $(seq 1 300); do\n"
+      ++ "  if curl -sf \"http://127.0.0.1:${PORT}/v1/models\" >/dev/null 2>&1; then echo \"READY $CNAME\"; exit 0; fi\n"
+      ++ "  sleep 3\n"
+      ++ "done\n"
+      ++ "exit 1\n"
+      ++ "EOF_BOOT\n"
+      ++ "}; "
+      ++ "boot_vllm \"$H1\" nemotron-parent 8101 \"$W/logs/00-boot-s1\" & P1=$!; "
+      ++ "P2=\"\"; if [ -n \"$H2\" ]; then ssh -o BatchMode=yes $JOPT \"$H2\" 'docker stop vllm_dsv41 2>/dev/null || true; docker rm -f nemotron-trainer-daemon 2>/dev/null || true; echo SPARK2_FREED' > \"$W/logs/00-boot-s2.out\" 2> \"$W/logs/00-boot-s2.err\" & P2=$!; fi; "
+      ++ "P3=\"\"; if [ -n \"$H3\" ]; then boot_vllm \"$H3\" nemotron-peer 8103 \"$W/logs/00-boot-s3\" & P3=$!; fi; "
+      ++ "RC=0; wait \"$P1\" || RC=$?; if [ -n \"$P2\" ]; then wait \"$P2\" || RC=$?; fi; if [ -n \"$P3\" ]; then wait \"$P3\" || RC=$?; fi; "
+      ++ "if [ \"$RC\" -ne 0 ]; then exit \"$RC\"; fi; "
+      ++ "systemctl --user stop rsi-spark-tunnel-18101.service 2>/dev/null || true; "
+      ++ "systemd-run --user --unit=rsi-spark-tunnel-18101 --property=Restart=always --property=RestartSec=3s -- ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes $JOPT -L 127.0.0.1:18101:127.0.0.1:8101 \"$H1\"; "
+      ++ "if [ -n \"$H3\" ]; then systemctl --user stop rsi-spark-tunnel-18103.service 2>/dev/null || true; systemd-run --user --unit=rsi-spark-tunnel-18103 --property=Restart=always --property=RestartSec=3s -- ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes $JOPT -L 127.0.0.1:18103:127.0.0.1:8103 \"$H3\"; fi; "
+      ++ "for i in $(seq 1 20); do if curl -sf http://127.0.0.1:18101/v1/models >/dev/null 2>&1; then break; fi; sleep 1; done; "
+      ++ "printf '%s' \"$W\""
+    ),
+    # Node 1: Seal & verify B0_v58_blend (materializing safetensors on Spark 2 in spark_gpu) + 0% split-overlap audit (CB3)
+    L.shell 1 300 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ resolve_rh
+      ++ inject_fail "seal-and-verify-b0"
+      ++ "if [ \"${RSI_INJECT_SEAL_FAIL:-0}\" = \"1\" ]; then "
+      ++ "  printf '{\"passed\":false,\"error_code\":\"E_INJECTED_SEAL_FAIL\"}\\n' | tee \"$W/logs/01-seal.out\"; exit 0; "
+      ++ "fi; "
+      ++ "for P in DEV_W1 DEV_W2 VAL_W0 VAL_W1 VAL_W2 LOCKBOX_ARENA; do "
+      ++ "  if [ ! -f \"$W/pools/${P}.jsonl\" ]; then "
+      ++ "    \"$PY\" \"$RSI/parity_arena_gen.py\" generate-pool --pool \"$P\" --out \"$W/pools\" >> \"$W/logs/01-pools.out\" 2>> \"$W/logs/01-pools.err\"; "
+      ++ "  fi; "
+      ++ "done; "
+      ++ "OV_OK=true; "
+      ++ "\"$PY\" \"$RSI/parity_arena_gen.py\" check-overlap --pools-dir \"$W/pools\" > \"$W/logs/01-overlap.out\" 2> \"$W/logs/01-overlap.err\" || OV_OK=false; "
+      ++ "B0_OK=true; "
+      ++ "if [ \"$MODE\" = \"spark_gpu\" ] && [ \"$PARENT_ARM\" = \"B0_v58_blend\" ]; then "
+      ++ "  H2=\"${RSI_FORK_HOST:?RSI_FORK_HOST required in spark_gpu mode}\"; "
+      ++ "  B0_RDIR=\"$RH/nemotron-rsi-work/neon_bootstrap/B0_v58_blend\"; "
+      ++ "  ( ssh -o BatchMode=yes $JOPT \"$H2\" \"mkdir -p '$B0_RDIR'\" "
+      ++ "    && scp -o BatchMode=yes $JOPT \"$RSI/neon_bootstrap_corpus.py\" \"data/evidence/open_ended_rsi_v58/champion_state.json\" \"$H2:$B0_RDIR/\" "
+      ++ "    && ssh -o BatchMode=yes $JOPT \"$H2\" \"docker run --rm --network none -v '$RH/nemotron-rsi-work:$RH/nemotron-rsi-work' '$TRAIN_IMG' python3 '$B0_RDIR/neon_bootstrap_corpus.py' materialize-b0-blend --champion-state '$B0_RDIR/champion_state.json' --out-dir '$B0_RDIR' --remote-home '$RH' --execute-blend\" "
+      ++ "    && scp -o BatchMode=yes $JOPT \"$H2:$B0_RDIR/b0_manifest.json\" \"$W/b0_v58_blend/b0_manifest.json\" "
+      ++ "    && \"$PY\" -c \"import json, sys; m=json.load(open(sys.argv[1])); sha=((m.get('materialized') or dict()).get('weights_sha256') or ''); assert len(sha)==64, f'empty weights_sha256: {m}'\" \"$W/b0_v58_blend/b0_manifest.json\" "
+      ++ "  ) > \"$W/logs/01-b0.out\" 2> \"$W/logs/01-b0.err\" || B0_OK=false; "
+      ++ "else "
+      ++ "  \"$PY\" \"$RSI/neon_bootstrap_corpus.py\" materialize-b0-blend --out-dir \"$W/b0_v58_blend\" --remote-home \"$RH\" > \"$W/logs/01-b0.out\" 2> \"$W/logs/01-b0.err\" || B0_OK=false; "
+      ++ "fi; "
+      ++ "PASSED=false; if [ \"$OV_OK\" = \"true\" ] && [ \"$B0_OK\" = \"true\" ]; then PASSED=true; fi; "
+      ++ "printf '{\"passed\":%s,\"overlap_ok\":%s,\"b0_sealed\":%s,\"ws\":\"%s\"}\\n' \"$PASSED\" \"$OV_OK\" \"$B0_OK\" \"$W\" | tee \"$W/logs/01-seal.out\""
+    ),
+    # Node 2: Fail-closed seal gate
+    L.condition 2 L.fail_closed_branches,
+    # Node 3: <=90s Base-Fleet G0 live smoke & positive-control gate (vLLM + Spark 2 CUDA + noble check + red-team; CB7/CW4)
+    L.shell 3 180 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ inject_fail "g0-live-smoke-gate"
+      ++ "if [ \"${RSI_INJECT_SMOKE_FAIL:-0}\" = \"1\" ]; then "
+      ++ "  printf '{\"passed\":false,\"error_code\":\"E_INJECTED_SMOKE_FAIL\"}\\n' | tee \"$W/g0_smoke_receipt.json\"; exit 0; "
+      ++ "fi; "
+      ++ "EP_ARG=\"\"; if [ \"$MODE\" = \"spark_gpu\" ]; then EP_ARG=\"--endpoint $ENDPOINT --model ${RSI_SMOKE_MODEL:-$BASE_MODEL}\"; fi; "
+      ++ "\"$PY\" \"$RSI/parity_arena_gen.py\" g0-live-smoke --mode \"$MODE\" $EP_ARG --out \"$W/g0_smoke_receipt.json\" > \"$W/logs/03-smoke.out\" 2> \"$W/logs/03-smoke.err\"; "
+      ++ "cat \"$W/g0_smoke_receipt.json\""
+    ),
+    # Node 4: Fail-closed smoke gate
+    L.condition 4 L.fail_closed_branches,
+    # Node 5: Verify DEV_Wk corpus (AST+pytest+CUDA/CPU+Noble) + build single-load Spark-2 trainer manifest (CB1/CB2/CW1/CW2)
+    L.shell 5 1800 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ resolve_rh
+      ++ inject_fail "verify-dev-corpus"
+      ++ "CAND_ARG=\"\"; if [ -n \"${RSI_DEV_CANDIDATES_JSONL:-}\" ]; then CAND_ARG=\"--candidates ${RSI_DEV_CANDIDATES_JSONL}\"; fi; "
+      ++ "TCALLS=\"${RSI_TEACHER_CALLS:-12}\"; if [ \"$REGIME\" = \"sleep_consolidation\" ]; then TCALLS=0; fi; "
+      ++ "REMOTE_ARGS=\"\"; "
+      ++ "if [ \"$MODE\" = \"spark_gpu\" ]; then "
+      ++ "  RDIR=\"$RH/nemotron-rsi-work/neon_bootstrap/wave_$WAVE\"; "
+      ++ "  MDIR=\"${RSI_BASE_MODEL_DIR:-$RH/models/$BASE_MODEL}\"; "
+      ++ "  PREV_ADAPTER=\"$RH/nemotron-rsi-work/neon_bootstrap/B0_v58_blend\"; "
+      ++ "  if [ \"$WAVE\" -gt 1 ]; then PREV_ADAPTER=\"$RH/nemotron-rsi-work/neon_bootstrap/wave_$PREV_WAVE/adapters/$PARENT_ARM\"; fi; "
+      ++ "  REMOTE_ARGS=\"--remote-work-dir $RDIR --base-model-dir $MDIR --b-prev-adapter $PREV_ADAPTER\"; "
+      ++ "fi; "
+      ++ "\"$PY\" \"$RSI/neon_bootstrap_corpus.py\" verify-dev-corpus "
+      ++ "--regime \"$REGIME\" --wave \"$WAVE\" --dev-pool \"$W/pools/${DEV_POOL_ID}.jsonl\" "
+      ++ "--exclude-pools-dir \"$W/pools\" --out-dir \"$W/corpus_w$WAVE\" "
+      ++ "--b0-manifest \"$W/b0_v58_blend/b0_manifest.json\" --mode \"$MODE\" "
+      ++ "--teacher-calls \"$TCALLS\" $CAND_ARG $REMOTE_ARGS "
+      ++ "> \"$W/logs/05-corpus.out\" 2> \"$W/logs/05-corpus.err\"; "
+      ++ "printf '%s' \"$W\""
+    ),
+    # Node 6: SCP all corpus jsonls + trainer modules -> Single 60GB BF16 load on Spark 2 -> fail-closed receipt check (CB2)
+    L.shell 6 2400 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ resolve_rh
+      ++ inject_fail "train-bk-and-placebo-spark2"
+      ++ "CDIR=\"$W/corpus_w$WAVE\"; "
+      ++ "MANIFEST=\"$CDIR/trainer_manifest_w$WAVE.json\"; "
+      ++ "if [ \"$MODE\" = \"cpu_smoke\" ]; then "
+      ++ "  mkdir -p \"$CDIR/adapters/$CAND_ARM\" \"$CDIR/adapters/$PLACEBO_ARM\"; "
+      ++ "  printf '{\"adapter_name\":\"%s\",\"mode\":\"cpu_smoke\",\"single_load_multi_job\":true}\\n' \"$CAND_ARM\" > \"$CDIR/adapters/$CAND_ARM/adapter_config.json\"; "
+      ++ "  printf '{\"adapter_name\":\"%s\",\"mode\":\"cpu_smoke\",\"placebo\":true}\\n' \"$PLACEBO_ARM\" > \"$CDIR/adapters/$PLACEBO_ARM/adapter_config.json\"; "
+      ++ "  printf '{\"status\":\"ok\",\"mode\":\"cpu_smoke\",\"manifest\":\"%s\",\"jobs\":[{\"adapter_name\":\"%s\",\"skipped\":false,\"adapter_dir\":\"%s/adapters/%s\"},{\"adapter_name\":\"%s\",\"skipped\":false,\"adapter_dir\":\"%s/adapters/%s\"}]}\\n' \"$MANIFEST\" \"$CAND_ARM\" \"$CDIR\" \"$CAND_ARM\" \"$PLACEBO_ARM\" \"$CDIR\" \"$PLACEBO_ARM\" > \"$CDIR/trainer_receipt_w$WAVE.json\"; "
+      ++ "  printf '%s' \"$W\"; exit 0; "
+      ++ "fi; "
+      ++ "H2=\"${RSI_FORK_HOST:?RSI_FORK_HOST required in spark_gpu mode}\"; "
+      ++ "RDIR=\"$RH/nemotron-rsi-work/neon_bootstrap/wave_$WAVE\"; "
+      ++ "ssh -o BatchMode=yes $JOPT \"$H2\" \"mkdir -p '$RDIR/adapters'\" && "
+      ++ "scp -o BatchMode=yes $JOPT "
+      ++ "  \"$MANIFEST\" "
+      ++ "  \"$CDIR/sft_b$WAVE.jsonl\" \"$CDIR/replay_b$WAVE.jsonl\" "
+      ++ "  \"$CDIR/sft_placebo_b$WAVE.jsonl\" \"$CDIR/replay_placebo_b$WAVE.jsonl\" "
+      ++ "  \"$RSI/routed_skill_trainer.py\" \"$RSI/repair_diff_distill.py\" "
+      ++ "  \"$RSI/lora_weight_surgery.py\" \"$RSI/logit_margin_probe.py\" "
+      ++ "  \"$H2:$RDIR/\" && "
+      ++ "ssh -o BatchMode=yes $JOPT \"$H2\" \"docker run --rm --device nvidia.com/gpu=all --ipc=host --network none -e PYTHONPATH='$RDIR' -v '$RH/models:$RH/models:ro' -v '$RH/nemotron-rsi-work:$RH/nemotron-rsi-work' '$TRAIN_IMG' python3 '$RDIR/routed_skill_trainer.py' --manifest '$RDIR/trainer_manifest_w$WAVE.json'\" "
+      ++ "  > \"$W/logs/06-train.out\" 2> \"$W/logs/06-train.err\" && "
+      ++ "scp -o BatchMode=yes $JOPT \"$H2:$RDIR/trainer_receipt_w$WAVE.json\" \"$CDIR/trainer_receipt_w$WAVE.json\" && "
+      ++ "\"$PY\" -c \"import json, sys; r=json.load(open(sys.argv[1])); jobs=r.get('jobs') or []; assert len(jobs)>=2, f'expected >=2 jobs: {r}'; bad=[j for j in jobs if j.get('skipped') or not (j.get('adapter_dir') or j.get('out_adapter_dir'))]; assert not bad, f'skipped/missing adapter jobs: {bad}'\" \"$CDIR/trainer_receipt_w$WAVE.json\"; "
+      ++ "printf '%s' \"$W\""
+    ),
+    # Node 7: Hot-swap PARENT_ARM + CAND_ARM + PLACEBO_ARM onto BOTH Sparks 1 & 3 + fail-closed HTTP 200 reset (CB3)
+    L.shell 7 300 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ resolve_rh
+      ++ inject_fail "hotswap-adapters-sparks13"
+      ++ "if [ \"$MODE\" = \"cpu_smoke\" ]; then "
+      ++ "  CSHA=$(sha256sum \"$W/corpus_w$WAVE/adapters/$CAND_ARM/adapter_config.json\" | awk '{print $1}'); "
+      ++ "  printf '{\"mode\":\"cpu_smoke\",\"loaded\":[\"%s\",\"%s\",\"%s\"],\"prefix_cache_reset\":\"200\",\"verified_adapter_sha256s\":{\"%s\":\"%s\"} }\\n' \"$PARENT_ARM\" \"$CAND_ARM\" \"$PLACEBO_ARM\" \"$CAND_ARM\" \"$CSHA\" | tee \"$W/07-hotswap.json\" > \"$W/logs/07-hotswap.json\"; "
+      ++ "  printf '%s' \"$W\"; exit 0; "
+      ++ "fi; "
+      ++ "PARENT_RDIR=\"$RH/nemotron-rsi-work/neon_bootstrap/B0_v58_blend\"; "
+      ++ "if [ \"$WAVE\" -gt 1 ]; then PARENT_RDIR=\"$RH/nemotron-rsi-work/neon_bootstrap/wave_$PREV_WAVE/adapters/$PARENT_ARM\"; fi; "
+      ++ "CAND_RDIR=\"$RH/nemotron-rsi-work/neon_bootstrap/wave_$WAVE/adapters/$CAND_ARM\"; "
+      ++ "PLACEBO_RDIR=\"$RH/nemotron-rsi-work/neon_bootstrap/wave_$WAVE/adapters/$PLACEBO_ARM\"; "
+      ++ "\"$PY\" - \"$RH\" \"$BASE_MODEL\" \"$ENDPOINT\" \"$PEER_ENDPOINT\" \"${RSI_FORK_HOST:?RSI_FORK_HOST required}\" \"${RSI_PARENT_HOST:?RSI_PARENT_HOST required}\" \"${RSI_PEER_HOST:-}\" \"$PARENT_ARM\" \"$PARENT_RDIR\" \"$CAND_ARM\" \"$CAND_RDIR\" \"$PLACEBO_ARM\" \"$PLACEBO_RDIR\" \"$W/07-hotswap.json\" <<'EOF_SWAP' > \"$W/logs/07-hotswap.out\" 2> \"$W/logs/07-hotswap.err\"\n"
+      ++ "import json, sys\n"
+      ++ "sys.path.insert(0, 'tools/nemotron-rsi')\n"
+      ++ "import vllm_hot_lora as vhl\n"
+      ++ "rh, base, ep1, ep3, h2, h1, h3, p_arm, p_dir, c_arm, c_dir, pl_arm, pl_dir, out_p = sys.argv[1:]\n"
+      ++ "allowed = f'{rh.rstrip(\"/\")}/nemotron-rsi-work'\n"
+      ++ "amap = {p_arm: p_dir, c_arm: c_dir, pl_arm: pl_dir}\n"
+      ++ "rc1 = vhl.sync_and_hot_swap(ep1, amap, base_model_id=base, src_host=h2, dst_host=h1, reset_prefix_cache=True, require_prefix_cache_reset=True, allowed_root=allowed)\n"
+      ++ "rc3 = None\n"
+      ++ "if h3:\n"
+      ++ "    rc3 = vhl.sync_and_hot_swap(ep3, amap, base_model_id=base, src_host=h2, dst_host=h3, reset_prefix_cache=True, require_prefix_cache_reset=True, allowed_root=allowed)\n"
+      ++ "vshas = {k: (v.get('adapter_model.safetensors') or '') for k, v in (rc1.get('sync') or {}).get('verified_sha256s', {}).items()}\n"
+      ++ "if not vshas.get(c_arm):\n"
+      ++ "    raise SystemExit(f'E_HOTSWAP_SHA_MISSING: missing verified safetensors SHA for {c_arm}')\n"
+      ++ "out = {'mode': 'spark_gpu', 'allowed_root': allowed, 'loaded': sorted(amap.keys()), 'spark1': rc1, 'spark3': rc3, 'verified_adapter_sha256s': vshas}\n"
+      ++ "txt = json.dumps(out, indent=2, sort_keys=True) + '\\n'\n"
+      ++ "open(out_p, 'w', encoding='utf-8').write(txt)\n"
+      ++ "print(txt)\n"
+      ++ "EOF_SWAP\n"
+      ++ "cp \"$W/07-hotswap.json\" \"$W/logs/07-hotswap.json\"; "
+      ++ "printf '%s' \"$W\""
+    ),
+    # Node 8: Parallel Fan-out Lane A — vLLM Arena (Python + Systems/Meta + Noble NSSA + Retention-24 + v58_anchors_16; CB5/CB6)
+    L.shell 8 3600 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ inject_fail "eval-arena-vllm-lane"
+      ++ "PFILE=\"$W/pools/${POOL_ID}.jsonl\"; "
+      ++ "for ARM in \"$PARENT_ARM\" \"$CAND_ARM\" \"$PLACEBO_ARM\"; do "
+      ++ "  \"$PY\" \"$RSI/parity_arena_gen.py\" eval-vllm-lane "
+      ++ "    --pool-file \"$PFILE\" --ws \"$W\" --arm \"$ARM\" "
+      ++ "    --endpoint \"$ENDPOINT\" --model \"$ARM\" --mode \"$MODE\" --include-retention "
+      ++ "    >> \"$W/logs/08-vllm-lane.out\" 2>> \"$W/logs/08-vllm-lane.err\"; "
+      ++ "done; "
+      ++ "printf 'vllm_done'"
+    ),
+    # Node 9: Parallel Fan-out Lane B — CUDA Arena (acquires spark13_vllm lock for gen, releases before Spark 2 CUDA!)
+    L.shell 9 3600 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ inject_fail "eval-arena-cuda-lane"
+      ++ "PFILE=\"$W/pools/${POOL_ID}.jsonl\"; "
+      ++ "for ARM in \"$PARENT_ARM\" \"$CAND_ARM\" \"$PLACEBO_ARM\"; do "
+      ++ "  \"$PY\" \"$RSI/parity_arena_gen.py\" eval-cuda-lane "
+      ++ "    --pool-file \"$PFILE\" --ws \"$W\" --arm \"$ARM\" "
+      ++ "    --endpoint \"$ENDPOINT\" --model \"$ARM\" --mode \"$MODE\" "
+      ++ "    >> \"$W/logs/09-cuda-lane.out\" 2>> \"$W/logs/09-cuda-lane.err\"; "
+      ++ "done; "
+      ++ "printf 'cuda_done'"
+    ),
+    # Node 10: Parallel Fan-out Lane C — Zero-tool Neon Reference Receipt bound to exact VAL_Wk pool_sha256
+    L.shell 10 1800 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ inject_fail "eval-neon-reference"
+      ++ "PFILE=\"$W/pools/${POOL_ID}.jsonl\"; "
+      ++ "if [ -n \"${RSI_NEON_RECEIPT:-}\" ] && [ -f \"${RSI_NEON_RECEIPT}\" ]; then "
+      ++ "  cp \"${RSI_NEON_RECEIPT}\" \"$W/evals/neon_reference_receipt.json\"; "
+      ++ "else "
+      ++ "  RESP_ARG=\"\"; if [ -n \"${RSI_NEON_RESPONSES_JSONL:-}\" ]; then RESP_ARG=\"--responses ${RSI_NEON_RESPONSES_JSONL}\"; fi; "
+      ++ "  \"$PY\" \"$RSI/parity_arena_gen.py\" score-neon-receipt "
+      ++ "    --pool-file \"$PFILE\" $RESP_ARG --out \"$W/evals/neon_reference_receipt.json\" --mode \"$MODE\" "
+      ++ "    > \"$W/logs/10-neon-ref.out\" 2> \"$W/logs/10-neon-ref.err\"; "
+      ++ "fi; "
+      ++ "printf 'neon_done'"
+    ),
+    # Node 11: Merge(All) fan-in across all 3 evaluation lanes
+    L.merge_all 11 ["vllm_done", "cuda_done", "neon_done"],
+    # Node 12: Emit parity scoreboard (paired McNemar, trunc<=5%, retention>=B0, parity ratio vs Neon)
+    L.shell 12 180 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ inject_fail "emit-parity-scoreboard"
+      ++ "\"$PY\" \"$RSI/parity_arena_gen.py\" score-wave "
+      ++ "--ws \"$W\" --pool-id \"$POOL_ID\" --wave \"$WAVE\" "
+      ++ "--target-parity \"${RSI_TARGET_PARITY:-0.85}\" "
+      ++ "--candidate-arm \"$CAND_ARM\" --parent-arm \"$PARENT_ARM\" --placebo-arm \"$PLACEBO_ARM\" "
+      ++ "> \"$W/logs/12-scoreboard.out\" 2> \"$W/logs/12-scoreboard.err\"; "
+      ++ "cat \"$W/logs/12-scoreboard.out\""
+    ),
+    # Node 13: Wave promotion Condition gate
+    L.condition 13 (L.json_eq_bool_branches "/promote" "promote" "hold"),
+    # Node 14: Promote path — read verified adapter_model.safetensors SHA-256 from 07-hotswap.json (fail-closed if empty; CB3)
+    L.shell 14 120 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ "SHA=$(\"$PY\" - \"$W/07-hotswap.json\" \"$CAND_ARM\" \"$MODE\" \"$W/corpus_w$WAVE/adapters/$CAND_ARM/adapter_config.json\" <<'EOF_SHA'\n"
+      ++ "import hashlib, json, pathlib, sys\n"
+      ++ "hs_p, cand, mode, local_cfg = sys.argv[1:]\n"
+      ++ "sha = ''\n"
+      ++ "p = pathlib.Path(hs_p)\n"
+      ++ "if p.is_file():\n"
+      ++ "    d = json.loads(p.read_text(encoding='utf-8'))\n"
+      ++ "    sha = str((d.get('verified_adapter_sha256s') or {}).get(cand) or '')\n"
+      ++ "    if not sha:\n"
+      ++ "        sha = str((((d.get('spark1') or {}).get('sync') or {}).get('verified_sha256s') or {}).get(cand, {}).get('adapter_model.safetensors') or '')\n"
+      ++ "if not sha and mode == 'cpu_smoke' and pathlib.Path(local_cfg).is_file():\n"
+      ++ "    sha = hashlib.sha256(pathlib.Path(local_cfg).read_bytes()).hexdigest()\n"
+      ++ "if len(sha) != 64:\n"
+      ++ "    raise SystemExit(f'E_CHAMPION_SHA_MISSING: verified adapter_model.safetensors SHA-256 missing for {cand}')\n"
+      ++ "print(sha)\n"
+      ++ "EOF_SHA\n"
+      ++ "); "
+      ++ "printf '{\"schema\":\"rsi-lab.neon-bootstrap.lineage.v1\",\"wave\":%s,\"promoted_arm\":\"%s\",\"parent_arm\":\"%s\",\"pool_id\":\"%s\",\"adapter_sha256\":\"%s\",\"decision\":\"PROMOTE\"}\\n' "
+      ++ "  \"$WAVE\" \"$CAND_ARM\" \"$PARENT_ARM\" \"$POOL_ID\" \"$SHA\" | tee \"$W/wave_lineage_receipt.json\""
+    ),
+    # Node 15 (14b): Hold path — log DEV_DIAG aggregate error taxonomy only (ZERO VAL trajectories!)
+    L.shell 15 120 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ "printf '{\"schema\":\"rsi-lab.neon-bootstrap.hold-diag.v1\",\"wave\":%s,\"candidate_arm\":\"%s\",\"pool_id\":\"%s\",\"val_trajectories_inspected\":false,\"dev_corpus_receipt\":\"%s/corpus_w%s/dev_corpus_receipt_w%s.json\",\"decision\":\"HOLD\"}\\n' "
+      ++ "  \"$WAVE\" \"$CAND_ARM\" \"$POOL_ID\" \"$W\" \"$WAVE\" \"$WAVE\" | tee \"$W/hold_diagnostics_w$WAVE.json\""
+    ),
+    # Node 16 (15): Unconditional Merge(Settled) custody join
+    L.merge_settled 16 ["boot_started", "seal_failed", "smoke_failed", "promoted", "held"],
+    # Node 17 (16): Unconditional 3-Spark vllm_dsv41 custody restoration + summary receipt
+    L.shell 17 300 (
+      L.prologue
+      ++ py_init
+      ++ ws_init
+      ++ "CUSTODY=\"skipped_$MODE\"; "
+      ++ "if [ \"$MODE\" = \"spark_gpu\" ] && [ -n \"${RSI_PARENT_HOST:-}\" ] && [ \"${RSI_EXTERNAL_CUSTODY:-0}\" != \"1\" ]; then "
+      ++ "  systemctl --user stop rsi-spark-tunnel-18101.service rsi-spark-tunnel-18103.service 2>/dev/null || true; "
+      ++ "  for H in \"${RSI_PARENT_HOST:-}\" \"${RSI_FORK_HOST:-}\" \"${RSI_PEER_HOST:-}\"; do "
+      ++ "    [ -n \"$H\" ] || continue; "
+      ++ "    ssh -o BatchMode=yes -o ConnectTimeout=10 $JOPT \"$H\" "
+      ++ "      'docker rm -f nemotron-parent nemotron-peer nemotron-trainer-daemon 2>/dev/null || true; docker start vllm_dsv41 >/dev/null 2>&1 || true' || true; "
+      ++ "  done; "
+      ++ "  CUSTODY=\"restored\"; "
+      ++ "fi; "
+      ++ "PROMOTED=false; if [ -f \"$W/wave_lineage_receipt.json\" ]; then PROMOTED=true; fi; "
+      ++ "HELD=false; if [ -f \"$W/hold_diagnostics_w$WAVE.json\" ]; then HELD=true; fi; "
+      ++ "printf '{\"schema\":\"rsi-lab.neon-bootstrap.custody.v1\",\"ws\":\"%s\",\"mode\":\"%s\",\"wave\":%s,\"fleet_custody\":\"%s\",\"promoted\":%s,\"held\":%s}\\n' "
+      ++ "  \"$W\" \"$MODE\" \"$WAVE\" \"$CUSTODY\" \"$PROMOTED\" \"$HELD\" | tee \"$W/wave_custody_summary.json\""
+    ),
+  ],
+}
+) | L.Workflow

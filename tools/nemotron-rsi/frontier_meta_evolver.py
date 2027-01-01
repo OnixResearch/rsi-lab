@@ -25,6 +25,7 @@ import copy
 import dataclasses
 from enum import Enum
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -63,6 +64,15 @@ VALID_TRACKS: tuple[str, ...] = (
 )
 
 VALID_MODES: tuple[str, ...] = ("cpu_smoke", "spark_gpu")
+VALID_INIT_GENS: tuple[str, ...] = ("G0", "G2")
+DEFAULT_INIT_GEN: str = "G0"
+DEV_SEEDS: tuple[int, ...] = (101, 102, 103, 104)
+CERT_SEEDS: tuple[int, ...] = (9001, 9002, 9003)
+DEFAULT_DEV_SEED: int = 101
+DEFAULT_MIN_ROUNDS: int = 2
+META_TEMP_MIN: float = 0.05
+META_TEMP_MAX: float = 0.85
+META_UNTRIED_TEMP_MIN: float = 0.25
 
 
 class EvolutionStrategy(str, Enum):
@@ -211,6 +221,58 @@ def _is_finite_number(val: Any) -> bool:
 
 def _is_non_bool_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _accepts_kwarg(fn: Callable[..., Any], kwarg: str) -> bool:
+    """Return True if `fn` accepts keyword argument `kwarg` (explicitly or via `**kwargs`)."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == kwarg and param.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ):
+            return True
+    return False
+
+
+def _resolve_init_gen(init_gen: str | None) -> str:
+    raw = (
+        init_gen
+        if init_gen is not None
+        else os.environ.get("RSI_META_INIT_GEN", "")
+    ).strip() or DEFAULT_INIT_GEN
+    if raw not in VALID_INIT_GENS:
+        raise ValueError(f"E_INVALID_INIT_GEN: init_gen={raw!r} not in {VALID_INIT_GENS}")
+    return raw
+
+
+def _resolve_dev_seed(dev_seed: int | None) -> int:
+    if dev_seed is not None:
+        val = int(dev_seed)
+    else:
+        raw = os.environ.get("RSI_META_DEV_SEED", "").strip()
+        val = int(raw) if raw else DEFAULT_DEV_SEED
+    if val in CERT_SEEDS:
+        raise ValueError(
+            f"E_DEV_CERT_SEED_OVERLAP: dev_seed={val} collides with CERT_SEEDS={CERT_SEEDS}"
+        )
+    return val
+
+
+def _resolve_min_rounds(min_rounds: int | None) -> int:
+    if min_rounds is not None:
+        val = int(min_rounds)
+    else:
+        raw = os.environ.get("RSI_META_MIN_ROUNDS", "").strip()
+        val = int(raw) if raw else DEFAULT_MIN_ROUNDS
+    if val < 1:
+        raise ValueError(f"E_INVALID_MIN_ROUNDS: min_rounds={val} must be >= 1")
+    return val
 
 
 _HIDDEN_PROMPT_PREFIX_RE = re.compile(
@@ -394,7 +456,7 @@ def select_meta_plan(archive_summary, target_score, round_idx):
                 "algorithmic_breakthrough",
                 "hyperparam_refine",
             ]
-            base_temps = [0.2, 0.35, 0.65, 0.45]
+            base_temps = [0.25, 0.35, 0.65, 0.45]
         elif score < 40.0:
             if num_elites >= 2:
                 base_strats = [
@@ -765,7 +827,7 @@ def _canonical_ast_fingerprint(source: str) -> str:
 
 
 def _build_meta_policy_validation_scenarios() -> dict[str, tuple[dict[str, Any], float, int]]:
-    """Return deterministic 5-scenario validation suite (A, B, C, and flipped mirror D1/D2)."""
+    """Return deterministic 8-scenario MB3-v2 validation suite (A, B, C, D1/D2, E1/E2, F)."""
     scenario_a = {
         "current_round": 2,
         "overall_score": 48.0,
@@ -975,19 +1037,113 @@ def _build_meta_policy_validation_scenarios() -> dict[str, tuple[dict[str, Any],
         "recent_rounds": [{"round": 1, "overall_score": 30.0}],
     }
 
+    # MB3-v2 E1/E2: Unequal-attempts mirror scenarios killing `mean_gain / attempts` bugs.
+    # Strategy X has attempts=12, mean_gain=8.0 vs Strategy Y has attempts=2, mean_gain=7.5
+    # (and vice-versa). Any policy dividing mean_gain by attempts flips preference!
+    scenario_e1 = {
+        "current_round": 3,
+        "overall_score": 45.0,
+        "meta_generation": 0,
+        "tracks": copy.deepcopy(mirror_tracks),
+        "strategy_stats": {
+            "algorithmic_breakthrough": {"attempts": 12, "wins": 9, "total_gain": 96.0, "mean_gain": 8.0},
+            "hyperparam_refine": {"attempts": 2, "wins": 1, "total_gain": 15.0, "mean_gain": 7.5},
+            "crossover_elites": {"attempts": 4, "wins": 1, "total_gain": 4.0, "mean_gain": 1.0},
+            "diagnose_and_repair": {"attempts": 2, "wins": 0, "total_gain": 0.0, "mean_gain": 0.0},
+        },
+        "recent_rounds": [{"round": 1, "overall_score": 30.0}, {"round": 2, "overall_score": 40.0}],
+    }
+
+    scenario_e2 = {
+        "current_round": 3,
+        "overall_score": 45.0,
+        "meta_generation": 0,
+        "tracks": copy.deepcopy(mirror_tracks),
+        "strategy_stats": {
+            "algorithmic_breakthrough": {"attempts": 2, "wins": 1, "total_gain": 15.0, "mean_gain": 7.5},
+            "hyperparam_refine": {"attempts": 12, "wins": 9, "total_gain": 96.0, "mean_gain": 8.0},
+            "crossover_elites": {"attempts": 4, "wins": 1, "total_gain": 4.0, "mean_gain": 1.0},
+            "diagnose_and_repair": {"attempts": 2, "wins": 0, "total_gain": 0.0, "mean_gain": 0.0},
+        },
+        "recent_rounds": [{"round": 1, "overall_score": 30.0}, {"round": 2, "overall_score": 40.0}],
+    }
+
+    # MB3-v2 F: Non-tied errored scenario where other strategies have strictly positive
+    # mean_gain > 0 while diagnose_and_repair is untried (attempts=0, mean_gain=0.0).
+    # Broken track MUST still put diagnose_and_repair FIRST with temp >= 0.25!
+    scenario_f = {
+        "current_round": 2,
+        "overall_score": 49.25,
+        "meta_generation": 0,
+        "tracks": {
+            "l2_optimizer_objective": {
+                "score": 22.0,
+                "raw_value": 3.35,
+                "generation": 1,
+                "num_elites": 2,
+                "valid": True,
+                "last_error_code": "",
+            },
+            "l2_posttrain_data_synth": {
+                "score": 0.0,
+                "raw_value": 0.0,
+                "generation": 0,
+                "num_elites": 1,
+                "valid": False,
+                "last_error_code": "E_SYNTH_RUNTIME_ERROR",
+            },
+            "l3_serving_routing": {
+                "score": 120.0,
+                "raw_value": 1070.0,
+                "generation": 2,
+                "num_elites": 3,
+                "valid": True,
+                "last_error_code": "",
+            },
+            "l3_gpu_noble_kernels": {
+                "score": 55.0,
+                "raw_value": 1.55,
+                "generation": 1,
+                "num_elites": 2,
+                "valid": True,
+                "last_error_code": "",
+            },
+        },
+        "strategy_stats": {
+            "algorithmic_breakthrough": {"attempts": 4, "wins": 3, "total_gain": 40.0, "mean_gain": 10.0},
+            "hyperparam_refine": {"attempts": 4, "wins": 2, "total_gain": 24.0, "mean_gain": 6.0},
+            "crossover_elites": {"attempts": 2, "wins": 1, "total_gain": 8.0, "mean_gain": 4.0},
+            "diagnose_and_repair": {"attempts": 0, "wins": 0, "total_gain": 0.0, "mean_gain": 0.0},
+        },
+        "recent_rounds": [{"round": 1, "overall_score": 38.0}],
+    }
+
     return {
         "A_broken_mixed": (scenario_a, 67.0, 3),
         "B_lagging_late": (scenario_b, 67.0, 5),
         "C_near_target": (scenario_c, 67.0, 4),
         "D1_stats_breakthrough": (scenario_d1, 67.0, 3),
         "D2_stats_refine": (scenario_d2, 67.0, 3),
+        "E1_unequal_attempts": (scenario_e1, 67.0, 3),
+        "E2_unequal_attempts": (scenario_e2, 67.0, 3),
+        "F_errored_with_gains": (scenario_f, 67.0, 2),
     }
+
+
+def _weighted_strategy_count(plan: dict[str, dict[str, Any]], target_strat: str) -> float:
+    total = 0.0
+    for t in VALID_TRACKS:
+        strats = plan[t]["strategies"]
+        for idx, s in enumerate(strats):
+            if s == target_strat:
+                total += 2.0 if idx == 0 else 1.0
+    return total
 
 
 def score_meta_policy_plans(
     plans_by_scenario: dict[str, dict[str, dict[str, Any]]],
 ) -> float:
-    """Compute deterministic utility score over the 5-scenario meta-policy validation suite."""
+    """Compute deterministic utility score over the 8-scenario MB3-v2 validation suite."""
     score = 0.0
 
     # 1. Scenario A: broken track repair + headroom-aligned allocation & priority
@@ -1018,15 +1174,6 @@ def score_meta_policy_plans(
         score += 4.0
 
     # 4. Scenarios D1 & D2: responsiveness to flipped strategy_stats win-rates / mean gains
-    def _weighted_strategy_count(plan: dict[str, dict[str, Any]], target_strat: str) -> float:
-        total = 0.0
-        for t in VALID_TRACKS:
-            strats = plan[t]["strategies"]
-            for idx, s in enumerate(strats):
-                if s == target_strat:
-                    total += 2.0 if idx == 0 else 1.0
-        return total
-
     plan_d1 = plans_by_scenario["D1_stats_breakthrough"]
     plan_d2 = plans_by_scenario["D2_stats_refine"]
     bt_shift = _weighted_strategy_count(plan_d1, "algorithmic_breakthrough") - _weighted_strategy_count(
@@ -1044,6 +1191,32 @@ def score_meta_policy_plans(
     elif hr_shift < 0.0:
         score -= 5.0
 
+    # 5. Scenarios E1 & E2: unequal-attempts mirror (rewards true mean_gain ranking)
+    if "E1_unequal_attempts" in plans_by_scenario and "E2_unequal_attempts" in plans_by_scenario:
+        plan_e1 = plans_by_scenario["E1_unequal_attempts"]
+        plan_e2 = plans_by_scenario["E2_unequal_attempts"]
+        bt_shift_e = _weighted_strategy_count(plan_e1, "algorithmic_breakthrough") - _weighted_strategy_count(
+            plan_e2, "algorithmic_breakthrough"
+        )
+        hr_shift_e = _weighted_strategy_count(plan_e2, "hyperparam_refine") - _weighted_strategy_count(
+            plan_e1, "hyperparam_refine"
+        )
+        if bt_shift_e > 0.0:
+            score += 10.0 + min(10.0, 2.0 * bt_shift_e)
+        elif bt_shift_e < 0.0:
+            score -= 10.0
+        if hr_shift_e > 0.0:
+            score += 10.0 + min(10.0, 2.0 * hr_shift_e)
+        elif hr_shift_e < 0.0:
+            score -= 10.0
+
+    # 6. Scenario F: broken track still prioritizes diagnose_and_repair first despite positive other gains
+    if "F_errored_with_gains" in plans_by_scenario:
+        plan_f = plans_by_scenario["F_errored_with_gains"]
+        broken_f = plan_f["l2_posttrain_data_synth"]
+        if broken_f["strategies"] and broken_f["strategies"][0] == "diagnose_and_repair":
+            score += 15.0
+
     return round(score, 6)
 
 
@@ -1051,17 +1224,25 @@ def verify_meta_policy_candidate(
     candidate_source: str,
     current_source: str,
 ) -> tuple[bool, str, str]:
-    """Gate a proposed meta-policy `M_{t+1}` before promotion (MB3).
+    """Gate a proposed meta-policy `M_{t+1}` before promotion (MB3-v2).
 
     Enforces:
       1. Strict AST sandbox check,
-      2. Structural & behavioral non-identity vs `M_t` across all 5 scenarios
+      2. Structural & behavioral non-identity vs `M_t` across all 8 scenarios
          (kills dead-code `_noop = 1` clones),
       3. Multi-scenario isolated `python3 -I` self-test battery verifying schema,
-         bounds (`1..4`), valid strategies & temperatures (`0.0..1.0`), deterministic replay,
-         mandatory `diagnose_and_repair` on broken tracks, anti-starvation (`>= 8` total
+         bounds (`1..4`), valid strategies, deterministic replay,
+         mandatory `diagnose_and_repair` on broken tracks (including first-slot
+         priority in non-tied `F_errored_with_gains`), anti-starvation (`>= 8` total
          candidates on lagging rounds), and weak/broken > saturated budget allocation,
-      4. Utility score `cand_utility >= curr_utility` (and strictly improved utility OR
+      4. Temperature sanity & monotonicity (`E_META_POLICY_BAD_TEMPS`):
+         - every slot temp in `[0.05, 0.85]`,
+         - untried strategies (`attempts == 0`) selected in a plan have `temp >= 0.25`,
+         - saturated tracks (`score >= 105.0`, non-errored) never exceed low-score
+           non-errored track (`score < 40.0`) max temperature in the same scenario,
+      5. Unequal-attempts mirror anti-inversion (`E_META_POLICY_ATTEMPTS_DIV_BUG`):
+         rejects any policy dividing `mean_gain / attempts`,
+      6. Utility score `cand_utility >= curr_utility` (and strictly improved utility OR
          strictly distinct strategy mix without regressing any check).
     """
     audit = audit_meta_policy_source(candidate_source)
@@ -1106,6 +1287,16 @@ def verify_meta_policy_candidate(
             "Broken track (valid=False / non-empty last_error_code) must include 'diagnose_and_repair'",
         )
 
+    plan_f = cand_plans["F_errored_with_gains"]
+    broken_f_strats = plan_f["l2_posttrain_data_synth"]["strategies"]
+    if not broken_f_strats or broken_f_strats[0] != "diagnose_and_repair":
+        return (
+            False,
+            "E_META_POLICY_MISSING_REPAIR",
+            "Broken track in F_errored_with_gains must put 'diagnose_and_repair' first "
+            f"(got {broken_f_strats!r})",
+        )
+
     weak_c = plan_a["l2_optimizer_objective"]["candidates"]
     broken_c = plan_a["l2_posttrain_data_synth"]["candidates"]
     sat_c = plan_a["l3_serving_routing"]["candidates"]
@@ -1133,7 +1324,66 @@ def verify_meta_policy_candidate(
             "Expected lagging kernel track (48.0) to receive >= candidates of saturated serving track (116.0)",
         )
 
-    # Evaluate incumbent M_t across the exact same 5-scenario suite for behavioral diff & utility gate
+    # MB3-v2: Explicit temperature sanity & monotonicity checks across every scenario
+    for sc_name, (sc_summary, _sc_target, _sc_round) in scenarios.items():
+        sc_plan = cand_plans[sc_name]
+        sc_tracks = sc_summary.get("tracks") or {}
+        sc_stats = sc_summary.get("strategy_stats") or {}
+        sat_max_temps: list[float] = []
+        low_max_temps: list[float] = []
+        for t_name in VALID_TRACKS:
+            tp = sc_plan[t_name]
+            t_info = sc_tracks.get(t_name) or {}
+            t_score = float(t_info.get("score", 0.0))
+            t_errored = (not bool(t_info.get("valid", True))) or bool(str(t_info.get("last_error_code") or ""))
+            temps = [float(x) for x in tp["temps"]]
+            strats = list(tp["strategies"])
+            for s_val, temp_val in zip(strats, temps):
+                if not (META_TEMP_MIN <= temp_val <= META_TEMP_MAX):
+                    return (
+                        False,
+                        "E_META_POLICY_BAD_TEMPS",
+                        f"{sc_name}/{t_name}: slot temperature {temp_val} outside [{META_TEMP_MIN}, {META_TEMP_MAX}]",
+                    )
+                s_attempts = int((sc_stats.get(s_val) or {}).get("attempts", 0))
+                if s_attempts == 0 and temp_val < META_UNTRIED_TEMP_MIN:
+                    return (
+                        False,
+                        "E_META_POLICY_BAD_TEMPS",
+                        f"{sc_name}/{t_name}: untried strategy {s_val!r} (attempts=0) has temp {temp_val} < {META_UNTRIED_TEMP_MIN}",
+                    )
+            if not t_errored and temps:
+                if t_score >= 105.0:
+                    sat_max_temps.append(max(temps))
+                elif t_score < 40.0:
+                    low_max_temps.append(max(temps))
+        if sat_max_temps and low_max_temps and max(sat_max_temps) > min(low_max_temps) + IMPROVEMENT_EPS:
+            return (
+                False,
+                "E_META_POLICY_BAD_TEMPS",
+                f"{sc_name}: saturated track max temp ({max(sat_max_temps):.4f}) exceeds "
+                f"low-score track max temp ({min(low_max_temps):.4f})",
+            )
+
+    # MB3-v2: Unequal-attempts mirror anti-inversion check (`mean_gain / attempts` bug killer)
+    plan_e1 = cand_plans["E1_unequal_attempts"]
+    plan_e2 = cand_plans["E2_unequal_attempts"]
+    bt_shift_e = _weighted_strategy_count(plan_e1, "algorithmic_breakthrough") - _weighted_strategy_count(
+        plan_e2, "algorithmic_breakthrough"
+    )
+    hr_shift_e = _weighted_strategy_count(plan_e2, "hyperparam_refine") - _weighted_strategy_count(
+        plan_e1, "hyperparam_refine"
+    )
+    if bt_shift_e < -IMPROVEMENT_EPS or hr_shift_e < -IMPROVEMENT_EPS:
+        return (
+            False,
+            "E_META_POLICY_ATTEMPTS_DIV_BUG",
+            f"Policy inverted strategy preference under unequal attempts "
+            f"(bt_shift_e={bt_shift_e:.2f}, hr_shift_e={hr_shift_e:.2f}); "
+            "do NOT divide mean_gain by attempts",
+        )
+
+    # Evaluate incumbent M_t across the exact same 8-scenario suite for behavioral diff & utility gate
     curr_plans: dict[str, dict[str, dict[str, Any]]] = {}
     for sc_name, (sc_summary, sc_target, sc_round) in scenarios.items():
         ok_cur, cur_plan, _cur_err, _cur_det = run_meta_policy_isolated(
@@ -1467,16 +1717,20 @@ def build_meta_policy_evolution_prompt(
         "that allocates mutation budgets, strategies, and sampling temperatures across 4 FrontierRSI tracks.\n"
         "HARD REQUIREMENTS:\n"
         "1. Define top-level `def select_meta_plan(archive_summary, target_score, round_idx):` returning:\n"
-        "   `{\"track_plans\": {track: {\"candidates\": int(1..4), \"strategies\": list[str], \"temps\": list[float(0.0..1.0)], \"priority\": float}}}`\n"
+        "   `{\"track_plans\": {track: {\"candidates\": int(1..4), \"strategies\": list[str], \"temps\": list[float(0.05..0.85)], \"priority\": float}}}`\n"
         "2. Allowed strategies ONLY: "
         + ", ".join(repr(s) for s in ALLOWED_STRATEGIES)
         + ".\n"
         "3. `len(strategies) == len(temps) == candidates` for every track in `archive_summary[\"tracks\"]`.\n"
         "4. Allocate strictly MORE candidates to weak (`score < 40`) or broken (`valid=False` / non-empty `last_error_code`) "
-        "tracks than to saturated tracks (`score > 110`).\n"
-        "5. Must be 100% deterministic (NO randomness, NO time calls) and strictly AST-safe: "
+        "tracks than to saturated tracks (`score > 110`), and ALWAYS put `\"diagnose_and_repair\"` FIRST (`strategies[0]`) "
+        "on broken tracks even when other strategies have higher `mean_gain`.\n"
+        "5. Temperature bounds: EVERY slot temp MUST be in `[0.05, 0.85]`, untried strategies (`attempts == 0`) MUST have "
+        "`temp >= 0.25`, and saturated tracks (`score >= 105`) MUST NOT have higher max temp than low-score tracks (`score < 40`).\n"
+        "6. `strategy_stats[s][\"mean_gain\"]` is ALREADY `total_gain / attempts` — NEVER divide `mean_gain` by `attempts`!\n"
+        "7. Must be 100% deterministic (NO randomness, NO time calls) and strictly AST-safe: "
         "ONLY `import math` (or no imports), NO `while`, NO `class`, NO `global`, NO attribute writes, NO mutable globals/default args.\n"
-        "6. Must structurally improve upon `M_t` (not a verbatim copy) by exploiting observed `strategy_stats` win-rates / mean gains "
+        "8. Must structurally improve upon `M_t` (not a verbatim copy) by exploiting observed `strategy_stats` win-rates / mean gains "
         "and round progress.\n"
         "Output ONLY a single complete ```python ... ``` block."
     )
@@ -1571,15 +1825,27 @@ def default_llm_caller(
     temperature: float,
     max_tokens: int,
     *,
+    served_model: str | None = None,
     timeout_s: float = DEFAULT_LLM_TIMEOUT_S,
     http_requester: frsb.HttpRequester | None = None,
     _sleep: Callable[[float], None] = time.sleep,
 ) -> str:
-    """Query an OpenAI-compatible Spark vLLM endpoint (`enable_thinking=False`) with 1x transient retry."""
+    """Query an OpenAI-compatible Spark vLLM endpoint (`enable_thinking=False`) with 1x transient retry.
+
+    Prereq #8: Honors explicit `served_model` or `RSI_SERVED_MODEL`; if set and not `"auto"`,
+    verifies fail-closed against `GET {endpoint}/models` (`E_MODEL_NOT_SERVED`) and NEVER
+    silently falls back to `data[0]["id"]`.
+    """
     clean_ep = endpoint.strip().rstrip("/")
     if not clean_ep:
         raise ValueError("E_LLM_ENDPOINT_MISSING: vLLM endpoint URL is empty")
     requester = http_requester or frsb.default_http_requester
+
+    requested_model = (
+        served_model
+        if served_model is not None
+        else os.environ.get("RSI_SERVED_MODEL", "")
+    ).strip()
 
     models_url = f"{clean_ep}/models"
     models_body, err_code, detail = _http_json_with_transient_retry(
@@ -1588,9 +1854,25 @@ def default_llm_caller(
     if err_code or models_body is None:
         raise RuntimeError(f"{err_code or 'E_LLM_PROBE_FAILED'}: {detail}")
     data = models_body.get("data")
-    if not isinstance(data, list) or not data or not isinstance(data[0], dict) or not str(data[0].get("id") or "").strip():
+    if not isinstance(data, list) or not data:
         raise RuntimeError(f"E_LLM_PROTOCOL_ERROR: {models_url} returned missing/invalid model list")
-    model_id = str(data[0]["id"]).strip()
+    served_ids = [
+        str(item.get("id") or "").strip()
+        for item in data
+        if isinstance(item, dict) and str(item.get("id") or "").strip()
+    ]
+    if not served_ids:
+        raise RuntimeError(f"E_LLM_PROTOCOL_ERROR: {models_url} returned missing/invalid model list")
+
+    if requested_model and requested_model.lower() != "auto":
+        if requested_model not in served_ids:
+            raise RuntimeError(
+                f"E_MODEL_NOT_SERVED: requested model {requested_model!r} is not served by {models_url} "
+                f"(available: {served_ids})"
+            )
+        model_id = requested_model
+    else:
+        model_id = served_ids[0]
 
     chat_url = f"{clean_ep}/chat/completions"
     payload = {
@@ -1622,6 +1904,7 @@ def evaluate_track_cpu_smoke(
     *,
     seed: int,
     ws: Path,
+    split: str = "dev",
 ) -> dict[str, Any]:
     """Evaluate a candidate locally in isolated `cpu_smoke` mode using `frontier_rsi_stage`."""
     spec = frc.DEFAULT_L2_L3_TRACK_SPECS[track]
@@ -1636,6 +1919,7 @@ def evaluate_track_cpu_smoke(
             "mode": "cpu_smoke",
             "backend": "cpu_smoke_isolated",
             "seed": int(seed),
+            "split": str(split),
             "valid": False,
             "refused": False,
             "tampered": True,
@@ -1654,7 +1938,10 @@ def evaluate_track_cpu_smoke(
         case frc.ClosedLoopTrack.L2_OPTIMIZER_OBJECTIVE:
             ev = frs._eval_l2_optimizer_objective(source, seed=seed, spec=spec)
         case frc.ClosedLoopTrack.L2_POSTTRAIN_DATA_SYNTH:
-            ev = frs._eval_l2_posttrain_data_synth(source, seed=seed, spec=spec, ws=ws)
+            synth_kwargs: dict[str, Any] = {"seed": seed, "spec": spec, "ws": ws}
+            if _accepts_kwarg(frs._eval_l2_posttrain_data_synth, "split"):
+                synth_kwargs["split"] = split
+            ev = frs._eval_l2_posttrain_data_synth(source, **synth_kwargs)
         case frc.ClosedLoopTrack.L3_SERVING_ROUTING:
             ev = frs._eval_l3_serving_routing(source, seed=seed, spec=spec)
         case frc.ClosedLoopTrack.L3_GPU_NOBLE_KERNELS:
@@ -1680,6 +1967,7 @@ def evaluate_track_cpu_smoke(
         "mode": "cpu_smoke",
         "backend": "cpu_smoke_isolated",
         "seed": int(seed),
+        "split": str(split),
         "valid": valid,
         "refused": refused,
         "tampered": tampered,
@@ -1700,23 +1988,33 @@ def default_track_evaluator(
     mode: str,
     seed: int,
     ws: Path,
+    *,
+    split: str = "dev",
+    served_model: str | None = None,
 ) -> dict[str, Any]:
     """Dispatch candidate evaluation to `spark_gpu` or `cpu_smoke` backend."""
     spec = frc.DEFAULT_L2_L3_TRACK_SPECS[track]
     if mode == "spark_gpu":
+        dispatch_kwargs: dict[str, Any] = {
+            "seed": seed,
+            "arm": "candidate",
+            "generation": "G2",
+            "ws": ws,
+            "control": "none",
+        }
+        if _accepts_kwarg(frsb.dispatch_spark_gpu_track, "split"):
+            dispatch_kwargs["split"] = split
+        if _accepts_kwarg(frsb.dispatch_spark_gpu_track, "served_model"):
+            dispatch_kwargs["served_model"] = served_model
         receipt, _exit_code = frsb.dispatch_spark_gpu_track(
             track,
             source,
             spec,
-            seed=seed,
-            arm="candidate",
-            generation="G2",
-            ws=ws,
-            control="none",
+            **dispatch_kwargs,
         )
         return receipt
     if mode == "cpu_smoke":
-        return evaluate_track_cpu_smoke(track, source, seed=seed, ws=ws)
+        return evaluate_track_cpu_smoke(track, source, seed=seed, ws=ws, split=split)
     raise ValueError(f"Unsupported evaluation mode: {mode!r}")
 
 
@@ -1835,9 +2133,19 @@ def init_meta_campaign(
     *,
     target_score: float = DEFAULT_TARGET_SCORE,
     seed_from: Path | None = None,
+    init_gen: str | None = None,
+    dev_seed: int | None = None,
 ) -> dict[str, Any]:
-    """Initialize workspace, best_candidates, M_0 policy, and MAP-Elites archive."""
+    """Initialize workspace, best_candidates, M_0 policy, and MAP-Elites archive.
+
+    Prereq #3: Defaults `init_gen` to `"G0"` (`frozen_g0`, honoring `RSI_META_INIT_GEN`)
+    and `dev_seed` to `101` (honoring `RSI_META_DEV_SEED`, strictly disjoint from `CERT_SEEDS`).
+    """
     ws = Path(ws).resolve()
+    resolved_init_gen = _resolve_init_gen(init_gen)
+    resolved_dev_seed = _resolve_dev_seed(dev_seed)
+    builtin_key = "frozen_g0" if resolved_init_gen == "G0" else "G2"
+
     (ws / "best_candidates").mkdir(parents=True, exist_ok=True)
     (ws / "meta_policies").mkdir(parents=True, exist_ok=True)
     (ws / "elites").mkdir(parents=True, exist_ok=True)
@@ -1854,8 +2162,8 @@ def init_meta_campaign(
             src = seed_file.read_text(encoding="utf-8")
             origin = f"seed_from:{track}.py"
         else:
-            src = frs._CANDIDATES[track]["G2"].strip() + "\n"
-            origin = f"builtin:{track}:G2"
+            src = frs._CANDIDATES[track][builtin_key].strip() + "\n"
+            origin = f"builtin:{track}:{resolved_init_gen}"
 
         sha = _sha256_text(src)
         rel_best = f"best_candidates/{track}.py"
@@ -1872,6 +2180,7 @@ def init_meta_campaign(
             "origin": origin,
             "evaluated_in_mode": None,
             "last_error_code": "",
+            "last_rejected_error_code": "",
         }
         elites[track] = [
             {
@@ -1895,6 +2204,8 @@ def init_meta_campaign(
     archive = {
         "schema": SCHEMA_ARCHIVE,
         "target_score": round(float(target_score), 6),
+        "init_gen": resolved_init_gen,
+        "dev_seed": resolved_dev_seed,
         "current_round": 0,
         "meta_generation": 0,
         "overall_score": 0.0,
@@ -1909,6 +2220,8 @@ def init_meta_campaign(
         "ok": True,
         "ws": str(ws),
         "target_score": round(float(target_score), 6),
+        "init_gen": resolved_init_gen,
+        "dev_seed": resolved_dev_seed,
         "meta_generation": 0,
         "seeded_tracks": list(VALID_TRACKS),
     }
@@ -2015,7 +2328,9 @@ def propose_and_eval_track(
     mode: str,
     endpoint: str = "",
     peer_endpoint: str = "",
-    seed: int = 42,
+    seed: int | None = None,
+    split: str = "dev",
+    served_model: str | None = None,
     llm_caller: LlmCaller | None = None,
     track_evaluator: TrackEvaluator | None = None,
 ) -> dict[str, Any]:
@@ -2033,8 +2348,21 @@ def propose_and_eval_track(
     if not isinstance(track_plan, dict):
         raise ValueError(f"Round plan {plan_path} missing track plan for {track!r}")
 
+    if seed is None:
+        if "dev_seed" in archive and _is_non_bool_int(archive["dev_seed"]):
+            effective_seed = int(archive["dev_seed"])
+        else:
+            effective_seed = _resolve_dev_seed(None)
+    else:
+        effective_seed = int(seed)
+    if split == "dev" and effective_seed in CERT_SEEDS:
+        raise ValueError(
+            f"E_DEV_CERT_SEED_OVERLAP: dev seed {effective_seed} collides with CERT_SEEDS={CERT_SEEDS}"
+        )
+
     raw_caller = llm_caller or default_llm_caller
     lock_vllm = llm_caller is None and mode == "spark_gpu"
+    caller_accepts_model = served_model is not None and _accepts_kwarg(raw_caller, "served_model")
 
     def caller(
         ep: str,
@@ -2045,9 +2373,23 @@ def propose_and_eval_track(
         # MB2: Acquire spark13_vllm lane lock strictly around each vLLM HTTP call and
         # release immediately before Spark 2 CUDA evaluation so lanes run in parallel without contention.
         with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=lock_vllm):
+            if caller_accepts_model:
+                return raw_caller(ep, msgs, temp, max_toks, served_model=served_model)  # type: ignore[call-arg]
             return raw_caller(ep, msgs, temp, max_toks)
 
-    evaluator = track_evaluator or default_track_evaluator
+    raw_evaluator = track_evaluator or default_track_evaluator
+    eval_accepts_split = _accepts_kwarg(raw_evaluator, "split")
+    eval_accepts_model = _accepts_kwarg(raw_evaluator, "served_model")
+
+    def evaluator(t: str, src: str, m: str, sd: int, eval_ws: Path) -> dict[str, Any]:
+        kw: dict[str, Any] = {}
+        if eval_accepts_split:
+            kw["split"] = split
+        if eval_accepts_model:
+            kw["served_model"] = served_model
+        if kw:
+            return raw_evaluator(t, src, m, sd, eval_ws, **kw)  # type: ignore[call-arg]
+        return raw_evaluator(t, src, m, sd, eval_ws)
 
     incumbent = copy.deepcopy(archive["incumbents"][track])
     inc_path = ws / str(incumbent["source_path"])
@@ -2058,7 +2400,7 @@ def propose_and_eval_track(
     incumbent_baseline_eval: dict[str, Any] | None = None
     baseline_infra_error: dict[str, Any] | None = None
     if incumbent.get("evaluated_in_mode") != mode:
-        base_rcpt = evaluator(track, incumbent_source, mode, int(seed), ws)
+        base_rcpt = evaluator(track, incumbent_source, mode, effective_seed, ws)
         base_err = str(base_rcpt.get("error_code") or "")
         if base_err == "E_SPARK_GPU_BACKEND_UNAVAILABLE":
             return {
@@ -2247,7 +2589,7 @@ def propose_and_eval_track(
             c_telem = dict(cached["telemetry"])
             reused_eval = True
         else:
-            rcpt = evaluator(track, repaired_code, mode, int(seed), ws)
+            rcpt = evaluator(track, repaired_code, mode, effective_seed, ws)
             c_valid = bool(rcpt.get("valid", False))
             c_tampered = bool(rcpt.get("tampered", False))
             c_err = str(rcpt.get("error_code") or "")
@@ -2319,7 +2661,8 @@ def propose_and_eval_track(
         "round": int(round_idx),
         "track": track,
         "mode": mode,
-        "seed": int(seed),
+        "seed": effective_seed,
+        "split": str(split),
         "incumbent_sha256": incumbent_sha,
         "incumbent_score": round(incumbent_score, 6),
         "incumbent_raw_value": round(incumbent_raw, 6),
@@ -2356,12 +2699,15 @@ def update_archive_and_evolve_meta(
     round_idx: int,
     endpoint: str = "",
     skip_meta_llm: bool = False,
+    min_rounds: int | None = None,
+    served_model: str | None = None,
     llm_caller: LlmCaller | None = None,
 ) -> dict[str, Any]:
     """Aggregate round track results, promote winners, update MAP-Elites, and evolve `M_t -> M_{t+1}`."""
     ws = Path(ws).resolve()
     archive = _read_json(_archive_path(ws))
     rdir = _round_dir(ws, round_idx)
+    effective_min_rounds = _resolve_min_rounds(min_rounds)
 
     strategy_stats: dict[str, dict[str, Any]] = {
         s: copy.deepcopy(
@@ -2386,16 +2732,21 @@ def update_archive_and_evolve_meta(
 
         # Persist baseline measurement if incumbent was freshly measured in this mode (MW1: skip E_SPARK_GPU_*)
         base_ev = res.get("incumbent_baseline_eval")
-        if isinstance(base_ev, dict) and not str(base_ev.get("error_code") or "").startswith("E_SPARK_GPU_"):
+        has_fresh_base = (
+            isinstance(base_ev, dict)
+            and not str(base_ev.get("error_code") or "").startswith("E_SPARK_GPU_")
+        )
+        if has_fresh_base:
             inc["evaluated_in_mode"] = str(base_ev.get("mode") or mode)
             inc["calibrated_score"] = round(float(base_ev.get("calibrated_score", 0.0)), 6)
             inc["raw_value"] = round(float(base_ev.get("raw_value", 0.0)), 6)
             inc["telemetry"] = dict(base_ev.get("telemetry") or {})
-            inc["last_error_code"] = str(base_ev.get("error_code") or "")
+            base_is_valid = bool(base_ev.get("valid")) and not bool(base_ev.get("tampered"))
+            inc["last_error_code"] = "" if base_is_valid else str(base_ev.get("error_code") or "")
             # Refresh matching seed elite score
             inc_sha = str(inc.get("source_sha256") or "")
             for el in archive["elites"].get(track) or []:
-                if el.get("source_sha256") == inc_sha and base_ev.get("valid") and not base_ev.get("tampered"):
+                if el.get("source_sha256") == inc_sha and base_is_valid:
                     el["calibrated_score"] = inc["calibrated_score"]
                     el["raw_value"] = inc["raw_value"]
 
@@ -2437,7 +2788,18 @@ def update_archive_and_evolve_meta(
         )
 
         # Strict promotion gate: valid, untampered, and strictly higher calibrated score
+        # Prereq #6: NEVER overwrite a valid incumbent's `last_error_code` with a rejected
+        # child's error code; record rejected child errors strictly in `last_rejected_error_code`.
+        cands = res.get("candidates") or []
+        rejected_errs = [
+            str(c.get("error_code") or "")
+            for c in cands
+            if (not bool(c.get("valid")) or bool(c.get("tampered"))) and str(c.get("error_code") or "")
+        ]
+        last_rej_err = rejected_errs[-1] if rejected_errs else ""
+
         best_cand = res.get("best_candidate")
+        track_promoted = False
         if (
             bool(res.get("improved"))
             and isinstance(best_cand, dict)
@@ -2460,16 +2822,20 @@ def update_archive_and_evolve_meta(
                 inc["origin"] = f"meta_r{int(round_idx)}:{best_cand.get('strategy', 'unknown')}"
                 inc["evaluated_in_mode"] = mode or inc.get("evaluated_in_mode")
                 inc["last_error_code"] = ""
+                inc["last_rejected_error_code"] = last_rej_err
                 promoted_tracks.append(track)
-        else:
-            cands = res.get("candidates") or []
-            if int(res.get("valid_candidates", 0)) == 0 and cands:
-                last_cand_err = str(cands[-1].get("error_code") or "")
-                if last_cand_err:
-                    inc["last_error_code"] = last_cand_err
-            elif int(res.get("valid_candidates", 0)) > 0 and not (
-                isinstance(base_ev, dict) and not base_ev.get("valid")
-            ):
+                track_promoted = True
+
+        if not track_promoted:
+            inc["last_rejected_error_code"] = last_rej_err
+            inc_telem = inc.get("telemetry") or {}
+            if has_fresh_base:
+                inc_is_valid = bool(base_ev.get("valid")) and not bool(base_ev.get("tampered"))
+            elif inc_telem:
+                inc_is_valid = bool(inc_telem.get("valid", True)) and not bool(inc_telem.get("tampered", False))
+            else:
+                inc_is_valid = not bool(inc.get("last_error_code"))
+            if inc_is_valid:
                 inc["last_error_code"] = ""
 
     per_track_scores = {
@@ -2514,8 +2880,18 @@ def update_archive_and_evolve_meta(
         )
         try:
             # MB2: Acquire spark13_vllm lane lock strictly around live meta-policy vLLM call
+            meta_accepts_model = served_model is not None and _accepts_kwarg(caller, "served_model")
             with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=(llm_caller is None and bool(meta_ep))):
-                raw_meta = caller(meta_ep or "mock://meta", meta_msgs, 0.35, DEFAULT_META_LLM_MAX_TOKENS)
+                if meta_accepts_model:
+                    raw_meta = caller(
+                        meta_ep or "mock://meta",
+                        meta_msgs,
+                        0.35,
+                        DEFAULT_META_LLM_MAX_TOKENS,
+                        served_model=served_model,  # type: ignore[call-arg]
+                    )
+                else:
+                    raw_meta = caller(meta_ep or "mock://meta", meta_msgs, 0.35, DEFAULT_META_LLM_MAX_TOKENS)
             proposed_policy = extract_python_code(raw_meta, required_fn="select_meta_plan")
             ok_meta, rej_code, rej_detail = verify_meta_policy_candidate(
                 proposed_policy, current_policy_src
@@ -2544,12 +2920,16 @@ def update_archive_and_evolve_meta(
     archive.setdefault("round_history", []).append(round_entry)
     _write_json(_archive_path(ws), archive)
 
-    reached_target = overall_score >= target_score - IMPROVEMENT_EPS
+    reached_target = (
+        overall_score >= target_score - IMPROVEMENT_EPS
+        and int(round_idx) >= effective_min_rounds
+    )
     best_candidate_dir = str((ws / "best_candidates").resolve())
 
     summary_doc = {
         "schema": SCHEMA_ROUND_SUMMARY,
         "round": int(round_idx),
+        "min_rounds": effective_min_rounds,
         "overall_score": overall_score,
         "target_score": round(target_score, 6),
         "reached_target": reached_target,
@@ -2567,6 +2947,7 @@ def update_archive_and_evolve_meta(
 
     return {
         "round": int(round_idx),
+        "min_rounds": effective_min_rounds,
         "overall_score": overall_score,
         "target_score": round(target_score, 6),
         "reached_target": reached_target,
@@ -2588,6 +2969,8 @@ def _cmd_init_meta_campaign(args: argparse.Namespace) -> int:
         Path(args.ws),
         target_score=float(args.target_score),
         seed_from=Path(args.seed_from) if args.seed_from else None,
+        init_gen=args.init_gen,
+        dev_seed=args.dev_seed,
     )
     print(json.dumps(out, sort_keys=True))
     return 0
@@ -2607,7 +2990,8 @@ def _cmd_propose_and_eval_track(args: argparse.Namespace) -> int:
         mode=str(args.mode),
         endpoint=str(args.endpoint or ""),
         peer_endpoint=str(args.peer_endpoint or ""),
-        seed=int(args.seed),
+        seed=args.seed,
+        served_model=args.model,
     )
     print(json.dumps(out, sort_keys=True))
     return 0 if out.get("ok") else 2
@@ -2619,6 +3003,8 @@ def _cmd_update_archive_and_evolve_meta(args: argparse.Namespace) -> int:
         round_idx=int(args.round),
         endpoint=str(args.endpoint or ""),
         skip_meta_llm=bool(args.skip_meta_llm),
+        min_rounds=args.min_rounds,
+        served_model=args.model,
     )
     print(json.dumps(out, sort_keys=True))
     return 0
@@ -2647,6 +3033,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional directory containing seed <track>.py files.",
     )
+    p_init.add_argument(
+        "--init-gen",
+        choices=VALID_INIT_GENS,
+        default=None,
+        help="Starting fixture generation: G0 (frozen_g0, default) or G2 (honors $RSI_META_INIT_GEN).",
+    )
+    p_init.add_argument(
+        "--dev-seed",
+        type=int,
+        default=None,
+        help="DEV evolution seed strictly disjoint from CERT_SEEDS (default: $RSI_META_DEV_SEED or 101).",
+    )
     p_init.set_defaults(func=_cmd_init_meta_campaign)
 
     p_plan = sub.add_parser(
@@ -2667,7 +3065,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_prop.add_argument("--mode", required=True, choices=VALID_MODES, help="Evaluation backend mode.")
     p_prop.add_argument("--endpoint", default="", help="Primary vLLM OpenAI endpoint URL (Spark 1).")
     p_prop.add_argument("--peer-endpoint", default="", help="Peer vLLM OpenAI endpoint URL (Spark 3).")
-    p_prop.add_argument("--seed", type=int, default=42, help="Deterministic evaluation seed.")
+    p_prop.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Deterministic DEV evaluation seed (default: archive dev_seed or 101).",
+    )
+    p_prop.add_argument(
+        "--model",
+        default=None,
+        help="Explicit served vLLM/LoRA model ID (fail-closed; honors $RSI_SERVED_MODEL).",
+    )
     p_prop.set_defaults(func=_cmd_propose_and_eval_track)
 
     p_upd = sub.add_parser(
@@ -2681,6 +3089,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-meta-llm",
         action="store_true",
         help="Skip LLM proposal for M_{t+1} (archive update only).",
+    )
+    p_upd.add_argument(
+        "--min-rounds",
+        type=int,
+        default=None,
+        help="Minimum evolution round before reached_target can be true (default: $RSI_META_MIN_ROUNDS or 2).",
+    )
+    p_upd.add_argument(
+        "--model",
+        default=None,
+        help="Explicit served vLLM/LoRA model ID (fail-closed; honors $RSI_SERVED_MODEL).",
     )
     p_upd.set_defaults(func=_cmd_update_archive_and_evolve_meta)
 

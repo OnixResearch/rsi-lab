@@ -53,6 +53,14 @@ SPARK_GPU_ENV_VARS = (
     "RSI_VLLM_IMAGE",
     "RSI_NOBLE_NSSA_BIN",
     "RSI_FRONTIER_GPU_TIMEOUT_SECS",
+    "RSI_SERVED_MODEL",
+    "RSI_EXTERNAL_CUSTODY",
+    "RSI_META_INIT_GEN",
+    "RSI_META_MIN_ROUNDS",
+    "RSI_META_DEV_SEED",
+    "RSI_FRONTIER_CERT_SEED",
+    "RSI_SERVING_REPLICATES",
+    "RSI_SERVED_STRICT_RESET",
 )
 
 EXPECTED_NODE_LABELS = [
@@ -320,6 +328,8 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
         self.assertIn("--decision ADVANCE", cfg_by_id[11]["command"])
         self.assertIn("record-generation-decision", cfg_by_id[12]["command"])
         self.assertIn("--decision HOLD", cfg_by_id[12]["command"])
+        self.assertIn("RSI_EXTERNAL_CUSTODY", cfg_by_id[14]["command"])
+        self.assertIn("external_managed", cfg_by_id[14]["command"])
 
     def test_sim_all_branches_and_fail_at_custody(self) -> None:
         lattice_bin = self._require_lattice()
@@ -503,6 +513,34 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
 
             custody = json.loads((ws_dir / "custody_restore_receipt.json").read_text(encoding="utf-8"))
             self.assertTrue(custody["sealed_intact"], msg=str(custody))
+            self.assertEqual(custody["fleet_custody"], "local_managed", msg=str(custody))
+
+    def test_e2e_lattice_run_external_custody_and_cert_seed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="lattice-frontier-e2e-ext-") as td:
+            ws_dir = Path(td) / "ws"
+            summary = self._run_frontier_dag(
+                ws_dir,
+                {
+                    "RSI_FRONTIER_L2L3": "1",
+                    "RSI_FRONTIER_MODE": "cpu_smoke",
+                    "RSI_FRONTIER_GEN": "G1",
+                    "RSI_FRONTIER_CONTROL": "positive",
+                    "RSI_EXTERNAL_CUSTODY": "1",
+                    "RSI_FRONTIER_CERT_SEED": "9002",
+                },
+            )
+            self.assertEqual(summary["status"], "succeeded", msg=str(summary))
+            self.assertEqual(summary["failures"], 0, msg=str(summary))
+
+            custody = json.loads((ws_dir / "custody_restore_receipt.json").read_text(encoding="utf-8"))
+            self.assertTrue(custody["sealed_intact"], msg=str(custody))
+            self.assertEqual(custody["checked_files"], 5, msg=str(custody))
+            self.assertEqual(custody["fleet_custody"], "external_managed", msg=str(custody))
+
+            track_rcpt = json.loads(
+                (ws_dir / "tracks" / "l2_optimizer_objective_G1_candidate.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(track_rcpt["seed"], 9002, msg=str(track_rcpt))
 
     def test_e2e_lattice_run_disabled_flag_routes_preflight_fail(self) -> None:
         with tempfile.TemporaryDirectory(prefix="lattice-frontier-e2e-disabled-") as td:
@@ -552,6 +590,7 @@ class TestFrontierRsiWorkflows(unittest.TestCase):
 
             custody = json.loads((ws_dir / "custody_restore_receipt.json").read_text(encoding="utf-8"))
             self.assertTrue(custody["sealed_intact"], msg=str(custody))
+            self.assertEqual(custody["fleet_custody"], "local_managed", msg=str(custody))
 
     def test_campaign_dag_lint_sim_topology_and_frontier_wiring(self) -> None:
         lattice_bin = self._require_lattice()
