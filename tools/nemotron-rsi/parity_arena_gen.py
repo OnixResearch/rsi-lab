@@ -2340,8 +2340,8 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
                 for k in (
                     "constexpr", "program_id", "arange", "load", "store", "zeros", "full",
                     "dot", "exp", "exp2", "log", "sqrt", "rsqrt", "max", "maximum", "min", "minimum",
-                    "sum", "where", "abs", "sin", "cos", "sigmoid", "trans", "cdiv", "float32", "float16",
-                    "bfloat16", "int32", "int64", "uint32", "bool",
+                    "sum", "where", "abs", "sin", "cos", "sigmoid", "trans", "cdiv", "cast",
+                    "float32", "float16", "bfloat16", "int32", "int64", "uint32", "bool",
                 )
                 if hasattr(tl, k)
             }}
@@ -2371,7 +2371,10 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
                     def __call__(self, *args, **kwargs):
                         return _wrapped(*args, **kwargs)
                 return _JitProxy()
-            safe_triton_mod = _make_frozen_proxy({{"jit": _safe_triton_jit, "cdiv": triton.cdiv, "language": safe_tl}})
+            _triton_entries = {{"jit": _safe_triton_jit, "cdiv": triton.cdiv, "language": safe_tl}}
+            if hasattr(triton, "next_power_of_2"):
+                _triton_entries["next_power_of_2"] = triton.next_power_of_2
+            safe_triton_mod = _make_frozen_proxy(_triton_entries)
         except Exception:
             def _safe_triton_jit(fn):
                 return fn
@@ -2387,8 +2390,8 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
                 "matmul", "bmm", "mm", "einsum", "softmax", "sigmoid", "tanh", "exp", "log",
                 "sqrt", "rsqrt", "sin", "cos", "sum", "mean", "amax", "max", "min", "clamp",
                 "zeros", "ones", "full", "empty", "empty_like", "zeros_like", "arange", "triu",
-                "tril", "cat", "stack", "where", "Tensor", "bool", "float32", "float16", "bfloat16",
-                "int32", "int64",
+                "tril", "cat", "stack", "where", "Tensor", "tensor", "as_tensor", "is_tensor",
+                "no_grad", "bool", "float32", "float16", "bfloat16", "int32", "int64",
             )
             if hasattr(torch, k)
         }})
@@ -2403,17 +2406,18 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
             if name == "triton":
                 return safe_triton_mod
             if name == "triton.language":
-                return safe_tl
+                return safe_tl if fromlist else safe_triton_mod
             raise ImportError(f"E_FORBIDDEN_IMPORT: {{name!r}}")
 
         safe_builtins = {{
             "__import__": _restricted_import,
-            "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict,
+            "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict, "divmod": divmod,
             "enumerate": enumerate, "float": float, "int": int, "isinstance": isinstance,
             "len": len, "list": list, "map": map, "max": max, "min": min,
-            "pow": pow, "range": range, "reversed": reversed, "round": round,
+            "pow": pow, "range": range, "reversed": reversed, "round": round, "slice": slice,
             "set": set, "sorted": sorted, "str": str, "sum": sum, "tuple": tuple, "zip": zip,
             "ValueError": ValueError, "TypeError": TypeError, "IndexError": IndexError,
+            "RuntimeError": RuntimeError, "AssertionError": AssertionError,
         }}
 
         cand_dir = tempfile.mkdtemp(prefix="arena_spark2_cand_")
