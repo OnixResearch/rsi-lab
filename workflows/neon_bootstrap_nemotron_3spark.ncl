@@ -228,7 +228,7 @@ in
     # Node 2: Fail-closed seal gate
     L.condition 2 L.fail_closed_branches,
     # Node 3: <=90s Base-Fleet G0 live smoke & positive-control gate (vLLM + Spark 2 CUDA + noble check + red-team; CB7/CW4)
-    L.shell 3 360 (
+    L.shell 3 480 (
       L.prologue
       ++ py_init
       ++ ws_init

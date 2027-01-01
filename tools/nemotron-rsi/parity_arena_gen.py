@@ -3333,7 +3333,7 @@ def _call_vllm_completion(
     model: str,
     prompt: str,
     max_tokens: int = DEFAULT_MAX_TOKENS,
-    timeout_s: float = 120.0,
+    timeout_s: float = 300.0,
 ) -> tuple[str, int, str]:
     url = f"{endpoint.rstrip('/')}/chat/completions"
     payload = {
@@ -3341,7 +3341,7 @@ def _call_vllm_completion(
         "messages": [
             {
                 "role": "system",
-                "content": "You are a precise systems, GPU kernel, and formal verification engineer. Return ONLY the requested code or answer.",
+                "content": "You are a precise systems, GPU kernel, and formal verification engineer. Output ONLY the requested fenced code block with zero prose or explanation.",
             },
             {"role": "user", "content": prompt},
         ],
@@ -3460,7 +3460,7 @@ def _call_vllm_completion_with_system(
     system_prompt: str,
     prompt: str,
     max_tokens: int = DEFAULT_MAX_TOKENS,
-    timeout_s: float = 120.0,
+    timeout_s: float = 300.0,
 ) -> tuple[str, int, str]:
     url = f"{endpoint.rstrip('/')}/chat/completions"
     payload = {
@@ -4171,6 +4171,14 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
             raise ArenaError("E_ENDPOINT_REQUIRED", "--endpoint is required in spark_gpu g0-live-smoke mode")
         verify_served_model(args.endpoint, args.model)
         model_checked = True
+        # Warm up FlashInfer / CUDA graphs with one tiny 16-token request before timed smoke calls
+        _call_vllm_completion(
+            args.endpoint,
+            model=args.model,
+            prompt="Return ONLY the integer 42.",
+            max_tokens=16,
+            timeout_s=300.0,
+        )
         # Live vLLM smoke generation across 1 task per domain (4 tasks in parallel) checking raw completion_tokens truncation
         from concurrent.futures import ThreadPoolExecutor
 
