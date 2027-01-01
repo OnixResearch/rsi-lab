@@ -488,11 +488,11 @@ def test_regime_separation_and_single_load_manifest(tmp_path: Path) -> None:
     assert "weight_surgery_mode" not in manifest
     assert len(manifest["jobs"]) == 2
     assert manifest["jobs"][0]["adapter_name"] == "B1"
-    assert manifest["jobs"][0]["max_steps"] == 108
+    assert manifest["jobs"][0]["max_steps"] == 68
     assert manifest["jobs"][0]["replay_every_n_steps"] == 2
     assert manifest["jobs"][0]["placebo_shuffled"] is False
     assert manifest["jobs"][1]["adapter_name"] == "placebo_B1"
-    assert manifest["jobs"][1]["max_steps"] == 108
+    assert manifest["jobs"][1]["max_steps"] == 68
     assert manifest["jobs"][1]["replay_every_n_steps"] == 2
     assert manifest["jobs"][1]["placebo_shuffled"] is True
     assert manifest["jobs"][1]["promotable"] is False
@@ -1056,11 +1056,11 @@ def test_wave1b_custom_arm_names_and_wave_tag_isolation(tmp_path: Path) -> None:
     )
     assert m["jobs"][0]["adapter_name"] == "B1b"
     assert m["jobs"][0]["out_adapter_dir"] == "/workspace/nemotron-rsi-work/neon_bootstrap/wave_1b/adapters/B1b"
-    assert m["jobs"][0]["max_steps"] == 108
+    assert m["jobs"][0]["max_steps"] == 68
     assert m["jobs"][0]["replay_every_n_steps"] == 2
     assert m["jobs"][1]["adapter_name"] == "placebo_B1b"
     assert m["jobs"][1]["out_adapter_dir"] == "/workspace/nemotron-rsi-work/neon_bootstrap/wave_1b/adapters/placebo_B1b"
-    assert m["jobs"][1]["max_steps"] == 108
+    assert m["jobs"][1]["max_steps"] == 68
     assert m["jobs"][1]["replay_every_n_steps"] == 2
 
     ncl_src = WORKFLOW_NCL.read_text(encoding="utf-8")
@@ -1068,8 +1068,9 @@ def test_wave1b_custom_arm_names_and_wave_tag_isolation(tmp_path: Path) -> None:
         'WAVE_TAG=\\"${RSI_WAVE_TAG:-wave_$WAVE}\\"',
         "REUSED_VERIFIED_B0_BLEND",
         '--candidate-arm \\"$CAND_ARM\\" --placebo-arm \\"$PLACEBO_ARM\\"',
-        '--max-steps \\"${RSI_MAX_STEPS:-108}\\"',
+        '--max-steps \\"${RSI_MAX_STEPS:-68}\\"',
         '--replay-every-n-steps \\"${RSI_REPLAY_EVERY_N_STEPS:-2}\\"',
+        "--name nemotron-trainer-daemon",
         "L.shell 6 6000",
         "ServerAliveInterval=30",
         "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",

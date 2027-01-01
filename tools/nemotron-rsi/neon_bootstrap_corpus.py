@@ -602,7 +602,7 @@ def build_single_load_trainer_manifest(
     remote_work_dir: str = "",
     candidate_arm: str = "",
     placebo_arm: str = "",
-    max_steps: int = 108,
+    max_steps: int = 68,
     replay_every_n_steps: int = 2,
     seed: int = 20270101,
 ) -> dict[str, Any]:
@@ -610,8 +610,8 @@ def build_single_load_trainer_manifest(
 
     Uses `MODEL_ARCH_NEMOTRON` (`"nemotron_moe_surgical"`), explicit `use_chat_template=True` +
     serving-aligned `system_prompt`, emits only keys consumed by `routed_skill_trainer.py`,
-    honors custom `candidate_arm`/`placebo_arm` names (WB2), budgets `108` steps with
-    `replay_every_n_steps=2` (WB1: 100% DEV_W1 coverage inside `<= 7,200s` DEV GPU cap),
+    honors custom `candidate_arm`/`placebo_arm` names (WB2), budgets `68` steps with
+    `replay_every_n_steps=2` (`~5,000s` empirical single-load runtime inside `<= 7,200s` DEV GPU cap),
     and rewrites paths to `remote_work_dir` when set (CB1/CB2/CW1).
     """
     import parity_arena_gen as pag
@@ -1009,7 +1009,7 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--mode", choices=["cpu_smoke", "spark_gpu"], default="cpu_smoke")
     vc.add_argument("--teacher-calls", type=int, default=0)
     vc.add_argument("--max-tokens", type=int, default=2560)
-    vc.add_argument("--max-steps", type=int, default=108)
+    vc.add_argument("--max-steps", type=int, default=68)
     vc.add_argument("--replay-every-n-steps", type=int, default=2)
     vc.set_defaults(func=cmd_verify_dev_corpus)
 
