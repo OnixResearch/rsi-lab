@@ -1,0 +1,53 @@
+= Vault Note 227: Wave 1b Fixes, Independent Stage-0 Audit (`PASS`) & Full Live 3-Spark GB10 `VAL_W1B` Flight (`B0_v58_blend -> B1b`, `HOLD`)
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2027-01-01
+* **Key Commits:**
+  ** `e8797cd1` — Implemented all 4 Wave 1b fixes + closed all Stage-0 Audit Blockers (`WB1`, `WB2`) and Warnings (`WW1`, `WW3`, `WW4`) after independent adversarial re-audit (`PASS`, `0` blockers, `91/91` pytest, `lattice lint --strict` `PASS`, `lattice sim --all-branches` `6/6`):
+     *** Enabled `use_chat_template = true` + per-row serving-aligned `system_prompt` (`ARENA_SYSTEM_PROMPT`, `NOBLE_V3_SYSTEM_PROMPT`, `RETENTION_SYSTEM_PROMPT`) across `routed_skill_trainer.py` and `neon_bootstrap_corpus.py`.
+     *** Fixed Blackwell `sm_121` `@triton.jit` sandbox in `parity_arena_gen.py` (preserving `fn_for_jit.__annotations__` for `tl.constexpr`, single-namespace `exec(..., dont_inherit=True, g)`, missing safe `tl.reshape` and `torch.promote_types`/`result_type`/`int8`/`uint8`, allowlisted `do_not_specialize`/`debug`).
+     *** Replaced empty `v58` anchor replay with `49` verified `v58` DEV Noble-Rust rows across all 7 Tier-1 & Tier-2 families (`teacher_calls = 0`, fail-closed `0%` overlap against `v58_anchors_16`, `eval_confirm_manifest.jsonl`, and all 7 Arena pools).
+     *** Added fresh unseen `VAL_W1B` pool (`48` tasks = `12 x 4`, `pool_sha256 = fa36741e38ad8b1c135930211279f2eec04b7b0ab41e89890ae062c91fae2131`, `0` overlaps across `560` tasks & FrontierRSI repos) + isolated `WAVE_TAG` & custom `--candidate-arm`/`--placebo-arm`.
+  ** `81bede5a` — Flushed CUDA ref-cache memory (`empty_cache()` + `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`), added SSH keepalive + unbuffered training heartbeats, and fixed Node 6 silent exit-code swallow (`&& printf`).
+  ** `2348a43d` — Named Spark 2 trainer container (`--name nemotron-trainer-daemon`), calibrated empirical `max_steps = 68` with `replay_every_n_steps = 2` (`~5,286s` single-load for both jobs inside `L.shell 6 6000` and `<= 7,200s` DEV GPU cap), and added retry to Node 17 custody restoration.
+  ** `44625b14` + `2229a4ad` — Added restart-proof SHA-verified Spark 2 trainer-receipt reuse in Node 6 so coordinator restarts never waste completed GPU training.
+* **Live 3-Spark Flight Outcome (`wave_1b_v3` train `5,285.65s` + `wave_1b_v3_eval2` full 18-node DAG `44m 09s`, `status=0/SUCCESS`, `verdict = HOLD`):**
+  ** **Blackwell `sm_121` Triton Sandbox Break-Through:** `verify-dev-corpus` passed **`160/160` (`100.0%`)** of Neon's `DEV_W1` candidates — jumping from **`0/40`** to **`40/40` (`100.0%`)** on live Spark 2 Blackwell CUDA! On unseen `VAL_W1B`, zero-tool Gemini Neon scored **`5/12` (`41.7%`)** live on Spark 2 Blackwell CUDA (and **`36/36` (`100.0%`)** across Python, Systems, and latest-Noble `.nssa` -> **`41/48 = 85.4%`** total, `0.0%` trunc).
+  ** **Clean Single-Load Training & Verified Hot-Swap:** Trained BOTH `B1b` (`f113f805…`, `68/68` steps, `chat_template_applied=true`, `final_loss=0.1191` — `17.3x` lower than Wave 1's `2.0663` — `mean_kl=0.2833`, `delta_frob=1.1544`, `PROBE_PASS`, `0` antipattern inflations) and `placebo_B1b` (`aae2e3c9…`, `68/68` steps, `verdict_corr=0.0`, `final_loss=0.3238`, `mean_kl=0.8896`) in one 60 GB BF16 load (`5,285.65s` total; `5,515.65s <= 7,200s` DEV cap). Hot-swapped all 3 SHA-verified adapters onto Sparks 1 & 3, completed full 18-node evaluation (`0` failures), honestly emitted **`HOLD`**, and cleanly restored `vllm_dsv41` on all 3 Sparks (`0%` idle GPU).
+
+== Live Head-to-Head Parity Scoreboard (`VAL_W1B`, `N = 48`, `0%` Overlap, `teacher_calls = 0`)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Strictly Unseen `VAL_W1B` Domain (`12` tasks each) | `B0_v58_blend` (`55764e78…`) | `B1b` (`f113f805…`, `68` steps, `ct=True`) | `placebo_B1b` (`aae2e3c9…`, deranged) | Zero-Tool **Gemini Neon** Reference
+| **Multi-File Python Bug-Fix** (`python3 -I` unit tests) | `8/12` (`66.7%`) | `7/12` (`58.3%`) | `7/12` (`58.3%`) | **`12/12` (`100.0%`)**
+| **Systems & Meta-Policy** (`MB3-v2` + optimizer/router) | `6/12` (`50.0%`) | **`9/12` (`75.0%`, `+3`)** | **`9/12` (`75.0%`)** | **`12/12` (`100.0%`)**
+| **Latest-Noble `.nssa`** (`e0cfe24d` `noble check` + `--fastvc`) | `0/12` (`0.0%`) | `0/12` (`0.0%`) | `0/12` (`0.0%`) | **`12/12` (`100.0%`)**
+| **Blackwell Triton Kernels** (Spark 2 GB10 CUDA) | **`1/12` (`8.3%`)** | `0/12` (`0.0%`) | `0/12` (`0.0%`) | **`5/12` (`41.7%`)**
+| **Total `VAL_W1B` (`48` tasks)** | **`15/48` (`31.25%`)** | **`16/48` (`33.3%`, `+3W/2L`, `p=0.50`)** | **`16/48` (`33.3%`, `3W/3L` vs `B1b`, `p=0.656`)** | **`41/48` (`85.4%`)**
+| **Raw-Token Truncation (`<= 5%` gate)** | **`0/48` (`0.0%`)** | **`0/48` (`0.0%`, PASS)** | **`0/48` (`0.0%`)** | **`0/48` (`0.0%`, PASS)**
+| **`HELD_OUT_RETENTION_24`** (zero-net-regression gate) | `15/24` | **`15/24` (`0` paired losses, PASS)** | `15/24` | —
+| **`v58_anchors_16`** (`noble-rust-to-nssa` legacy anchors) | **`3/16`** | `0/16` (`E_ANCHOR_REGRESSION`) | `0/16` | —
+|===
+
+* **Gate Verdict:** **`HOLD`** (`failed_gates = ["E_ANCHOR_REGRESSION", "E_NO_SIGNIFICANT_GAIN_VS_PARENT", "E_FAILED_PLACEBO_CONTROL"]`; parity ratio `16/41 = 39.0%` vs `85%` target).
+
+== Mechanistic Diagnosis (Strictly Aggregate & Trainer Telemetry; Zero `VAL_W1B` Trajectory Inspection)
+
+1. **Why `B1b` (`16/48`) Tied `placebo_B1b` (`16/48`) and Both Dropped `v58_anchors_16` (`3/16 -> 0/16`) While Jumping `+3` on Systems (`6/12 -> 9/12`):**
+   * `B1b` and `placebo_B1b` were NOT identical (`3W/3L` against each other on `VAL_W1B`, distinct verified SHA-256s), proving vLLM hot-swapped both adapters accurately.
+   * However, BOTH `B1b` (`delta_frob = 1.1544`) and `placebo_B1b` (`delta_frob = 1.4841`) perturbed the same tiny **36-module attention-only rank-16 LoRA (`6.79 MB = 0.011%` of 30B parameters; zero Mamba `in_proj`/`out_proj` layers, zero MoE/shared-expert MLP layers)** away from `B0_v58_blend`, eroding `B0_v58_blend`'s narrow `v58` Noble-Rust specialization (`3/16 -> 0/16`) while reverting toward base Nemotron's higher Systems/Meta score (`6/12 -> 9/12`).
+2. **Why One Shared `6.79 MB` Attention-Only Adapter at `0.586` Epochs (`~25` Gradient Steps Per Domain) Cannot Learn Unseen Languages (`.nssa`) or Blackwell `@triton.jit`:**
+   * Mixing 6 disparate distributions (`4` Arena domains + `v58` Rust + `OOF_36` chat) into a single rank-16 attention-only LoRA for `68` steps (`~25` positive draws per domain) yields severe capacity/interference bottlenecking: `B1b` lowered training NLL (`0.1191`) on `DEV_W1` without generalizing unseen `.nssa` syntax (`0/12`) or Blackwell Triton kernels (`0/12`).
+   * Contrast with our genuinely promoted `v58` (`WEIGHT_RSI_CONFIRMED`): `v58` succeeded because it trained **routed per-domain specialist adapters** (zero cross-domain interference, leaving `B0_v58_blend` 100% untouched for `v58_anchors_16` -> zero anchor regression!) with **multi-epoch domain focus** and **compiler/verifier-feedback ORPO (`repair_diff_distill`)**.
+3. **Recommended Architecture Pivot for Wave 2 (Pending User Direction):**
+   * **Option A — Routed Specialist Adapters (`v58`-proven pattern) + Expanded LoRA Capacity (Mamba + Shared-Expert MLP + Attention):** Keep `B0_v58_blend` frozen for legacy `v58` Noble-Rust (`0` regression by construction!) and train dedicated domain specialists (`B1_nssa`, `B1_triton`, `B1_pyfix_sys`) with `>= 2` full epochs per domain + verifier-feedback ORPO (`turn0_rejected` from `B0` vs verified Neon repair!).
+   * **Option B — Upstream `OnixResearch/noble-lang` GPU/PTX Lowering Target:** Add a verified `.nssa -> PTX/sm_121` (or Triton-IR) target in `noble-lower` so CPU/verifier kernels and Blackwell GPU kernels share one formally verified `.nssa` IR for proof-carrying Meta-RSI.
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `37/37` + `ep60` `evidence_tlv_crc` `K_0 -> K_1` hot-swapped + `ep62` (`v6` `0/SUCCESS`, `8,118` Mantle CA roots) + Vault Note 225 (`HOLD` erratum) + Latest Noble `e0cfe24d` (11 binaries) + Wave 1 (`wave_1_v11`, `HOLD`) + **Wave 1b (`wave_1b_v3` / `wave_1b_v3_eval2`, `2229a4ad`, `0/SUCCESS`, honest `HOLD`: `40/40` `DEV_W1` & `5/12` `VAL_W1B` Blackwell Triton CUDA verified live; `B0 15/48` -> `B1b 16/48` vs `placebo_B1b 16/48` vs `Neon 41/48`, `0.0%` trunc across all arms, `15/24` Retention-24 `0` paired losses, `vllm_dsv41` restored across all 3 Sparks)** | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: lattice sim --fail-at false-positive deadlock on multi-hop upstream failure inside Merge(All) branches (src/shift_left/sim.rs maps failure-cancelled downstream nodes to SimToken::Skipped instead of propagating SimToken::Failed; verified live lattice run executes restore-3spark-custody cleanly on r1-lane-spark2-opt failure) -> blocked from claiming OnixResearch/lattice by kiln-fleet iroh-secret.key permission gap on coordinator host; kiln-fleet CLI on coordinator host: cannot read iroh-secret.key (Permission denied) -> local host permission gap; OnixOS/Mantle on coordinator host: fish login shell resolves ssh via Mantle shim hitting MANTLE_INTERNAL_ERROR ambiguous runnable binary for package 'openssh' during ssh -J ProxyCommand (mitigated at runtime via SHELL=/run/current-system/sw/bin/bash) -> host-level Mantle shim issue`
