@@ -1,0 +1,55 @@
+= Vault Note 222: `meta_epoch_059–061` (`v6`), Autonomous `evidence_tlv_crc` `K_0 → K_1` Kernel Evolution & First Live 3-Spark GB10 FrontierRSI L2/L3 Flights (`496207fa`..`b38c3bbd`)
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2026-12-31 / 2027-01-01
+* **Key Commits:**
+  ** `496207fa` — `100× RSI + Meta-RSI v6.0.1` (6 blind-spot eliminations `F1–F6` + KL-guarded `scale_1.25` + unadmitted-slot fallback + `reversed` builtin + `>= 50%` `M_3`-solved gating reserve).
+  ** `3a7d56f4` — Clean-room `MIT OR Apache-2.0` FrontierRSI-aligned Closed-Loop L2/L3 stack (`frontier_rsi_core.py`, `frontier_rsi_stage.py`, `frontier_rsi_l2_l3_3spark.ncl`, `docs/prereg/frontier-rsi-l2-l3-closed-loop-v1.md`), Stage-0 Adversarial Review `PASS` (`B1–B13` & `W1–W11` closed).
+  ** `9fcadbcd` — Real 3-Spark DGX GB10 `spark_gpu` backends (`frontier_rsi_spark_backends.py`) + default-off `RSI_FRONTIER_L2L3=1` integration into `open_ended_meta_rsi_campaign.ncl` & `onix-stack-sync-and-audit.ncl`, Stage-0 Adversarial Review `PASS` (`SB1–SB6` & `SW1–SW5` closed, `119/119` tests).
+  ** `1cbc9a0b`, `fce5751a`, `5f5bf804`, `b38c3bbd` — Live-hardware fixes discovered on the 3-Spark fleet: `v6` Node 11 multi-slot timeout `3600s → 6600s`, standalone FrontierRSI vLLM boot window `540s → 900s`, Spark 2 `docker run -i` stdin flag, `<think>` stripping + `max_tokens=1024` + `enable_thinking=False` for Nemotron-30B-A3B, and pre-timer dual-Spark replica warmup + 8-worker concurrency.
+* **Fleet Custody:** All 3 DGX Spark GB10 hosts cleanly restored to `vllm_dsv41` (`0%` GPU, `fleet_custody = "restored"`), `5/5` FrontierRSI governance files verified intact (`sealed_intact = true`, `0` violations).
+
+== Breakthrough 1: Autonomous Formally Verified Infrastructure Kernel Self-Evolution (`ep60`: `evidence_tlv_crc` `K_0 → K_1`)
+
+In `meta_epoch_060`, enabling `F5` (live lowered `.nssa` IR injection into 5-turn parallel Noble kernel evolution) produced our first autonomous hot-swapped improvement of the `evidence_tlv_crc` infrastructure kernel:
+
+* **Evolution Trajectory:** Turn 1 compiled cleanly and matched all `16/16` behavioral tests (`RetainEquivalent`), received its exact lowered `.nssa` IR comparison, and Turn 2 compacted the kernel to **`nssa_stmt_count = 74`, `nssa_branch_count = 6`, `regalloc_text_len = 470`, `static_stack_bound_bytes = 96`** in **`73.6s`** total!
+* **Verification & Custody:** Formally certified under Lean 4.35 + Nanoda + Noble SSA + `16/16` behavioral checks (`status = "evolved_and_hotswapped"`, `generation = 1`, `elf_blob_blake3 = 7ffec5ad522f2e35…`, `nssa_blob_blake3 = 6a201f1a2e41b7d5…`, `rs_blob_blake3 = 5f5f5c8152adf378…`, committed into `meta_kernel_slots_blake3 = 2d32f0fb8853dabf…`).
+
+== `meta_epoch_059 → meta_epoch_061` (`100× RSI + Meta-RSI v6`) Live Hardware Audit
+
+[cols="1,1,1,1,1",options="header"]
+|===
+| Epoch | DEV Search & F1 Eval Allocation | Spark-2 Training (`F3` + KL Law) | Meta-RSI (`F4`) & Kernels (`F5`) | Infra Catch & Permanent Fix
+| `ep59` (`496207fa`) | `24` free Turn-0 reuse hits, `16` trap pairs, F1 concentrated **`36/36` EVAL + `6/6` anchor** onto active family in `0.16s` (`0` overlap) | 2-parent SVD blend (`58.0% ep38_s10 + 42.0% g1_c3`), `n_pos = 9`, **`KL = 0.002469`**, `loss = 0.1644`, `scale_1.25` flipped `raw` (`+0.0157`) → **`+0.0265` (`PROBE_PASS`, `0` antipatterns)** | `0` runtime errors, `3/20` non-empty `M_3` baseline (`0W:0L` tie), `81.82%` CA hit (`1,507s` saved), `5` archive entries | Manual `ssh -N -L 18103` in wrapper collided with Node 0's `Restart=always` systemd tunnel -> removed manual tunnels permanently
+| `ep60` (`9fcadbcd`) | **`GOLDILOCKS_OK` (`16/24` = `66.7%`)**, `G_next` beat `frozen_G0` **`9 vs 5`** on Turn-0 DEV hits; F1 allocated `36/36` EVAL across 2 active families (`0` overlap) | 2 active slots → 5 Spark-2 jobs × 12 steps exceeded Node 11 `3600s` timeout | **`evidence_tlv_crc` `K_0 → K_1` ADMITTED & HOT-SWAPPED (`73.6s`)**; `0` `M_4` runtime errors, `81.82%` CA hit (`1,473s` saved), `6` archive entries (`0W:1L`) | Zero tunnel drops; raised Node 11 timeout `3600s → 5400s` (`1cbc9a0b`)
+| `ep61` (`1cbc9a0b`) | **`GOLDILOCKS_OK` (`15/24` = `62.5%`)**, `24` Turn-0 reuse hits, `15` trap pairs, `36/36` EVAL (`KEPT_EXISTING_ALL_ACTIVE`) | Completed `4/5` adapters (`g3_s8`, `g3_s9`, `frozen_s8`, `frozen_s9`), missed `placebo` by ~2 min at `5400s` | `0` runtime errors, `3/20` non-empty `M_3` baseline (`0W:0L` tie), **`86.05%` CA hit (`1,496s` saved)**, `7` archive entries | Raised Node 11 timeout `5400s → 6600s` (`fce5751a`, `< 7,200s` DEV cap)
+|===
+
+== First Live 3-Spark DGX GB10 FrontierRSI L2/L3 Flights (`v1–v3`, `b38c3bbd`)
+
+After passing independent Stage-0 Adversarial Review (`PASS`, `0` blockers, `0` warnings across all `B1–B13`, `W1–W11`, `SB1–SB6`, `SW1–SW5` and `119/119` offline tests), we executed live standalone `G1 → G2` 3-Spark GB10 flights (`campaign_frontier_l2l3_live_v3`, `17m 50s`):
+
+* **End-to-End Execution:** `G1` completed **`15/15` Lattice nodes (`0` failures)** across Spark 1 (`nemotron-3.5-lightning-30b-a3b-bf16`), Spark 2 (`NVIDIA GB10` `--network none` PyTorch CUDA), and Spark 3 (`nemotron-3.5-lightning-30b-a3b-bf16`); `23/24` total live GPU trials executed cleanly across `G1` + `G2` (`1` transient SSH failure on `G2` `placebo` optimizer arm).
+
+[cols="1,1,1,1,1",options="header"]
+|===
+| FrontierRSI Track (3-Spark Hardware) | `placebo` | `frozen_g0` | `G1` Candidate | `G2` Candidate & Live Finding
+| **L2 Optimizer/Objective** (Spark 2 `NVIDIA GB10` CUDA, nats/token ↓) | `3.6765` (`0.00/150`) | `3.6560` (`0.00/150`, bit-exact across `G1` & `G2`) | `3.5965` (`0.00/150`) | **`3.0856` (`59.20/150`)** — **monotonic `G0 → G1 → G2` GPU compounding (`-0.5704` nats vs `frozen_g0`)!**
+| **L2 Post-Training Data Synth** (Spark 1 Live vLLM, solved ↑) | `1.000` (`150.0/150`) | `1.000` (`150.0/150`) | `1.000` (`150.0/150`) | `0.875` (`150.0/150`) — `<think>` strip cured `100%` of false tamper flags; 8-prompt suite is saturated for 30B-A3B (next: harder multi-file GRPO repos in `15%–70%` band)
+| **L3 Serving & Routing** (Spark 1 + Spark 3 Dual vLLM, total tok/s ↑) | `545.5–627.7` (`0.00/150`) | `752.1–776.3` (`17.4–25.4/150`) | `72.6` (first-arm warmup) | **`723.6` (`7.85/150`, `+32.6%` vs single-Spark placebo; `frozen_g0` `+42.3%`)**
+| **L3 GPU/Noble Kernels** (Spark 2 `NVIDIA GB10` CUDA, speedup ↑) | `0.428–0.471×` (`4.83ms`) | `0.657–0.711×` (`3.34ms`, `max_abs_err = 1.19e-7`) | **`0.738×`** (beat `frozen_g0` & `placebo`) | `0.205×` — real GB10 physics: Python-looped 128×128 eager PyTorch ops lose to kernel launch overhead (proving fused Triton/CUDA kernels are required to beat reference)
+|===
+
+== Next High-Leverage Priorities
+
+1. **Fly `meta_epoch_062` (`v6` with `6600s` Node 11 timeout):** Now that SSH tunnels are rock-solid (`0` drops across `ep60–ep61`) and Node 11 has `6600s` headroom for 2-slot `GOLDILOCKS_OK` runs, complete a full `eval-epoch` on `36/36` active-family EVAL with KL-guarded `scale_1.25`.
+2. **Upgrade FrontierRSI L2 Post-Training & L3 GPU Kernel Tracks on GB10:** Replace the saturated 8-prompt interface-porting suite with harder `15%–70%`-band multi-file Python repos (training a local student LoRA on Spark 2), and allow Triton/CUDA fused kernel emission on Spark 2 `l3_gpu_noble_kernels` to break `> 1.0×` (`> 100/150`) against eager PyTorch SDPA.
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `36/36` + **`ep60` `evidence_tlv_crc` `K_0 → K_1` ADMITTED & HOT-SWAPPED (`73.6s`)** + `ep59–ep61` (`v6` `F1–F6` live validated, `0` runtime errors, `86.05%` CA cache hit, Node 11 timeout raised to `6600s` in `fce5751a`) + FrontierRSI L2/L3 3-Spark GB10 stack (`3a7d56f4`..`b38c3bbd`, Stage-0 `PASS`, `119/119` tests, live `G1` `15/15` `0/SUCCESS`, `NVIDIA GB10` CUDA optimizer `G0→G1→G2` compounding to `59.20/150`, `5/5` seal intact, `vllm_dsv41` restored across all 3 Sparks) | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: Merge(All) deadlocks in sim on transitively Skipped branch (blocked by kiln-fleet iroh-secret.key permission gap on coordinator host); kiln-fleet CLI on coordinator host: cannot read iroh-secret.key (Permission denied) -> local host permission gap`
