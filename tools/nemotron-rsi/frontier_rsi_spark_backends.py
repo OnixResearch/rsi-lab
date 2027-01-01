@@ -903,7 +903,7 @@ def _make_safe_triton_env():
             kernel_registry[handle] = wrapped
             return handle
 
-        _cdiv = getattr(tl_real, "cdiv", getattr(triton_mod, "cdiv", lambda a, b: (a + b - 1) // b))
+        _cdiv = getattr(triton_mod, "cdiv", lambda a, b: (a + b - 1) // b)
         _tl_attrs = {
             "__name__": "triton.language",
             "constexpr": tl_real.constexpr,
