@@ -1,0 +1,46 @@
+= Vault Note 226: Latest Noble (`e0cfe24d`) Upgrade & First Full 18-Node Live 3-Spark GB10 Neon-to-Nemotron Wave 1 (`B0_v58_blend -> B1`, `HOLD`)
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2027-01-01
+* **Key Commits:**
+  ** `170cfce5` — Vault Note 225 (`meta_self_improve_target67_v1` downgraded to `HOLD`) + Stage-0 `PASS` preregistration `docs/prereg/neon-bootstrap-nemotron-parity-v1.md` (`B1–B9` & `W1–W6` closed).
+  ** `8d4fed4e`..`9fb1b819` — Implemented all 8 Pre-GPU Audit Prerequisites (`160/160` tests, Stage-0 Code Re-Audit `PASS` after closing `CB1–CB9`, `CW1–CW4`, `RW1`), parametric zero-overlap `parity_arena_gen.py` (`512` tasks across 6 pools, `0` overlaps), regime-separated `neon_bootstrap_corpus.py`, and 18-node `workflows/neon_bootstrap_nemotron_3spark.ncl` DAG.
+  ** **Latest Noble Upgrade (`e0cfe24d`, post-`v1.5.0`):** Built cleanly from isolated archive of `OnixResearch/noble-lang` (`e0cfe24d`) and installed all 11 release binaries (`noble`, `noble-tools`, `noble-lower`, `noble-synth-check`, `noble-witness-check`, `noble-ci-gates`, `noble-pcc`, `noble-exec`, `noble-iroh-store`, `noble-pack`, `noble-execd`) into `~/.local/bin/`, verified sub-millisecond `noble check` (`0.491ms`, `0` hazards) on `rsi_paired_gate.nssa` and all 6 new `.nssa` Parity Arena archetypes.
+* **Live 3-Spark Flight Outcome (`wave_1_v11`, `1h 28m 38s`, `status=0/SUCCESS`, `verdict = HOLD`):**
+  ** **End-to-End 18-Node Pipeline Verified on Live GB10 Hardware:** Materialized genuine promoted `B0_v58_blend` (`55764e78…`, equal-weight thin-QR SVD rank-16 blend of all 5 promoted `bootstrap_v58_g2` PEFT adapters), passed `g0-live-smoke-gate` (`8/8` positive controls, `0/4` `0.0%` raw-token truncation in `88.5s`, Spark 2 CUDA & latest-Noble `e0cfe24d` verified), trained BOTH `B1` (`41a26bc1…`, `40` steps, `kl_anchor=init_adapter`, `PROBE_PASS`, `mean_delta_margin = +0.0382`, `0` antipattern inflations) and matched-step `placebo_B1` (`verdict_corr = 0.0`) in one 60 GB BF16 load on Spark 2 (`23m 11s` train), hot-swapped all 3 adapters (`B0_v58_blend`, `B1`, `placebo_B1`) onto Sparks 1 & 3 with fail-closed HTTP 200 `/reset_prefix_cache`, ran the full head-to-head `VAL_W1` (`N = 48`) + `HELD_OUT_RETENTION_24` + `v58_anchors_16` evaluation (`teacher_calls = 0`), honestly emitted **`HOLD`**, and cleanly restored `vllm_dsv41` on all 3 Sparks (`0%` idle GPU).
+
+== Live Head-to-Head Parity Scoreboard (`VAL_W1`, `N = 48`, `0%` DEV Overlap, `teacher_calls = 0`)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Strictly Unseen `VAL_W1` Domain (`12` tasks each) | `B0_v58_blend` (`v58` Gen-2 SVD Blend) | `B1` (Wave 1, `0.58` epochs, `ct=False`) | `placebo_B1` (deranged control) | Zero-Tool **Gemini Neon** Reference
+| **Multi-File Python Bug-Fix** (`python3 -I` unit tests) | `7/12` (`58.3%`) | `7/12` (`58.3%`) | `8/12` (`66.7%`) | **`12/12` (`100.0%`)**
+| **Systems & Meta-Policy** (`MB3-v2` + optimizer/router) | `7/12` (`58.3%`) | **`9/12` (`75.0%`, `+2W/0L`)** | `8/12` (`66.7%`) | **`11/12` (`91.7%`)**
+| **Latest-Noble `.nssa`** (`e0cfe24d` `noble check` + `--fastvc`) | `0/12` (`0.0%`) | `0/12` (`0.0%`) | `0/12` (`0.0%`) | **`12/12` (`100.0%`)**
+| **Blackwell Triton Kernels** (Spark 2 GB10 CUDA) | `0/12` (`0.0%`) | `0/12` (`0.0%`) | `0/12` (`0.0%`) | `0/12` *(sandbox `E_KERNEL_RUNTIME_ERROR`)*
+| **Total `VAL_W1` (`48` tasks)** | **`14/48` (`29.2%`)** | **`16/48` (`33.3%`, `+2W/0L`, `p=0.25`)** | **`16/48` (`33.3%`)** | **`35/48` (`72.9%`, `35/36 = 97.2%` non-CUDA)**
+| **Raw-Token Truncation (`<= 5%` gate)** | `1/48` (`2.1%`) | **`0/48` (`0.0%`, PASS)** | `0/48` (`0.0%`) | **`0/48` (`0.0%`, PASS)**
+| **`HELD_OUT_RETENTION_24`** (zero-net-regression gate) | `15/24` | **`15/24` (`0` paired losses, PASS)** | `15/24` | —
+| **`v58_anchors_16`** (`noble-rust-to-nssa` legacy anchors) | **`3/16`** | `0/16` (`E_ANCHOR_REGRESSION`) | `0/16` | —
+|===
+
+* **Gate Verdict:** **`HOLD`** (`failed_gates = ["E_ANCHOR_REGRESSION", "E_NO_SIGNIFICANT_GAIN_VS_PARENT", "E_FAILED_PLACEBO_CONTROL"]`; parity ratio `16/35 = 45.7%` vs `85%` target).
+
+== Root Causes Diagnosed Strictly From DEV & Trainer Telemetry (Zero VAL Trajectory Inspection)
+
+1. **`use_chat_template = false` & `0.58` Realized Epochs (`trainer_receipt_w1.json`):**
+   * `routed_skill_trainer.py:1373` defaults `use_chat_template = False` for `nemotron_moe_surgical` unless `"use_chat_template": true` is explicitly set in the manifest! Training raw unformatted text without Nemotron's `<|im_start|>` chat template for only `40` steps (`0.58` epochs across `138` unique samples) prevented `B1` from seeing even 1 full epoch of the `40` latest-Noble `.nssa` examples AND shifted formatting away from `v58_anchors_16` (`3/16 -> 0/16`).
+   * **Fix for Wave 1b:** Explicitly set `"use_chat_template": true`, increase `max_steps = 160` (`max_epochs = 2.5` so `B1` sees `~2` full epochs of all verified DEV domains), and mix genuine solved `v58` Noble-Rust trajectories into the `30%` in-domain replay.
+2. **All `40/40` Neon `DEV_W1` Triton Kernels Hit `E_KERNEL_RUNTIME_ERROR` (`dev_corpus_receipt_w1.json`):**
+   * After fixing `import triton.language as tl` (`e75d4802`), Neon's Triton kernels loaded cleanly into the Spark 2 sandbox and then hit `E_KERNEL_RUNTIME_ERROR`, leaving `0` Triton training rows in `sft_b1.jsonl` (and `0/12` on `VAL_W1` for Neon too).
+   * **Fix for Wave 1b:** Diagnose the exact `E_KERNEL_RUNTIME_ERROR` strictly on `DEV_W1` Triton kernels on Spark 2 (likely a missing safe `torch`/Triton op or tensor-shape/grid mismatch inside `build_arena_triton_spark_cuda_script`), fix the sandbox contract cleanly, and re-verify `DEV_W1` so `B1` trains on all 4 domains (~`155/160` verified examples).
+3. **Live-Hardware Lessons Caught & Fixed Along the Way (`wave_1_v1`..`v11`):**
+   * Spark 2 Docker `--entrypoint python3` (`7b12072d`), hardened `reset-failed` + `ControlMaster=no` SSH tunnels (`69010744`), `enable_thinking = False` (`17d852e7`), `SparkFleetConfig.timeout_secs` (`f2431c9d`), cold-JIT warmup + `300s` HTTP timeout (`a3c4979d`), symmetric Mamba anti-loop penalties `1.12 / 0.25` + 4-way vLLM batching (`710acd4e`), `import triton.language as tl` + Docker `chmod -R a+rX` (`e75d4802`), and zero-comment system prompt (`9fb1b819`) — bringing live smoke from timeout to `88.5s` with `0.0%` truncation!
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `37/37` + `ep60` `evidence_tlv_crc` `K_0 -> K_1` hot-swapped + `ep62` (`v6` `0/SUCCESS`, `8,118` Mantle CA roots) + Vault Note 225 (`HOLD` erratum) + **Latest Noble `e0cfe24d` installed (11 binaries) + Neon-to-Nemotron Wave 1 (`wave_1_v11`, `9fb1b819`, `1h 28m 38s`, `0/SUCCESS`, honest `HOLD`: `B0 14/48` -> `B1 16/48` vs `Neon 35/48` [35/36 non-CUDA], `0.0%` trunc, `15/24` Retention-24 `0` paired losses, `vllm_dsv41` restored across all 3 Sparks; 3 exact Wave 1b fixes identified from DEV/trainer telemetry)** | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/lattice: lattice sim --fail-at false-positive deadlock on multi-hop upstream failure inside Merge(All) branches (src/shift_left/sim.rs maps failure-cancelled downstream nodes to SimToken::Skipped instead of propagating SimToken::Failed; verified live lattice run executes restore-3spark-custody cleanly on r1-lane-spark2-opt failure) -> blocked from claiming OnixResearch/lattice by kiln-fleet iroh-secret.key permission gap on coordinator host; kiln-fleet CLI on coordinator host: cannot read iroh-secret.key (Permission denied) -> local host permission gap`
