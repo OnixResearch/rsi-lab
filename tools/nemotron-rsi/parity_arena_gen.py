@@ -2623,7 +2623,7 @@ def _verify_triton_spark_gpu(task: Mapping[str, Any], code: str) -> dict[str, An
         }
     remote_script = build_arena_triton_spark_cuda_script(task, code)
     cmd = frsb.build_spark_docker_ssh_cmd(cfg)
-    parsed, ec, det = frsb._run_ssh_cuda_json(cmd, remote_script, float(cfg.gpu_timeout_secs), frsb.default_ssh_runner)
+    parsed, ec, det = frsb._run_ssh_cuda_json(cmd, remote_script, float(cfg.timeout_secs), frsb.default_ssh_runner)
     if ec or parsed is None:
         return {"passed": False, "error_code": ec, "detail": det}
     return {
