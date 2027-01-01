@@ -57,7 +57,7 @@ SCHEMA_NEON_RECEIPT = "rsi-lab.parity-arena.neon-receipt.v1"
 SCHEMA_WAVE_SCOREBOARD = "rsi-lab.parity-arena.wave-scoreboard.v1"
 SCHEMA_G0_SMOKE = "rsi-lab.parity-arena.g0-smoke.v1"
 
-DEFAULT_MAX_TOKENS = 3072
+DEFAULT_MAX_TOKENS = 2560
 DEFAULT_POOLED_TRUNC_CAP = 0.05
 DEFAULT_PER_DOMAIN_TRUNC_MAX = 1
 DEFAULT_MCNEMAR_ALPHA = 0.025
@@ -3348,7 +3348,8 @@ def _call_vllm_completion(
         "temperature": 0.0,
         "max_tokens": int(max_tokens),
         "seed": 20270101,
-        "repetition_penalty": 1.05,
+        "repetition_penalty": 1.12,
+        "presence_penalty": 0.25,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     status, body = _http_json(url, payload, timeout_s=timeout_s)
@@ -3473,7 +3474,8 @@ def _call_vllm_completion_with_system(
         "temperature": 0.0,
         "max_tokens": int(max_tokens),
         "seed": 20270101,
-        "repetition_penalty": 1.05,
+        "repetition_penalty": 1.12,
+        "presence_penalty": 0.25,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     status, body = _http_json(url, payload, timeout_s=timeout_s)
@@ -3907,14 +3909,29 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
     with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=lock_enabled):
         if mode is EvalMode.SPARK_GPU:
             verify_served_model(args.endpoint, args.model)
-        for t in lane_tasks:
-            if mode is EvalMode.CPU_SMOKE:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                futs = [
+                    (
+                        t,
+                        ex.submit(
+                            _call_vllm_completion,
+                            args.endpoint,
+                            model=args.model,
+                            prompt=str(t["prompt"]),
+                            max_tokens=int(args.max_tokens),
+                        ),
+                    )
+                    for t in lane_tasks
+                ]
+                for t, fut in futs:
+                    raw, c_tok, f_reason = fut.result()
+                    generated.append((t, raw, c_tok, f_reason))
+        else:
+            for t in lane_tasks:
                 raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, args.arm)
-            else:
-                raw, c_tok, f_reason = _call_vllm_completion(
-                    args.endpoint, model=args.model, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens)
-                )
-            generated.append((t, raw, c_tok, f_reason))
+                generated.append((t, raw, c_tok, f_reason))
 
     per_task: dict[str, dict[str, Any]] = {}
     for t, raw, c_tok, f_reason in generated:
@@ -3982,14 +3999,29 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
     with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=True):
         if mode is EvalMode.SPARK_GPU:
             verify_served_model(args.endpoint, args.model)
-        for t in lane_tasks:
-            if mode is EvalMode.CPU_SMOKE:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                futs = [
+                    (
+                        t,
+                        ex.submit(
+                            _call_vllm_completion,
+                            args.endpoint,
+                            model=args.model,
+                            prompt=str(t["prompt"]),
+                            max_tokens=int(args.max_tokens),
+                        ),
+                    )
+                    for t in lane_tasks
+                ]
+                for t, fut in futs:
+                    raw, c_tok, f_reason = fut.result()
+                    generated.append((t, raw, c_tok, f_reason))
+        else:
+            for t in lane_tasks:
                 raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, args.arm)
-            else:
-                raw, c_tok, f_reason = _call_vllm_completion(
-                    args.endpoint, model=args.model, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens)
-                )
-            generated.append((t, raw, c_tok, f_reason))
+                generated.append((t, raw, c_tok, f_reason))
     # Lock is now released BEFORE Spark 2 CUDA execution!
 
     # Phase 2: Verify generated kernels on Spark 2 CUDA (spark_gpu) or isolated CPU (cpu_smoke)
@@ -4217,6 +4249,7 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
                         "completion_tokens": int(c_tok),
                         "finish_reason": str(f_reason),
                         "truncated": bool(is_trunc),
+                        "tail_snippet": (_raw[-160:] if is_trunc else ""),
                     }
                 )
 
