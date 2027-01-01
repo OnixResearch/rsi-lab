@@ -309,10 +309,10 @@ in
       ++ "  \"$RSI/routed_skill_trainer.py\" \"$RSI/repair_diff_distill.py\" "
       ++ "  \"$RSI/lora_weight_surgery.py\" \"$RSI/logit_margin_probe.py\" "
       ++ "  \"$H2:$RDIR/\" && "
-      ++ "ssh -o BatchMode=yes $JOPT \"$H2\" \"docker run --rm --device nvidia.com/gpu=all --ipc=host --network none --entrypoint sh -e PYTHONPATH='$RDIR' -v '$RH/models:$RH/models:ro' -v '$RH/nemotron-rsi-work:$RH/nemotron-rsi-work' '$TRAIN_IMG' -c \\\"python3 '$RDIR/routed_skill_trainer.py' --manifest '$RDIR/trainer_manifest_w$WAVE.json' && chmod -R a+rX '$RDIR'\\\"\" "
+      ++ "ssh -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=6 $JOPT \"$H2\" \"docker run --rm --device nvidia.com/gpu=all --ipc=host --network none --entrypoint sh -e PYTHONPATH='$RDIR' -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True -v '$RH/models:$RH/models:ro' -v '$RH/nemotron-rsi-work:$RH/nemotron-rsi-work' '$TRAIN_IMG' -c \\\"python3 -u '$RDIR/routed_skill_trainer.py' --manifest '$RDIR/trainer_manifest_w$WAVE.json' && chmod -R a+rX '$RDIR'\\\"\" "
       ++ "  > \"$W/logs/06-train.out\" 2> \"$W/logs/06-train.err\" && "
       ++ "scp -o BatchMode=yes $JOPT \"$H2:$RDIR/trainer_receipt_w$WAVE.json\" \"$CDIR/trainer_receipt_w$WAVE.json\" && "
-      ++ "\"$PY\" -c \"import json, sys; r=json.load(open(sys.argv[1])); jobs=r.get('jobs') or []; assert len(jobs)>=2, f'expected >=2 jobs: {r}'; bad=[j for j in jobs if j.get('skipped') or not (j.get('adapter_dir') or j.get('out_adapter_dir'))]; assert not bad, f'skipped/missing adapter jobs: {bad}'\" \"$CDIR/trainer_receipt_w$WAVE.json\"; "
+      ++ "\"$PY\" -c \"import json, sys; r=json.load(open(sys.argv[1])); jobs=r.get('jobs') or []; assert len(jobs)>=2, f'expected >=2 jobs: {r}'; bad=[j for j in jobs if j.get('skipped') or not (j.get('adapter_dir') or j.get('out_adapter_dir'))]; assert not bad, f'skipped/missing adapter jobs: {bad}'\" \"$CDIR/trainer_receipt_w$WAVE.json\" && "
       ++ "printf '%s' \"$W\""
     ),
     # Node 7: Hot-swap PARENT_ARM + CAND_ARM + PLACEBO_ARM onto BOTH Sparks 1 & 3 + fail-closed HTTP 200 reset (CB3)

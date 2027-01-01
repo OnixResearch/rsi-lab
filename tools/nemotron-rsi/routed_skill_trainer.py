@@ -1428,7 +1428,12 @@ class _ResidentTrainerSession:
                 return None
             with torch.no_grad():
                 self._set_lora_enabled(use_loaded_lora)
-                lp_ref = self._seq_logprobs(full_ids_cpu.to(self.model.device), p_len).cpu()
+                dev_ids = full_ids_cpu.to(self.model.device)
+                lp_ref_dev = self._seq_logprobs(dev_ids, p_len)
+                lp_ref = lp_ref_dev.cpu()
+                del lp_ref_dev, dev_ids
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
             if lp_ref.numel() == 0:
                 self.ref_cache[key] = None
                 return None
@@ -1511,6 +1516,20 @@ class _ResidentTrainerSession:
                                 use_loaded_lora=True,
                                 row_system_prompt=row_sys,
                             )
+                            if len(init_ref_cache) % 25 == 0:
+                                cur_gb = (
+                                    round(torch.cuda.max_memory_allocated() / (1024.0**3), 2)
+                                    if torch.cuda.is_available()
+                                    else 0.0
+                                )
+                                print(
+                                    f"[routed_skill_trainer] job={job_name} ref_cache={len(init_ref_cache)} gpu_gb={cur_gb:.2f}",
+                                    flush=True,
+                                )
+                print(
+                    f"[routed_skill_trainer] job={job_name} ref_cache_done={len(init_ref_cache)}",
+                    flush=True,
+                )
 
             lora_params = [p for wr in self.wrappers.values() for p in (wr.lora_a, wr.lora_b)]
             opt = torch.optim.AdamW(lora_params, lr=job_lr, weight_decay=0.0)
@@ -1767,6 +1786,17 @@ class _ResidentTrainerSession:
                     kls.append(step_kl)
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
+                if (step_i + 1) % 10 == 0 or (step_i + 1) == len(batches):
+                    cur_gb = (
+                        round(torch.cuda.max_memory_allocated() / (1024.0**3), 2)
+                        if torch.cuda.is_available()
+                        else 0.0
+                    )
+                    print(
+                        f"[routed_skill_trainer] job={job_name} step={step_i + 1}/{len(batches)} "
+                        f"loss={step_loss:.4f} kl={step_kl:.4f} gpu_gb={cur_gb:.2f}",
+                        flush=True,
+                    )
 
             j_secs = round(time.perf_counter() - t_j, 2)
             total_train_steps += len(losses)

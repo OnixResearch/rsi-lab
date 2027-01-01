@@ -1071,6 +1071,10 @@ def test_wave1b_custom_arm_names_and_wave_tag_isolation(tmp_path: Path) -> None:
         '--max-steps \\"${RSI_MAX_STEPS:-108}\\"',
         '--replay-every-n-steps \\"${RSI_REPLAY_EVERY_N_STEPS:-2}\\"',
         "L.shell 6 6000",
+        "ServerAliveInterval=30",
+        "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",
+        "python3 -u",
+        'trainer_receipt_w$WAVE.json\\" && "',
     ):
         assert req in ncl_src, f"Missing WB1/WB2/WW3 wiring in workflow: {req}"
 
