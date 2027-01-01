@@ -148,7 +148,7 @@ let L = import "./lib/rsi_lattice_v2.ncl" in
       ++ "-v \"$RH/models:$RH/models:ro\" -v \"$RH/.cache/vllm:/root/.cache/vllm\" -v \"$RH/.cache/flashinfer:/root/.cache/flashinfer\" "
       ++ "\"$IMG\" --model \"$MDIR\" --served-model-name nemotron-3.5-lightning-30b-a3b-bf16 "
       ++ "--host 127.0.0.1 --port \"$PORT\" --dtype bfloat16 --gpu-memory-utilization 0.72 --max-model-len 16384 --max-num-seqs 16 --enforce-eager\n"
-      ++ "for i in $(seq 1 180); do if curl -sf \"http://127.0.0.1:${PORT}/v1/models\" >/dev/null 2>&1; then echo \"READY $CNAME\"; exit 0; fi; sleep 3; done\n"
+      ++ "for i in $(seq 1 300); do if curl -sf \"http://127.0.0.1:${PORT}/v1/models\" >/dev/null 2>&1; then echo \"READY $CNAME\"; exit 0; fi; sleep 3; done\n"
       ++ "docker logs --tail 80 \"$CNAME\" >&2 || true; exit 1\n"
       ++ "EOF_FVLLM\n"
       ++ "      }; "
