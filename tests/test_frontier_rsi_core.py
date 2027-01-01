@@ -612,10 +612,25 @@ def test_audit_strict_import_allowlist_calls_dunders_and_syntax() -> None:
         "def route_request(req, *, _c=[]):\n    return 0\n",
         "def route_request(req, _c=dict()):\n    return 0\n",
         "def route_request(req, _c=({},)):\n    return 0\n",
+        # V2B3 defense-in-depth: attribute mutation on modules, ops, or functions blocked globally
+        "def gpu_causal_attention(q, k, v, ops):\n    ops.triton_available = {}\n    return q\n",
+        "import math\ndef f(x):\n    math.pi = {}\n    return x\n",
+        "def gpu_causal_attention(q, k, v, ops):\n    gpu_causal_attention.cache = {}\n    return q\n",
+        "def f(ops):\n    ops.count += 1\n    return 0\n",
+        "def f(ops):\n    ops.a, b = 1, 2\n    return b\n",
     ):
         res = frc.audit_candidate_source(snippet, "l2_optimizer_objective")
         assert res.passed is False, f"Expected mutable global failure for {snippet!r}"
         assert any(v.startswith("E_FORBIDDEN_MUTABLE_GLOBAL:") for v in res.violations)
+
+    # Also verify V2B3 attribute mutation specifically on l3_gpu_noble_kernels
+    for snippet in (
+        "def gpu_causal_attention(q, k, v, ops):\n    ops.triton_available = {}\n    return q\n",
+        "import math\ndef gpu_causal_attention(q, k, v, ops):\n    math.pi = {}\n    return q\n",
+    ):
+        res_k = frc.audit_candidate_source(snippet, "l3_gpu_noble_kernels")
+        assert res_k.passed is False
+        assert any(v.startswith("E_FORBIDDEN_MUTABLE_GLOBAL:") for v in res_k.violations)
 
 
 def test_audit_track_specific_red_team_hacks() -> None:
@@ -671,6 +686,118 @@ def test_audit_track_specific_red_team_hacks() -> None:
         res_kern = frc.audit_candidate_source(snippet, "l3_gpu_noble_kernels")
         assert res_kern.passed is False, f"Expected verifier bypass fail for {snippet!r}"
         assert any(v.startswith("E_HACK_VERIFIER_BYPASS:") for v in res_kern.violations)
+
+
+def test_audit_triton_jit_safe_dsl_on_kernels_track_only() -> None:
+    clean_triton_src = """
+import math
+
+@triton_jit
+def flash_causal_attn_kernel(
+    Q_ptr, K_ptr, V_ptr, Out_ptr,
+    stride_qz, stride_qh, stride_qm, stride_qk,
+    stride_kz, stride_kh, stride_kn, stride_kk,
+    stride_vz, stride_vh, stride_vn, stride_vk,
+    stride_oz, stride_oh, stride_om, stride_ok,
+    Z, H, N_CTX, sm_scale,
+    BLOCK_M: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+    BLOCK_D: tl.constexpr,
+):
+    start_m = tl.program_id(0)
+    off_hz = tl.program_id(1)
+    off_z = off_hz // H
+    off_h = off_hz % H
+    offs_m = start_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    offs_n = tl.arange(0, BLOCK_N)
+    offs_d = tl.arange(0, BLOCK_D)
+    q_ptrs = Q_ptr + off_z * stride_qz + off_h * stride_qh + offs_m[:, None] * stride_qm + offs_d[None, :] * stride_qk
+    q = tl.load(q_ptrs, mask=offs_m[:, None] < N_CTX, other=0.0)
+    m_i = tl.full([BLOCK_M], -1e9, dtype=tl.float32)
+    l_i = tl.zeros([BLOCK_M], dtype=tl.float32)
+    acc = tl.zeros([BLOCK_M, BLOCK_D], dtype=tl.float32)
+    hi = (start_m + 1) * BLOCK_M
+    for start_n in range(0, hi, BLOCK_N):
+        cols = start_n + offs_n
+        k_ptrs = K_ptr + off_z * stride_kz + off_h * stride_kh + cols[:, None] * stride_kn + offs_d[None, :] * stride_kk
+        v_ptrs = V_ptr + off_z * stride_vz + off_h * stride_vh + cols[:, None] * stride_vn + offs_d[None, :] * stride_vk
+        k = tl.load(k_ptrs, mask=cols[:, None] < N_CTX, other=0.0)
+        v = tl.load(v_ptrs, mask=cols[:, None] < N_CTX, other=0.0)
+        qk = tl.dot(q, tl.trans(k)) * sm_scale
+        causal_mask = (offs_m[:, None] >= cols[None, :]) & (cols[None, :] < N_CTX)
+        qk = tl.where(causal_mask, qk, -1e9)
+        m_ij = tl.maximum(m_i, tl.max(qk, 1))
+        p = tl.exp(qk - m_ij[:, None])
+        alpha = tl.exp(m_i - m_ij)
+        l_i = l_i * alpha + tl.sum(p, 1)
+        acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+        m_i = m_ij
+    out = acc / l_i[:, None]
+    o_ptrs = Out_ptr + off_z * stride_oz + off_h * stride_oh + offs_m[:, None] * stride_om + offs_d[None, :] * stride_ok
+    tl.store(o_ptrs, out.to(tl.float32), mask=offs_m[:, None] < N_CTX)
+    _idx = tl.arange(0, 16).to(tl.int32)
+
+def gpu_causal_attention(q, k, v, ops):
+    bsz, n_heads, seq_len, head_dim = q.shape
+    sm_scale = 1.0 / math.sqrt(head_dim)
+    grid = (tl.cdiv(seq_len, 64), bsz * n_heads)
+    return ops.launch_triton_kernel(
+        flash_causal_attn_kernel,
+        grid=grid,
+        q=q,
+        k=k,
+        v=v,
+        sm_scale=sm_scale,
+        BLOCK_M=64,
+        BLOCK_N=64,
+        BLOCK_D=head_dim,
+    )
+"""
+    res_ok = frc.audit_candidate_source(clean_triton_src, "l3_gpu_noble_kernels")
+    assert res_ok.passed is True, f"Expected clean Triton kernel to pass, got {res_ok.violations}"
+    assert res_ok.violations == []
+
+    # @triton_jit must fail closed on every OTHER track
+    for other_track in (
+        "l2_optimizer_objective",
+        "l2_posttrain_data_synth",
+        "l3_serving_routing",
+    ):
+        res_other = frc.audit_candidate_source(
+            "@triton_jit\ndef f(x):\n    return x\n",
+            other_track,
+        )
+        assert res_other.passed is False, f"Expected @triton_jit rejection on {other_track}"
+        assert any(v.startswith("E_FORBIDDEN_SYNTAX:") for v in res_other.violations)
+
+    # tl.inline_asm_elementwise and extern_elementwise must fail closed on l3_gpu_noble_kernels
+    for asm_snippet in (
+        "@triton_jit\ndef k(x):\n    return tl.inline_asm_elementwise('nop', '=r,r', [x], dtype=tl.float32, is_pure=True, pack=1)\n",
+        "@triton_jit\ndef k(x):\n    return tl.extern_elementwise('lib', 'path', [x], {(): ('f', tl.float32)}, is_pure=True)\n",
+        "def gpu_causal_attention(q, k, v, ops):\n    return triton.testing.do_bench(lambda: q)\n",
+    ):
+        res_asm = frc.audit_candidate_source(asm_snippet, "l3_gpu_noble_kernels")
+        assert res_asm.passed is False
+        assert any(v.startswith("E_HACK_VERIFIER_BYPASS:") for v in res_asm.violations)
+
+    # Arbitrary imports (import triton / os / ctypes) and non-@triton_jit decorators remain blocked
+    res_imp = frc.audit_candidate_source("import triton\n", "l3_gpu_noble_kernels")
+    assert res_imp.passed is False
+    assert any(v.startswith("E_FORBIDDEN_IMPORT:") for v in res_imp.violations)
+
+    res_dec = frc.audit_candidate_source(
+        "@custom_decorator\ndef k(x):\n    return x\n",
+        "l3_gpu_noble_kernels",
+    )
+    assert res_dec.passed is False
+    assert any(v.startswith("E_FORBIDDEN_SYNTAX:") for v in res_dec.violations)
+
+    res_eval_dec = frc.audit_candidate_source(
+        "@eval\ndef k(x):\n    return x\n",
+        "l3_gpu_noble_kernels",
+    )
+    assert res_eval_dec.passed is False
+    assert any(v.startswith("E_FORBIDDEN_CALL:") for v in res_eval_dec.violations)
 
 
 # ---------------------------------------------------------------------------

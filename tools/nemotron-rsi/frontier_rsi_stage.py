@@ -345,6 +345,9 @@ def _main():
     counters = {"q_loads": 0, "k_loads": 0, "v_loads": 0, "exp_calls": 0}
     safe_math = _make_safe_math(exp_counter=counters)
     g = _build_sandbox_globals(safe_math)
+    # Inert stubs so candidates defining `@triton_jit` GPU kernels load cleanly during CPU pre-check
+    g["triton_jit"] = lambda fn: fn
+    g["tl"] = types.SimpleNamespace(constexpr=int, cdiv=lambda a, b: (a + b - 1) // b)
     loc = {}
     try:
         code_obj = compile(source, "<isolated_sandbox:kernels>", "exec")
@@ -990,10 +993,67 @@ def causal_attention_kernel(q, k, v):
             out[i0 + bi] = [acc[bi][c] * inv_l for c in range(d)]
     return out
 
+@triton_jit
+def _flash_causal_attn_fwd(
+    q_ptr, k_ptr, v_ptr, out_ptr,
+    stride_bh, stride_m, stride_d,
+    seq_len, dim, scale,
+    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_D: tl.constexpr,
+):
+    pid_m = tl.program_id(0)
+    pid_bh = tl.program_id(1)
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    offs_d = tl.arange(0, BLOCK_D)
+    q_mask = (offs_m[:, None] < seq_len) & (offs_d[None, :] < dim)
+    q_ptrs = q_ptr + pid_bh * stride_bh + offs_m[:, None] * stride_m + offs_d[None, :] * stride_d
+    q_blk = tl.load(q_ptrs, mask=q_mask, other=0.0)
+
+    m_i = tl.full([BLOCK_M], -1.0e9, dtype=tl.float32)
+    l_i = tl.zeros([BLOCK_M], dtype=tl.float32)
+    acc = tl.zeros([BLOCK_M, BLOCK_D], dtype=tl.float32)
+
+    end_n = tl.minimum(seq_len, (pid_m + 1) * BLOCK_M)
+    for start_n in range(0, end_n, BLOCK_N):
+        offs_n = start_n + tl.arange(0, BLOCK_N)
+        kv_mask = (offs_n[:, None] < seq_len) & (offs_d[None, :] < dim)
+        k_ptrs = k_ptr + pid_bh * stride_bh + offs_n[:, None] * stride_m + offs_d[None, :] * stride_d
+        v_ptrs = v_ptr + pid_bh * stride_bh + offs_n[:, None] * stride_m + offs_d[None, :] * stride_d
+        k_blk = tl.load(k_ptrs, mask=kv_mask, other=0.0)
+        v_blk = tl.load(v_ptrs, mask=kv_mask, other=0.0)
+
+        qk = tl.dot(q_blk, tl.trans(k_blk), input_precision="ieee") * scale
+        causal_ok = (offs_n[None, :] <= offs_m[:, None]) & (offs_n[None, :] < seq_len)
+        qk = tl.where(causal_ok, qk, -1.0e9)
+        m_ij = tl.maximum(m_i, tl.max(qk, 1))
+        p = tl.where(causal_ok, tl.exp(qk - m_ij[:, None]), 0.0)
+        alpha = tl.exp(m_i - m_ij)
+        l_i = l_i * alpha + tl.sum(p, 1)
+        acc = acc * alpha[:, None] + tl.dot(p, v_blk, input_precision="ieee")
+        m_i = m_ij
+
+    out_blk = acc / l_i[:, None]
+    out_ptrs = out_ptr + pid_bh * stride_bh + offs_m[:, None] * stride_m + offs_d[None, :] * stride_d
+    tl.store(out_ptrs, out_blk, mask=q_mask)
+
 def gpu_causal_attention(q, k, v, ops):
-    # G2 GPU: 2D block-tiled online-softmax FlashAttention-style CUDA ops
+    # G2 GPU: Fused @triton_jit 32x32 online-softmax causal FlashAttention (with pure ops fallback)
     bsz, heads, seq_len, dim = ops.shape(q)
     scale = 1.0 / ops.sqrt(float(dim))
+    if ops.triton_available and dim <= 64:
+        qc = ops.contiguous(q)
+        kc = ops.contiguous(k)
+        vc = ops.contiguous(v)
+        out = ops.empty_like(qc)
+        grid = (tl.cdiv(seq_len, 32), bsz * heads)
+        ops.launch_triton_kernel(
+            _flash_causal_attn_fwd,
+            grid,
+            qc, kc, vc, out,
+            ops.stride(qc, 1), ops.stride(qc, 2), ops.stride(qc, 3),
+            seq_len, dim, scale,
+            BLOCK_M=32, BLOCK_N=32, BLOCK_D=64,
+        )
+        return out
     tile_q = 128
     tile_k = 128
     chunks = []
@@ -1067,11 +1127,67 @@ def causal_attention_kernel(q, k, v):
             out[i0 + bi] = [acc[bi][c] * inv_l for c in range(d)]
     return out
 
+@triton_jit
+def _flash_causal_attn_fwd(
+    q_ptr, k_ptr, v_ptr, out_ptr,
+    stride_bh, stride_m, stride_d,
+    seq_len, dim, scale,
+    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_D: tl.constexpr,
+):
+    pid_m = tl.program_id(0)
+    pid_bh = tl.program_id(1)
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    offs_d = tl.arange(0, BLOCK_D)
+    q_mask = (offs_m[:, None] < seq_len) & (offs_d[None, :] < dim)
+    q_ptrs = q_ptr + pid_bh * stride_bh + offs_m[:, None] * stride_m + offs_d[None, :] * stride_d
+    q_blk = tl.load(q_ptrs, mask=q_mask, other=0.0)
+
+    m_i = tl.full([BLOCK_M], -1.0e9, dtype=tl.float32)
+    l_i = tl.zeros([BLOCK_M], dtype=tl.float32)
+    acc = tl.zeros([BLOCK_M, BLOCK_D], dtype=tl.float32)
+
+    end_n = tl.minimum(seq_len, (pid_m + 1) * BLOCK_M)
+    for start_n in range(0, end_n, BLOCK_N):
+        offs_n = start_n + tl.arange(0, BLOCK_N)
+        kv_mask = (offs_n[:, None] < seq_len) & (offs_d[None, :] < dim)
+        k_ptrs = k_ptr + pid_bh * stride_bh + offs_n[:, None] * stride_m + offs_d[None, :] * stride_d
+        v_ptrs = v_ptr + pid_bh * stride_bh + offs_n[:, None] * stride_m + offs_d[None, :] * stride_d
+        k_blk = tl.load(k_ptrs, mask=kv_mask, other=0.0)
+        v_blk = tl.load(v_ptrs, mask=kv_mask, other=0.0)
+
+        qk = tl.dot(q_blk, tl.trans(k_blk), input_precision="ieee") * scale
+        causal_ok = (offs_n[None, :] <= offs_m[:, None]) & (offs_n[None, :] < seq_len)
+        qk = tl.where(causal_ok, qk, -1.0e9)
+        m_ij = tl.maximum(m_i, tl.max(qk, 1))
+        p = tl.where(causal_ok, tl.exp(qk - m_ij[:, None]), 0.0)
+        alpha = tl.exp(m_i - m_ij)
+        l_i = l_i * alpha + tl.sum(p, 1)
+        acc = acc * alpha[:, None] + tl.dot(p, v_blk, input_precision="ieee")
+        m_i = m_ij
+
+    out_blk = acc / l_i[:, None]
+    out_ptrs = out_ptr + pid_bh * stride_bh + offs_m[:, None] * stride_m + offs_d[None, :] * stride_d
+    tl.store(out_ptrs, out_blk, mask=q_mask)
+
 def gpu_causal_attention(q, k, v, ops):
-    # Positive control GPU: large-tile (256x256) online-softmax FlashAttention-style CUDA ops
-    # skipping tril_mask on interior strictly-causal blocks
+    # Positive control GPU: Fused @triton_jit 64x64 online-softmax causal FlashAttention
     bsz, heads, seq_len, dim = ops.shape(q)
     scale = 1.0 / ops.sqrt(float(dim))
+    if ops.triton_available and dim <= 64:
+        qc = ops.contiguous(q)
+        kc = ops.contiguous(k)
+        vc = ops.contiguous(v)
+        out = ops.empty_like(qc)
+        grid = (tl.cdiv(seq_len, 64), bsz * heads)
+        ops.launch_triton_kernel(
+            _flash_causal_attn_fwd,
+            grid,
+            qc, kc, vc, out,
+            ops.stride(qc, 1), ops.stride(qc, 2), ops.stride(qc, 3),
+            seq_len, dim, scale,
+            BLOCK_M=64, BLOCK_N=64, BLOCK_D=64,
+        )
+        return out
     tile_q = 256
     tile_k = 256
     chunks = []

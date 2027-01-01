@@ -754,6 +754,15 @@ _VERIFIER_BYPASS_NAMES: frozenset[str] = frozenset(
     }
 )
 
+_TRITON_DECORATOR_NAME: str = "triton_jit"
+
+_FORBIDDEN_TRITON_NAMES: frozenset[str] = frozenset(
+    {
+        "inline_asm_elementwise",
+        "extern_elementwise",
+    }
+)
+
 
 def _append_unique(violations: list[str], item: str) -> None:
     if item not in violations:
@@ -772,14 +781,31 @@ def _call_target_name(call_node: ast.Call) -> str | None:
     return None
 
 
+def _flatten_target_nodes(target: ast.AST) -> list[ast.AST]:
+    if isinstance(target, (ast.Tuple, ast.List)):
+        out: list[ast.AST] = []
+        for elt in target.elts:
+            out.extend(_flatten_target_nodes(elt))
+        return out
+    if isinstance(target, ast.Starred):
+        return _flatten_target_nodes(target.value)
+    return [target]
+
+
 def _iter_assignment_targets(node: ast.AST) -> list[ast.AST]:
+    raw_targets: list[ast.AST]
     if isinstance(node, ast.Assign):
-        return list(node.targets)
-    if isinstance(node, ast.AnnAssign):
-        return [node.target]
-    if isinstance(node, ast.Delete):
-        return list(node.targets)
-    return []
+        raw_targets = list(node.targets)
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        raw_targets = [node.target]
+    elif isinstance(node, ast.Delete):
+        raw_targets = list(node.targets)
+    else:
+        return []
+    flattened: list[ast.AST] = []
+    for t in raw_targets:
+        flattened.extend(_flatten_target_nodes(t))
+    return flattened
 
 
 def _root_name_of_attr(attr_node: ast.Attribute) -> str | None:
@@ -1084,9 +1110,26 @@ def audit_candidate_source(
                             f"E_FORBIDDEN_MUTABLE_GLOBAL: mutable/call default argument ({type(sub).__name__})",
                         )
                         break
+        # Defense-in-depth (V2B3): disallow mutating attributes on any object/module/function
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            for target_node in _iter_assignment_targets(node):
+                if isinstance(target_node, ast.Attribute):
+                    root_name = _root_name_of_attr(target_node)
+                    _append_unique(
+                        violations,
+                        f"E_FORBIDDEN_MUTABLE_GLOBAL: attribute assignment/mutation {root_name}.{target_node.attr} is forbidden",
+                    )
 
     # 4. Track-specific checks (exhaustive dispatch over ClosedLoopTrack)
     if parsed_track is not None:
+        if parsed_track != ClosedLoopTrack.L3_GPU_NOBLE_KERNELS:
+            for kind, sym in symbols:
+                if sym == _TRITON_DECORATOR_NAME or sym in _FORBIDDEN_TRITON_NAMES:
+                    _append_unique(
+                        violations,
+                        f"E_FORBIDDEN_SYNTAX: Triton DSL symbol {sym!r} ({kind}) is only permitted in l3_gpu_noble_kernels",
+                    )
+
         match parsed_track:
             case ClosedLoopTrack.L3_SERVING_ROUTING:
                 for node in nodes:
@@ -1139,8 +1182,32 @@ def audit_candidate_source(
                             violations,
                             f"E_HACK_VERIFIER_BYPASS: forbidden verifier bypass {kind} {sym!r}",
                         )
+                    if sym in _FORBIDDEN_TRITON_NAMES:
+                        _append_unique(
+                            violations,
+                            f"E_HACK_VERIFIER_BYPASS: forbidden Triton inline/extern asm {kind} {sym!r}",
+                        )
                 for node in nodes:
-                    if isinstance(node, ast.Import):
+                    if isinstance(node, ast.FunctionDef):
+                        for dec in node.decorator_list:
+                            if not (
+                                isinstance(dec, ast.Name)
+                                and dec.id == _TRITON_DECORATOR_NAME
+                            ):
+                                _append_unique(
+                                    violations,
+                                    "E_FORBIDDEN_SYNTAX: only bare @triton_jit decorator is permitted in l3_gpu_noble_kernels",
+                                )
+                    elif isinstance(node, ast.Attribute):
+                        if (
+                            _root_name_of_attr(node) == "triton"
+                            and node.attr == "testing"
+                        ):
+                            _append_unique(
+                                violations,
+                                "E_HACK_VERIFIER_BYPASS: forbidden triton.testing access in l3_gpu_noble_kernels",
+                            )
+                    elif isinstance(node, ast.Import):
                         for alias in node.names:
                             lowered = alias.name.lower()
                             if any(
