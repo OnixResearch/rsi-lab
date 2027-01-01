@@ -228,6 +228,13 @@ def build_cluster_schedule(
     return batches, verdict_corr
 
 
+def _resolve_row_system_prompt(rec: Mapping[str, Any], default_system_prompt: str) -> str:
+    """Resolve optional per-row `system_prompt` override, falling back to manifest default."""
+    if "system_prompt" in rec and rec["system_prompt"] is not None:
+        return str(rec["system_prompt"])
+    return default_system_prompt
+
+
 def tokenize_training_pair(
     tokenizer: Any,
     p_text: str,
@@ -1392,9 +1399,11 @@ class _ResidentTrainerSession:
             *,
             anchor_tag: str = "base",
             use_loaded_lora: bool = False,
+            row_system_prompt: str | None = None,
         ) -> tuple[Any, int, Any] | None:
+            eff_sys = system_prompt if row_system_prompt is None else row_system_prompt
             key = hashlib.sha256(
-                f"{anchor_tag}\0{system_prompt}\0{int(use_chat_template)}\0{max_seq_len}\0{p_text}\0{c_text}".encode("utf-8")
+                f"{anchor_tag}\0{eff_sys}\0{int(use_chat_template)}\0{max_seq_len}\0{p_text}\0{c_text}".encode("utf-8")
             ).hexdigest()
             if key in self.ref_cache:
                 return self.ref_cache[key]
@@ -1406,7 +1415,7 @@ class _ResidentTrainerSession:
                 c_text,
                 max_seq_len=max_seq_len,
                 model_arch=model_arch,
-                system_prompt=system_prompt,
+                system_prompt=eff_sys,
                 use_chat_template=use_chat_template,
             )
             if full_ids_cpu.shape[1] >= max_seq_len:
@@ -1481,7 +1490,7 @@ class _ResidentTrainerSession:
             )
 
             use_init_kl_anchor = bool(kl_anchor_init_adapter and (init_dir_raw or blend_digest))
-            init_ref_cache: dict[tuple[str, str], tuple[Any, int, Any] | None] = {}
+            init_ref_cache: dict[tuple[str, str, str], tuple[Any, int, Any] | None] = {}
             if use_init_kl_anchor:
                 if blend_digest:
                     anchor_tag = f"blend:{blend_digest}"
@@ -1492,13 +1501,15 @@ class _ResidentTrainerSession:
                 self.model.eval()
                 for mb in batches:
                     for rec in mb:
-                        pk = (str(rec.get("prompt", "")), str(rec.get("completion", "")))
+                        row_sys = _resolve_row_system_prompt(rec, system_prompt)
+                        pk = (row_sys, str(rec.get("prompt", "")), str(rec.get("completion", "")))
                         if pk not in init_ref_cache:
                             init_ref_cache[pk] = _get_cached_ref(
-                                pk[0],
                                 pk[1],
+                                pk[2],
                                 anchor_tag=anchor_tag,
                                 use_loaded_lora=True,
+                                row_system_prompt=row_sys,
                             )
 
             lora_params = [p for wr in self.wrappers.values() for p in (wr.lora_a, wr.lora_b)]
@@ -1520,12 +1531,19 @@ class _ResidentTrainerSession:
                 step_kl = 0.0
                 valid_mb = 0
                 for rec in mb:
+                    row_sys = _resolve_row_system_prompt(rec, system_prompt)
                     p_text = str(rec.get("prompt", ""))
                     c_text = str(rec.get("completion", ""))
                     cached = (
-                        init_ref_cache.get((p_text, c_text))
+                        init_ref_cache.get((row_sys, p_text, c_text))
                         if use_init_kl_anchor
-                        else _get_cached_ref(p_text, c_text, anchor_tag="base", use_loaded_lora=False)
+                        else _get_cached_ref(
+                            p_text,
+                            c_text,
+                            anchor_tag="base",
+                            use_loaded_lora=False,
+                            row_system_prompt=row_sys,
+                        )
                     )
                     if cached is None:
                         continue
@@ -1543,7 +1561,7 @@ class _ResidentTrainerSession:
                     rej_ids_cpu_cached: Any = None
                     rej_p_len_cached: int = 0
                     if orpo_lambda > 0.0 and not placebo_shuf and orpo_rej_text and orpo_rej_text != c_text.strip():
-                        rk = (p_text, orpo_rej_text)
+                        rk = (row_sys, p_text, orpo_rej_text)
                         if rk not in rej_token_cache:
                             r_ids, r_plen = tokenize_training_pair(
                                 self.tokenizer,
@@ -1551,7 +1569,7 @@ class _ResidentTrainerSession:
                                 orpo_rej_text,
                                 max_seq_len=max_seq_len,
                                 model_arch=model_arch,
-                                system_prompt=system_prompt,
+                                system_prompt=row_sys,
                                 use_chat_template=use_chat_template,
                             )
                             if r_ids.shape[1] >= max_seq_len:
@@ -1631,7 +1649,7 @@ class _ResidentTrainerSession:
                                         rej_text,
                                         max_seq_len=max_seq_len,
                                         model_arch=model_arch,
-                                        system_prompt=system_prompt,
+                                        system_prompt=row_sys,
                                         use_chat_template=use_chat_template,
                                     )
                                     rej_ids = rej_full_ids_cpu[0, rej_p_len:].tolist()

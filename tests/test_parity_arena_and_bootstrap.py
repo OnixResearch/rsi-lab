@@ -49,6 +49,7 @@ def test_all_six_pools_disjoint_and_zero_frontier_overlap(tmp_path: Path) -> Non
         pag.PoolId.DEV_W2: 160,
         pag.PoolId.VAL_W0: 48,
         pag.PoolId.VAL_W1: 48,
+        pag.PoolId.VAL_W1B: 48,
         pag.PoolId.VAL_W2: 48,
         pag.PoolId.LOCKBOX_ARENA: 48,
     }
@@ -463,6 +464,8 @@ def test_regime_separation_and_single_load_manifest(tmp_path: Path) -> None:
     assert receipt["n_verified"] == 8
     assert receipt["n_rejected"] == 2
     assert receipt["rejected_by_reason"]["E_TRUNCATED_SAMPLE"] == 1
+    assert isinstance(receipt["rejected_detail_samples"], list)
+    assert len(receipt["rejected_detail_samples"]) >= 1
     assert receipt["placebo_derangement_verified"] is True
     assert receipt["is_rsi_claim_eligible"] is False
     assert receipt["teacher_calls"] == 10
@@ -470,9 +473,12 @@ def test_regime_separation_and_single_load_manifest(tmp_path: Path) -> None:
     manifest = json.loads((out_w1 / "trainer_manifest_w1.json").read_text(encoding="utf-8"))
     assert manifest["single_load_multi_job"] is True
     assert manifest["model_arch"] == "nemotron_moe_surgical"
+    assert manifest["use_chat_template"] is True
+    assert manifest["system_prompt"] == pag.ARENA_SYSTEM_PROMPT
     assert manifest["kl_anchor_init_adapter"] is True
     assert manifest["fail_on_truncate"] is True
     assert manifest["max_seq_len"] == 4096
+    assert manifest["max_epochs"] == 2.5
     assert manifest["lora_rank"] == 16
     assert manifest["lora_alpha"] == 32.0
     assert manifest["kl_beta"] == 0.03
@@ -482,15 +488,21 @@ def test_regime_separation_and_single_load_manifest(tmp_path: Path) -> None:
     assert "weight_surgery_mode" not in manifest
     assert len(manifest["jobs"]) == 2
     assert manifest["jobs"][0]["adapter_name"] == "B1"
+    assert manifest["jobs"][0]["max_steps"] == 108
+    assert manifest["jobs"][0]["replay_every_n_steps"] == 2
     assert manifest["jobs"][0]["placebo_shuffled"] is False
     assert manifest["jobs"][1]["adapter_name"] == "placebo_B1"
+    assert manifest["jobs"][1]["max_steps"] == 108
+    assert manifest["jobs"][1]["replay_every_n_steps"] == 2
     assert manifest["jobs"][1]["placebo_shuffled"] is True
     assert manifest["jobs"][1]["promotable"] is False
 
-    # Confirm fixed-point-free placebo derangement on disk
+    # Confirm fixed-point-free placebo derangement on disk & per-row system_prompt tags
     orig_sft = [json.loads(l) for l in (out_w1 / "sft_b1.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     pl_sft = [json.loads(l) for l in (out_w1 / "sft_placebo_b1.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     assert nbc.verify_fixed_point_free_derangement(orig_sft, pl_sft) is True
+    assert all(r["system_prompt"] == pag.ARENA_SYSTEM_PROMPT for r in orig_sft)
+    assert all(r.get("placebo_deranged") is True for r in pl_sft)
 
 
 # ---------------------------------------------------------------------------
@@ -817,4 +829,300 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
     s2 = json.loads(smoke_tr_path.read_text(encoding="utf-8"))
     assert s2["passed"] is False
     assert s2["truncation_rate"] == 1.0
+
+
+# ---------------------------------------------------------------------------
+# 7. Wave 1b Regression Tests (Triton Sandbox, v58 DEV Replay, Per-Row System Prompt, VAL_W1B)
+# ---------------------------------------------------------------------------
+
+
+def test_wave1b_triton_sandbox_preserves_annotations_and_safe_primitives(tmp_path: Path) -> None:
+    triton_task = next(
+        t
+        for t in pag.generate_pool_tasks(pag.PoolId.VAL_W1B, strip_internal=False)
+        if t["domain"] == "triton_blackwell_kernels" and t["archetype"] == "swiglu_mlp"
+    )
+    fn_name = str(triton_task["params"]["fn_name"])
+    beta = float(triton_task["params"]["beta"])
+    cl = float(triton_task["params"]["clamp_val"])
+    cand_code = textwrap.dedent(
+        f"""\
+        import math
+        import torch
+        import triton
+        import triton.language as tl
+
+        _BLOCK_DEFAULT = 64
+
+        @triton.jit(do_not_specialize=("n_elements",))
+        def _swiglu_kernel(gate_ptr, up_ptr, out_ptr, n_elements, BLOCK_M: tl.constexpr):
+            return (gate_ptr, up_ptr, out_ptr, n_elements, BLOCK_M)
+
+        def {fn_name}(gate, up):
+            _ = torch.promote_types(gate.dtype, torch.float32)
+            _ = torch.result_type(gate, up)
+            out = torch.empty_like(gate)
+            grid = (triton.cdiv(gate.numel(), _BLOCK_DEFAULT),)
+            _swiglu_kernel[grid](gate, up, out, gate.numel(), BLOCK_M=_BLOCK_DEFAULT)
+            return out
+        """
+    )
+    script = pag.build_arena_triton_spark_cuda_script(triton_task, cand_code)
+    assert "fn_for_jit.__annotations__ = dict(getattr(inner_fn, \"__annotations__\", {}) or {})" in script
+    assert 'exec(compile(source, cand_file, "exec", dont_inherit=True), g)' in script
+    assert '"reshape"' in script and '"promote_types"' in script and '"result_type"' in script
+    assert '"int8"' in script and '"uint8"' in script
+
+    # WW1: Extract & execute the ACTUAL emitted `_CHILD_CODE` verbatim against mock torch/triton packages!
+    mod_ns: dict[str, object] = {}
+    marker = "\nwith tempfile.NamedTemporaryFile"
+    assert marker in script
+    exec(compile(script.split(marker, 1)[0], "<arena_wrapper>", "exec", dont_inherit=True), mod_ns)
+    child_code = str(mod_ns["_CHILD_CODE"])
+    payload_json = str(mod_ns["_PAYLOAD_JSON"])
+
+    fake_pkgs = tmp_path / "fake_pkgs"
+    (fake_pkgs / "torch" / "nn").mkdir(parents=True)
+    (fake_pkgs / "triton").mkdir(parents=True)
+
+    (fake_pkgs / "torch" / "__init__.py").write_text(
+        textwrap.dedent(
+            f"""\
+            import builtins as _builtins
+            import math
+            import numpy as _np
+
+            float32 = "float32"
+            float16 = "float16"
+            bfloat16 = "bfloat16"
+            float64 = "float64"
+            int64 = "int64"
+            int32 = "int32"
+            int16 = "int16"
+            int8 = "int8"
+            uint8 = "uint8"
+            bool = "bool"
+
+            class device:
+                def __init__(self, s): self.s = s
+
+            class _NoGrad:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+
+            def no_grad(): return _NoGrad()
+            def manual_seed(s): _np.random.seed(int(s) & 0xFFFFFFFF)
+
+            class Tensor:
+                def __init__(self, arr, dtype="float32"):
+                    self._a = _np.asarray(arr, dtype=_np.float32)
+                    self.dtype = dtype
+                    self.is_cuda = True
+                    self.device = device("cuda:0")
+                @property
+                def shape(self): return self._a.shape
+                def numel(self): return int(self._a.size)
+                def clone(self): return Tensor(self._a.copy(), self.dtype)
+                def to(self, dtype): return Tensor(self._a.copy(), dtype)
+                def abs(self): return Tensor(_np.abs(self._a), self.dtype)
+                def max(self): return Tensor(_np.array(float(_np.max(self._a))), self.dtype)
+                def item(self): return float(self._a.reshape(-1)[0])
+                def all(self): return _builtins.bool(_np.all(self._a))
+                def __sub__(self, o): return Tensor(self._a - (o._a if isinstance(o, Tensor) else o))
+                def __mul__(self, o): return Tensor(self._a * (o._a if isinstance(o, Tensor) else o))
+                def __rmul__(self, o): return Tensor((o._a if isinstance(o, Tensor) else o) * self._a)
+                def __add__(self, o): return Tensor(self._a + (o._a if isinstance(o, Tensor) else o))
+                def __gt__(self, o): return Tensor((self._a > o).astype(_np.float32))
+                def __setitem__(self, k, v): self._a[k] = v
+
+            def randn(*shape, device=None, dtype="float32"): return Tensor(_np.random.randn(*shape), dtype)
+            def rand(*shape, device=None, dtype="float32"): return Tensor(_np.random.rand(*shape), dtype)
+            def empty_like(t): return Tensor(_np.zeros_like(t._a), t.dtype)
+            def equal(a, b): return _builtins.bool(_np.array_equal(a._a, b._a))
+            def isfinite(a): return Tensor(_np.isfinite(a._a).astype(_np.float32))
+            def sigmoid(a): return Tensor(1.0 / (1.0 + _np.exp(-a._a)), a.dtype)
+            def clamp(a, min=None, max=None): return Tensor(_np.clip(a._a, min, max), a.dtype)
+            def promote_types(a, b): return float32
+            def result_type(a, b): return float32
+            def sum(a, dim=-1, keepdim=False): return Tensor(_np.sum(a._a, axis=dim, keepdims=keepdim), a.dtype)
+            def rsqrt(a): return Tensor(1.0 / _np.sqrt(a._a), a.dtype)
+
+            class _Event:
+                def __init__(self, enable_timing=True): pass
+                def record(self): pass
+                def elapsed_time(self, other): return 1.0
+
+            class _Cuda:
+                @staticmethod
+                def is_available(): return True
+                @staticmethod
+                def get_device_name(i): return "Mock-GB10-Blackwell"
+                @staticmethod
+                def manual_seed_all(s): pass
+                @staticmethod
+                def synchronize(): pass
+                Event = _Event
+
+            cuda = _Cuda()
+            """
+        ),
+        encoding="utf-8",
+    )
+    (fake_pkgs / "torch" / "nn" / "__init__.py").write_text("", encoding="utf-8")
+    (fake_pkgs / "torch" / "nn" / "functional.py").write_text("", encoding="utf-8")
+
+    (fake_pkgs / "triton" / "language.py").write_text(
+        textwrap.dedent(
+            """\
+            class constexpr:
+                pass
+            def program_id(x): return 0
+            def arange(a, b): return []
+            def load(*a, **kw): return 0
+            def store(*a, **kw): return None
+            def reshape(x, s): return x
+            float32 = "f32"
+            int64 = "i64"
+            """
+        ),
+        encoding="utf-8",
+    )
+    (fake_pkgs / "triton" / "__init__.py").write_text(
+        textwrap.dedent(
+            f"""\
+            import numpy as _np
+            from . import language
+
+            def cdiv(a, b): return (int(a) + int(b) - 1) // int(b)
+            def next_power_of_2(n):
+                p = 1
+                while p < int(n): p <<= 1
+                return p
+
+            def jit(fn, **kw):
+                # Enforce exact Triton 3.x compiler contract on the sandboxed FunctionType!
+                assert fn.__annotations__.get("BLOCK_M") is language.constexpr, f"Lost tl.constexpr: {{fn.__annotations__}}"
+                assert fn.__globals__.get("tl") is language, "tl not bound to real triton.language"
+                assert fn.__globals__.get("_BLOCK_DEFAULT") == 64, "Single-namespace module constant missing"
+                assert kw.get("do_not_specialize") == ("n_elements",), f"safe jit_kwargs dropped: {{kw}}"
+
+                class _Launcher:
+                    def __getitem__(self, grid):
+                        def _run(gate, up, out, n_elements, BLOCK_M=64):
+                            sig = 1.0 / (1.0 + _np.exp(-({beta}) * gate._a))
+                            out._a[:] = _np.clip((gate._a * sig) * up._a, -({cl}), ({cl}))
+                        return _run
+                return _Launcher()
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    child_file = tmp_path / "run_actual_child.py"
+    child_file.write_text(
+        f"import sys\nsys.path.insert(0, {str(fake_pkgs)!r})\n{child_code}",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "ARENA_CUDA_PAYLOAD": payload_json}
+    proc = subprocess.run([sys.executable, str(child_file)], env=env, capture_output=True, text=True, timeout=30, check=False)
+    assert proc.returncode == 0, f"Actual _CHILD_CODE failed: stdout={proc.stdout} stderr={proc.stderr}"
+    res = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert res["ok"] is True, f"Expected ok=True from actual _CHILD_CODE, got {res}"
+    assert res["triton_available"] is True
+    assert res["triton_used"] is True
+    assert res["max_abs_err"] <= 1e-3
+
+
+def test_wave1b_custom_arm_names_and_wave_tag_isolation(tmp_path: Path) -> None:
+    # WB1 + WB2 + WW3: custom candidate/placebo arms match trainer manifest + workflow WAVE_TAG & B0 reuse check
+    m = nbc.build_single_load_trainer_manifest(
+        wave=1,
+        regime_meta={
+            "regime": "teacher_bootstrap_distillation",
+            "is_rsi_claim_eligible": False,
+            "bootstrap_teacher": "gemini_neon",
+            "teacher_calls": 160,
+        },
+        base_model_dir="/workspace/models/nemotron",
+        out_dir=tmp_path,
+        sft_bk_path=tmp_path / "sft_b1.jsonl",
+        replay_bk_path=tmp_path / "replay_b1.jsonl",
+        sft_placebo_path=tmp_path / "sft_placebo_b1.jsonl",
+        replay_placebo_path=tmp_path / "replay_placebo_b1.jsonl",
+        init_adapter_dir="/workspace/nemotron-rsi-work/neon_bootstrap/B0_v58_blend",
+        remote_work_dir="/workspace/nemotron-rsi-work/neon_bootstrap/wave_1b",
+        candidate_arm="B1b",
+        placebo_arm="placebo_B1b",
+    )
+    assert m["jobs"][0]["adapter_name"] == "B1b"
+    assert m["jobs"][0]["out_adapter_dir"] == "/workspace/nemotron-rsi-work/neon_bootstrap/wave_1b/adapters/B1b"
+    assert m["jobs"][0]["max_steps"] == 108
+    assert m["jobs"][0]["replay_every_n_steps"] == 2
+    assert m["jobs"][1]["adapter_name"] == "placebo_B1b"
+    assert m["jobs"][1]["out_adapter_dir"] == "/workspace/nemotron-rsi-work/neon_bootstrap/wave_1b/adapters/placebo_B1b"
+    assert m["jobs"][1]["max_steps"] == 108
+    assert m["jobs"][1]["replay_every_n_steps"] == 2
+
+    ncl_src = WORKFLOW_NCL.read_text(encoding="utf-8")
+    for req in (
+        'WAVE_TAG=\\"${RSI_WAVE_TAG:-wave_$WAVE}\\"',
+        "REUSED_VERIFIED_B0_BLEND",
+        '--candidate-arm \\"$CAND_ARM\\" --placebo-arm \\"$PLACEBO_ARM\\"',
+        '--max-steps \\"${RSI_MAX_STEPS:-108}\\"',
+        '--replay-every-n-steps \\"${RSI_REPLAY_EVERY_N_STEPS:-2}\\"',
+        "L.shell 6 6000",
+    ):
+        assert req in ncl_src, f"Missing WB1/WB2/WW3 wiring in workflow: {req}"
+
+
+def test_wave1b_v58_dev_noble_replay_zero_anchor_overlap_and_per_row_system_prompt() -> None:
+    import noble_v3_tasks as nvt
+    import routed_skill_trainer as rst
+
+    rows = nbc.build_v58_dev_noble_replay_rows()
+    assert len(rows) >= 40, f"Expected >= 40 verified v58 DEV Noble-Rust replay rows, got {len(rows)}"
+
+    # Confirm ALL 7 Tier-1 & Tier-2 families are represented and interleaved early
+    families = {r["family"] for r in rows}
+    assert any(f.startswith("noble_t1_") for f in families)
+    assert any(f.startswith("noble_t2_") for f in families)
+    assert len(families) >= 6
+    early_families = {r["family"] for r in rows[:14]}
+    assert any(f.startswith("noble_t1_") for f in early_families)
+    assert any(f.startswith("noble_t2_") for f in early_families)
+
+    # Confirm 0% overlap with v58_anchors_16 and eval_confirm_manifest.jsonl
+    anchors = pag._load_v58_anchors_16()
+    anchor_ids = {str(a["task_id"]) for a in anchors}
+    anchor_hashes = {pag.normalize_prompt_hash(str(a["prompt"])) for a in anchors}
+    eval_confirm = REPO_ROOT / "data" / "evidence" / "nemotron_noblev3_rsi_v58" / "eval_confirm_manifest.jsonl"
+    if eval_confirm.is_file():
+        for ln in eval_confirm.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                er = json.loads(ln)
+                anchor_ids.add(str(er.get("task_id", "")))
+                anchor_hashes.add(pag.normalize_prompt_hash(str(er.get("prompt", ""))))
+
+    for r in rows:
+        assert r["task_id"] not in anchor_ids
+        assert pag.normalize_prompt_hash(r["prompt"]) not in anchor_hashes
+        assert r["teacher_calls"] == 0
+        assert r["system_prompt"] == nvt.NOBLE_V3_SYSTEM_PROMPT
+        assert r["source"] == "b_prev_in_domain_replay"
+
+    # Negative control: overlapping exclude_ids MUST fail closed with E_V58_REPLAY_ANCHOR_OVERLAP
+    with pytest.raises(nbc.CorpusError) as exc_ov:
+        nbc.build_v58_dev_noble_replay_rows(exclude_ids={rows[0]["task_id"]})
+    assert exc_ov.value.code == "E_V58_REPLAY_ANCHOR_OVERLAP"
+
+    # OOF_36 replay rows carry exact RETENTION_SYSTEM_PROMPT
+    oof_rows = nbc.build_oof36_chat_replay_rows()
+    assert len(oof_rows) == 36
+    assert all(r["system_prompt"] == nbc.RETENTION_SYSTEM_PROMPT for r in oof_rows)
+
+    # Per-row system_prompt resolver in routed_skill_trainer.py honors override, empty string, and fallback
+    assert rst._resolve_row_system_prompt({"system_prompt": nvt.NOBLE_V3_SYSTEM_PROMPT}, pag.ARENA_SYSTEM_PROMPT) == nvt.NOBLE_V3_SYSTEM_PROMPT
+    assert rst._resolve_row_system_prompt({"system_prompt": ""}, pag.ARENA_SYSTEM_PROMPT) == ""
+    assert rst._resolve_row_system_prompt({"prompt": "hi"}, pag.ARENA_SYSTEM_PROMPT) == pag.ARENA_SYSTEM_PROMPT
+
 

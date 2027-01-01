@@ -341,6 +341,7 @@ def build_placebo_derangement(
         rec["completion"] = str(rows[tgt_idx]["completion"])
         rec["placebo_source_task_id"] = str(rows[tgt_idx]["task_id"])
         rec["is_placebo"] = True
+        rec["placebo_deranged"] = True
         deranged.append(rec)
 
     if not verify_fixed_point_free_derangement(rows, deranged):
@@ -365,6 +366,16 @@ def verify_fixed_point_free_derangement(
     return True
 
 
+RETENTION_SYSTEM_PROMPT = "Answer accurately and concisely. Follow the requested output format exactly."
+
+V58_DEV_NOBLE_FILES: tuple[str, ...] = (
+    "sft_verified_g1.jsonl",
+    "in_domain_replay_g1.jsonl",
+    "sft_verified_g2.jsonl",
+    "in_domain_replay_g2.jsonl",
+)
+
+
 def build_oof36_chat_replay_rows() -> list[dict[str, Any]]:
     """Build `OOF_36` chat replay SFT rows and verify 0% overlap with `HELD_OUT_RETENTION_24`."""
     import edit_curriculum as ec
@@ -384,6 +395,7 @@ def build_oof36_chat_replay_rows() -> list[dict[str, Any]]:
             {
                 "task_id": str(item["id"]),
                 "domain": "oof_36_chat_replay",
+                "system_prompt": RETENTION_SYSTEM_PROMPT,
                 "prompt": prompt,
                 "completion": ans,
                 "source": "oof_36_chat_replay",
@@ -393,30 +405,106 @@ def build_oof36_chat_replay_rows() -> list[dict[str, Any]]:
     return rows
 
 
-def build_v58_anchor_replay_rows() -> list[dict[str, Any]]:
-    """Build lightweight in-domain replay rows from `v58_anchors_16` when no custom B_{k-1} replay file is supplied."""
-    base = _REPO_ROOT / "data" / "evidence" / "open_ended_rsi_v58" / "anchors"
-    rows: list[dict[str, Any]] = []
-    for fname in ("anchor_gen1_tier1.jsonl", "anchor_gen2_tier2.jsonl"):
-        p = base / fname
+def build_v58_dev_noble_replay_rows(
+    *,
+    exclude_ids: Sequence[str] | set[str] = (),
+    exclude_hashes: Sequence[str] | set[str] = (),
+) -> list[dict[str, Any]]:
+    """Build verified `v58` DEV Noble-Rust replay rows (0% overlap with `v58_anchors_16` & all EVAL/VAL pools).
+
+    Loads strictly DEV verified trajectories from `data/evidence/nemotron_noblev3_rsi_v58/`,
+    interleaved round-robin across all Tier-1 and Tier-2 task families so any 30% replay slice
+    preserves both Tier-1 and Tier-2 Noble-Rust syntax & contract skills without anchor leakage.
+    """
+    import noble_v3_tasks as nvt
+    import parity_arena_gen as pag
+
+    v58_dir = _REPO_ROOT / "data" / "evidence" / "nemotron_noblev3_rsi_v58"
+    anc_dir = _REPO_ROOT / "data" / "evidence" / "open_ended_rsi_v58" / "anchors"
+
+    forbidden_ids: set[str] = {str(x) for x in exclude_ids if x}
+    forbidden_hashes: set[str] = {str(x) for x in exclude_hashes if x}
+    for guard_path in (
+        anc_dir / "anchor_gen1_tier1.jsonl",
+        anc_dir / "anchor_gen2_tier2.jsonl",
+        v58_dir / "eval_confirm_manifest.jsonl",
+    ):
+        if guard_path.is_file():
+            for line in guard_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                if item.get("task_id"):
+                    forbidden_ids.add(str(item["task_id"]))
+                if item.get("prompt"):
+                    forbidden_hashes.add(pag.normalize_prompt_hash(str(item["prompt"])))
+
+    by_family: dict[str, list[dict[str, Any]]] = {}
+    seen_ids: set[str] = set()
+    seen_hashes: set[str] = set()
+
+    for fname in V58_DEV_NOBLE_FILES:
+        p = v58_dir / fname
         if not p.is_file():
             continue
         for line in p.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             item = json.loads(line)
-            if item.get("reference_code") or item.get("solution"):
-                rows.append(
-                    {
-                        "task_id": str(item["task_id"]),
-                        "domain": "v58_anchor_replay",
-                        "prompt": str(item["prompt"]),
-                        "completion": str(item.get("reference_code") or item.get("solution")),
-                        "source": "b_prev_in_domain_replay",
-                        "teacher_calls": 0,
-                    }
+            tid = str(item.get("task_id", "")).strip()
+            prompt = str(item.get("prompt", "")).strip()
+            comp = str(item.get("completion", "")).strip()
+            if not tid or not prompt or not comp:
+                continue
+            if int(item.get("teacher_calls", 0)) != 0:
+                raise CorpusError(
+                    "E_V58_REPLAY_TEACHER_LEAK",
+                    f"v58 DEV replay row {tid} in {fname} has non-zero teacher_calls={item.get('teacher_calls')}",
                 )
-    return rows
+            phash = pag.normalize_prompt_hash(prompt)
+            if tid in forbidden_ids or phash in forbidden_hashes:
+                raise CorpusError(
+                    "E_V58_REPLAY_ANCHOR_OVERLAP",
+                    f"v58 DEV replay row {tid} in {fname} overlaps excluded anchors/eval pool",
+                )
+            if tid in seen_ids or phash in seen_hashes:
+                continue
+            seen_ids.add(tid)
+            seen_hashes.add(phash)
+            fam = str(item.get("family", "noble_v58"))
+            by_family.setdefault(fam, []).append(
+                {
+                    "task_id": tid,
+                    "domain": "v58_dev_noble_replay",
+                    "family": fam,
+                    "system_prompt": nvt.NOBLE_V3_SYSTEM_PROMPT,
+                    "prompt": prompt,
+                    "completion": comp,
+                    "source": "b_prev_in_domain_replay",
+                    "teacher_calls": 0,
+                }
+            )
+
+    # Round-robin interleave across families so both Tier-1 and Tier-2 families are balanced in any slice
+    interleaved: list[dict[str, Any]] = []
+    fam_keys = sorted(by_family.keys())
+    idx = 0
+    while True:
+        added = False
+        for fk in fam_keys:
+            bucket = by_family[fk]
+            if idx < len(bucket):
+                interleaved.append(bucket[idx])
+                added = True
+        if not added:
+            break
+        idx += 1
+    return interleaved
+
+
+def build_v58_anchor_replay_rows() -> list[dict[str, Any]]:
+    """Backward-compatible alias delegating strictly to 0%-overlap `build_v58_dev_noble_replay_rows`."""
+    return build_v58_dev_noble_replay_rows()
 
 
 def mix_replay_corpus(
@@ -512,16 +600,24 @@ def build_single_load_trainer_manifest(
     init_adapter_dir: str = "",
     init_adapter_blend: Sequence[Mapping[str, Any]] | None = None,
     remote_work_dir: str = "",
-    max_steps: int = 40,
+    candidate_arm: str = "",
+    placebo_arm: str = "",
+    max_steps: int = 108,
+    replay_every_n_steps: int = 2,
     seed: int = 20270101,
 ) -> dict[str, Any]:
     """Build single-load multi-job `routed_skill_trainer.py` manifest for `job_bk` + `job_placebo_bk`.
 
-    Uses `MODEL_ARCH_NEMOTRON` (`"nemotron_moe_surgical"`), emits only keys consumed by
-    `routed_skill_trainer.py`, and rewrites paths to `remote_work_dir` when set (CB1/CB2/CW1).
+    Uses `MODEL_ARCH_NEMOTRON` (`"nemotron_moe_surgical"`), explicit `use_chat_template=True` +
+    serving-aligned `system_prompt`, emits only keys consumed by `routed_skill_trainer.py`,
+    honors custom `candidate_arm`/`placebo_arm` names (WB2), budgets `108` steps with
+    `replay_every_n_steps=2` (WB1: 100% DEV_W1 coverage inside `<= 7,200s` DEV GPU cap),
+    and rewrites paths to `remote_work_dir` when set (CB1/CB2/CW1).
     """
-    adapter_bk = f"B{wave}"
-    adapter_placebo = f"placebo_B{wave}"
+    import parity_arena_gen as pag
+
+    adapter_bk = str(candidate_arm).strip() or f"B{wave}"
+    adapter_placebo = str(placebo_arm).strip() or f"placebo_B{wave}"
 
     rdir = remote_work_dir.rstrip("/")
     if rdir:
@@ -551,12 +647,13 @@ def build_single_load_trainer_manifest(
         ]
 
     job_bk = {
-        "job_id": f"job_b{wave}",
+        "job_id": f"job_{adapter_bk.lower()}",
         "adapter_name": adapter_bk,
         "out_adapter_dir": eff_out_bk,
         "sft_jsonl": eff_sft_bk,
         "replay_jsonl": eff_rep_bk,
         "max_steps": int(max_steps),
+        "replay_every_n_steps": int(replay_every_n_steps),
         "learning_rate": 1.5e-4,
         "seed": int(seed + wave * 101),
         "placebo_shuffled": False,
@@ -564,12 +661,13 @@ def build_single_load_trainer_manifest(
         **common_init,
     }
     job_placebo = {
-        "job_id": f"job_placebo_b{wave}",
+        "job_id": f"job_{adapter_placebo.lower()}",
         "adapter_name": adapter_placebo,
         "out_adapter_dir": eff_out_pl,
         "sft_jsonl": eff_sft_pl,
         "replay_jsonl": eff_rep_pl,
         "max_steps": int(max_steps),
+        "replay_every_n_steps": int(replay_every_n_steps),
         "learning_rate": 1.5e-4,
         "seed": int(seed + wave * 101 + 7),
         "placebo_shuffled": True,
@@ -588,6 +686,8 @@ def build_single_load_trainer_manifest(
         "model_arch": MODEL_ARCH_NEMOTRON,
         "base_model_dir": str(base_model_dir),
         "out_receipt": eff_out_receipt,
+        "use_chat_template": True,
+        "system_prompt": pag.ARENA_SYSTEM_PROMPT,
         "lora_rank": 16,
         "lora_alpha": 32.0,
         "kl_beta": 0.03,
@@ -595,7 +695,7 @@ def build_single_load_trainer_manifest(
         "fail_on_truncate": True,
         "max_seq_len": 4096,
         "grad_accum": 2,
-        "max_epochs": 2.0,
+        "max_epochs": 2.5,
         "learning_rate": 1.5e-4,
         "enable_logit_margin_probe": True,
         "weight_surgery_sweep": True,
@@ -709,9 +809,19 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
 
     verified_rows: list[dict[str, Any]] = []
     rejected_by_reason: dict[str, int] = {}
+    rejected_detail_samples: list[dict[str, str]] = []
 
-    def _reject(code: str) -> None:
+    def _reject(code: str, *, task_id: str = "", domain: str = "", detail: str = "") -> None:
         rejected_by_reason[code] = rejected_by_reason.get(code, 0) + 1
+        if detail and len(rejected_detail_samples) < 5:
+            rejected_detail_samples.append(
+                {
+                    "task_id": str(task_id),
+                    "domain": str(domain),
+                    "error_code": str(code),
+                    "detail": str(detail)[:240],
+                }
+            )
 
     for row in cand_rows:
         tid = str(row.get("task_id", ""))
@@ -755,13 +865,19 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
             finish_reason=f_reason,
         )
         if not ver["passed"]:
-            _reject(str(ver.get("error_code") or "E_VERIFIER_FAILED"))
+            _reject(
+                str(ver.get("error_code") or "E_VERIFIER_FAILED"),
+                task_id=tid,
+                domain=str(task["domain"]),
+                detail=str(ver.get("detail") or ""),
+            )
             continue
 
         verified_rows.append(
             {
                 "task_id": tid,
                 "domain": str(task["domain"]),
+                "system_prompt": pag.ARENA_SYSTEM_PROMPT,
                 "prompt": str(task["prompt"]),
                 "completion": comp,
                 "source": str(row.get("source", "gemini_neon")),
@@ -776,11 +892,19 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
             f"Only {len(verified_rows)} verified DEV samples survived (need >= 2); rejected={rejected_by_reason}",
         )
 
-    # Mix 30% B_{k-1} in-domain replay + 15% OOF_36 chat replay
+    # Mix 30% B_{k-1} in-domain DEV Noble-Rust replay (0% anchor/eval overlap) + 15% OOF_36 chat replay
     if args.b_prev_replay and Path(args.b_prev_replay).is_file():
         b_prev_rows = _load_jsonl(Path(args.b_prev_replay))
     else:
-        b_prev_rows = build_v58_anchor_replay_rows()
+        b_prev_rows = build_v58_dev_noble_replay_rows(
+            exclude_ids=excluded_ids,
+            exclude_hashes=excluded_hashes,
+        )
+        if not b_prev_rows:
+            raise CorpusError(
+                "E_V58_REPLAY_EMPTY",
+                "Zero verified v58 DEV Noble-Rust replay rows found in data/evidence/nemotron_noblev3_rsi_v58",
+            )
     oof36_rows = build_oof36_chat_replay_rows()
     replay_rows, replay_stats = mix_replay_corpus(
         verified_rows,
@@ -824,7 +948,10 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
         init_adapter_dir=args.b_prev_adapter,
         init_adapter_blend=init_blend,
         remote_work_dir=args.remote_work_dir,
+        candidate_arm=args.candidate_arm,
+        placebo_arm=args.placebo_arm,
         max_steps=int(args.max_steps),
+        replay_every_n_steps=int(args.replay_every_n_steps),
     )
     trainer_manifest_path = out_dir / f"trainer_manifest_w{wave}.json"
     _write_json(trainer_manifest_path, trainer_manifest)
@@ -840,6 +967,7 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
         "n_verified": len(verified_rows),
         "n_rejected": sum(rejected_by_reason.values()),
         "rejected_by_reason": rejected_by_reason,
+        "rejected_detail_samples": rejected_detail_samples,
         "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
         "replay_stats": replay_stats,
         "placebo_derangement_verified": True,
@@ -876,10 +1004,13 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--b-prev-replay", default="")
     vc.add_argument("--base-model-dir", default="")
     vc.add_argument("--remote-work-dir", default="", help="Spark 2 container working dir for trainer manifest paths")
+    vc.add_argument("--candidate-arm", default="", help="Override candidate adapter name (default: B<wave>)")
+    vc.add_argument("--placebo-arm", default="", help="Override placebo adapter name (default: placebo_B<wave>)")
     vc.add_argument("--mode", choices=["cpu_smoke", "spark_gpu"], default="cpu_smoke")
     vc.add_argument("--teacher-calls", type=int, default=0)
     vc.add_argument("--max-tokens", type=int, default=2560)
-    vc.add_argument("--max-steps", type=int, default=40)
+    vc.add_argument("--max-steps", type=int, default=108)
+    vc.add_argument("--replay-every-n-steps", type=int, default=2)
     vc.set_defaults(func=cmd_verify_dev_corpus)
 
     return p

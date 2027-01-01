@@ -1,10 +1,10 @@
 """Clean-Room Parametric Neon-to-Nemotron Parity Arena Generator & Evaluator.
 
 Implements the preregistered benchmark suite (`docs/prereg/neon-bootstrap-nemotron-parity-v1.md`):
-  - Pure deterministic parametric generation (ZERO LLM authorship) across 6 strictly disjoint pools:
+  - Pure deterministic parametric generation (ZERO LLM authorship) across 7 strictly disjoint pools:
       * `DEV_W1` (160 = 40 x 4 domains)
       * `DEV_W2` (160 = 40 x 4 domains)
-      * `VAL_W0`, `VAL_W1`, `VAL_W2`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
+      * `VAL_W0`, `VAL_W1`, `VAL_W1B`, `VAL_W2`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
   - 4 clean-room domains (`MIT OR Apache-2.0`):
       1. `triton_blackwell_kernels`: Parametric GPU kernels (causal attention, fused RMSNorm,
          RoPE, SwiGLU, row softmax, block-tiled reductions) verified in isolated `python3 -I`
@@ -61,6 +61,10 @@ DEFAULT_MAX_TOKENS = 2560
 DEFAULT_POOLED_TRUNC_CAP = 0.05
 DEFAULT_PER_DOMAIN_TRUNC_MAX = 1
 DEFAULT_MCNEMAR_ALPHA = 0.025
+ARENA_SYSTEM_PROMPT = (
+    "You are a precise systems, GPU kernel, and formal verification engineer. "
+    "Output ONLY concise executable code inside a single fenced code block with zero prose and zero # comments."
+)
 
 
 class PoolId(str, Enum):
@@ -68,6 +72,7 @@ class PoolId(str, Enum):
     DEV_W2 = "DEV_W2"
     VAL_W0 = "VAL_W0"
     VAL_W1 = "VAL_W1"
+    VAL_W1B = "VAL_W1B"
     VAL_W2 = "VAL_W2"
     LOCKBOX_ARENA = "LOCKBOX_ARENA"
 
@@ -89,6 +94,7 @@ POOL_TASKS_PER_DOMAIN: dict[PoolId, int] = {
     PoolId.DEV_W2: 40,
     PoolId.VAL_W0: 12,
     PoolId.VAL_W1: 12,
+    PoolId.VAL_W1B: 12,
     PoolId.VAL_W2: 12,
     PoolId.LOCKBOX_ARENA: 12,
 }
@@ -98,6 +104,7 @@ POOL_SLUG: dict[PoolId, str] = {
     PoolId.DEV_W2: "dw2",
     PoolId.VAL_W0: "vw0",
     PoolId.VAL_W1: "vw1",
+    PoolId.VAL_W1B: "vw1b",
     PoolId.VAL_W2: "vw2",
     PoolId.LOCKBOX_ARENA: "lba",
 }
@@ -2340,43 +2347,56 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
                 for k in (
                     "constexpr", "program_id", "arange", "load", "store", "zeros", "full",
                     "dot", "exp", "exp2", "log", "sqrt", "rsqrt", "max", "maximum", "min", "minimum",
-                    "sum", "where", "abs", "sin", "cos", "sigmoid", "trans", "cdiv", "cast",
-                    "float32", "float16", "bfloat16", "int32", "int64", "uint32", "bool",
+                    "sum", "where", "abs", "sin", "cos", "sigmoid", "trans", "reshape", "expand_dims",
+                    "broadcast_to", "clamp", "fdiv", "cdiv", "cast",
+                    "float64", "float32", "float16", "bfloat16", "int64", "int32", "int16", "int8",
+                    "uint64", "uint32", "uint8", "int1", "bool",
                 )
                 if hasattr(tl, k)
             }}
             safe_tl = _make_frozen_proxy(_allowed_tl)
-            def _safe_triton_jit(fn):
-                jit_globals = dict(getattr(fn, "__globals__", {{}}))
-                jit_globals["tl"] = tl
-                fn_for_jit = _types.FunctionType(
-                    fn.__code__,
-                    jit_globals,
-                    fn.__name__,
-                    fn.__defaults__,
-                    fn.__closure__,
-                )
-                jitted = triton.jit(fn_for_jit)
-                def _wrapped(*args, **kwargs):
-                    triton_state["used"] = True
-                    return jitted(*args, **kwargs)
-                class _JitProxy:
-                    __slots__ = ()
-                    def __getitem__(self, grid):
-                        launcher = jitted[grid]
-                        def _launch(*args, **kwargs):
-                            triton_state["used"] = True
-                            return launcher(*args, **kwargs)
-                        return _launch
-                    def __call__(self, *args, **kwargs):
-                        return _wrapped(*args, **kwargs)
-                return _JitProxy()
+            def _safe_triton_jit(fn=None, **jit_kwargs):
+                safe_kw = {{k: v for k, v in jit_kwargs.items() if k in ("do_not_specialize", "debug")}}
+                def _decorate(inner_fn):
+                    jit_globals = dict(getattr(inner_fn, "__globals__", {{}}))
+                    jit_globals["tl"] = tl
+                    fn_for_jit = _types.FunctionType(
+                        inner_fn.__code__,
+                        jit_globals,
+                        inner_fn.__name__,
+                        inner_fn.__defaults__,
+                        inner_fn.__closure__,
+                    )
+                    fn_for_jit.__annotations__ = dict(getattr(inner_fn, "__annotations__", {{}}) or {{}})
+                    fn_for_jit.__kwdefaults__ = getattr(inner_fn, "__kwdefaults__", None)
+                    fn_for_jit.__qualname__ = getattr(inner_fn, "__qualname__", inner_fn.__name__)
+                    fn_for_jit.__module__ = getattr(inner_fn, "__module__", "candidate_kernel")
+                    jitted = triton.jit(fn_for_jit, **safe_kw) if safe_kw else triton.jit(fn_for_jit)
+                    def _wrapped(*args, **kwargs):
+                        triton_state["used"] = True
+                        return jitted(*args, **kwargs)
+                    class _JitProxy:
+                        __slots__ = ()
+                        def __getitem__(self, grid):
+                            launcher = jitted[grid]
+                            def _launch(*args, **kwargs):
+                                triton_state["used"] = True
+                                return launcher(*args, **kwargs)
+                            return _launch
+                        def __call__(self, *args, **kwargs):
+                            return _wrapped(*args, **kwargs)
+                    return _JitProxy()
+                if fn is None:
+                    return _decorate
+                return _decorate(fn)
             _triton_entries = {{"jit": _safe_triton_jit, "cdiv": triton.cdiv, "language": safe_tl}}
             if hasattr(triton, "next_power_of_2"):
                 _triton_entries["next_power_of_2"] = triton.next_power_of_2
             safe_triton_mod = _make_frozen_proxy(_triton_entries)
         except Exception:
-            def _safe_triton_jit(fn):
+            def _safe_triton_jit(fn=None, **_jit_kwargs):
+                if fn is None:
+                    return lambda inner_fn: inner_fn
                 return fn
             safe_triton_mod = _make_frozen_proxy({{"jit": _safe_triton_jit, "language": safe_tl}})
 
@@ -2389,9 +2409,10 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
             for k in (
                 "matmul", "bmm", "mm", "einsum", "softmax", "sigmoid", "tanh", "exp", "log",
                 "sqrt", "rsqrt", "sin", "cos", "sum", "mean", "amax", "max", "min", "clamp",
-                "zeros", "ones", "full", "empty", "empty_like", "zeros_like", "arange", "triu",
-                "tril", "cat", "stack", "where", "Tensor", "tensor", "as_tensor", "is_tensor",
-                "no_grad", "bool", "float32", "float16", "bfloat16", "int32", "int64",
+                "zeros", "ones", "full", "empty", "empty_like", "zeros_like", "ones_like", "full_like",
+                "arange", "triu", "tril", "cat", "stack", "where", "promote_types", "result_type",
+                "Tensor", "tensor", "as_tensor", "is_tensor", "no_grad",
+                "bool", "float64", "float32", "float16", "bfloat16", "int64", "int32", "int16", "int8", "uint8",
             )
             if hasattr(torch, k)
         }})
@@ -2417,6 +2438,7 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
             "pow": pow, "range": range, "reversed": reversed, "round": round, "slice": slice,
             "set": set, "sorted": sorted, "str": str, "sum": sum, "tuple": tuple, "zip": zip,
             "ValueError": ValueError, "TypeError": TypeError, "IndexError": IndexError,
+            "KeyError": KeyError, "ZeroDivisionError": ZeroDivisionError,
             "RuntimeError": RuntimeError, "AssertionError": AssertionError,
         }}
 
@@ -2434,10 +2456,8 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
             "triton": safe_triton_mod,
             "tl": safe_tl,
         }}
-        loc = {{}}
         try:
-            exec(compile(source, cand_file, "exec"), g, loc)
-            g.update(loc)
+            exec(compile(source, cand_file, "exec", dont_inherit=True), g)
             cand_fn = g.get(fn_name)
         except Exception as exc:
             _emit({{"ok": False, "cuda_available": True, "device_name": device_name, "error_code": "E_SANDBOX_LOAD_ERROR", "detail": f"{{type(exc).__name__}}: {{exc}}"}})
@@ -3345,7 +3365,7 @@ def _call_vllm_completion(
         "messages": [
             {
                 "role": "system",
-                "content": "You are a precise systems, GPU kernel, and formal verification engineer. Output ONLY concise executable code inside a single fenced code block with zero prose and zero # comments.",
+                "content": ARENA_SYSTEM_PROMPT,
             },
             {"role": "user", "content": prompt},
         ],
