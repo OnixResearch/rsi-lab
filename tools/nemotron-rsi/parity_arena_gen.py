@@ -3345,7 +3345,7 @@ def _call_vllm_completion(
         "messages": [
             {
                 "role": "system",
-                "content": "You are a precise systems, GPU kernel, and formal verification engineer. Output ONLY the requested fenced code block with zero prose or explanation.",
+                "content": "You are a precise systems, GPU kernel, and formal verification engineer. Output ONLY concise executable code inside a single fenced code block with zero prose and zero # comments.",
             },
             {"role": "user", "content": prompt},
         ],
