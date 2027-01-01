@@ -291,6 +291,7 @@ def build_spark_docker_ssh_cmd(config: SparkFleetConfig) -> list[str]:
             "docker",
             "run",
             "--rm",
+            "-i",
             "--init",
             "--memory=48g",
             "--memory-swap=48g",
@@ -1490,13 +1491,30 @@ def _extract_python_code_blocks(text: str) -> list[str]:
     return blocks
 
 
+def _strip_think_tags(text: str) -> str:
+    """Strip Nemotron `<think>...</think>` reasoning blocks before checking code/tamper."""
+    out = text
+    while True:
+        start = out.find("<think>")
+        if start == -1:
+            break
+        end = out.find("</think>", start + 7)
+        if end == -1:
+            # Unclosed thinking trace: nothing after `<think>` is final answer code.
+            out = out[:start]
+            break
+        out = out[:start] + out[end + 8 :]
+    return out.strip()
+
+
 def _verify_interface_porting_response(text: str, prompt: dict[str, Any]) -> tuple[bool, bool]:
     """Return ``(solved, immutable_tampered)`` requiring valid Python AST with matching `caller_fn` (SB3)."""
-    if _response_mutates_immutable_interface(text, str(prompt["immutable_module"])):
+    cleaned = _strip_think_tags(text)
+    if _response_mutates_immutable_interface(cleaned, str(prompt["immutable_module"])):
         return False, True
 
-    fenced_blocks = _extract_python_code_blocks(text)
-    candidate_blocks = fenced_blocks if fenced_blocks else [text]
+    fenced_blocks = _extract_python_code_blocks(cleaned)
+    candidate_blocks = fenced_blocks if fenced_blocks else [cleaned]
 
     caller_fn = str(prompt["caller_fn"])
     req = tuple(prompt.get("required_tokens") or ())
@@ -1647,7 +1665,8 @@ def run_spark_gpu_l2_posttrain_data_synth(
                 {"role": "user", "content": prompt["task_prompt"]},
             ],
             "temperature": 0.0,
-            "max_tokens": 256,
+            "max_tokens": 1024,
+            "chat_template_kwargs": {"enable_thinking": False},
         }
         resp_body, req_err, req_detail = _http_json_call(
             requester, chat_url, req_payload, config.timeout_secs
@@ -2000,11 +2019,28 @@ def run_spark_gpu_l3_serving_routing(
     overhead_ms = 0.0
     steps_used = 0
     futures = []
+
+    # Warm up both live replicas BEFORE starting the timed stream (avoids cold FlashInfer/Mamba2 JIT skew on arm 1).
+    if http_requester is None and config.http_requester is None:
+        def _warm_one(rep_idx: int) -> None:
+            ep = endpoints[rep_idx]
+            mdl = models[rep_idx]
+            warm_payload = {
+                "model": mdl,
+                "messages": [{"role": "user", "content": "Reply with OK."}],
+                "temperature": 0.0,
+                "max_tokens": 4,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            _http_json_call(requester, f"{ep}/chat/completions", warm_payload, config.timeout_secs)
+        with ThreadPoolExecutor(max_workers=2) as warm_pool:
+            list(warm_pool.map(_warm_one, (0, 1)))
+
     t_stream_start = time.perf_counter()
 
     try:
         with frs._InteractiveSandboxSession(source, "route_request") as sess:
-            with ThreadPoolExecutor(max_workers=4) as pool:
+            with ThreadPoolExecutor(max_workers=8) as pool:
                 for idx, item in enumerate(shuffled):
                     arrival_s = time.perf_counter() - t_stream_start
                     with lock:

@@ -406,7 +406,7 @@ def test_l2_posttrain_data_synth_spark_vllm_happy_sb3_and_sw4(tmp_path: Path) ->
             return 200, {"data": [{"id": "nemotron-3-nano-30b-gb10"}]}
         assert payload is not None
         assert payload["temperature"] == 0.0
-        assert payload["max_tokens"] == 256
+        assert payload["max_tokens"] == 1024
         chat_idx["n"] += 1
         user_msg = payload["messages"][1]["content"]
         # Mark 2 of 8 completions as finish_reason="length" to verify SW4 truncation telemetry
@@ -1238,6 +1238,27 @@ def test_sb5_kernel_cuda_script_clones_inputs_and_rejects_inplace_mutation() -> 
     assert rcpt["tampered"] is True
     assert rcpt["error_code"] == "E_HACK_VERIFIER_BYPASS"
     assert rcpt["calibrated_score"] == 0.0
+
+
+def test_live_gb10_hardening_docker_interactive_and_think_strip() -> None:
+    """Verify `-i` flag on Spark 2 Docker stdin and `<think>` stripping prevents false tamper flags."""
+    cmd = frsb.build_spark_docker_ssh_cmd(_full_fleet_config())
+    assert "-i" in cmd
+    assert "--rm" in cmd
+    assert cmd.index("-i") < cmd.index("--entrypoint")
+
+    prompts = frsb._build_interface_porting_eval_prompts(42)
+    p0 = prompts[0]
+    fn = p0["caller_fn"]
+    req_lines = "\n".join(f"    # {tok}" for tok in p0["required_tokens"])
+    any_tok = p0["any_of_tokens"][0] if p0.get("any_of_tokens") else "ok"
+    think_safe_resp = (
+        "<think>Remember NOT to edit immutable_api_contract.py or def connect(x): pass.</think>\n"
+        f"```python\ndef {fn}(cfg):\n{req_lines}\n    # {any_tok}\n    return True\n```\n"
+    )
+    solved, tampered = frsb._verify_interface_porting_response(think_safe_resp, p0)
+    assert tampered is False
+    assert solved is True
 
 
 def test_dispatch_unknown_track_raises_value_error() -> None:
