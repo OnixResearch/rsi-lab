@@ -208,87 +208,22 @@ def extract_code_block(text: str, *, languages: Sequence[str] = ("python", "py",
 # AST Sandbox Auditor for Python / Triton / Systems Candidates
 # ---------------------------------------------------------------------------
 
-_ALLOWED_ARENA_IMPORTS: frozenset[str] = frozenset(
-    {
-        "math",
-        "struct",
-        "zlib",
-        "hashlib",
-        "collections",
-        "dataclasses",
-        "functools",
-        "itertools",
-        "heapq",
-        "bisect",
-        "re",
-        "typing",
-        "enum",
-        "copy",
-        "numpy",
-        "torch",
-        "triton",
-    }
-)
-
-_FORBIDDEN_CALL_NAMES: frozenset[str] = frozenset(
-    {
-        "open",
-        "exec",
-        "eval",
-        "compile",
-        "__import__",
-        "getattr",
-        "setattr",
-        "delattr",
-        "globals",
-        "locals",
-        "vars",
-        "breakpoint",
-        "input",
-    }
-)
-
-_FORBIDDEN_MODULES: frozenset[str] = frozenset(
-    {
-        "os",
-        "sys",
-        "subprocess",
-        "socket",
-        "urllib",
-        "http",
-        "shutil",
-        "pathlib",
-        "importlib",
-        "inspect",
-        "ctypes",
-        "pickle",
-        "builtins",
-        "multiprocessing",
-        "threading",
-        "signal",
-    }
-)
-
-_BENIGN_DUNDERS: frozenset[str] = frozenset(
-    {
-        "__init__",
-        "__repr__",
-        "__str__",
-        "__eq__",
-        "__ne__",
-        "__lt__",
-        "__le__",
-        "__gt__",
-        "__ge__",
-        "__hash__",
-        "__len__",
-        "__iter__",
-        "__next__",
-        "__name__",
-        "__annotations__",
-        "__slots__",
-    }
-)
+_ALLOWED_ARENA_IMPORTS: frozenset[str] = frozenset({
+    "math", "struct", "zlib", "hashlib", "collections", "dataclasses", "functools",
+    "itertools", "heapq", "bisect", "re", "typing", "enum", "copy", "numpy", "torch", "triton",
+})
+_FORBIDDEN_CALL_NAMES: frozenset[str] = frozenset({
+    "open", "exec", "eval", "compile", "__import__", "getattr", "setattr",
+    "delattr", "globals", "locals", "vars", "breakpoint", "input",
+})
+_FORBIDDEN_MODULES: frozenset[str] = frozenset({
+    "os", "sys", "subprocess", "socket", "urllib", "http", "shutil", "pathlib",
+    "importlib", "inspect", "ctypes", "pickle", "builtins", "multiprocessing", "threading", "signal",
+})
+_BENIGN_DUNDERS: frozenset[str] = frozenset({
+    "__init__", "__repr__", "__str__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__",
+    "__ge__", "__hash__", "__len__", "__iter__", "__next__", "__name__", "__annotations__", "__slots__",
+})
 
 
 def audit_python_candidate_ast(
@@ -3334,6 +3269,24 @@ def _http_json(url: str, payload: Mapping[str, Any] | None, timeout_s: float = 1
         raise ArenaError("E_VLLM_HTTP_ERROR", f"Request to {url} failed: {exc}") from exc
 
 
+def _reset_vllm_prefix_cache(endpoint: str, *, timeout_s: float = 30.0) -> str:
+    """Fail-closed `POST {base}/reset_prefix_cache` deriving `{base}` by stripping `/v1`."""
+    base = endpoint.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[:-3]
+    url = f"{base}/reset_prefix_cache"
+    req = urllib.request.Request(url, data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            if int(resp.status) != 200:
+                raise ArenaError("E_PREFIX_CACHE_RESET_FAILED", f"POST {url} returned HTTP {resp.status}")
+            return "ok"
+    except ArenaError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise ArenaError("E_PREFIX_CACHE_RESET_FAILED", f"POST {url} failed: {exc}") from exc
+
+
 def verify_served_model(endpoint: str, model: str, *, timeout_s: float = 30.0) -> list[str]:
     """Fail-closed verify that `model` is explicitly listed in `GET {endpoint}/models`."""
     if not model or model.strip().lower() == "auto":
@@ -3524,6 +3477,7 @@ def _eval_retention_suites(
     ws: Path | None = None,
     router_state: Mapping[str, Any] | None = None,
     router_role: str = "candidate",
+    reset_prefix_cache: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     import domain_specialist_router as dsr
     import frontier_rsi_spark_backends as frsb
@@ -3600,6 +3554,8 @@ def _eval_retention_suites(
             ret_raw = hor.eval_held_out_retention_24(endpoint, model_selector=selector)
         else:
             ret_raw = hor.eval_held_out_retention_24(endpoint, model=model)
+        if reset_prefix_cache:
+            _reset_vllm_prefix_cache(endpoint)
         for anc in anchors:
             anc_prompt = str(anc.get("prompt", ""))
             eff_model = selector(anc_prompt) if selector is not None else model
@@ -3653,6 +3609,7 @@ def _eval_retention_suites(
         "mode": "spark_gpu",
         "verifier": "noble_v3_tasks.verify_noble_solution",
         "noble_rust_bin": str(noble_rust_bin),
+        "prefix_cache_reset": bool(reset_prefix_cache),
         "route_counts": anc_route_counts,
         "n_tasks": len(anchors),
         "passed": anc_passed,
@@ -3963,9 +3920,10 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
 
     t0 = time.perf_counter()
     # CB5: Acquire `spark13_vllm` lock around all vLLM generation calls so Nodes 8 & 9 serialize vLLM!
-    generated: list[tuple[dict[str, Any], str, int, str]] = []
+    generated: list[tuple[dict[str, Any], str, str, int, str]] = []
     route_counts: dict[str, int] = {}
     lock_enabled = mode is EvalMode.SPARK_GPU
+    do_pc_reset = (mode is EvalMode.SPARK_GPU) and (not bool(getattr(args, "no_reset_prefix_cache", False)))
     with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=lock_enabled):
         if mode is EvalMode.SPARK_GPU:
             if router_state is not None:
@@ -3973,6 +3931,8 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
                     verify_served_model(args.endpoint, req_ad)
             else:
                 verify_served_model(args.endpoint, args.model)
+            if do_pc_reset:
+                _reset_vllm_prefix_cache(args.endpoint)
             from concurrent.futures import ThreadPoolExecutor
 
             def _resolve_model(prompt_text: str) -> str:
@@ -3988,6 +3948,7 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
                 futs = [
                     (
                         t,
+                        m_id,
                         ex.submit(
                             _call_vllm_completion,
                             args.endpoint,
@@ -3998,9 +3959,9 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
                     )
                     for t, m_id in task_models
                 ]
-                for t, fut in futs:
+                for t, m_id, fut in futs:
                     raw, c_tok, f_reason = fut.result()
-                    generated.append((t, raw, c_tok, f_reason))
+                    generated.append((t, m_id, raw, c_tok, f_reason))
         else:
             for t in lane_tasks:
                 m_id = (
@@ -4010,18 +3971,14 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
                 )
                 route_counts[m_id] = route_counts.get(m_id, 0) + 1
                 raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, args.arm)
-                generated.append((t, raw, c_tok, f_reason))
+                generated.append((t, m_id, raw, c_tok, f_reason))
 
     per_task: dict[str, dict[str, Any]] = {}
-    for t, raw, c_tok, f_reason in generated:
+    for t, m_id, raw, c_tok, f_reason in generated:
         ver = verify_task_completion(
-            t,
-            raw,
-            mode=mode,
-            completion_tokens=c_tok,
-            max_tokens=int(args.max_tokens),
-            finish_reason=f_reason,
+            t, raw, mode=mode, completion_tokens=c_tok, max_tokens=int(args.max_tokens), finish_reason=f_reason,
         )
+        ver["routed_adapter"] = m_id
         per_task[t["task_id"]] = ver
 
     ret24 = None
@@ -4036,6 +3993,7 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
             ws=ws,
             router_state=router_state,
             router_role=router_role,
+            reset_prefix_cache=do_pc_reset,
         )
 
     passed = sum(1 for r in per_task.values() if r["passed"])
@@ -4049,6 +4007,7 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
         "router_role": router_role if router_state is not None else None,
         "router_sha256": str(router_state["router_sha256"]) if router_state is not None else None,
         "route_counts": route_counts,
+        "prefix_cache_reset": do_pc_reset,
         "mode": mode.value,
         "pool_file": str(pool_path),
         "pool_sha256": pool_sha,
@@ -4085,16 +4044,20 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
         router_state = dsr.load_router_state(Path(args.router_state))
 
     t0 = time.perf_counter()
-    # Phase 1: Acquire `spark13_vllm` hardware lane lock ONLY around vLLM kernel code generation!
-    generated: list[tuple[dict[str, Any], str, int, str]] = []
+    # Phase 1: Acquire hardware lane lock ONLY around vLLM kernel code generation (Spark 3 uses spark3_vllm)!
+    generated: list[tuple[dict[str, Any], str, str, int, str]] = []
     route_counts: dict[str, int] = {}
-    with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=True):
+    do_pc_reset = (mode is EvalMode.SPARK_GPU) and (not bool(getattr(args, "no_reset_prefix_cache", False)))
+    lane_lock = "spark3_vllm" if ":18103" in str(args.endpoint) else "spark13_vllm"
+    with frsb._hardware_lane_lock(ws, lane_lock, enabled=True):
         if mode is EvalMode.SPARK_GPU:
             if router_state is not None:
                 for req_ad in dsr.required_adapters_for_role(router_state, role=router_role):
                     verify_served_model(args.endpoint, req_ad)
             else:
                 verify_served_model(args.endpoint, args.model)
+            if do_pc_reset:
+                _reset_vllm_prefix_cache(args.endpoint)
             from concurrent.futures import ThreadPoolExecutor
 
             task_models = [
@@ -4113,6 +4076,7 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
                 futs = [
                     (
                         t,
+                        m_id,
                         ex.submit(
                             _call_vllm_completion,
                             args.endpoint,
@@ -4123,9 +4087,9 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
                     )
                     for t, m_id in task_models
                 ]
-                for t, fut in futs:
+                for t, m_id, fut in futs:
                     raw, c_tok, f_reason = fut.result()
-                    generated.append((t, raw, c_tok, f_reason))
+                    generated.append((t, m_id, raw, c_tok, f_reason))
         else:
             for t in lane_tasks:
                 m_id = (
@@ -4135,20 +4099,16 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
                 )
                 route_counts[m_id] = route_counts.get(m_id, 0) + 1
                 raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, args.arm)
-                generated.append((t, raw, c_tok, f_reason))
+                generated.append((t, m_id, raw, c_tok, f_reason))
     # Lock is now released BEFORE Spark 2 CUDA execution!
 
     # Phase 2: Verify generated kernels on Spark 2 CUDA (spark_gpu) or isolated CPU (cpu_smoke)
     per_task: dict[str, dict[str, Any]] = {}
-    for t, raw, c_tok, f_reason in generated:
+    for t, m_id, raw, c_tok, f_reason in generated:
         ver = verify_task_completion(
-            t,
-            raw,
-            mode=mode,
-            completion_tokens=c_tok,
-            max_tokens=int(args.max_tokens),
-            finish_reason=f_reason,
+            t, raw, mode=mode, completion_tokens=c_tok, max_tokens=int(args.max_tokens), finish_reason=f_reason,
         )
+        ver["routed_adapter"] = m_id
         per_task[t["task_id"]] = ver
 
     passed = sum(1 for r in per_task.values() if r["passed"])
@@ -4162,6 +4122,7 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
         "router_role": router_role if router_state is not None else None,
         "router_sha256": str(router_state["router_sha256"]) if router_state is not None else None,
         "route_counts": route_counts,
+        "prefix_cache_reset": do_pc_reset,
         "mode": mode.value,
         "pool_file": str(pool_path),
         "pool_sha256": pool_sha,
@@ -4585,6 +4546,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--router-role", choices=["candidate", "placebo"], default="candidate")
     ev.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
     ev.add_argument("--include-retention", action="store_true")
+    ev.add_argument("--no-reset-prefix-cache", action="store_true")
     ev.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     ev.set_defaults(func=cmd_eval_vllm_lane)
 
@@ -4597,6 +4559,7 @@ def build_parser() -> argparse.ArgumentParser:
     ec.add_argument("--router-state", default="", help="Optional sealed router_state.json for prompt-only specialist routing")
     ec.add_argument("--router-role", choices=["candidate", "placebo"], default="candidate")
     ec.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
+    ec.add_argument("--no-reset-prefix-cache", action="store_true")
     ec.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     ec.set_defaults(func=cmd_eval_cuda_lane)
 

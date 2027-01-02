@@ -473,6 +473,11 @@ for req in mantle.ncl mantle.devshell.ncl; do
     echo "zero-nix-gate FAILED [MissingMantleManifest]: $req is missing from the git index (required zero-Nix Mantle manifest cannot be deleted)" >&2
     exit 1
   fi
+  mode="$(git ls-files --stage -- "$req" | awk 'NR==1 {print $1}')"
+  if [ "$mode" = "120000" ]; then
+    echo "zero-nix-gate FAILED [ManifestIsSymlink]: $req is a git symlink (mode 120000); regular file required" >&2
+    exit 1
+  fi
 done
 git -c core.quotepath=false -c diff.renames=false diff --cached --no-renames --diff-filter=ACMT --name-only -z -- mantle.ncl mantle.devshell.ncl > "$tmp_dir/mantle_staged.nul"
 if [ -s "$tmp_dir/mantle_staged.nul" ]; then
@@ -819,6 +824,9 @@ if [ -f .cairn/claim-units.ncl ]; then
     mantle eval .cairn/claim-units.ncl >/dev/null
   elif command -v nickel >/dev/null 2>&1; then
     nickel eval .cairn/claim-units.ncl >/dev/null
+  else
+    echo "pre-commit: neither mantle nor nickel found on PATH (required to validate .cairn/claim-units.ncl)" >&2
+    exit 1
   fi
 fi
 echo "contracts-gate: PASS (cairn validate --strict + mneme check --strict + claim-units.ncl)"

@@ -1353,7 +1353,7 @@ scripts/remote.sh job kill train1
 - **`sync`** mirrors the working tree **including `.git/`**, so remote runs can record the commit.
   It deletes remote files that were removed locally. Excluded paths are never touched on the
   remote: `target/`, `.venv/`, `__pycache__/`, `*.pyc`, `/models/`, `/runs/`, `/.cache/`,
-  `/.mantle/`, `.direnv/`, `/result*`; the generated-data paths `/data/`, `/python/data/` and
+  `/.mantle/`, `/.devenv*`, `.direnv/`, `/result*`; the generated-data paths `/data/`, `/python/data/` and
   `/python/runs/`; and the node-key paths `/configs/**/keys/`, `/configs/**/run/` and `*.key`
   (the same set as `.gitignore`, including `/configs/keys/` and `/configs/run/`).
   - **Generated data** (datasets, episode files, caches) therefore stays on the host that made
@@ -1364,7 +1364,7 @@ scripts/remote.sh job kill train1
     key is never sent, and a key that exists only on the remote is never deleted. If a
     remote-only directory holds such a key, rsync keeps it and prints
     `cannot delete non-empty directory` (exit status 0).
-  - **Lockfiles** generated remotely (`/Cargo.lock`, `/mantle.lock`) are kept while
+  - **Lockfiles** generated remotely (`/Cargo.lock`, `/mantle.lock`, `uv.lock`) are kept while
     they are missing locally. Use `fetch` to bring them back.
 - **`run`**:
   - A single argument is run as a bash snippet. Several arguments are run as an exact argv.

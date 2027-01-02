@@ -34,7 +34,11 @@ mkdir -p "$OUT/runs"
 mantle_native_shell_ready() {
   type -P mantle >/dev/null && [[ -f "$ROOT/mantle.ncl" ]] || return 1
   local env_out
-  env_out=$(mantle shell --no-hook --print-env sh 2>/dev/null) || return 1
+  if command -v timeout >/dev/null 2>&1; then
+    env_out=$(timeout 10 env -u DEVENV_PROFILE mantle shell --no-substitute --no-hook --print-env sh 2>/dev/null) || return 1
+  else
+    env_out=$(env -u DEVENV_PROFILE mantle shell --no-substitute --no-hook --print-env sh 2>/dev/null) || return 1
+  fi
   [[ -n $env_out && $env_out != *DEVENV_PROFILE=* ]]
 }
 

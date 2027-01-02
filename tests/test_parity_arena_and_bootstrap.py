@@ -724,6 +724,8 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
         yield
 
     monkeypatch.setattr(frsb, "_hardware_lane_lock", _spy_lock)
+    prefix_resets: list[str] = []
+    monkeypatch.setattr(pag, "_reset_vllm_prefix_cache", lambda ep, **kw: (prefix_resets.append(ep), "ok")[1])
     monkeypatch.setattr(pag, "verify_served_model", lambda ep, m: [m])
     monkeypatch.setattr(pag, "_call_vllm_completion", lambda ep, **kw: ("```python\ndef bad(): return 0\n```", 20, "stop"))
     monkeypatch.setattr(pag, "_call_vllm_completion_with_system", lambda ep, **kw: ("```rust\npub fn fake() -> i64 { 0 }\n```", 20, "stop"))
@@ -770,9 +772,11 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
     )
     assert rc == 0
     assert ("spark13_vllm", True) in locks_seen
+    assert len(prefix_resets) == 2
     assert ret_called_with == [("http://127.0.0.1:18101/v1", "B1")]
 
     vllm_rcpt = json.loads((tmp_path / "ws" / "evals" / "B1_vllm_lane.json").read_text(encoding="utf-8"))
+    assert vllm_rcpt["per_task"][0]["routed_adapter"] == "B1"
     assert vllm_rcpt["vllm_lock_acquired"] is True
     assert vllm_rcpt["retention_24"]["verifier"] == "held_out_retention.eval_held_out_retention_24"
     assert vllm_rcpt["v58_anchors_16"]["verifier"] == "noble_v3_tasks.verify_noble_solution"

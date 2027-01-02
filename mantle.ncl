@@ -445,8 +445,10 @@ let devshell = import "mantle.devshell.ncl" in
 
   ratchets = {
     max_nix_files = 0,
-    max_allow_suppressions = 363,
-    max_remove_dir_all_sites = 235,
+    # Exact tracked `*.rs` counts: 385 `#!?[allow(` sites (363 `#[allow(` + 22 `#![allow(`, all in `crates/`),
+    # 236 `remove_dir_all` sites across all tracked `*.rs` (235 in `crates/`, 1 in `tools/coord-opt/tests/coord.rs`).
+    max_allow_suppressions = 385,
+    max_remove_dir_all_sites = 236,
     min_verus_proofs = 0,
     max_devshell_wall_ms = 1000,
     max_py_files = 264,

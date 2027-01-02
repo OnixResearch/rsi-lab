@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const REQUIRED_MANTLE_MANIFESTS: [&str; 2] = ["mantle.ncl", "mantle.devshell.ncl"];
 pub const MANTLE_EVAL_TARGETS: [&str; 2] = ["mantle.devshell.ncl", "mantle.ncl"];
 pub const FORBIDDEN_NIX_FILENAMES: [&str; 3] = ["flake.lock", "devenv.lock", "devenv.yaml"];
+pub const GIT_SYMLINK_MODE: &str = "120000";
 
 const MAX_TEMP_DIR_ATTEMPTS: usize = 64;
 static EVAL_TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -17,6 +18,7 @@ static EVAL_TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub enum MantleViolation {
     NixFileForbidden(String),
     MissingMantleManifest(String),
+    ManifestIsSymlink(String),
 }
 
 impl fmt::Display for MantleViolation {
@@ -29,6 +31,10 @@ impl fmt::Display for MantleViolation {
             Self::MissingMantleManifest(path) => write!(
                 f,
                 "MissingMantleManifest: required Mantle manifest '{path}' is missing from the repository index"
+            ),
+            Self::ManifestIsSymlink(path) => write!(
+                f,
+                "ManifestIsSymlink: required Mantle manifest '{path}' is a git symlink (mode 120000); regular file required"
             ),
         }
     }
@@ -112,6 +118,66 @@ pub fn evaluate_zero_nix_policy(
         staged_added_count: staged_added_paths.len(),
         violations,
     }
+}
+
+/// Parses NUL-delimited `git ls-files --stage -z` records into `(mode, path)` pairs.
+pub fn parse_git_stage_modes(raw_stdout: &[u8]) -> Result<Vec<(String, String)>> {
+    let mut entries = Vec::new();
+    for record in raw_stdout.split(|&b| b == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let text = std::str::from_utf8(record)
+            .context("git ls-files --stage returned non-UTF-8 output during mantle-check")?;
+        let Some((meta, path)) = text.split_once('\t') else {
+            bail!("unexpected git ls-files --stage record (missing tab): {text}");
+        };
+        let Some(mode) = meta.split_whitespace().next() else {
+            bail!("unexpected git ls-files --stage record (missing mode): {text}");
+        };
+        entries.push((mode.to_string(), path.to_string()));
+    }
+    Ok(entries)
+}
+
+/// Pure-core evaluator rejecting git symlink mode (`120000`) for required Mantle manifests.
+#[must_use]
+pub fn evaluate_manifest_modes(staged_modes: &[(String, String)]) -> Vec<MantleViolation> {
+    let mut violations = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (mode, path) in staged_modes {
+        if REQUIRED_MANTLE_MANIFESTS.contains(&path.as_str())
+            && mode == GIT_SYMLINK_MODE
+            && seen.insert(path.as_str())
+        {
+            violations.push(MantleViolation::ManifestIsSymlink(path.clone()));
+        }
+    }
+    violations
+}
+
+fn read_git_manifest_modes(repo_root: &Path) -> Result<Vec<(String, String)>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+        ])
+        .args(REQUIRED_MANTLE_MANIFESTS)
+        .output()
+        .context("failed to execute git ls-files --stage for Mantle manifests")?;
+    if !output.status.success() {
+        bail!(
+            "git ls-files --stage failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    parse_git_stage_modes(&output.stdout)
 }
 
 fn read_git_nul_paths(repo_root: &Path, args: &[&str]) -> Result<Vec<String>> {
@@ -314,13 +380,24 @@ pub fn run_mantle_check_with_path(repo_root: &Path, path_var: Option<&OsStr>) ->
         ],
     )?;
 
-    let report = evaluate_zero_nix_policy(&indexed_paths, &staged_added_paths);
+    let mut report = evaluate_zero_nix_policy(&indexed_paths, &staged_added_paths);
+    let manifest_modes = read_git_manifest_modes(repo_root)?;
+    report
+        .violations
+        .extend(evaluate_manifest_modes(&manifest_modes));
+
     if !report.is_ok() {
         for violation in &report.violations {
             eprintln!("mantle-check FAILED: {violation}");
         }
+        let details = report
+            .violations
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
         bail!(
-            "mantle-check failed with {} violation(s) (indexed={}, staged_added={})",
+            "mantle-check failed with {} violation(s) (indexed={}, staged_added={}): {details}",
             report.violations.len(),
             report.indexed_count,
             report.staged_added_count,
@@ -687,6 +764,46 @@ mod tests {
         assert!(
             err.to_string().contains("eval mantle.ncl failed"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn evaluate_manifest_modes_rejects_git_symlinks() {
+        let raw = b"120000 1111111111111111111111111111111111111111 0\tmantle.ncl\x00100644 2222222222222222222222222222222222222222 0\tmantle.devshell.ncl\x00";
+        let modes = parse_git_stage_modes(raw).expect("parse git ls-files --stage -z");
+        let violations = evaluate_manifest_modes(&modes);
+        assert_eq!(
+            violations,
+            vec![MantleViolation::ManifestIsSymlink("mantle.ncl".to_string())]
+        );
+
+        let regular = vec![
+            ("100644".to_string(), "mantle.ncl".to_string()),
+            ("100644".to_string(), "mantle.devshell.ncl".to_string()),
+        ];
+        assert!(evaluate_manifest_modes(&regular).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_mantle_ncl_fails_closed() {
+        let repo = TempGitRepo::new("symlink-manifest");
+        repo.write(
+            "mantle.devshell.ncl",
+            "{ schema = \"mantle.devshell.v1\" }\n",
+        );
+        repo.write("real_mantle.ncl", "{ name = \"rsi-lab\" }\n");
+        std::os::unix::fs::symlink("real_mantle.ncl", repo.dir.join("mantle.ncl"))
+            .expect("create symlinked mantle.ncl");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-q", "-m", "init with symlinked mantle.ncl"]);
+
+        let err = run_mantle_check(&repo.dir)
+            .expect_err("symlinked mantle.ncl (mode 120000) must fail closed");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("ManifestIsSymlink") && msg.contains("mantle.ncl"),
+            "unexpected error: {msg}"
         );
     }
 }

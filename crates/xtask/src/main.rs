@@ -110,6 +110,40 @@ pub struct CudaEnv {
     pub ld_library_path_entries: Vec<PathBuf>,
 }
 
+const CUDA_LIB_SUBDIRS: [&str; 3] = ["lib", "lib64", "targets/sbsa-linux/lib"];
+const CUBLAS_CANDIDATES: [&str; 3] = ["libcublas.so", "libcublas.so.13", "libcublas.so.12"];
+
+fn find_cublas_lib(dir: &Path) -> Option<PathBuf> {
+    for candidate in CUBLAS_CANDIDATES {
+        let path = dir.join(candidate);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn dir_has_libcublas(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with("libcublas.so"))
+    })
+}
+
+fn has_cuda_payload(root: &Path) -> bool {
+    if root.join("include/cuda.h").is_file() || root.join("bin/nvcc").is_file() {
+        return true;
+    }
+    CUDA_LIB_SUBDIRS
+        .iter()
+        .any(|subdir| dir_has_libcublas(&root.join(subdir)))
+}
+
 fn populate_cuda_root(root: &Path, cuda_env: &mut CudaEnv) -> bool {
     let mut found_any = false;
     let inc = root.join("include");
@@ -118,17 +152,16 @@ fn populate_cuda_root(root: &Path, cuda_env: &mut CudaEnv) -> bool {
         found_any = true;
     }
 
-    for lib_subdir in ["lib", "lib64", "targets/sbsa-linux/lib"] {
+    for lib_subdir in CUDA_LIB_SUBDIRS {
         let dir = root.join(lib_subdir);
         if !dir.is_dir() {
             continue;
         }
         found_any = true;
-        if cuda_env.cublas_lib_path.is_none() {
-            let cublas_so = dir.join("libcublas.so");
-            if cublas_so.exists() {
-                cuda_env.cublas_lib_path = Some(cublas_so.to_string_lossy().to_string());
-            }
+        if cuda_env.cublas_lib_path.is_none()
+            && let Some(cublas_so) = find_cublas_lib(&dir)
+        {
+            cuda_env.cublas_lib_path = Some(cublas_so.to_string_lossy().to_string());
         }
         cuda_env.ld_library_path_entries.push(dir);
     }
@@ -148,15 +181,16 @@ fn find_matching_cuda_root(search_dir: &Path, matcher: fn(&str) -> bool) -> Opti
         .filter(|path| path.is_dir())
         .collect();
     candidates.sort();
-    candidates.into_iter().rev().find(|path| {
-        path.join("include").is_dir()
-            || path.join("lib").is_dir()
-            || path.join("lib64").is_dir()
-            || path.join("targets/sbsa-linux/lib").is_dir()
-    })
+    candidates
+        .into_iter()
+        .rev()
+        .find(|path| has_cuda_payload(path))
 }
 
 fn is_store_cuda_entry(name: &str) -> bool {
+    if name.ends_with("-doc") || name.ends_with("-man") || name.ends_with("-info") {
+        return false;
+    }
     name.contains("cuda-merged") || name.contains("cudatoolkit")
 }
 
@@ -762,13 +796,29 @@ mod tests {
         assert!(hook_pos < exit_pos);
     }
 
+    fn remove_tree_no_rda(path: &Path) {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        if meta.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    remove_tree_no_rda(&entry.path());
+                }
+            }
+            let _ = std::fs::remove_dir(path);
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     #[test]
     fn test_detect_cuda_env_prefers_mantle_then_dgx_then_nix() {
         let base = std::env::temp_dir().join(format!(
             "rsi-lab-xtask-cuda-env-test-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&base);
+        remove_tree_no_rda(&base);
 
         let mantle_store = base.join("mantle/store");
         let dgx_usr_local = base.join("mnt/dgx-os/usr/local");
@@ -824,6 +874,80 @@ mod tests {
             Some(nix_cuda.join("include").to_string_lossy().as_ref())
         );
 
-        let _ = std::fs::remove_dir_all(&base);
+        remove_tree_no_rda(&base);
+    }
+
+    #[test]
+    fn test_detect_cuda_env_skips_doc_empty_dirs_and_finds_cublas_13() {
+        let base = std::env::temp_dir().join(format!(
+            "rsi-lab-xtask-cuda-env-hardened-test-{}",
+            std::process::id()
+        ));
+        remove_tree_no_rda(&base);
+
+        let mantle_store = base.join("mantle/store");
+        let empty_dir = base.join("empty");
+        let opengl_driver = base.join("run/opengl-driver/lib");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        std::fs::create_dir_all(&opengl_driver).unwrap();
+
+        // Higher-sorting -doc / -man / -info outputs must be excluded even with fake payloads.
+        for suffix in ["-doc", "-man", "-info"] {
+            let excluded = mantle_store.join(format!("zzz999-cudatoolkit-13.1{suffix}"));
+            std::fs::create_dir_all(excluded.join("include")).unwrap();
+            std::fs::write(excluded.join("include/cuda.h"), b"").unwrap();
+        }
+
+        // Higher-sorting empty CUDA directory (no cuda.h, no nvcc, no libcublas.so*) must be skipped.
+        let empty_cuda = mantle_store.join("zzy999-cuda-merged-13.0");
+        std::fs::create_dir_all(empty_cuda.join("include")).unwrap();
+        std::fs::create_dir_all(empty_cuda.join("lib64")).unwrap();
+
+        // Valid lower-sorting CUDA root with versioned libcublas.so.13 under targets/sbsa-linux/lib.
+        let real_cuda = mantle_store.join("aaa111-cuda-merged-13.0");
+        std::fs::create_dir_all(real_cuda.join("include")).unwrap();
+        std::fs::create_dir_all(real_cuda.join("targets/sbsa-linux/lib")).unwrap();
+        std::fs::write(
+            real_cuda.join("targets/sbsa-linux/lib/libcublas.so.13"),
+            b"",
+        )
+        .unwrap();
+
+        let env = detect_cuda_env_from_roots(&mantle_store, &empty_dir, &empty_dir, &opengl_driver);
+        assert_eq!(
+            env.cpath.as_deref(),
+            Some(real_cuda.join("include").to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            env.cublas_lib_path.as_deref(),
+            Some(
+                real_cuda
+                    .join("targets/sbsa-linux/lib/libcublas.so.13")
+                    .to_string_lossy()
+                    .as_ref()
+            )
+        );
+        assert!(
+            env.ld_library_path_entries
+                .contains(&real_cuda.join("targets/sbsa-linux/lib"))
+        );
+
+        // Verify libcublas.so.12 fallback when only .so.12 is present.
+        let nix_store = base.join("nix/store");
+        let cuda12 = nix_store.join("bbb222-cudatoolkit-12.8");
+        std::fs::create_dir_all(cuda12.join("lib")).unwrap();
+        std::fs::write(cuda12.join("lib/libcublas.so.12"), b"").unwrap();
+        let env12 = detect_cuda_env_from_roots(&empty_dir, &empty_dir, &nix_store, &opengl_driver);
+        assert_eq!(
+            env12.cublas_lib_path.as_deref(),
+            Some(
+                cuda12
+                    .join("lib/libcublas.so.12")
+                    .to_string_lossy()
+                    .as_ref()
+            )
+        );
+
+        remove_tree_no_rda(&base);
     }
 }
