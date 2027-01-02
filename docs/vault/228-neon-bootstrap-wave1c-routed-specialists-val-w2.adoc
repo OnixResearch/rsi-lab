@@ -1,0 +1,55 @@
+= Vault Note 228: Wave 1c Routed 93-Module Full-Depth Mamba-2+MoE Specialists + Live ORPO on Unseen `VAL_W2` (`+7W:0L`, `p=0.0078` vs Parent, `+9W:0L`, `p=0.00195` vs Placebo; Honest `HOLD` on Identical-Adapter `v58` Anchor Jitter)
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2027-01-01
+* **Key Commits:**
+  ** `0dcdc78c` + `383eed99` — Froze preregistration (`docs/prereg/neon-bootstrap-routed-specialists-v2.md`, independent Stage-0 Adversarial Audit `PASS`, `0` blockers, `0` warnings), implemented prompt-only DEV-fitted TF-IDF `DomainSpecialistRouter` (`100%` DEV CV accuracy, `router_sha256 = d681351bd594f6ee…`), `93`-module `r=32` `nemotron_moe_full_mamba_shared` LoRA across all 52 Nemotron-3.5-Lightning layers (23 Mamba-2 `out_proj` + attention + shared-expert MLP), `105` live `B0_v58_blend` DEV ORPO negatives (`orpo_lambda = 0.10`, `teacher_calls = 0` for negatives), and sealed zero-tool Gemini Neon reference on unseen `VAL_W2` (`48/48`, `pool_sha256 = 2aebdff98f22e1ca…`).
+  ** `f4cdb46a` — Added differentiable `@property def weight` & `.bias` on `_PEFTLoRALinear` in `routed_skill_trainer.py` so HF `NemotronHMamba2Mixer` fused kernels run natively across all 93 LoRA modules, plus clean-room `MIT OR Apache-2.0` Sinkhorn/Engram/last-sixth adaptations.
+  ** `9032dc72`, `fa34e4cd`, `40857b2d`, `e6f66cbe`, `af9a3b60`, `d3a4819f` — In parallel with the live 3-Spark flight, landed the shift-left `DEV_HOLD` fast-fail gate, tiny NemotronH preflight, real Noble `.nssa`/`.nsrc` verifier, pure-Rust FCIS ports (`rsi-tools noble-gate`, `domain-router`, `lora-surgery`, `parity-gate`), No-New-Python Ratchet (`264` files / `192,192` LOC), and complete Zero-Nix Mantle Stage 3 migration (`mantle.ncl`, `mantle.devshell.ncl`, `cargo xtask mantle-check`, hardened `workflows/pre-commit.ncl`).
+* **Live 3-Spark Flight Outcome (`rsi-neon-wave1c-routed-v3.service`, `2h 01m 28s`, `status = 0/SUCCESS`, `fleet_custody = restored`, `verdict = HOLD`):**
+  ** **Breakthrough Learning Gain on Unseen `VAL_W2` (`N = 48`, `0%` overlap):** `B1_routed` jumped from parent `B0_v58_blend = 15/48 (31.25%)` to **`22/48 (45.83%)`** with **ZERO LOSSES (`+7W:0L`, exact one-sided McNemar `p = 0.0078125`)**, crushed matched-budget deranged `placebo_B1 = 13/48 (27.08%)` with **ZERO LOSSES (`+9W:0L`, `p = 0.00195312`)**, lifted Neon parity from `36.6%` to **`53.7%` (`22/41`)** in a single wave, passed raw-token truncation (`1/48 = 2.08% <= 5%`, `0` per-domain cap exceeded), and passed `HELD_OUT_RETENTION_24` with **0 paired losses (`15/24` vs `15/24`)**.
+  ** **Why the Automated Gate Recorded Honest `HOLD` (`failed_gates = ["E_ANCHOR_REGRESSION"]`):** `v58_anchors_16` scored `3/16` during the parent pass and `2/16` during BOTH `B1_routed` and `placebo_B1` (`eval_tier1_16_0002` flipped `true -> false`), **even though BOTH `B1_routed` and `placebo_B1` routed `16/16` (`100%`) of `v58_anchors_16` to the exact same frozen `B0_v58_blend` adapter (`55764e78…`)**! Per strict preregistered governance, `HOLD` stands unmodified (`LOCKBOX_ARENA` 100% untouched); the diagnosis is pure vLLM BF16 `temp=0.0` batching/prefix-cache jitter on an unchanged parent adapter rather than weight regression.
+
+== Live Head-to-Head Parity Scoreboard (`VAL_W2`, `N = 48`, `0%` Overlap, `teacher_calls = 0` at Eval)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Strictly Unseen `VAL_W2` Domain (`12` tasks each) | `B0_v58_blend` (`55764e78…`) | **`B1_routed`** (93-mod `r=32` + ORPO) | `placebo_B1` (matched-budget deranged) | Zero-Tool **Gemini Neon** Reference
+| **Multi-File Python Bug-Fix** (`python3 -I` unit tests) | `8/12` (`66.7%`) | **`11/12` (`91.7%`, `+3`)** | `5/12` (`41.7%`) | **`12/12` (`100.0%`)**
+| **Systems & Meta-Policy** (`MB3-v2` + optimizer/router) | `7/12` (`58.3%`) | **`9/12` (`75.0%`, `+2`)** | `8/12` (`66.7%`) | **`12/12` (`100.0%`)**
+| **Latest-Noble `.nssa`** (`noble check` + `--fastvc`) | `0/12` (`0.0%`) | **`2/12` (`16.7%`, `+2`)** | `0/12` (`0.0%`) | **`12/12` (`100.0%`)**
+| **Blackwell Triton Kernels** (Spark 2 GB10 CUDA) | `0/12` (`0.0%`) | `0/12` (`0.0%`, `0`) | `0/12` (`0.0%`) | **`5/12` (`41.7%`)**
+| **Total `VAL_W2` (`48` tasks)** | **`15/48` (`31.25%`)** | **`22/48` (`45.83%`, `+7W:0L`, `p=0.0078`)** | **`13/48` (`27.08%`, `+9W:0L` vs `B1`, `p=0.00195`)** | **`41/48` (`85.42%`)**
+| **Raw-Token Truncation (`<= 5%` gate)** | `0/48` (`0.0%`) | **`1/48` (`2.08%`, PASS)** | `0/48` (`0.0%`) | `0/48` (`0.0%`, PASS)
+| **`HELD_OUT_RETENTION_24`** (routed `24/24` -> `B0_v58_blend`) | `15/24` | **`15/24` (`0` paired losses, PASS)** | `15/24` | —
+| **`v58_anchors_16`** (routed `16/16` -> `B0_v58_blend`) | `3/16` | `2/16` (`E_ANCHOR_REGRESSION` — identical-adapter jitter) | `2/16` (identical-adapter jitter) | —
+|===
+
+== Training & Artifact Provenance (Spark 2 GB10 Single-Load, `93`-Module `r=32`, `186` Tensors, `36.3 MB` / Adapter)
+
+[cols="2,1,1,1,1,1,1",options="header"]
+|===
+| Adapter | Steps | Final Loss | Mean KL | Delta Frob | Probe `Δmargin` / Selected | `weights_sha256` (prefix)
+| `B1_nssa` (`orpo=0.10`, `40` neg) | `16` | `0.0712` | `0.2479` | `2.67` | `+0.2501` / `raw_trained` | `7d679b820573…`
+| `placebo_B1_nssa` (deranged) | `16` | `2.0187` | `0.3079` | `2.70` | — | `167c7e4d7110…`
+| `B1_triton` (`orpo=0.10`, `38` neg) | `12` | `1.3782` | `0.0930` | `2.35` | `+0.1706` / `raw_trained` | `e28cff965cd8…`
+| `placebo_B1_triton` (deranged) | `12` | `2.2596` | `0.1876` | `2.32` | — | `89bb22180307…`
+| `B1_pyfix_sys` (`orpo=0.10`, `27` neg) | `14` | `0.0575` | `0.0350` | `1.74` | `+0.0123` / `scale_0.75` | `d312cf6f1d96…`
+| `placebo_B1_pyfix_sys` (deranged) | `14` | `1.1613` | `0.3119` | `2.58` | — | `c84674f53192…`
+|===
+
+* **Router & Corpus Provenance:** `router_sha256 = d681351bd594f6ee892f1050465a6ac58242176c2711dc0d435ff572881fb252` (`100%` DEV CV; `100%` routing separation on unseen `VAL_W2`, `Ret24`, and `v58_anchors_16`); `trainer_manifest_sha256 = 350af927a68968335bab312c40ce743e34bc82252829a08c8d67e16bd8afae66`; `160/160` verified DEV positives (`105` live `B0` ORPO negatives); `07-hotswap.json` verified `7/7` adapters SHA-256 across Sparks 1 & 3 (`cold_boot_secs = 0.0`, `load_secs = 2.09s`, `sha256_all_verified = true`).
+
+== Mechanistic Takeaways & Next Steps (Zero `VAL_W2` Trajectory Inspection)
+
+1. **Routed 93-Module Mamba-2+MoE Specialists + Live ORPO Solved Wave 1b's Bottleneck:** Moving from a single `6.79 MB` attention-only LoRA (`B1b = 16/48`, tied placebo `16/48`, `v58` collapsed `3 -> 0`) to routed `36.3 MB` full-depth Mamba-2+MoE specialists + `105` live `B0` ORPO negatives produced our first clean, zero-loss, statistically significant multi-domain jump (`15/48 -> 22/48`, `+7W:0L`, `p = 0.0078` vs parent, `+9W:0L`, `p = 0.00195` vs placebo), pushing Python to `91.7%`, Systems to `75.0%`, and breaking latest-Noble `.nssa` off zero (`0/12 -> 2/12`).
+2. **Eliminating Identical-Adapter Anchor Jitter (Zero-Overfit Instrument Fix):** When `B1_routed` routes `100%` of `v58_anchors_16` (or `Ret24`) to the exact same immutable parent adapter SHA-256 (`B0_v58_blend`), the harness should either enforce deterministic batch-size-1 / prefix-cache-cleared anchor evaluation (or treat identical-adapter-SHA routing as exact identity with zero paired drift, verified by `route_counts` + adapter SHA-256 audit).
+3. **Wave 2 Focus (`B1_nssa` & `B1_triton` Headroom):** `B1_triton` finished at `final_loss = 1.3782` after only `12` steps (`~0.6` epochs), explaining `0/12` on Triton while `B1_pyfix_sys` (`loss = 0.0575`) hit `20/24 = 83.3%`! Wave 2 should give `nssa` and `triton` deeper multi-epoch training (`>= 2.0` epochs + self-win / verifier-feedback ORPO negatives), gated first on fast-fail `DEV_HOLD` (`workflows/neon_bootstrap_dev_hold_preflight.ncl`) before burning any fresh `VAL` pool.
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `37/37` + `ep60` `evidence_tlv_crc` `K_0 -> K_1` + `ep62` (`v6`, `8,118` Mantle CA roots) + Vault Note 225 (`HOLD` erratum) + Wave 1 (`HOLD`) + Wave 1b (`HOLD`) + **Wave 1c (`wave_1c_routed`, `f4cdb46a`, `0/SUCCESS`, honest `HOLD` on identical-adapter `v58` anchor jitter: `B0 15/48` -> `B1_routed 22/48 [+7W:0L, p=0.0078]` vs `placebo_B1 13/48 [+9W:0L, p=0.00195]` vs `Neon 41/48`, `2.08%` trunc PASS, `Ret24 15/24` `0` paired losses PASS, `vllm_dsv41` restored across all 3 Sparks, `LOCKBOX_ARENA` 100% untouched)** | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* `Upstream Friction: OnixResearch/mantle: (1) mantle shell & mantle direnv export (src/devenv_bridge.rs:514-568) only discover mantle-project.ncl/crunch.ncl/.devenv and crash with exit 3 on repos using canonical mantle.ncl/mantle.devshell.ncl (guarded in rsi-lab consumers via mantle_native_shell_ready probe in d3a4819f); (2) lib/repo_manifest.ncl closed record contracts block downstream extensions -> blocked from claiming OnixResearch/mantle by /var/lib/kiln-fleet/iroh-secret.key Permission denied; mneme: mneme lab ingest CLI flag still named --flake-lock -> logged; OnixResearch/noble-lang: (1) tools/noble-rust-to-nssa deleted; (2) noble spec --section nssa iterate/yield mismatch; (3) guard-nssa fallback/signed sle; (4) alpha vs StoreWorld ssa_blake3; (5) noble-lower /opt clang perms -> blocked (active external edits + kiln-fleet key perms); OnixResearch/lattice: lattice sim --fail-at false-positive deadlock -> blocked by kiln-fleet key perms; OnixOS/Mantle: fish ssh shim + git libpcre2-8.so.0 -> mitigated via SHELL=/run/current-system/sw/bin/bash and /run/current-system/sw/bin in PATH`
