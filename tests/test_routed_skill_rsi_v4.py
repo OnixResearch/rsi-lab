@@ -828,6 +828,28 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
                 enable_logit_margin_probe=True, strict_weak_kill=True,
             ), "PROCEED_EVAL")
 
+    def test_wave2c_four_specialist_split_warmstart_and_pooled_triton(self) -> None:
+        import tempfile, domain_specialist_router as dsr, neon_bootstrap_corpus as nbc, parity_arena_gen as pag
+        rows = list(pag.generate_pool_tasks(pag.PoolId.DEV_W2)) + list(nbc.build_v58_dev_noble_replay_rows()) + list(nbc.build_oof36_chat_replay_rows())
+        c4, p4 = {s: f"B2c_{s}" for s in nbc.ROUTED_SPECIALIST_SLOTS_4}, {s: f"placebo_B2c_{s}" for s in nbc.ROUTED_SPECIALIST_SLOTS_4}
+        st4 = dsr.fit_domain_specialist_router(rows, candidate_adapters=c4, placebo_adapters=p4, split_pyfix_sys=True, include_engram_ngrams=True)
+        dsr.verify_router_state(st4)
+        self.assertEqual((st4["route_slots"], set(dsr.required_adapters_for_role(st4))), (list(dsr.ROUTE_SLOTS_4), set(c4.values()) | {"B0_v58_blend"}))
+        self.assertEqual(dsr.route_prompt(st4, next(r["prompt"] for r in rows if r["domain"] == "multifile_python_bugfix"))["adapter_name"], "B2c_pyfix")
+        self.assertEqual(dsr.route_prompt(st4, next(r["prompt"] for r in rows if r["domain"] == "systems_and_meta_policy"))["adapter_name"], "B2c_sysmeta")
+        with tempfile.TemporaryDirectory(prefix="wave2c-4slot-") as td:
+            root = Path(td)
+            sf4 = {s: {k: root / f"{s}_{k}.jsonl" for k in ("sft_bk", "replay_bk", "sft_placebo", "replay_placebo")} for s in nbc.ROUTED_SPECIALIST_SLOTS_4}
+            rm = {"regime": "teacher_bootstrap_distillation", "is_rsi_claim_eligible": False, "bootstrap_teacher": "gemini_neon", "teacher_calls": 160}
+            man = nbc.build_routed_specialist_trainer_manifest(
+                wave=2, regime_meta=rm, base_model_dir="/m", out_dir=root, slot_files=sf4, candidate_adapters=c4, placebo_adapters=p4,
+                parent_slot_init_adapters={"nssa": "/p/B1d_nssa", "triton": "/p/B1d_triton", "pyfix_sys": "/p/B1d_pyfix_sys"},
+                slot_steps={"nssa": 0, "triton": 14, "pyfix": 12, "sysmeta": 14}, slots=nbc.ROUTED_SPECIALIST_SLOTS_4,
+            )
+            self.assertTrue(man["kl_anchor_init_adapter"] and len(man["jobs"]) == 8)
+            self.assertEqual({j["specialist_slot"]: (j["init_adapter_dir"], j["max_steps"]) for j in man["jobs"] if not j["placebo_shuffled"]},
+                             {"nssa": ("/p/B1d_nssa", 0), "triton": ("/p/B1d_triton", 14), "pyfix": ("/p/B1d_pyfix_sys", 12), "sysmeta": ("/p/B1d_pyfix_sys", 14)})
+
 
 if __name__ == "__main__":
     unittest.main()

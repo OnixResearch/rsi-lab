@@ -5,12 +5,14 @@
 //!   pool-specific ID tokens so routing generalizes purely on language/domain vocabulary.
 //! - Fits IDF weights and L2-normalized TF-IDF class centroids strictly on DEV prompts with
 //!   leak-free stratified K-fold cross-validation (`min_cv_accuracy`, fail-closed).
-//! - Enforces all 6 required DEV domain classes (`DomainClass::ALL`) and all 4 adapter slots
-//!   (`DomainSlot::ALL`).
+//! - Enforces all 6 required DEV domain classes (`DomainClass::ALL`) and validates adapter slots
+//!   dynamically against either the 3-specialist set (`DomainSlot::SLOTS_3`: `Nssa`, `Triton`,
+//!   `PyfixSys`, `B0Frozen`) or the 4-specialist set (`DomainSlot::SLOTS_4`: `Nssa`, `Triton`,
+//!   `Pyfix`, `Sysmeta`, `B0Frozen`).
 //! - Seals `RouterState` with a canonical SHA-256 digest (`router_sha256`) and verifies tamper
 //!   resistance on load/routing, JSON-schema compatible with `rsi-lab.neon-bootstrap.domain-router.v1`.
-//! - Symmetrically routes both `RouterRole::Candidate` and `RouterRole::Placebo` into the 4 slots:
-//!   `Nssa`, `Triton`, `PyfixSys`, and `B0Frozen`.
+//! - Symmetrically routes both `RouterRole::Candidate` and `RouterRole::Placebo` across either
+//!   3-specialist (`PyfixSys`) or 4-specialist (`Pyfix` + `Sysmeta`) adapter layouts.
 
 use crate::custody::sha256_bytes;
 use serde::{Deserialize, Serialize};
@@ -53,22 +55,36 @@ pub const MAX_TOKENS_PER_PROMPT: usize = 16_384;
 /// Bounded maximum number of n-gram buckets allowed.
 pub const MAX_ENGRAM_BUCKETS: usize = 65_536;
 
-/// Typed adapter routing slot (`nssa`, `triton`, `pyfix_sys`, `b0_frozen`).
+/// Typed adapter routing slot (`nssa`, `triton`, `pyfix_sys`, `pyfix`, `sysmeta`, `b0_frozen`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DomainSlot {
     Nssa,
     Triton,
     PyfixSys,
+    Pyfix,
+    Sysmeta,
     B0Frozen,
 }
 
 impl DomainSlot {
-    /// All four canonical routing slots.
-    pub const ALL: [DomainSlot; 4] = [
+    /// Legacy 3-specialist routing slots (`nssa`, `triton`, `pyfix_sys`, `b0_frozen`).
+    pub const ALL: [DomainSlot; 4] = Self::SLOTS_3;
+
+    /// Canonical 3-specialist slot set (`nssa`, `triton`, `pyfix_sys`, `b0_frozen`).
+    pub const SLOTS_3: [DomainSlot; 4] = [
         DomainSlot::Nssa,
         DomainSlot::Triton,
         DomainSlot::PyfixSys,
+        DomainSlot::B0Frozen,
+    ];
+
+    /// Canonical 4-specialist slot set (`nssa`, `triton`, `pyfix`, `sysmeta`, `b0_frozen`).
+    pub const SLOTS_4: [DomainSlot; 5] = [
+        DomainSlot::Nssa,
+        DomainSlot::Triton,
+        DomainSlot::Pyfix,
+        DomainSlot::Sysmeta,
         DomainSlot::B0Frozen,
     ];
 
@@ -79,6 +95,8 @@ impl DomainSlot {
             DomainSlot::Nssa => "nssa",
             DomainSlot::Triton => "triton",
             DomainSlot::PyfixSys => "pyfix_sys",
+            DomainSlot::Pyfix => "pyfix",
+            DomainSlot::Sysmeta => "sysmeta",
             DomainSlot::B0Frozen => "b0_frozen",
         }
     }
@@ -147,14 +165,32 @@ impl DomainClass {
         }
     }
 
-    /// Deterministic mapping from DEV class to adapter slot.
+    /// Deterministic mapping from DEV class to adapter slot (legacy 3-specialist layout).
     #[must_use]
     pub const fn slot(self) -> DomainSlot {
+        self.slot_with_split(false)
+    }
+
+    /// Deterministic mapping from DEV class to adapter slot (`split_pyfix_sys = true` routes
+    /// `MultifilePythonBugfix -> Pyfix` and `SystemsAndMetaPolicy -> Sysmeta`).
+    #[must_use]
+    pub const fn slot_with_split(self, split_pyfix_sys: bool) -> DomainSlot {
         match self {
             DomainClass::LatestNobleNssaKernels => DomainSlot::Nssa,
             DomainClass::TritonBlackwellKernels => DomainSlot::Triton,
-            DomainClass::MultifilePythonBugfix | DomainClass::SystemsAndMetaPolicy => {
-                DomainSlot::PyfixSys
+            DomainClass::MultifilePythonBugfix => {
+                if split_pyfix_sys {
+                    DomainSlot::Pyfix
+                } else {
+                    DomainSlot::PyfixSys
+                }
+            }
+            DomainClass::SystemsAndMetaPolicy => {
+                if split_pyfix_sys {
+                    DomainSlot::Sysmeta
+                } else {
+                    DomainSlot::PyfixSys
+                }
             }
             DomainClass::V58DevNobleReplay | DomainClass::Oof36ChatReplay => DomainSlot::B0Frozen,
         }
@@ -335,16 +371,21 @@ impl TrainingRow {
     }
 }
 
-/// Required specialist adapter names for the three mutable specialist slots.
+/// Required specialist adapter names for either the 3-specialist (`pyfix_sys`) or
+/// 4-specialist (`pyfix` + `sysmeta`) mutable slots.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecialistAdapters {
     pub nssa: String,
     pub triton: String,
     pub pyfix_sys: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pyfix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sysmeta: Option<String>,
 }
 
 impl SpecialistAdapters {
-    /// Construct a specialist adapter bundle.
+    /// Construct a legacy 3-specialist adapter bundle (`nssa`, `triton`, `pyfix_sys`).
     #[must_use]
     pub fn new(
         nssa: impl Into<String>,
@@ -355,7 +396,32 @@ impl SpecialistAdapters {
             nssa: nssa.into(),
             triton: triton.into(),
             pyfix_sys: pyfix_sys.into(),
+            pyfix: None,
+            sysmeta: None,
         }
+    }
+
+    /// Construct a 4-specialist adapter bundle (`nssa`, `triton`, `pyfix`, `sysmeta`).
+    #[must_use]
+    pub fn new_4slot(
+        nssa: impl Into<String>,
+        triton: impl Into<String>,
+        pyfix: impl Into<String>,
+        sysmeta: impl Into<String>,
+    ) -> Self {
+        Self {
+            nssa: nssa.into(),
+            triton: triton.into(),
+            pyfix_sys: String::new(),
+            pyfix: Some(pyfix.into()),
+            sysmeta: Some(sysmeta.into()),
+        }
+    }
+
+    /// Returns `true` when this bundle configures the split 4-specialist layout (`pyfix` + `sysmeta`).
+    #[must_use]
+    pub const fn is_4slot(&self) -> bool {
+        self.pyfix.is_some() || self.sysmeta.is_some()
     }
 
     fn validate_and_expand(
@@ -375,12 +441,6 @@ impl SpecialistAdapters {
                 slot: DomainSlot::Triton,
             });
         }
-        if self.pyfix_sys.trim().is_empty() {
-            return Err(RouterError::MissingAdapter {
-                role,
-                slot: DomainSlot::PyfixSys,
-            });
-        }
         if frozen_adapter.trim().is_empty() {
             return Err(RouterError::MissingAdapter {
                 role,
@@ -390,8 +450,35 @@ impl SpecialistAdapters {
         let mut map = BTreeMap::new();
         map.insert(DomainSlot::B0Frozen, frozen_adapter.to_string());
         map.insert(DomainSlot::Nssa, self.nssa.clone());
-        map.insert(DomainSlot::PyfixSys, self.pyfix_sys.clone());
         map.insert(DomainSlot::Triton, self.triton.clone());
+        if self.is_4slot() {
+            let pyfix = self
+                .pyfix
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or(RouterError::MissingAdapter {
+                    role,
+                    slot: DomainSlot::Pyfix,
+                })?;
+            let sysmeta = self
+                .sysmeta
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or(RouterError::MissingAdapter {
+                    role,
+                    slot: DomainSlot::Sysmeta,
+                })?;
+            map.insert(DomainSlot::Pyfix, pyfix.to_string());
+            map.insert(DomainSlot::Sysmeta, sysmeta.to_string());
+        } else {
+            if self.pyfix_sys.trim().is_empty() {
+                return Err(RouterError::MissingAdapter {
+                    role,
+                    slot: DomainSlot::PyfixSys,
+                });
+            }
+            map.insert(DomainSlot::PyfixSys, self.pyfix_sys.clone());
+        }
         Ok(map)
     }
 }
@@ -455,6 +542,10 @@ pub struct RouterState {
     pub idf: BTreeMap<String, f64>,
     pub centroids: BTreeMap<DomainClass, BTreeMap<String, f64>>,
     pub router_sha256: String,
+    /// Optional forward-compatible metadata fields (e.g., `split_pyfix_sys`, `route_slots`)
+    /// preserved verbatim across SHA-256 verification and serialization.
+    #[serde(flatten, default)]
+    pub extra_fields: BTreeMap<String, serde_json::Value>,
 }
 
 /// Routing result produced by [`route_prompt`].
@@ -1152,6 +1243,7 @@ fn run_stratified_cv(
     by_class: &BTreeMap<DomainClass, Vec<(DomainClass, &str)>>,
     config: &RouterFitConfig,
     engram_mode: EngramMode,
+    split_pyfix_sys: bool,
 ) -> Result<CvEvaluation, RouterError> {
     let min_class_count = by_class.values().map(Vec::len).min().unwrap_or(0);
     let eff_folds = config.n_folds.min(min_class_count);
@@ -1159,7 +1251,12 @@ fn run_stratified_cv(
     let mut total = 0usize;
     let mut correct = 0usize;
     let mut by_slot: BTreeMap<DomainSlot, SlotCvStats> = BTreeMap::new();
-    for slot in DomainSlot::ALL {
+    let active_slots: &[DomainSlot] = if split_pyfix_sys {
+        &DomainSlot::SLOTS_4
+    } else {
+        &DomainSlot::SLOTS_3
+    };
+    for &slot in active_slots {
         by_slot.insert(slot, SlotCvStats::default());
     }
 
@@ -1181,11 +1278,11 @@ fn run_stratified_cv(
             let Some(&(pred_cls, _)) = scores.first() else {
                 return Err(RouterError::EmptyCentroids);
             };
-            let true_slot = true_cls.slot();
+            let true_slot = true_cls.slot_with_split(split_pyfix_sys);
             total += 1;
             let entry = by_slot.entry(true_slot).or_default();
             entry.total += 1;
-            if pred_cls.slot() == true_slot {
+            if pred_cls.slot_with_split(split_pyfix_sys) == true_slot {
                 correct += 1;
                 entry.correct += 1;
             }
@@ -1209,6 +1306,25 @@ fn run_stratified_cv(
     })
 }
 
+/// Resolve and validate the active slot set dynamically from `state.class_to_slot`.
+///
+/// Accepts strictly either the 3-specialist set (`{Nssa, Triton, PyfixSys, B0Frozen}`)
+/// or the 4-specialist set (`{Nssa, Triton, Pyfix, Sysmeta, B0Frozen}`).
+fn required_slots_for_state(state: &RouterState) -> Result<BTreeSet<DomainSlot>, RouterError> {
+    let slot_set: BTreeSet<DomainSlot> = state.class_to_slot.values().copied().collect();
+    let slots_3: BTreeSet<DomainSlot> = DomainSlot::SLOTS_3.into_iter().collect();
+    let slots_4: BTreeSet<DomainSlot> = DomainSlot::SLOTS_4.into_iter().collect();
+    if slot_set != slots_3 && slot_set != slots_4 {
+        let got: Vec<&str> = slot_set.iter().map(|s| s.as_str()).collect();
+        return Err(RouterError::InvalidParam {
+            message: format!(
+                "class_to_slot values must equal 3-slot {{b0_frozen, nssa, pyfix_sys, triton}} or 4-slot {{b0_frozen, nssa, pyfix, sysmeta, triton}}, got {got:?}"
+            ),
+        });
+    }
+    Ok(slot_set)
+}
+
 /// Fit a prompt-only TF-IDF (+ optional SplitMix64 Engram) domain specialist router strictly on
 /// DEV rows, verify leak-free stratified K-fold CV accuracy, and seal with `router_sha256`.
 pub fn fit_domain_specialist_router(
@@ -1216,6 +1332,13 @@ pub fn fit_domain_specialist_router(
     config: &RouterFitConfig,
 ) -> Result<RouterState, RouterError> {
     validate_fit_config(training_rows.len(), config)?;
+    let split_pyfix_sys = config.candidate_adapters.is_4slot();
+    if split_pyfix_sys != config.placebo_adapters.is_4slot() {
+        return Err(RouterError::InvalidParam {
+            message: "candidate_adapters and placebo_adapters must use the same 3-slot or 4-slot layout"
+                .to_string(),
+        });
+    }
     let candidate_adapters = config
         .candidate_adapters
         .validate_and_expand(RouterRole::Candidate, &config.frozen_adapter)?;
@@ -1225,7 +1348,7 @@ pub fn fit_domain_specialist_router(
 
     let (docs, by_class) = group_and_validate_dev_docs(training_rows)?;
     let engram_mode = EngramMode::from_bool(config.include_engram_ngrams);
-    let cv = run_stratified_cv(&by_class, config, engram_mode)?;
+    let cv = run_stratified_cv(&by_class, config, engram_mode, split_pyfix_sys)?;
     let (idf, centroids) = fit_tfidf_centroids(&docs, config.max_vocab, engram_mode)?;
 
     let mut class_counts = BTreeMap::new();
@@ -1233,7 +1356,7 @@ pub fn fit_domain_specialist_router(
     for cls in DomainClass::ALL {
         let count = by_class.get(&cls).map_or(0, Vec::len);
         class_counts.insert(cls, count);
-        class_to_slot.insert(cls, cls.slot());
+        class_to_slot.insert(cls, cls.slot_with_split(split_pyfix_sys));
     }
 
     let mut state = RouterState {
@@ -1255,12 +1378,14 @@ pub fn fit_domain_specialist_router(
         idf,
         centroids,
         router_sha256: String::new(),
+        extra_fields: BTreeMap::new(),
     };
     state.router_sha256 = canonical_sha256_without_seal(&state)?;
     Ok(state)
 }
 
-/// Fail-closed verification of schema, SHA-256 seal, centroids, and required adapter maps.
+/// Fail-closed verification of schema, SHA-256 seal, centroids, and required adapter maps
+/// (accepting both 3-slot `PyfixSys` and 4-slot `Pyfix` + `Sysmeta` layouts).
 pub fn verify_router_state(state: &RouterState) -> Result<(), RouterError> {
     if state.schema != SCHEMA_ROUTER_STATE {
         return Err(RouterError::InvalidSchema {
@@ -1282,7 +1407,8 @@ pub fn verify_router_state(state: &RouterState) -> Result<(), RouterError> {
             actual,
         });
     }
-    for slot in DomainSlot::ALL {
+    let required_slots = required_slots_for_state(state)?;
+    for slot in required_slots {
         let cand_ok = state
             .candidate_adapters
             .get(&slot)
@@ -1306,6 +1432,13 @@ pub fn verify_router_state(state: &RouterState) -> Result<(), RouterError> {
     }
     if state.centroids.is_empty() {
         return Err(RouterError::EmptyCentroids);
+    }
+    for cls in state.centroids.keys() {
+        if !state.class_to_slot.contains_key(cls) {
+            return Err(RouterError::UnknownClass {
+                class_name: cls.as_str().to_string(),
+            });
+        }
     }
     Ok(())
 }
@@ -1384,13 +1517,14 @@ pub fn required_adapters_for_role(
     role: RouterRole,
 ) -> Result<Vec<String>, RouterError> {
     verify_router_state(state)?;
+    let required_slots = required_slots_for_state(state)?;
     let amap = match role {
         RouterRole::Candidate => &state.candidate_adapters,
         RouterRole::Placebo => &state.placebo_adapters,
     };
     let mut uniq = BTreeSet::new();
-    for slot in DomainSlot::ALL {
-        let Some(adapter) = amap.get(&slot) else {
+    for slot in required_slots {
+        let Some(adapter) = amap.get(&slot).filter(|s| !s.trim().is_empty()) else {
             return Err(RouterError::AdapterMissingInState { role, slot });
         };
         uniq.insert(adapter.clone());
@@ -1407,6 +1541,7 @@ pub fn route_prompt(
     if state.centroids.is_empty() {
         return Err(RouterError::EmptyCentroids);
     }
+    let _required_slots = required_slots_for_state(state)?;
     let amap = match role {
         RouterRole::Candidate => &state.candidate_adapters,
         RouterRole::Placebo => &state.placebo_adapters,
@@ -1426,7 +1561,7 @@ pub fn route_prompt(
             class_name: best_cls.as_str().to_string(),
         });
     };
-    let Some(adapter) = amap.get(&slot) else {
+    let Some(adapter) = amap.get(&slot).filter(|s| !s.trim().is_empty()) else {
         return Err(RouterError::AdapterMissingInState { role, slot });
     };
     Ok(RouteDecision {
@@ -1725,6 +1860,9 @@ mod tests {
                         assert_eq!(dc.adapter_name, "B1_pyfix_sys");
                         assert_eq!(dp.adapter_name, "placebo_B1_pyfix_sys");
                     }
+                    DomainSlot::Pyfix | DomainSlot::Sysmeta => {
+                        panic!("unexpected 4-slot variant in 3-slot test: {expected_slot:?}");
+                    }
                     DomainSlot::B0Frozen => {
                         assert_eq!(dc.adapter_name, "B0_v58_blend");
                         assert_eq!(dp.adapter_name, "B0_v58_blend");
@@ -1732,5 +1870,134 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn four_slot_router_state_verifies_roundtrips_and_routes_distinct_pyfix_and_sysmeta() {
+        let dev_rows = synthetic_dev_corpus();
+        let mut cfg = RouterFitConfig::new(
+            SpecialistAdapters::new_4slot("B2c_nssa", "B2c_triton", "B2c_pyfix", "B2c_sysmeta"),
+            SpecialistAdapters::new_4slot(
+                "placebo_B2c_nssa",
+                "placebo_B2c_triton",
+                "placebo_B2c_pyfix",
+                "placebo_B2c_sysmeta",
+            ),
+        );
+        cfg.include_engram_ngrams = true;
+
+        let mut state = fit_domain_specialist_router(&dev_rows, &cfg)
+            .expect("4-slot fit must pass stratified CV");
+        // Verify forward-compatible metadata fields survive disk round-trip & SHA seal.
+        state
+            .extra_fields
+            .insert("split_pyfix_sys".to_string(), serde_json::Value::Bool(true));
+        state.router_sha256 = canonical_sha256_without_seal(&state).unwrap();
+        assert!(verify_router_state(&state).is_ok());
+        assert!((state.dev_cv_slot_accuracy - 1.0).abs() < 1e-9);
+
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "rsi_tools_domain_router_4slot_test_{}",
+            std::process::id()
+        ));
+        let path = tmp_dir.join("router_state.json");
+        save_router_state(&path, &state).unwrap();
+        let loaded = load_router_state(&path).unwrap();
+        assert_eq!(loaded.router_sha256, state.router_sha256);
+
+        let cand_req = required_adapters_for_role(&loaded, RouterRole::Candidate).unwrap();
+        assert_eq!(
+            cand_req,
+            vec![
+                "B0_v58_blend",
+                "B2c_nssa",
+                "B2c_pyfix",
+                "B2c_sysmeta",
+                "B2c_triton",
+            ]
+        );
+        let plac_req = required_adapters_for_role(&loaded, RouterRole::Placebo).unwrap();
+        assert_eq!(
+            plac_req,
+            vec![
+                "B0_v58_blend",
+                "placebo_B2c_nssa",
+                "placebo_B2c_pyfix",
+                "placebo_B2c_sysmeta",
+                "placebo_B2c_triton",
+            ]
+        );
+
+        let cases: Vec<(DomainSlot, &str, &str, &str)> = vec![
+            (
+                DomainSlot::Pyfix,
+                "B2c_pyfix",
+                "placebo_B2c_pyfix",
+                "Fix the failing pytest unit tests in pkg/loader.py where ValueError traceback breaks manifest parsing.",
+            ),
+            (
+                DomainSlot::Sysmeta,
+                "B2c_sysmeta",
+                "placebo_B2c_sysmeta",
+                "Design a lock-free deterministic scheduler and systemd cgroup memory quota policy with WAL fsync durability and quorum consensus.",
+            ),
+            (
+                DomainSlot::Nssa,
+                "B2c_nssa",
+                "placebo_B2c_nssa",
+                "Task ID: arena_vw5_nssa_001\nDomain: latest_noble_nssa_kernels\n\
+                 Write ```nssa\n/// @kernel\nfn sum_vec(buf.u8 %src, buf.i64 %dst) -> i64 { %r = i64.add %a, %b ret %r }```",
+            ),
+            (
+                DomainSlot::Triton,
+                "B2c_triton",
+                "placebo_B2c_triton",
+                "Task ID: arena_vw5_triton_001\nDomain: triton_blackwell_kernels\n\
+                 Write ```python\n@triton.jit\ndef fused_op(x_ptr, y_ptr, BLOCK: tl.constexpr):\n\
+                 pid = tl.program_id(0)\nval = tl.load(x_ptr + tl.arange(0, BLOCK))\ntl.store(y_ptr, tl.dot(val, val))\n\
+                 z = torch.zeros_like(val)\n```",
+            ),
+            (
+                DomainSlot::B0Frozen,
+                "B0_v58_blend",
+                "B0_v58_blend",
+                "Implement safe Rust ownership with ```rust\npub struct RingBuffer<const N: usize> { head: usize }\nimpl<const N: usize> RingBuffer<N> { pub fn push(&mut self, item: u32) -> Option<u32> { None } }\n```",
+            ),
+            (
+                DomainSlot::B0Frozen,
+                "B0_v58_blend",
+                "B0_v58_blend",
+                "Explain briefly in two sentences how photosynthesis converts sunlight into glucose.",
+            ),
+        ];
+
+        for (expected_slot, expected_cand, expected_placebo, prompt) in cases {
+            let dc = route_prompt(&loaded, prompt, RouterRole::Candidate).unwrap();
+            let dp = route_prompt(&loaded, prompt, RouterRole::Placebo).unwrap();
+            assert_eq!(dc.slot, expected_slot);
+            assert_eq!(dp.slot, expected_slot);
+            assert_eq!(dc.adapter_name, expected_cand);
+            assert_eq!(dp.adapter_name, expected_placebo);
+        }
+
+        // Fail-closed: missing `sysmeta` adapter in a 4-slot state must fail with E_ROUTER_ADAPTER_MISSING.
+        let mut missing_sysmeta = loaded.clone();
+        missing_sysmeta.candidate_adapters.remove(&DomainSlot::Sysmeta);
+        missing_sysmeta.router_sha256 = canonical_sha256_without_seal(&missing_sysmeta).unwrap();
+        let err_missing = verify_router_state(&missing_sysmeta)
+            .expect_err("missing sysmeta adapter in 4-slot state must fail closed");
+        assert_eq!(err_missing.code(), "E_ROUTER_ADAPTER_MISSING");
+
+        // Fail-closed: mixed 3-slot/4-slot `class_to_slot` (PyfixSys + Sysmeta) must fail closed.
+        let mut mixed = loaded;
+        mixed
+            .class_to_slot
+            .insert(DomainClass::MultifilePythonBugfix, DomainSlot::PyfixSys);
+        mixed.router_sha256 = canonical_sha256_without_seal(&mixed).unwrap();
+        let err_mixed = verify_router_state(&mixed)
+            .expect_err("mixed 3-slot/4-slot class_to_slot must fail closed");
+        assert_eq!(err_mixed.code(), "E_ROUTER_INVALID_PARAM");
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

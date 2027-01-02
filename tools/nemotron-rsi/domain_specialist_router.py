@@ -24,6 +24,7 @@ from typing import Any, Mapping, Sequence
 
 SCHEMA_ROUTER_STATE = "rsi-lab.neon-bootstrap.domain-router.v1"
 ROUTE_SLOTS: tuple[str, ...] = ("nssa", "triton", "pyfix_sys", "b0_frozen")
+ROUTE_SLOTS_4: tuple[str, ...] = ("nssa", "triton", "pyfix", "sysmeta", "b0_frozen")
 
 CLASS_TO_SLOT: dict[str, str] = {
     "latest_noble_nssa_kernels": "nssa",
@@ -33,6 +34,7 @@ CLASS_TO_SLOT: dict[str, str] = {
     "v58_dev_noble_replay": "b0_frozen",
     "oof_36_chat_replay": "b0_frozen",
 }
+CLASS_TO_SLOT_4: dict[str, str] = {**CLASS_TO_SLOT, "multifile_python_bugfix": "pyfix", "systems_and_meta_policy": "sysmeta"}
 
 _TOKEN_RE = re.compile(r"```[a-zA-Z0-9_+-]+|///\s*@[a-z_]+|@[a-z_]+|buf\.[a-z0-9]+|i64\.[a-z]+|tl\.[a-z0-9_]+|torch\.[a-z0-9_]+|[a-zA-Z_][a-zA-Z0-9_]{1,}")
 
@@ -220,9 +222,13 @@ def fit_domain_specialist_router(
     min_cv_accuracy: float = 0.98,
     n_folds: int = 5,
     include_engram_ngrams: bool = False,
+    split_pyfix_sys: bool = False,
 ) -> dict[str, Any]:
     """Fit prompt-only TF-IDF router strictly on DEV rows + verify leak-free 5-fold CV."""
-    for slot in ("nssa", "triton", "pyfix_sys"):
+    cls_to_slot = CLASS_TO_SLOT_4 if split_pyfix_sys else CLASS_TO_SLOT
+    route_slots = ROUTE_SLOTS_4 if split_pyfix_sys else ROUTE_SLOTS
+    spec_slots = tuple(s for s in route_slots if s != "b0_frozen")
+    for slot in spec_slots:
         if not str(candidate_adapters.get(slot, "")).strip():
             raise RouterError("E_ROUTER_MISSING_ADAPTER", f"Missing candidate adapter for slot={slot!r}")
         if not str(placebo_adapters.get(slot, "")).strip():
@@ -232,23 +238,17 @@ def fit_domain_specialist_router(
     for row in training_rows:
         dom = str(row.get("domain", "")).strip()
         prompt = str(row.get("prompt", "")).strip()
-        if dom not in CLASS_TO_SLOT or not prompt:
+        if dom not in cls_to_slot or not prompt:
             continue
         docs.append((dom, prompt))
 
     present_classes = sorted({d[0] for d in docs})
-    missing_classes = sorted(set(CLASS_TO_SLOT.keys()) - set(present_classes))
+    missing_classes = sorted(set(cls_to_slot.keys()) - set(present_classes))
     if missing_classes:
-        raise RouterError(
-            "E_ROUTER_MISSING_CLASSES",
-            f"Router DEV corpus missing required domain classes: missing={missing_classes}, have={present_classes}",
-        )
-    required_slots = {CLASS_TO_SLOT[c] for c in present_classes}
-    if required_slots != set(ROUTE_SLOTS):
-        raise RouterError(
-            "E_ROUTER_MISSING_SLOTS",
-            f"Router DEV corpus missing required slots: have={sorted(required_slots)}, need={list(ROUTE_SLOTS)}",
-        )
+        raise RouterError("E_ROUTER_MISSING_CLASSES", f"Router DEV corpus missing required domain classes: missing={missing_classes}, have={present_classes}")
+    required_slots = {cls_to_slot[c] for c in present_classes}
+    if required_slots != set(route_slots):
+        raise RouterError("E_ROUTER_MISSING_SLOTS", f"Router DEV corpus missing required slots: have={sorted(required_slots)}, need={list(route_slots)}")
 
     # Leak-free stratified K-fold CV (re-fits IDF & centroids inside every fold!)
     by_class: dict[str, list[tuple[str, str]]] = {}
@@ -257,28 +257,18 @@ def fit_domain_specialist_router(
 
     cv_total = 0
     cv_correct = 0
-    cv_by_slot: dict[str, dict[str, int]] = {s: {"correct": 0, "total": 0} for s in ROUTE_SLOTS}
+    cv_by_slot: dict[str, dict[str, int]] = {s: {"correct": 0, "total": 0} for s in route_slots}
     eff_folds = max(2, min(int(n_folds), min(len(v) for v in by_class.values())))
     for fold_idx in range(eff_folds):
         train_fold: list[tuple[str, str]] = []
         val_fold: list[tuple[str, str]] = []
         for cls_name in sorted(by_class.keys()):
-            items = by_class[cls_name]
-            for i, item in enumerate(items):
-                if i % eff_folds == fold_idx:
-                    val_fold.append(item)
-                else:
-                    train_fold.append(item)
+            for i, item in enumerate(by_class[cls_name]):
+                (val_fold if i % eff_folds == fold_idx else train_fold).append(item)
         f_idf, f_cent = _fit_tfidf_centroids(train_fold, include_engram_ngrams=include_engram_ngrams)
         for true_cls, prompt in val_fold:
-            true_slot = CLASS_TO_SLOT[true_cls]
-            pred_cls = _score_prompt_against_centroids(
-                prompt,
-                f_idf,
-                f_cent,
-                include_engram_ngrams=include_engram_ngrams,
-            )[0][0]
-            pred_slot = CLASS_TO_SLOT[pred_cls]
+            true_slot = cls_to_slot[true_cls]
+            pred_slot = cls_to_slot[_score_prompt_against_centroids(prompt, f_idf, f_cent, include_engram_ngrams=include_engram_ngrams)[0][0]]
             cv_total += 1
             cv_by_slot[true_slot]["total"] += 1
             if pred_slot == true_slot:
@@ -287,24 +277,11 @@ def fit_domain_specialist_router(
 
     cv_acc = float(cv_correct) / float(max(1, cv_total))
     if cv_acc < float(min_cv_accuracy):
-        raise RouterError(
-            "E_ROUTER_CV_TOO_LOW",
-            f"Prompt-only DEV {eff_folds}-fold CV slot accuracy {cv_acc:.4f} < {min_cv_accuracy:.4f} ({cv_by_slot})",
-        )
+        raise RouterError("E_ROUTER_CV_TOO_LOW", f"Prompt-only DEV {eff_folds}-fold CV slot accuracy {cv_acc:.4f} < {min_cv_accuracy:.4f} ({cv_by_slot})")
 
     idf, centroids = _fit_tfidf_centroids(docs, include_engram_ngrams=include_engram_ngrams)
-    cand_map = {
-        "nssa": str(candidate_adapters["nssa"]),
-        "triton": str(candidate_adapters["triton"]),
-        "pyfix_sys": str(candidate_adapters["pyfix_sys"]),
-        "b0_frozen": str(frozen_adapter),
-    }
-    placebo_map = {
-        "nssa": str(placebo_adapters["nssa"]),
-        "triton": str(placebo_adapters["triton"]),
-        "pyfix_sys": str(placebo_adapters["pyfix_sys"]),
-        "b0_frozen": str(frozen_adapter),
-    }
+    cand_map = {**{s: str(candidate_adapters[s]) for s in spec_slots}, "b0_frozen": str(frozen_adapter)}
+    placebo_map = {**{s: str(placebo_adapters[s]) for s in spec_slots}, "b0_frozen": str(frozen_adapter)}
 
     body: dict[str, Any] = {
         "schema": SCHEMA_ROUTER_STATE,
@@ -313,7 +290,7 @@ def fit_domain_specialist_router(
         "include_engram_ngrams": bool(include_engram_ngrams),
         "n_dev_docs": len(docs),
         "class_counts": {k: len(v) for k, v in sorted(by_class.items())},
-        "class_to_slot": dict(CLASS_TO_SLOT),
+        "class_to_slot": dict(cls_to_slot),
         "candidate_adapters": cand_map,
         "placebo_adapters": placebo_map,
         "frozen_adapter": str(frozen_adapter),
@@ -325,8 +302,15 @@ def fit_domain_specialist_router(
         "idf": idf,
         "centroids": centroids,
     }
+    if split_pyfix_sys:
+        body["route_slots"] = list(route_slots)
     body["router_sha256"] = _sha256_json(body)
     return body
+
+
+def _state_route_slots(router_state: Mapping[str, Any]) -> tuple[str, ...]:
+    c2s = router_state.get("class_to_slot")
+    return tuple(sorted({str(v) for v in c2s.values()})) if isinstance(c2s, Mapping) and c2s else ROUTE_SLOTS
 
 
 def verify_router_state(router_state: Mapping[str, Any]) -> None:
@@ -340,9 +324,10 @@ def verify_router_state(router_state: Mapping[str, Any]) -> None:
     actual = _sha256_json(check_body)
     if actual != claimed:
         raise RouterError("E_ROUTER_SHA_MISMATCH", f"Router digest mismatch: expected {claimed}, got {actual}")
+    req_slots = _state_route_slots(router_state)
     for key in ("candidate_adapters", "placebo_adapters"):
         amap = router_state.get(key) or {}
-        for slot in ROUTE_SLOTS:
+        for slot in req_slots:
             if not str(amap.get(slot, "")).strip():
                 raise RouterError("E_ROUTER_ADAPTER_MISSING", f"Router missing {key}[{slot!r}]")
 
@@ -371,7 +356,7 @@ def required_adapters_for_role(router_state: Mapping[str, Any], *, role: str = "
         amap = router_state["placebo_adapters"]
     else:
         raise RouterError("E_ROUTER_INVALID_ROLE", f"Invalid router role {role!r}; expected 'candidate' or 'placebo'")
-    return sorted({str(amap[s]) for s in ROUTE_SLOTS})
+    return sorted({str(amap[s]) for s in _state_route_slots(router_state)})
 
 
 def route_prompt(
@@ -397,7 +382,9 @@ def route_prompt(
     best_cls, best_score = scores[0]
     second_score = scores[1][1] if len(scores) > 1 else 0.0
     slot = str(router_state["class_to_slot"][best_cls])
-    adapter = str(amap[slot])
+    adapter = str(amap.get(slot, "")).strip()
+    if not adapter:
+        raise RouterError("E_ROUTER_ADAPTER_MISSING", f"Router missing {role}_adapters[{slot!r}]")
     return {
         "adapter_name": adapter,
         "slot": slot,

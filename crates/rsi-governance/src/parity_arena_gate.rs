@@ -82,6 +82,8 @@ pub enum PoolId {
     ValW3,
     #[serde(rename = "VAL_W4")]
     ValW4,
+    #[serde(rename = "VAL_W5")]
+    ValW5,
     #[serde(rename = "LOCKBOX_ARENA")]
     LockboxArena,
 }
@@ -99,6 +101,7 @@ impl PoolId {
             Self::ValW2 => "VAL_W2",
             Self::ValW3 => "VAL_W3",
             Self::ValW4 => "VAL_W4",
+            Self::ValW5 => "VAL_W5",
             Self::LockboxArena => "LOCKBOX_ARENA",
         }
     }
@@ -114,6 +117,7 @@ impl PoolId {
             | Self::ValW2
             | Self::ValW3
             | Self::ValW4
+            | Self::ValW5
             | Self::LockboxArena => false,
         }
     }
@@ -130,7 +134,8 @@ impl PoolId {
             | Self::ValW1b
             | Self::ValW2
             | Self::ValW3
-            | Self::ValW4 => false,
+            | Self::ValW4
+            | Self::ValW5 => false,
         }
     }
 }
@@ -1226,7 +1231,8 @@ fn resolve_wave_verdict(
         | PoolId::ValW1b
         | PoolId::ValW2
         | PoolId::ValW3
-        | PoolId::ValW4 => {
+        | PoolId::ValW4
+        | PoolId::ValW5 => {
             if wave == 0 {
                 WaveVerdict::Wave0Calibrated
             } else {
@@ -3337,6 +3343,21 @@ mod tests {
         assert!(!parsed.is_lockbox());
         assert_eq!(
             resolve_wave_verdict(PoolId::ValW4, 4, true, false),
+            WaveVerdict::Promote
+        );
+    }
+
+    #[test]
+    fn test_val_w5_pool_id_roundtrip_and_flags() {
+        let serialized = serde_json::to_string(&PoolId::ValW5).expect("serialize ValW5");
+        assert_eq!(serialized, "\"VAL_W5\"");
+        let parsed: PoolId = serde_json::from_str(&serialized).expect("deserialize ValW5");
+        assert_eq!(parsed, PoolId::ValW5);
+        assert_eq!(parsed.as_str(), "VAL_W5");
+        assert!(!parsed.is_dev());
+        assert!(!parsed.is_lockbox());
+        assert_eq!(
+            resolve_wave_verdict(PoolId::ValW5, 5, true, false),
             WaveVerdict::Promote
         );
     }

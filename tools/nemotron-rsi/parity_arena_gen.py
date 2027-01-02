@@ -1,10 +1,10 @@
 """Clean-Room Parametric Neon-to-Nemotron Parity Arena Generator & Evaluator.
 
 Implements the preregistered benchmark suite (`docs/prereg/neon-bootstrap-nemotron-parity-v1.md`):
-  - Pure deterministic parametric generation (ZERO LLM authorship) across 9 strictly disjoint pools:
+  - Pure deterministic parametric generation (ZERO LLM authorship) across 10 strictly disjoint pools:
       * `DEV_W1` (160 = 40 x 4 domains)
       * `DEV_W2` (160 = 40 x 4 domains)
-      * `VAL_W0`, `VAL_W1`, `VAL_W1B`, `VAL_W2`, `VAL_W3`, `VAL_W4`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
+      * `VAL_W0`, `VAL_W1`, `VAL_W1B`, `VAL_W2`, `VAL_W3`, `VAL_W4`, `VAL_W5`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
   - 4 clean-room domains (`MIT OR Apache-2.0`):
       1. `triton_blackwell_kernels`: Parametric GPU kernels (causal attention, fused RMSNorm,
          RoPE, SwiGLU, row softmax, block-tiled reductions) verified in isolated `python3 -I`
@@ -76,6 +76,7 @@ class PoolId(str, Enum):
     VAL_W2 = "VAL_W2"
     VAL_W3 = "VAL_W3"
     VAL_W4 = "VAL_W4"
+    VAL_W5 = "VAL_W5"
     LOCKBOX_ARENA = "LOCKBOX_ARENA"
 
 
@@ -100,6 +101,7 @@ POOL_TASKS_PER_DOMAIN: dict[PoolId, int] = {
     PoolId.VAL_W2: 12,
     PoolId.VAL_W3: 12,
     PoolId.VAL_W4: 12,
+    PoolId.VAL_W5: 12,
     PoolId.LOCKBOX_ARENA: 12,
 }
 
@@ -112,6 +114,7 @@ POOL_SLUG: dict[PoolId, str] = {
     PoolId.VAL_W2: "vw2",
     PoolId.VAL_W3: "vw3",
     PoolId.VAL_W4: "vw4",
+    PoolId.VAL_W5: "vw5",
     PoolId.LOCKBOX_ARENA: "lba",
 }
 
@@ -3953,6 +3956,21 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
     # CB5/B3: Acquire per-Spark vLLM lock around all vLLM generation calls so same-Spark lanes serialize!
     generated: list[tuple[dict[str, Any], str, str, int, str]] = []
     route_counts: dict[str, int] = {}
+    dedup_s, hs_s = str(getattr(args, "dedup_from_receipt", "") or ""), str(getattr(args, "hotswap_receipt", "") or "")
+    shas = (json.loads(Path(hs_s).read_text(encoding="utf-8")).get("verified_adapter_sha256s") or {}) if (dedup_s and hs_s and Path(dedup_s).is_file() and Path(hs_s).is_file()) else {}
+    ref_pt = (json.loads(Path(dedup_s).read_text(encoding="utf-8")).get("per_task") or {}) if shas else {}
+    task_models = [(t, str(dsr.route_prompt(router_state, str(t["prompt"]), role=router_role)["adapter_name"]) if router_state is not None else str(args.model)) for t in lane_tasks]
+    deduped_entries: dict[str, dict[str, Any]] = {}
+    live_task_models: list[tuple[dict[str, Any], str]] = []
+    for t, m_id in task_models:
+        route_counts[m_id] = route_counts.get(m_id, 0) + 1
+        ref = ref_pt.get(t["task_id"])
+        ref_ad = str(ref.get("routed_adapter") or "") if isinstance(ref, dict) else ""
+        cur_sha = str(shas.get(m_id) or "")
+        if isinstance(ref, dict) and ref_ad and len(cur_sha) == 64 and cur_sha == str(shas.get(ref_ad) or ""):
+            deduped_entries[t["task_id"]] = {**ref, "routed_adapter": m_id, "deduped_from_identical_sha": True, "adapter_sha256": cur_sha}
+        else:
+            live_task_models.append((t, m_id))
     lock_enabled = mode is EvalMode.SPARK_GPU
     do_pc_reset = (mode is EvalMode.SPARK_GPU) and (not bool(getattr(args, "no_reset_prefix_cache", False)))
     with frsb._hardware_lane_lock(ws, _vllm_lane_lock_name(args.endpoint), enabled=lock_enabled):
@@ -3965,36 +3983,17 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
             if do_pc_reset:
                 _reset_vllm_prefix_cache(args.endpoint)
             from concurrent.futures import ThreadPoolExecutor
-
-            def _resolve_model(prompt_text: str) -> str:
-                if router_state is not None:
-                    return str(dsr.route_prompt(router_state, prompt_text, role=router_role)["adapter_name"])
-                return str(args.model)
-
-            task_models = [(t, _resolve_model(str(t["prompt"]))) for t in lane_tasks]
-            for _, m_id in task_models:
-                route_counts[m_id] = route_counts.get(m_id, 0) + 1
-
             with ThreadPoolExecutor(max_workers=4) as ex:
-                futs = [
-                    (t, m_id, ex.submit(_call_vllm_completion, args.endpoint, model=m_id, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens)))
-                    for t, m_id in task_models
-                ]
+                futs = [(t, m_id, ex.submit(_call_vllm_completion, args.endpoint, model=m_id, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens))) for t, m_id in live_task_models]
                 for t, m_id, fut in futs:
                     raw, c_tok, f_reason = fut.result()
                     generated.append((t, m_id, raw, c_tok, f_reason))
         else:
-            for t in lane_tasks:
-                m_id = (
-                    str(dsr.route_prompt(router_state, str(t["prompt"]), role=router_role)["adapter_name"])
-                    if router_state is not None
-                    else str(args.model)
-                )
-                route_counts[m_id] = route_counts.get(m_id, 0) + 1
+            for t, m_id in live_task_models:
                 raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, args.arm)
                 generated.append((t, m_id, raw, c_tok, f_reason))
 
-    per_task: dict[str, dict[str, Any]] = {}
+    per_task: dict[str, dict[str, Any]] = dict(deduped_entries)
     for t, m_id, raw, c_tok, f_reason in generated:
         ver = verify_task_completion(
             t, raw, mode=mode, completion_tokens=c_tok, max_tokens=int(args.max_tokens), finish_reason=f_reason,
@@ -4034,6 +4033,7 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
         "pool_sha256": pool_sha,
         "vllm_lock_acquired": lock_enabled,
         "n_tasks": len(lane_tasks),
+        "deduped_identical_sha_count": len(deduped_entries),
         "passed": passed,
         "truncated_count": trunc,
         "per_task": per_task,
@@ -4451,6 +4451,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
     ev.add_argument("--include-retention", action="store_true")
     ev.add_argument("--no-reset-prefix-cache", action="store_true")
+    ev.add_argument("--dedup-from-receipt", default="")
+    ev.add_argument("--hotswap-receipt", default="")
     ev.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     ev.set_defaults(func=cmd_eval_vllm_lane)
 

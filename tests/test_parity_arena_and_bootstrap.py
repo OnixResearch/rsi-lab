@@ -53,9 +53,10 @@ def test_all_six_pools_disjoint_and_zero_frontier_overlap(tmp_path: Path) -> Non
         pag.PoolId.VAL_W2: 48,
         pag.PoolId.VAL_W3: 48,
         pag.PoolId.VAL_W4: 48,
+        pag.PoolId.VAL_W5: 48,
         pag.PoolId.LOCKBOX_ARENA: 48,
     }
-    assert len(expected_counts) == len(pag.PoolId) == 9
+    assert len(expected_counts) == len(pag.PoolId) == 10
     for pid, n_exp in expected_counts.items():
         rc = pag.main(["generate-pool", "--pool", pid.value, "--out", str(tmp_path)])
         assert rc == 0
@@ -1622,3 +1623,32 @@ def test_wave2_parent_warmstart_manifest_and_routed_self_win_harvest(tmp_path: P
     ]) != 0
 
 
+def test_val_w5_pool_and_identical_sha_vllm_dedup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib, domain_specialist_router as dsr, frontier_rsi_spark_backends as frsb
+    w5 = pag.generate_pool_tasks(pag.PoolId.VAL_W5)
+    assert len(w5) == 48 and all(sum(t["domain"] == d.value for t in w5) == 12 for d in pag.ArenaDomain)
+    ov = pag.verify_zero_pool_overlap({"VAL_W5": w5, "VAL_W4": pag.generate_pool_tasks(pag.PoolId.VAL_W4), "DEV_W2": pag.generate_pool_tasks(pag.PoolId.DEV_W2), "LOCKBOX_ARENA": pag.generate_pool_tasks(pag.PoolId.LOCKBOX_ARENA)}, check_frontier_repos=True)
+    assert ov["ok"] is True and ov["total_tasks"] == 304 and all(v == 0 for v in ov["overlap_counts"].values())
+    t_nssa, t_py, t_sys = [next(t for t in w5 if t["domain"] == d) for d in ("latest_noble_nssa_kernels", "multifile_python_bugfix", "systems_and_meta_policy")]
+    pool_p, hs_p, ref_p, r_p = tmp_path / "w5_sub.jsonl", tmp_path / "hs.json", tmp_path / "ref.json", tmp_path / "router.json"
+    pool_p.write_text("\n".join(json.dumps(t) for t in (t_nssa, t_py, t_sys)) + "\n", encoding="utf-8")
+    r_p.write_text("{}", encoding="utf-8")
+    sha_eq, sha_a, sha_b = "a" * 64, "b" * 64, "c" * 64
+    hs_p.write_text(json.dumps({"verified_adapter_sha256s": {"B1d_nssa": sha_eq, "B2c_nssa": sha_eq, "B1d_py": sha_a, "B2c_py": sha_b, "B1d_short": "short", "B2c_short": "short"}}), encoding="utf-8")
+    ref_p.write_text(json.dumps({"per_task": {t["task_id"]: {"task_id": t["task_id"], "domain": t["domain"], "passed": True, "truncated": False, "routed_adapter": rad} for t, rad in ((t_nssa, "B1d_nssa"), (t_py, "B1d_py"), (t_sys, "B1d_short"))}}), encoding="utf-8")
+    pmap, live_calls = {t_nssa["prompt"]: "B2c_nssa", t_py["prompt"]: "B2c_py", t_sys["prompt"]: "B2c_short"}, []
+    for obj, attr, fn in (
+        (frsb, "_hardware_lane_lock", lambda *a, **kw: contextlib.nullcontext()),
+        (dsr, "load_router_state", lambda p: {"router_sha256": "f" * 64}),
+        (dsr, "required_adapters_for_role", lambda st, role="candidate": list(pmap.values())),
+        (dsr, "route_prompt", lambda st, pr, role="candidate": {"adapter_name": pmap[pr]}),
+        (pag, "verify_served_model", lambda ep, m: [m]), (pag, "_reset_vllm_prefix_cache", lambda ep, **kw: "ok"),
+        (pag, "_call_vllm_completion", lambda ep, **kw: (live_calls.append(kw["model"]), ("```python\ndef bad(): return 0\n```", 12, "stop"))[1]),
+    ):
+        monkeypatch.setattr(obj, attr, fn)
+    assert pag.main(["eval-vllm-lane", "--pool-file", str(pool_p), "--ws", str(tmp_path / "ws"), "--arm", "B2c", "--model", "B2c", "--router-state", str(r_p), "--mode", "spark_gpu", "--dedup-from-receipt", str(ref_p), "--hotswap-receipt", str(hs_p)]) == 0
+    rcpt = json.loads((tmp_path / "ws" / "evals" / "B2c_vllm_lane.json").read_text(encoding="utf-8"))
+    assert rcpt["deduped_identical_sha_count"] == 1 and sorted(live_calls) == ["B2c_py", "B2c_short"]
+    d_ent, py_ent = rcpt["per_task"][t_nssa["task_id"]], rcpt["per_task"][t_py["task_id"]]
+    assert d_ent["passed"] is True and d_ent["routed_adapter"] == "B2c_nssa" and d_ent["deduped_from_identical_sha"] is True and d_ent["adapter_sha256"] == sha_eq
+    assert py_ent["passed"] is False and py_ent["routed_adapter"] == "B2c_py" and "deduped_from_identical_sha" not in py_ent

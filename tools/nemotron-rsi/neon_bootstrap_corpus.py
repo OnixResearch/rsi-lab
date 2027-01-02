@@ -34,7 +34,8 @@ except ImportError:
     MODEL_ARCH_NEMOTRON_FULL = "nemotron_moe_full_mamba_shared"
 
 ROUTED_SPECIALIST_SLOTS: tuple[str, ...] = ("nssa", "triton", "pyfix_sys")
-ROUTED_SPECIALIST_DEFAULT_STEPS: dict[str, int] = {"nssa": 16, "triton": 12, "pyfix_sys": 14}
+ROUTED_SPECIALIST_SLOTS_4: tuple[str, ...] = ("nssa", "triton", "pyfix", "sysmeta")
+ROUTED_SPECIALIST_DEFAULT_STEPS: dict[str, int] = {"nssa": 16, "triton": 12, "pyfix_sys": 14, "pyfix": 14, "sysmeta": 14}
 
 SCHEMA_B0_MANIFEST = "rsi-lab.neon-bootstrap.b0-blend-manifest.v1"
 SCHEMA_CORPUS_RECEIPT = "rsi-lab.neon-bootstrap.dev-corpus-receipt.v1"
@@ -571,16 +572,18 @@ def build_routed_specialist_trainer_manifest(
     orpo_beta: float = 0.10,
     last_sixth_lr_scale: float = 1.0,
     seed: int = 20270101,
+    slots: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Build single-load 6-job routed-specialist manifest (`nemotron_moe_full_mamba_shared`, r=32, 93 modules)."""
+    """Build single-load routed-specialist manifest (`nemotron_moe_full_mamba_shared`, r=32, 93 modules)."""
     import parity_arena_gen as pag
 
     l6_scale = _validate_last_sixth_lr_scale(last_sixth_lr_scale)
+    active_slots = tuple(slots) if slots else ROUTED_SPECIALIST_SLOTS
     has_parent_init = bool(parent_slot_init_adapters)
     init_by_slot: dict[str, str] = {}
     if has_parent_init and parent_slot_init_adapters is not None:
-        for slot in ROUTED_SPECIALIST_SLOTS:
-            val = str(parent_slot_init_adapters.get(slot, "")).strip()
+        for slot in active_slots:
+            val = str(parent_slot_init_adapters.get(slot) or (parent_slot_init_adapters.get("pyfix_sys") if slot in ("pyfix", "sysmeta") else "") or "").strip()
             if not val:
                 raise CorpusError("E_PARENT_INIT_ADAPTER_MISSING", f"Missing parent init_adapter_dir for slot={slot!r}")
             init_by_slot[slot] = val
@@ -601,7 +604,7 @@ def build_routed_specialist_trainer_manifest(
     _eff_ad = lambda nm: f"{rdir}/adapters/{nm}" if rdir else str(out_adapters / nm)
 
     jobs: list[dict[str, Any]] = []
-    for idx, slot in enumerate(ROUTED_SPECIALIST_SLOTS):
+    for idx, slot in enumerate(active_slots):
         sf = slot_files[slot]
         c_name, p_name, st = str(candidate_adapters[slot]), str(placebo_adapters[slot]), int(steps_map[slot])
         slot_init = {"init_adapter_dir": init_by_slot[slot]} if has_parent_init else {}
@@ -764,21 +767,17 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
     excluded_ids: set[str] = set()
     excluded_hashes: set[str] = set()
     excluded_syms: set[str] = set()
-    if args.exclude_pools_dir:
-        ex_dir = Path(args.exclude_pools_dir)
-        for p in sorted(ex_dir.glob("*.jsonl")):
-            if p.resolve() == dev_pool_path.resolve():
-                continue
-            if p.stem.startswith("DEV_"):
-                continue
-            for row in _load_jsonl(p):
-                excluded_ids.add(str(row.get("task_id", "")))
-                excluded_hashes.add(
-                    str(row.get("normalized_prompt_sha256") or pag.normalize_prompt_hash(str(row.get("prompt", ""))))
-                )
-                for s in row.get("symbols") or [row.get("symbol_name", "")]:
-                    if s:
-                        excluded_syms.add(str(s))
+    ex_files = [
+        p for p in (sorted(Path(args.exclude_pools_dir).glob("*.jsonl")) if args.exclude_pools_dir else [])
+        if p.resolve() != dev_pool_path.resolve() and (not p.stem.startswith("DEV_") or "HOLD" in p.stem.upper())
+    ]
+    if (dev_pool_path.parent / "dev_hold.jsonl").is_file() and (dev_pool_path.parent / "dev_hold.jsonl").resolve() != dev_pool_path.resolve():
+        ex_files.append(dev_pool_path.parent / "dev_hold.jsonl")
+    for p in ex_files:
+        for row in _load_jsonl(p):
+            excluded_ids.add(str(row.get("task_id", "")))
+            excluded_hashes.add(str(row.get("normalized_prompt_sha256") or pag.normalize_prompt_hash(str(row.get("prompt", "")))))
+            excluded_syms.update(str(s) for s in (row.get("symbols") or [row.get("symbol_name", "")]) if s)
 
     self_win_rows: list[dict[str, Any]] = []
     if getattr(args, "self_wins_jsonl", ""):
@@ -890,28 +889,51 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
     if getattr(args, "routed_specialists", False):
         import domain_specialist_router as dsr
 
+        split_pyfix_sys = bool(getattr(args, "split_pyfix_sys", False))
+        active_slots = ROUTED_SPECIALIST_SLOTS_4 if split_pyfix_sys else ROUTED_SPECIALIST_SLOTS
         cand_prefix = str(args.candidate_arm or f"B{wave}").strip()
         pl_prefix = str(args.placebo_arm or f"placebo_B{wave}").strip()
-        candidate_adapters = {slot: f"{cand_prefix}_{slot}" for slot in ROUTED_SPECIALIST_SLOTS}
-        placebo_adapters = {slot: f"{pl_prefix}_{slot}" for slot in ROUTED_SPECIALIST_SLOTS}
+        candidate_adapters = {slot: f"{cand_prefix}_{slot}" for slot in active_slots}
+        placebo_adapters = {slot: f"{pl_prefix}_{slot}" for slot in active_slots}
         use_engrams = bool(getattr(args, "engram_ngrams", False))
         router_state = dsr.fit_domain_specialist_router(
             list(verified_rows) + list(b_prev_rows) + list(oof36_rows),
             candidate_adapters=candidate_adapters, placebo_adapters=placebo_adapters,
             frozen_adapter="B0_v58_blend", min_cv_accuracy=0.98, include_engram_ngrams=use_engrams,
+            split_pyfix_sys=split_pyfix_sys,
         )
         router_state_path = out_dir / "router_state.json"
         dsr.save_router_state(router_state_path, router_state)
 
-        slot_buckets: dict[str, list[dict[str, Any]]] = {s: [] for s in ROUTED_SPECIALIST_SLOTS}
+        slot_buckets: dict[str, list[dict[str, Any]]] = {s: [] for s in active_slots}
         for rec in verified_rows:
-            slot = dsr.CLASS_TO_SLOT.get(str(rec["domain"]), "")
+            slot = router_state["class_to_slot"].get(str(rec["domain"]), "")
             if slot in slot_buckets:
                 slot_buckets[slot].append(rec)
+        extra_triton_added = 0
+        if extra_tr := str(getattr(args, "extra_triton_sft_jsonl", "") or "").strip():
+            ep = Path(extra_tr)
+            if not ep.is_file():
+                raise CorpusError("E_EXTRA_TRITON_MISSING", f"Missing --extra-triton-sft-jsonl: {ep}")
+            seen_tr = {str(r.get("task_id", "")) for r in slot_buckets["triton"]}
+            for row in _load_jsonl(ep):
+                if str(row.get("domain", "")).strip() != "triton_blackwell_kernels":
+                    raise CorpusError("E_EXTRA_TRITON_DOMAIN", f"Expected triton_blackwell_kernels, got {row.get('domain')!r}")
+                tid, pr, cp = str(row.get("task_id", "")).strip(), str(row.get("prompt", "")).strip(), str(row.get("completion", "")).strip()
+                ph = str(row.get("normalized_prompt_sha256") or (pag.normalize_prompt_hash(pr) if pr else ""))
+                syms = [str(s) for s in (row.get("symbols") or [row.get("symbol_name", "")]) if s]
+                if tid in excluded_ids or (ph and ph in excluded_hashes) or any(s in excluded_syms for s in syms):
+                    raise CorpusError("E_EXTRA_TRITON_EVAL_OVERLAP", f"Extra Triton row {tid} overlaps excluded pool")
+                if eff_regime is BootstrapRegime.SLEEP_CONSOLIDATION and (int(row.get("teacher_calls", 0)) != 0 or str(row.get("source", "")).strip().lower() in ("gemini_neon", "neon", "neon_repair", "teacher")):
+                    raise CorpusError("E_TEACHER_CALLS_FORBIDDEN", f"Extra Triton row {tid} has teacher provenance under sleep_consolidation")
+                if tid and pr and cp and tid not in seen_tr:
+                    seen_tr.add(tid)
+                    slot_buckets["triton"].append(dict(row))
+                    extra_triton_added += 1
 
         slot_files: dict[str, dict[str, Path]] = {}
         slot_counts: dict[str, dict[str, int]] = {}
-        for idx, slot in enumerate(ROUTED_SPECIALIST_SLOTS):
+        for idx, slot in enumerate(active_slots):
             bucket = slot_buckets[slot]
             if len(bucket) < 2:
                 raise CorpusError("E_SPECIALIST_BUCKET_TOO_SMALL", f"Routed specialist slot={slot!r} has only {len(bucket)} verified DEV rows (need >= 2)")
@@ -944,35 +966,32 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
             raise CorpusError("E_PARENT_ADAPTERS_DIR_REQUIRED", "--parent-router-state requires --parent-adapters-dir")
         if p_ad_dir:
             if p_router_path:
-                p_rs = dsr.load_router_state(Path(p_router_path))
-                p_cand = p_rs["candidate_adapters"]
-                parent_slot_init_adapters = {s: f"{p_ad_dir}/{str(p_cand[s]).strip()}" for s in ROUTED_SPECIALIST_SLOTS}
+                p_cand = dsr.load_router_state(Path(p_router_path))["candidate_adapters"]
+                parent_slot_init_adapters = {s: f"{p_ad_dir}/{str(v).strip()}" for s, v in p_cand.items() if s != "b0_frozen" and str(v).strip()}
             else:
                 local_dir = Path(p_ad_dir)
                 parent_slot_init_adapters = {}
-                for s in ROUTED_SPECIALIST_SLOTS:
-                    found = sorted(d.name for d in local_dir.iterdir() if d.is_dir() and d.name.endswith(f"_{s}") and not d.name.startswith("placebo_")) if local_dir.is_dir() else []
+                for s in active_slots:
+                    fb = (s, "pyfix_sys") if s in ("pyfix", "sysmeta") else (s,)
+                    found = next((fs for k in fb if (fs := sorted(d.name for d in local_dir.iterdir() if d.is_dir() and d.name.endswith(f"_{k}") and not d.name.startswith("placebo_")))), []) if local_dir.is_dir() else []
                     parent_slot_init_adapters[s] = f"{p_ad_dir}/{found[0] if len(found) == 1 else f'B{max(0, wave - 1)}_{s}'}"
-        slot_steps: dict[str, int] = {}
-        for slot_k, attr in (("nssa", "steps_nssa"), ("triton", "steps_triton"), ("pyfix_sys", "steps_pyfix")):
-            val = getattr(args, attr, None)
-            if val is not None:
-                slot_steps[slot_k] = int(val)
+        step_pairs = (("nssa", "steps_nssa"), ("triton", "steps_triton"), ("pyfix", "steps_pyfix"), ("sysmeta", "steps_sysmeta")) if split_pyfix_sys else (("nssa", "steps_nssa"), ("triton", "steps_triton"), ("pyfix_sys", "steps_pyfix"))
+        slot_steps = {k: int(v) for k, a in step_pairs if (v := getattr(args, a, None)) is not None}
         trainer_manifest = build_routed_specialist_trainer_manifest(
             wave=wave, regime_meta=regime_meta, base_model_dir=base_model_dir, out_dir=out_dir,
             slot_files=slot_files, candidate_adapters=candidate_adapters, placebo_adapters=placebo_adapters,
             parent_slot_init_adapters=parent_slot_init_adapters,
             remote_work_dir=args.remote_work_dir, slot_steps=slot_steps or None,
             replay_every_n_steps=int(getattr(args, "routed_replay_every_n_steps", 4)),
-            orpo_lambda=float(getattr(args, "orpo_lambda", 0.10)), last_sixth_lr_scale=l6_scale,
+            orpo_lambda=float(getattr(args, "orpo_lambda", 0.10)), last_sixth_lr_scale=l6_scale, slots=active_slots,
         )
         trainer_manifest_path = out_dir / f"trainer_manifest_w{wave}.json"
         _write_json(trainer_manifest_path, trainer_manifest)
         receipt = {
-            "schema": SCHEMA_CORPUS_RECEIPT, "wave": wave, "routed_specialists": True,
+            "schema": SCHEMA_CORPUS_RECEIPT, "wave": wave, "routed_specialists": True, "split_pyfix_sys": split_pyfix_sys,
             "regime": regime_meta["regime"], "is_rsi_claim_eligible": regime_meta["is_rsi_claim_eligible"],
             "teacher_calls": regime_meta["teacher_calls"], "n_candidates": len(all_cands),
-            "n_verified": len(verified_rows), "n_rejected": sum(rejected_by_reason.values()),
+            "n_verified": len(verified_rows), "n_rejected": sum(rejected_by_reason.values()), "extra_triton_sft_added": extra_triton_added,
             "rejected_by_reason": rejected_by_reason, "rejected_detail_samples": rejected_detail_samples,
             "n_self_wins": self_wins, "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
             "last_sixth_lr_scale": l6_scale, "include_engram_ngrams": bool(router_state.get("include_engram_ngrams", use_engrams)),
@@ -1064,7 +1083,10 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--orpo-lambda", type=float, default=0.10)
     vc.add_argument("--steps-nssa", type=int, default=None, help="Override nssa specialist max_steps (default: 16)")
     vc.add_argument("--steps-triton", type=int, default=None, help="Override triton specialist max_steps (default: 12)")
-    vc.add_argument("--steps-pyfix", type=int, default=None, help="Override pyfix_sys specialist max_steps (default: 14)")
+    vc.add_argument("--steps-pyfix", type=int, default=None, help="Override pyfix_sys (or pyfix in 4-slot) specialist max_steps (default: 14)")
+    vc.add_argument("--steps-sysmeta", type=int, default=None, help="Override sysmeta specialist max_steps in --split-pyfix-sys mode (default: 14)")
+    vc.add_argument("--split-pyfix-sys", action="store_true", default=False, help="Split pyfix_sys into dedicated pyfix + sysmeta specialists (4-slot)")
+    vc.add_argument("--extra-triton-sft-jsonl", default="", help="Optional verified DEV Triton SFT JSONL to pool into triton specialist")
     vc.add_argument("--last-sixth-lr-scale", type=float, default=1.0, help="River-1 last-sixth LR scale in (0, 1] for non-placebo jobs")
     vc.add_argument("--engram-ngrams", action="store_true", default=False, help="Enable SplitMix64 Engram n-grams in domain specialist router")
     vc.add_argument("--parent-adapters-dir", default="", help="Promoted parent adapters dir for Gen-2 per-slot warm-start + KL anchoring")
