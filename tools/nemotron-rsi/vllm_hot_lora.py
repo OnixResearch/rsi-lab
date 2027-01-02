@@ -366,28 +366,26 @@ def _try_reset_prefix_cache(
         st, body = http_fn("POST", f"{root}/reset_prefix_cache", None, timeout_s)
     except HotLoraError as exc:
         if require_reset:
-            raise HotLoraError(
-                "E_PREFIX_CACHE_RESET_FAILED",
-                f"POST {root}/reset_prefix_cache failed: {exc.message}",
-            ) from exc
+            raise HotLoraError("E_PREFIX_CACHE_RESET_FAILED", f"POST {root}/reset_prefix_cache failed: {exc.message}") from exc
         raise
     except Exception as exc:
-        if require_reset:
-            raise HotLoraError(
-                "E_PREFIX_CACHE_RESET_FAILED",
-                f"POST {root}/reset_prefix_cache error: {type(exc).__name__}: {exc}",
-            ) from exc
-        raise HotLoraError(
-            "E_VLLM_HOT_LORA_HTTP_FAIL",
-            f"POST {root}/reset_prefix_cache error: {type(exc).__name__}: {exc}",
-        ) from exc
+        code = "E_PREFIX_CACHE_RESET_FAILED" if require_reset else "E_VLLM_HOT_LORA_HTTP_FAIL"
+        raise HotLoraError(code, f"POST {root}/reset_prefix_cache error: {type(exc).__name__}: {exc}") from exc
     if st == 200:
+        raw_body = (body or "").strip()
+        if raw_body:
+            try:
+                parsed = json.loads(raw_body)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if not (isinstance(parsed, dict) and parsed.get("success") is True):
+                    if require_reset:
+                        raise HotLoraError("E_PREFIX_CACHE_RESET_FAILED", f"POST {root}/reset_prefix_cache non-success JSON: {raw_body[:300]}")
+                    return "reset_failed"
         return "ok"
     if require_reset:
-        raise HotLoraError(
-            "E_PREFIX_CACHE_RESET_FAILED",
-            f"POST {root}/reset_prefix_cache returned HTTP {st} (strict HTTP 200 required): {body[:300]}",
-        )
+        raise HotLoraError("E_PREFIX_CACHE_RESET_FAILED", f"POST {root}/reset_prefix_cache returned HTTP {st} (strict HTTP 200 required): {body[:300]}")
     if st in (404, 405):
         return "dev_endpoint_not_enabled"
     raise HotLoraError("E_VLLM_HOT_LORA_HTTP_FAIL", f"POST {root}/reset_prefix_cache returned {st}: {body[:300]}")

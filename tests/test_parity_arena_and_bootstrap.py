@@ -51,8 +51,10 @@ def test_all_six_pools_disjoint_and_zero_frontier_overlap(tmp_path: Path) -> Non
         pag.PoolId.VAL_W1: 48,
         pag.PoolId.VAL_W1B: 48,
         pag.PoolId.VAL_W2: 48,
+        pag.PoolId.VAL_W3: 48,
         pag.PoolId.LOCKBOX_ARENA: 48,
     }
+    assert len(expected_counts) == len(pag.PoolId) == 8
     for pid, n_exp in expected_counts.items():
         rc = pag.main(["generate-pool", "--pool", pid.value, "--out", str(tmp_path)])
         assert rc == 0
@@ -670,7 +672,9 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
     assert "[(256, 64), (512, 64)]" in script
     assert "__slots__ = ()" in script
 
-    # CB5: cmd_eval_vllm_lane acquires spark13_vllm lock in spark_gpu mode
+    # CB5/B3: per-Spark vLLM lock (`spark1_vllm` vs `spark3_vllm`) and fail-closed prefix-cache JSON body check
+    assert pag._vllm_lane_lock_name("http://127.0.0.1:18101/v1") == "spark1_vllm"
+    assert pag._vllm_lane_lock_name("http://127.0.0.1:18103/v1") == "spark3_vllm"
     locks_seen: list[tuple[str, bool]] = []
 
     @contextlib.contextmanager
@@ -713,9 +717,36 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
         "--mode", "spark_gpu", "--include-retention",
     ])
     assert rc == 0
-    assert ("spark13_vllm", True) in locks_seen
+    assert ("spark1_vllm", True) in locks_seen
     assert len(prefix_resets) == 2
     assert ret_called_with == [("http://127.0.0.1:18101/v1", "B1")]
+
+    # B3: _reset_vllm_prefix_cache & vllm_hot_lora._try_reset_prefix_cache fail closed on HTTP 200 {"success": false}
+    import urllib.request as _ur
+    import vllm_hot_lora as vhl
+
+    @contextlib.contextmanager
+    def _fake_urlopen(body_bytes: bytes):
+        class _R:
+            status = 200
+            def read(self) -> bytes: return body_bytes
+        yield _R()
+
+    monkeypatch.undo()
+    monkeypatch.setattr(_ur, "urlopen", lambda req, timeout=30.0: _fake_urlopen(b'{"success": true}'))
+    assert pag._reset_vllm_prefix_cache("http://127.0.0.1:18101/v1") == "ok"
+    for bad_body in (b'{"success": false}', b'{"success": 1}', b'{}'):
+        monkeypatch.setattr(_ur, "urlopen", lambda req, timeout=30.0, b=bad_body: _fake_urlopen(b))
+        with pytest.raises(pag.ArenaError) as epc:
+            pag._reset_vllm_prefix_cache("http://127.0.0.1:18101/v1")
+        assert epc.value.code == "E_PREFIX_CACHE_RESET_FAILED"
+    assert vhl._try_reset_prefix_cache("http://127.0.0.1:18101/v1", http_fn=lambda *a: (200, '{"success": true}'), timeout_s=5.0, require_reset=True) == "ok"
+    assert vhl._try_reset_prefix_cache("http://127.0.0.1:18101/v1", http_fn=lambda *a: (200, '{"success": false}'), timeout_s=5.0, require_reset=False) == "reset_failed"
+    with pytest.raises(vhl.HotLoraError) as evhl:
+        vhl._try_reset_prefix_cache("http://127.0.0.1:18101/v1", http_fn=lambda *a: (200, '{"success": false}'), timeout_s=5.0, require_reset=True)
+    assert evhl.value.code == "E_PREFIX_CACHE_RESET_FAILED"
+    monkeypatch.setattr(pag, "verify_served_model", lambda ep, m: [m])
+    monkeypatch.setattr(pag, "_call_vllm_completion", lambda ep, **kw: ("```python\ndef bad(): return 0\n```", 20, "stop"))
 
     vllm_rcpt = json.loads((tmp_path / "ws" / "evals" / "B1_vllm_lane.json").read_text(encoding="utf-8"))
     assert vllm_rcpt["per_task"][py_task["task_id"]]["routed_adapter"] == "B1"
@@ -1501,7 +1532,4 @@ def test_manifest_job_sharding_disjoint_exhaustive_and_receipt_merge(tmp_path: P
     with pytest.raises(rst.RoutedSkillTrainError) as ei_inc:
         rst.main(["--merge-shard-receipts", str(out_rcpt), "--shard-count", "2"])
     assert ei_inc.value.code == "E_MERGE_INCOMPLETE_SHARDS"
-
-
-
 

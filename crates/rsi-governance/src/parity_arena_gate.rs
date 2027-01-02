@@ -78,6 +78,8 @@ pub enum PoolId {
     ValW1b,
     #[serde(rename = "VAL_W2")]
     ValW2,
+    #[serde(rename = "VAL_W3")]
+    ValW3,
     #[serde(rename = "LOCKBOX_ARENA")]
     LockboxArena,
 }
@@ -93,6 +95,7 @@ impl PoolId {
             Self::ValW1 => "VAL_W1",
             Self::ValW1b => "VAL_W1B",
             Self::ValW2 => "VAL_W2",
+            Self::ValW3 => "VAL_W3",
             Self::LockboxArena => "LOCKBOX_ARENA",
         }
     }
@@ -102,7 +105,12 @@ impl PoolId {
     pub const fn is_dev(self) -> bool {
         match self {
             Self::DevW1 | Self::DevW2 => true,
-            Self::ValW0 | Self::ValW1 | Self::ValW1b | Self::ValW2 | Self::LockboxArena => false,
+            Self::ValW0
+            | Self::ValW1
+            | Self::ValW1b
+            | Self::ValW2
+            | Self::ValW3
+            | Self::LockboxArena => false,
         }
     }
 
@@ -116,7 +124,8 @@ impl PoolId {
             | Self::ValW0
             | Self::ValW1
             | Self::ValW1b
-            | Self::ValW2 => false,
+            | Self::ValW2
+            | Self::ValW3 => false,
         }
     }
 }
@@ -1210,7 +1219,8 @@ fn resolve_wave_verdict(
         | PoolId::ValW0
         | PoolId::ValW1
         | PoolId::ValW1b
-        | PoolId::ValW2 => {
+        | PoolId::ValW2
+        | PoolId::ValW3 => {
             if wave == 0 {
                 WaveVerdict::Wave0Calibrated
             } else {
@@ -3228,5 +3238,20 @@ mod tests {
         .expect_err("Neon task domain mismatch must fail closed");
         assert!(matches!(err_dom, ParityGateError::TaskMismatch { .. }));
         assert!(store.read_lockbox().expect("read store").is_none());
+    }
+
+    #[test]
+    fn test_val_w3_pool_id_roundtrip_and_flags() {
+        let serialized = serde_json::to_string(&PoolId::ValW3).expect("serialize ValW3");
+        assert_eq!(serialized, "\"VAL_W3\"");
+        let parsed: PoolId = serde_json::from_str(&serialized).expect("deserialize ValW3");
+        assert_eq!(parsed, PoolId::ValW3);
+        assert_eq!(parsed.as_str(), "VAL_W3");
+        assert!(!parsed.is_dev());
+        assert!(!parsed.is_lockbox());
+        assert_eq!(
+            resolve_wave_verdict(PoolId::ValW3, 3, true, false),
+            WaveVerdict::Promote
+        );
     }
 }

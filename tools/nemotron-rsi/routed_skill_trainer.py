@@ -924,7 +924,7 @@ def build_last_sixth_param_groups(
     early, late = [], []
     for mod_name, wr in wrappers.items():
         m_idx = re.search(r"\.layers\.(\d+)\.", mod_name)
-        if scale < 1.0 and m_idx is not None and int(m_idx.group(1)) >= cutoff:
+        if abs(scale - 1.0) > 1e-9 and m_idx is not None and int(m_idx.group(1)) >= cutoff:
             late.extend([wr.lora_a, wr.lora_b])
         else:
             early.extend([wr.lora_a, wr.lora_b])

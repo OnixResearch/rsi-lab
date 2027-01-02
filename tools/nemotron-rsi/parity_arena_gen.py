@@ -1,10 +1,10 @@
 """Clean-Room Parametric Neon-to-Nemotron Parity Arena Generator & Evaluator.
 
 Implements the preregistered benchmark suite (`docs/prereg/neon-bootstrap-nemotron-parity-v1.md`):
-  - Pure deterministic parametric generation (ZERO LLM authorship) across 7 strictly disjoint pools:
+  - Pure deterministic parametric generation (ZERO LLM authorship) across 8 strictly disjoint pools:
       * `DEV_W1` (160 = 40 x 4 domains)
       * `DEV_W2` (160 = 40 x 4 domains)
-      * `VAL_W0`, `VAL_W1`, `VAL_W1B`, `VAL_W2`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
+      * `VAL_W0`, `VAL_W1`, `VAL_W1B`, `VAL_W2`, `VAL_W3`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
   - 4 clean-room domains (`MIT OR Apache-2.0`):
       1. `triton_blackwell_kernels`: Parametric GPU kernels (causal attention, fused RMSNorm,
          RoPE, SwiGLU, row softmax, block-tiled reductions) verified in isolated `python3 -I`
@@ -74,6 +74,7 @@ class PoolId(str, Enum):
     VAL_W1 = "VAL_W1"
     VAL_W1B = "VAL_W1B"
     VAL_W2 = "VAL_W2"
+    VAL_W3 = "VAL_W3"
     LOCKBOX_ARENA = "LOCKBOX_ARENA"
 
 
@@ -96,6 +97,7 @@ POOL_TASKS_PER_DOMAIN: dict[PoolId, int] = {
     PoolId.VAL_W1: 12,
     PoolId.VAL_W1B: 12,
     PoolId.VAL_W2: 12,
+    PoolId.VAL_W3: 12,
     PoolId.LOCKBOX_ARENA: 12,
 }
 
@@ -106,6 +108,7 @@ POOL_SLUG: dict[PoolId, str] = {
     PoolId.VAL_W1: "vw1",
     PoolId.VAL_W1B: "vw1b",
     PoolId.VAL_W2: "vw2",
+    PoolId.VAL_W3: "vw3",
     PoolId.LOCKBOX_ARENA: "lba",
 }
 
@@ -3269,6 +3272,10 @@ def _http_json(url: str, payload: Mapping[str, Any] | None, timeout_s: float = 1
         raise ArenaError("E_VLLM_HTTP_ERROR", f"Request to {url} failed: {exc}") from exc
 
 
+def _vllm_lane_lock_name(endpoint: str) -> str:
+    return "spark3_vllm" if ":18103" in str(endpoint) else "spark1_vllm"
+
+
 def _reset_vllm_prefix_cache(endpoint: str, *, timeout_s: float = 30.0) -> str:
     """Fail-closed `POST {base}/reset_prefix_cache` deriving `{base}` by stripping `/v1`."""
     base = endpoint.rstrip("/")
@@ -3280,6 +3287,15 @@ def _reset_vllm_prefix_cache(endpoint: str, *, timeout_s: float = 30.0) -> str:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             if int(resp.status) != 200:
                 raise ArenaError("E_PREFIX_CACHE_RESET_FAILED", f"POST {url} returned HTTP {resp.status}")
+            raw_body = resp.read().decode("utf-8", errors="replace").strip()
+            if raw_body:
+                try:
+                    parsed = json.loads(raw_body)
+                except json.JSONDecodeError:
+                    pass
+                else:
+                    if not (isinstance(parsed, dict) and parsed.get("success") is True):
+                        raise ArenaError("E_PREFIX_CACHE_RESET_FAILED", f"POST {url} non-success JSON: {raw_body[:300]}")
             return "ok"
     except ArenaError:
         raise
@@ -3539,7 +3555,7 @@ def _eval_retention_suites(
     # spark_gpu mode (CB5 + CB6):
     # 1. Delegate HELD_OUT_RETENTION_24 directly to held_out_retention.eval_held_out_retention_24
     #    (passing prompt-only `model_selector` when routed so retention is NEVER hardcoded!)
-    # 2. Generate v58_anchors_16 under spark13_vllm lock (also routed strictly from prompt when routed!),
+    # 2. Generate v58_anchors_16 under per-Spark vLLM lock (also routed strictly from prompt when routed!),
     #    then verify with REAL noble-rust-to-nssa!
     anchors = _load_v58_anchors_16()
     anchor_gens: list[tuple[dict[str, Any], str, int, str]] = []
@@ -3549,7 +3565,7 @@ def _eval_retention_suites(
         if router_state is not None
         else None
     )
-    with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=True):
+    with frsb._hardware_lane_lock(ws, _vllm_lane_lock_name(endpoint), enabled=True):
         if selector is not None:
             ret_raw = hor.eval_held_out_retention_24(endpoint, model_selector=selector)
         else:
@@ -3919,12 +3935,12 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
         router_state = dsr.load_router_state(Path(args.router_state))
 
     t0 = time.perf_counter()
-    # CB5: Acquire `spark13_vllm` lock around all vLLM generation calls so Nodes 8 & 9 serialize vLLM!
+    # CB5/B3: Acquire per-Spark vLLM lock around all vLLM generation calls so same-Spark lanes serialize!
     generated: list[tuple[dict[str, Any], str, str, int, str]] = []
     route_counts: dict[str, int] = {}
     lock_enabled = mode is EvalMode.SPARK_GPU
     do_pc_reset = (mode is EvalMode.SPARK_GPU) and (not bool(getattr(args, "no_reset_prefix_cache", False)))
-    with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=lock_enabled):
+    with frsb._hardware_lane_lock(ws, _vllm_lane_lock_name(args.endpoint), enabled=lock_enabled):
         if mode is EvalMode.SPARK_GPU:
             if router_state is not None:
                 for req_ad in dsr.required_adapters_for_role(router_state, role=router_role):
@@ -3946,17 +3962,7 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
 
             with ThreadPoolExecutor(max_workers=4) as ex:
                 futs = [
-                    (
-                        t,
-                        m_id,
-                        ex.submit(
-                            _call_vllm_completion,
-                            args.endpoint,
-                            model=m_id,
-                            prompt=str(t["prompt"]),
-                            max_tokens=int(args.max_tokens),
-                        ),
-                    )
+                    (t, m_id, ex.submit(_call_vllm_completion, args.endpoint, model=m_id, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens)))
                     for t, m_id in task_models
                 ]
                 for t, m_id, fut in futs:
@@ -4044,12 +4050,11 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
         router_state = dsr.load_router_state(Path(args.router_state))
 
     t0 = time.perf_counter()
-    # Phase 1: Acquire hardware lane lock ONLY around vLLM kernel code generation (Spark 3 uses spark3_vllm)!
+    # Phase 1: Acquire per-Spark hardware lane lock ONLY around vLLM kernel code generation!
     generated: list[tuple[dict[str, Any], str, str, int, str]] = []
     route_counts: dict[str, int] = {}
     do_pc_reset = (mode is EvalMode.SPARK_GPU) and (not bool(getattr(args, "no_reset_prefix_cache", False)))
-    lane_lock = "spark3_vllm" if ":18103" in str(args.endpoint) else "spark13_vllm"
-    with frsb._hardware_lane_lock(ws, lane_lock, enabled=True):
+    with frsb._hardware_lane_lock(ws, _vllm_lane_lock_name(args.endpoint), enabled=True):
         if mode is EvalMode.SPARK_GPU:
             if router_state is not None:
                 for req_ad in dsr.required_adapters_for_role(router_state, role=router_role):
@@ -4061,12 +4066,7 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
             from concurrent.futures import ThreadPoolExecutor
 
             task_models = [
-                (
-                    t,
-                    str(dsr.route_prompt(router_state, str(t["prompt"]), role=router_role)["adapter_name"])
-                    if router_state is not None
-                    else str(args.model),
-                )
+                (t, str(dsr.route_prompt(router_state, str(t["prompt"]), role=router_role)["adapter_name"]) if router_state is not None else str(args.model))
                 for t in lane_tasks
             ]
             for _, m_id in task_models:
@@ -4074,17 +4074,7 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
 
             with ThreadPoolExecutor(max_workers=4) as ex:
                 futs = [
-                    (
-                        t,
-                        m_id,
-                        ex.submit(
-                            _call_vllm_completion,
-                            args.endpoint,
-                            model=m_id,
-                            prompt=str(t["prompt"]),
-                            max_tokens=int(args.max_tokens),
-                        ),
-                    )
+                    (t, m_id, ex.submit(_call_vllm_completion, args.endpoint, model=m_id, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens)))
                     for t, m_id in task_models
                 ]
                 for t, m_id, fut in futs:
@@ -4161,23 +4151,14 @@ def cmd_harvest_b0_dev_negatives(args: argparse.Namespace) -> int:
     t0 = time.perf_counter()
     generated: list[tuple[dict[str, Any], str, int, str]] = []
 
-    with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=(mode is EvalMode.SPARK_GPU)):
+    with frsb._hardware_lane_lock(ws, _vllm_lane_lock_name(args.endpoint), enabled=(mode is EvalMode.SPARK_GPU)):
         if mode is EvalMode.SPARK_GPU:
             verify_served_model(args.endpoint, args.model)
             from concurrent.futures import ThreadPoolExecutor
 
             with ThreadPoolExecutor(max_workers=4) as ex:
                 futs = [
-                    (
-                        t,
-                        ex.submit(
-                            _call_vllm_completion,
-                            args.endpoint,
-                            model=args.model,
-                            prompt=str(t["prompt"]),
-                            max_tokens=int(args.max_tokens),
-                        ),
-                    )
+                    (t, ex.submit(_call_vllm_completion, args.endpoint, model=args.model, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens)))
                     for t in tasks
                 ]
                 for t, fut in futs:
@@ -4192,34 +4173,16 @@ def cmd_harvest_b0_dev_negatives(args: argparse.Namespace) -> int:
     passed_cnt = 0
     failed_cnt = 0
     for t, raw, c_tok, f_reason in generated:
-        ver = verify_task_completion(
-            t,
-            raw,
-            mode=mode,
-            completion_tokens=c_tok,
-            max_tokens=int(args.max_tokens),
-            finish_reason=f_reason,
-        )
+        ver = verify_task_completion(t, raw, mode=mode, completion_tokens=c_tok, max_tokens=int(args.max_tokens), finish_reason=f_reason)
         ok = bool(ver["passed"])
-        if ok:
-            passed_cnt += 1
-        else:
-            failed_cnt += 1
-        out_rows.append(
-            {
-                "task_id": str(t["task_id"]),
-                "pool_id": str(t["pool_id"]),
-                "domain": str(t["domain"]),
-                "model": str(args.model),
-                "passed": ok,
-                "truncated": bool(ver.get("truncated", False)),
-                "error_code": str(ver.get("error_code", "")),
-                "completion": raw,
-                "completion_tokens": int(c_tok),
-                "finish_reason": str(f_reason),
-                "teacher_calls": 0,
-            }
-        )
+        passed_cnt += int(ok)
+        failed_cnt += int(not ok)
+        out_rows.append({
+            "task_id": str(t["task_id"]), "pool_id": str(t["pool_id"]), "domain": str(t["domain"]),
+            "model": str(args.model), "passed": ok, "truncated": bool(ver.get("truncated", False)),
+            "error_code": str(ver.get("error_code", "")), "completion": raw,
+            "completion_tokens": int(c_tok), "finish_reason": str(f_reason), "teacher_calls": 0,
+        })
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -4550,7 +4513,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     ev.set_defaults(func=cmd_eval_vllm_lane)
 
-    ec = sub.add_parser("eval-cuda-lane", help="Evaluate Triton/Blackwell kernels with spark13_vllm lock")
+    ec = sub.add_parser("eval-cuda-lane", help="Evaluate Triton/Blackwell kernels with per-Spark vLLM lock")
     ec.add_argument("--pool-file", required=True)
     ec.add_argument("--ws", required=True)
     ec.add_argument("--arm", required=True)
