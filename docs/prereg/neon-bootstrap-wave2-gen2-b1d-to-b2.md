@@ -117,7 +117,39 @@ Each placebo adapter (`placebo_B2_nssa`, `placebo_B2_triton`, `placebo_B2_pyfix_
 
 ---
 
+## 7. Wave 2b Pre-VAL Amendment (Post-Wave-2 Forensic Audit)
+
+Following Wave 2's shift-left `DEV_W2_HOLD` fast-fail (`wave_2_routed`, `1f6a2040`, Vault Note 230: `12/16` vs `12/16`, `0/4` Triton, `val_pool_burned = false`, strictest inclusive DEV `6,757.3s <= 7,200s`, `VAL = 0.0s`) and independent forensic audit (`P0-1`, `P1-1`, `P1-2`, `P1-3`), this prospective amendment locks **Wave 2b (`wave_2b_routed`)** strictly before spending any Wave 2b GPU budget or burning `VAL_W4`:
+
+### 7.1 Frozen Wave 2b Identity, Arms & Unburned Asset Reuse
+* **Run & Arm Identifiers:** `wave_tag = "wave_2b_routed"`, `cand_arm = "B2b"`, `placebo_arm = "placebo_B2b"`, `parent_arm = "B1d"` (`B1d_routed`, `d2f3b74cfe6a9311…`), `regime = "teacher_bootstrap_distillation"` (`is_rsi_claim_eligible = false`).
+* **Sealed Asset Reuse & Unburned Splits:** Reuses Wave 2's already-sealed `neon_DEV_W2_v1.jsonl` (`1623b1ce…`) and **100% unburned `VAL_W4` (`pool_sha256 = 79670c38…`, `48` tasks) + `neon_VAL_W4_v1.jsonl` (`2c61557f…`)**. **`LOCKBOX_ARENA` (`48` tasks) remains 100% untouched**; **`0.0` existing-campaign `α` spent**; production Harbor/Rust bundle `5c2461cf…` untouched.
+* **Cumulative GPU Compute Caps:** Strictly `<= 7,200s` inclusive DEV worker-seconds and `<= 7,200s` inclusive VAL worker-seconds across the 3-Spark DGX GB10 fleet.
+
+### 7.2 Sandbox & Verifier Fix (Honest Baseline Disclosure)
+* **`safe_torch.cuda` Read-Only / Synchronization Proxy + Expanded `_allowed_tl`:** Expose strictly read-only / stream-sync CUDA inspection (`is_available`, `current_device`, `device_count`, `device`, `synchronize`, `current_stream`, `get_device_capability`, `get_device_properties`) on `safe_torch` (zero filesystem/network/escape surface) alongside expanded `_allowed_tl` primitives in `tools/nemotron-rsi/parity_arena_gen.py`. This eliminates the confirmed **`17/17 (100%)` `torch.cuda.device` wipeout** (incl. `6/6` `swiglu_mlp` + `3/6` `fused_rmsnorm`) on `DEV_W2` Neon demonstrations (`19 -> ~34–36` surviving Triton positives).
+* **Honest Baseline Disclosure:** Fixing `safe_torch.cuda` and `_allowed_tl` is applied symmetrically to ALL arms (`B1d_routed`, `B2b_routed`, `placebo_B2b`, and Gemini Neon re-scoring of `neon_VAL_W4_v1.jsonl`), which **also raises Gemini Neon's `VAL_W4` Triton baseline** (making the `>= 85%` parity bar strictly harder and 100% apples-to-apples).
+
+### 7.3 Archetype-Stratified `DEV_W2_HOLD` (`hold_per_domain = 6`, `24` Tasks)
+* Both `tools/nemotron-rsi/dev_hold_gate.py` and pure-Rust `crates/rsi-governance/src/parity_arena_gate.rs` (`split_dev_pool_stratified`) now execute identical bit-for-bit round-robin archetype stratification keyed on `(seed, source_pool_id, domain, archetype, task_id)` with `0%` overlap across `(task_id, normalized_prompt_sha256, symbol_name)`:
+  * **`DEV_W2_HOLD = 24` tasks (`hold_per_domain = 6`):** Guarantees **`6/6` Triton archetypes**, **`4/4` Systems archetypes**, **`6/8` Python archetypes**, and **`6/6` Noble `.nssa` archetypes**.
+  * **`DEV_W2_TRAIN = 136` tasks (`34 × 4`):** Strictly disjoint (`0%` overlap vs `DEV_W2_HOLD`, `VAL_W4`, and `LOCKBOX_ARENA`).
+* **Frozen Wave 2b `DEV_W2_HOLD` Thresholds:** `RSI_HOLD_PER_DOMAIN=6`, `RSI_DEV_HOLD_MIN_NET_GAIN=1` (`B2b` strictly beats `B1d`), `RSI_DEV_HOLD_MIN_HARD_DOMAIN_PASSES=6` (preserving `B1d`'s `6/6` `.nssa` floor while requiring Triton lift or full hard-domain retention), `RSI_DEV_HOLD_MAX_TRUNC_RATE=0.07` (`<= 1/24` on `DEV_HOLD`; strict `<= 0.05` unchanged on `VAL_W4`).
+
+### 7.4 Frozen Wave 2b Training Schedule & Trainer Stability Fixes (`P1-1` / `P1-2`)
+* **Step Schedule `0 / 26 / 18` (`RSI_STEPS_NSSA=0`, `RSI_STEPS_TRITON=26`, `RSI_STEPS_PYFIX=18`):**
+  * **`B2b_nssa` (`0` steps — Frozen Carry-Forward of `B1d_nssa`):** `B1d_nssa` already scored `12/12 (100%)` on `VAL_W3` and `36/36 (100%)` on `DEV_W2_TRAIN` (`0` ORPO negatives), whereas `10` warm-start steps drifted to `mean_kl = 4.0343` with `weight_surgery_sweep = null`. Carrying `B1d_nssa` forward unchanged (`executed_steps = 0`, `carried_forward = true`) eliminates `.nssa` KL drift and saves `~600s` Spark 2 compute.
+  * **`B2b_triton` (`26` steps, `~1.44` epochs over recovered `~34–36` Triton positives)** + matched warm-started `placebo_B2b_triton` (`26` steps).
+  * **`B2b_pyfix_sys` (`18` steps)** + matched warm-started `placebo_B2b_pyfix_sys` (`18` steps).
+* **Trainer Stability Invariants (`P1-1` / `P1-2`):**
+  * **Warm-start delta-only `scale_0.75`:** Weight surgery scales strictly the Gen-2 delta `0.75 * (W - W_init) + W_init` rather than attenuating the inherited `B1d` base weights.
+  * **`>= 2`-step LR warmup:** Eliminates step-0 gradient shock on warm-started LoRA weights.
+  * **Clamped K3 KL (`log_ratio` clamped to `[-5, 5]`, per-step KL cap `20.0`):** Prevents unbounded K3 KL spikes during warm-start consolidation.
+* **3-Spark DAG Parallelism (`workflows/neon_bootstrap_nemotron_3spark.ncl`):** Node 3 passes `--peer-endpoint "$PEER_ENDPOINT"` to `g0-live-smoke` and parallelizes `probe_r32_host` across Sparks 1 & 3 (`~28s` saved); Node 5/6 accept `max_steps = 0` (`carried_forward = true`) cleanly; Node 7 parallelizes `vhl.sync_and_hot_swap` across Sparks 1 & 3 via `ThreadPoolExecutor(max_workers=2)` (`~106s` saved).
+
+---
+
 ## Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
 
-* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `37/37` + `ep60` `K_0 -> K_1` + `ep62` (`v6`, `8,118` Mantle CA roots) + Vault Note 225 (`HOLD` erratum) + Wave 1/1b/1c (`HOLD`) + Wave 1d (`wave_1d_routed`, `d962398f`, Vault Note 229, CLEAN `PROMOTE`: `B1d_routed = 29/48 [60.42%, 72.5% of Neon 40/48]`, `p = 0.000137` vs `B0` & `placebo_B1d`, `LOCKBOX_ARENA` 100% untouched) + **Gen-2 Wave 2 Stage-0 Preregistration Drafted (`neon-bootstrap-wave2-gen2-b1d-to-b2.md`, `0s` Wave-2 GPU spent)** | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `37/37` + `ep60` `K_0 -> K_1` + `ep62` (`v6`, `8,118` Mantle CA roots) + Vault Note 225 (`HOLD` erratum) + Wave 1/1b/1c (`HOLD`) + Wave 1d (`wave_1d_routed`, `d962398f`, Vault Note 229, CLEAN `PROMOTE`: `B1d_routed = 29/48 [60.42%, 72.5% of Neon 40/48]`) + Wave 2 (`wave_2_routed`, `1f6a2040`, Vault Note 230, intentional `DEV_HOLD` `FAST_FAIL_NO_LEARNING`, `val_pool_burned = false`, strictest inclusive DEV `6,757.3s <= 7,200s`, `VAL = 0.0s`) + **Wave 2b Pre-VAL Amendment Locked (`wave_2b_routed`, `B1d -> B2b`, `0s` Wave 2b GPU spent, `VAL_W4` & `LOCKBOX_ARENA` 100% unburned)** | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (production bundle `5c2461cf…` untouched).
 * `Upstream Friction: coordinator host OnixOS: kiln-fleet iroh-secret.key permission gap -> awaiting host-admin declarative fix; OnixResearch/lattice: lattice sim --fail-at false-positive deadlock -> blocked`

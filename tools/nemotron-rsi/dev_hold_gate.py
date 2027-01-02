@@ -289,16 +289,32 @@ def split_dev_pool_stratified(
                 DevHoldErrorCode.E_DEV_HOLD_INVALID_SPLIT_CONFIG,
                 f"Domain {domain!r} has only {len(dom_tasks)} tasks; requires > hold_per_domain={hold_k}",
             )
-        # Order-invariant cryptographic permutation keyed on (seed, pool_id, domain, task_id).
-        ranked = sorted(
-            dom_tasks,
-            key=lambda t: (
-                _sha256_bytes(f"{split_seed}:{source_pool_id}:{domain}:{t['task_id']}".encode("utf-8")),
-                str(t["task_id"]),
-            ),
-        )
-        selected_hold = sorted(ranked[:hold_k], key=lambda t: str(t["task_id"]))
-        selected_train = sorted(ranked[hold_k:], key=lambda t: str(t["task_id"]))
+        def _rank_key(t: Mapping[str, Any]) -> tuple[str, str]:
+            return (_sha256_bytes(f"{split_seed}:{source_pool_id}:{domain}:{t['task_id']}".encode("utf-8")), str(t["task_id"]))
+
+        if not any(str(t.get("archetype") or "").strip() for t in dom_tasks):
+            ranked = sorted(dom_tasks, key=_rank_key)
+            selected_hold = sorted(ranked[:hold_k], key=lambda t: str(t["task_id"]))
+            selected_train = sorted(ranked[hold_k:], key=lambda t: str(t["task_id"]))
+        else:
+            buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for t in dom_tasks:
+                buckets[str(t.get("archetype") or "").strip()].append(t)
+            for items in buckets.values():
+                items.sort(key=_rank_key)
+            ordered_archs = sorted(
+                buckets.keys(),
+                key=lambda a: (_sha256_bytes(f"{split_seed}:{source_pool_id}:{domain}:arch:{a}".encode("utf-8")), a),
+            )
+            hold_raw: list[dict[str, Any]] = []
+            while len(hold_raw) < hold_k:
+                for arch in ordered_archs:
+                    if len(hold_raw) >= hold_k:
+                        break
+                    if buckets[arch]:
+                        hold_raw.append(buckets[arch].pop(0))
+            selected_hold = sorted(hold_raw, key=lambda t: str(t["task_id"]))
+            selected_train = sorted((t for arch in ordered_archs for t in buckets[arch]), key=lambda t: str(t["task_id"]))
         dev_hold.extend(selected_hold)
         dev_train.extend(selected_train)
         domain_counts_hold[domain] = len(selected_hold)

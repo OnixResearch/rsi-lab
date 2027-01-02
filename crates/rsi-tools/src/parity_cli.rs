@@ -1205,6 +1205,7 @@ mod tests {
                     task_id: tid.clone(),
                     pool_id: "DEV_W2".to_owned(),
                     domain: dom,
+                    archetype: String::new(),
                     symbol_name: format!("sym_{tid}"),
                     symbols: Vec::new(),
                     prompt: format!("Prompt for {tid}"),

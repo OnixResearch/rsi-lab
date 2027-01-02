@@ -118,25 +118,24 @@ class TestV5TrainerSurgeryExtrapolation(unittest.TestCase):
             ["raw_trained", "scale_0.75", "scale_1.25", "svd_denoise_0.92"],
         )
 
-        # Verify exact dW_scale125 == 1.25 * dW_raw, finite weights, exact rank/shape, and spectral metrics
-        cand_map = dict(cands_ext_init)
-        raw_sd = cand_map["raw_trained"]
-        s125_sd = cand_map["scale_1.25"]
+        # Verify cold-start exact 1.25 * dW_raw AND warm-start delta projection (-0.25 * W_init + 1.25 * W_raw)
+        cand_none = dict(cands_ext_none)
+        cand_init = dict(cands_ext_init)
         for mod in mods:
-            ka = f"{mod}.lora_A.weight"
-            kb = f"{mod}.lora_B.weight"
-            a_raw, b_raw = raw_sd[ka], raw_sd[kb]
-            a_125, b_125 = s125_sd[ka], s125_sd[kb]
+            ka, kb = f"{mod}.lora_A.weight", f"{mod}.lora_B.weight"
+            a_raw, b_raw = cand_none["raw_trained"][ka], cand_none["raw_trained"][kb]
+            a_125, b_125 = cand_none["scale_1.25"][ka], cand_none["scale_1.25"][kb]
             self.assertEqual(a_125.shape, (r, d_in))
             self.assertEqual(b_125.shape, (d_out, r))
-            self.assertTrue(np.all(np.isfinite(a_125)))
-            self.assertTrue(np.all(np.isfinite(b_125)))
+            self.assertTrue(np.all(np.isfinite(a_125)) and np.all(np.isfinite(b_125)))
             np.testing.assert_allclose(a_125, a_raw, rtol=0.0, atol=0.0)
             np.testing.assert_allclose(b_125, 1.25 * b_raw, rtol=1e-12, atol=1e-12)
             dw_raw = b_raw @ a_raw
-            dw_125 = b_125 @ a_125
-            np.testing.assert_allclose(dw_125, 1.25 * dw_raw, rtol=1e-10, atol=1e-10)
-            self.assertEqual(np.linalg.matrix_rank(dw_125), np.linalg.matrix_rank(dw_raw))
+            np.testing.assert_allclose(b_125 @ a_125, 1.25 * dw_raw, rtol=1e-10, atol=1e-10)
+            dw_init = init_sd[kb] @ init_sd[ka]
+            u_t, s_t, vt_t = np.linalg.svd(-0.25 * dw_init + 1.25 * dw_raw, full_matrices=False)
+            dw_125_init = cand_init["scale_1.25"][kb] @ cand_init["scale_1.25"][ka]
+            np.testing.assert_allclose(dw_125_init, (u_t[:, :r] * s_t[:r]) @ vt_t[:r, :], rtol=1e-9, atol=1e-9)
 
         expected_s125_metrics = {
             "orth_fraction": 1.0,

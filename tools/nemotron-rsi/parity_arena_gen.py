@@ -2286,10 +2286,12 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
             _allowed_tl = {{
                 k: getattr(tl, k)
                 for k in (
-                    "constexpr", "program_id", "arange", "load", "store", "zeros", "full",
-                    "dot", "exp", "exp2", "log", "sqrt", "rsqrt", "max", "maximum", "min", "minimum",
-                    "sum", "where", "abs", "sin", "cos", "sigmoid", "trans", "reshape", "expand_dims",
-                    "broadcast_to", "clamp", "fdiv", "cdiv", "cast",
+                    "constexpr", "program_id", "num_programs", "arange", "static_range",
+                    "multiple_of", "max_contiguous", "load", "store", "zeros", "zeros_like",
+                    "full", "full_like", "dot", "exp", "exp2", "log", "sqrt", "rsqrt",
+                    "max", "maximum", "min", "minimum", "sum", "where", "abs", "sin", "cos",
+                    "sigmoid", "floor", "ceil", "math", "trans", "reshape", "expand_dims",
+                    "broadcast_to", "split", "join", "clamp", "fdiv", "cdiv", "cast",
                     "float64", "float32", "float16", "bfloat16", "int64", "int32", "int16", "int8",
                     "uint64", "uint32", "uint8", "int1", "bool",
                 )
@@ -2345,17 +2347,25 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
             k: getattr(math, k)
             for k in ("sin", "cos", "tan", "tanh", "exp", "log", "log1p", "log2", "sqrt", "fabs", "floor", "ceil", "isfinite", "inf", "pi", "e")
         }})
+        safe_cuda = _make_frozen_proxy({{
+            k: getattr(torch.cuda, k)
+            for k in ("is_available", "current_device", "device_count", "device", "synchronize", "current_stream", "get_device_capability", "get_device_properties")
+            if hasattr(torch.cuda, k)
+        }})
         safe_torch = _make_frozen_proxy({{
-            k: getattr(torch, k)
-            for k in (
-                "matmul", "bmm", "mm", "einsum", "softmax", "sigmoid", "tanh", "exp", "log",
-                "sqrt", "rsqrt", "sin", "cos", "sum", "mean", "amax", "max", "min", "clamp",
-                "zeros", "ones", "full", "empty", "empty_like", "zeros_like", "ones_like", "full_like",
-                "arange", "triu", "tril", "cat", "stack", "where", "promote_types", "result_type",
-                "Tensor", "tensor", "as_tensor", "is_tensor", "no_grad",
-                "bool", "float64", "float32", "float16", "bfloat16", "int64", "int32", "int16", "int8", "uint8",
-            )
-            if hasattr(torch, k)
+            **{{
+                k: getattr(torch, k)
+                for k in (
+                    "matmul", "bmm", "mm", "einsum", "softmax", "sigmoid", "tanh", "exp", "log",
+                    "sqrt", "rsqrt", "sin", "cos", "sum", "mean", "amax", "max", "min", "clamp",
+                    "zeros", "ones", "full", "empty", "empty_like", "zeros_like", "ones_like", "full_like",
+                    "arange", "triu", "tril", "cat", "stack", "where", "promote_types", "result_type",
+                    "Tensor", "tensor", "as_tensor", "is_tensor", "no_grad",
+                    "bool", "float64", "float32", "float16", "bfloat16", "int64", "int32", "int16", "int8", "uint8",
+                )
+                if hasattr(torch, k)
+            }},
+            "cuda": safe_cuda,
         }})
 
         def _restricted_import(name, globals=None, locals=None, fromlist=(), level=0):
@@ -2365,6 +2375,8 @@ def build_arena_triton_spark_cuda_script(task: Mapping[str, Any], code: str) -> 
                 return safe_math
             if name == "torch":
                 return safe_torch
+            if name == "torch.cuda":
+                return safe_cuda if fromlist else safe_torch
             if name == "triton":
                 return safe_triton_mod
             if name == "triton.language":
@@ -4354,18 +4366,25 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
     cuda_pos_ctrl_ok: bool | None = None
     noble_pos_ctrl_ok: bool | None = None
 
+    peer_ep = str(getattr(args, "peer_endpoint", "") or "").strip()
     if mode is EvalMode.SPARK_GPU:
         if not args.endpoint:
             raise ArenaError("E_ENDPOINT_REQUIRED", "--endpoint is required in spark_gpu g0-live-smoke mode")
-        verify_served_model(args.endpoint, args.model)
+        if peer_ep:
+            with ThreadPoolExecutor(max_workers=2) as chk_ex:
+                [f.result() for f in (chk_ex.submit(verify_served_model, args.endpoint, args.model), chk_ex.submit(verify_served_model, peer_ep, args.model))]
+        else:
+            verify_served_model(args.endpoint, args.model)
         model_checked = True
         smoke_tasks = [next(t for t in sample if t["domain"] == dom.value) for dom in ArenaDomain]
-        # Overlap Spark-2 CUDA + local Noble/Python positive controls with Spark-1 warmup + 4 parallel vLLM smoke calls!
+        # Overlap Spark-2 CUDA + local Noble/Python positive controls with live vLLM smoke calls (optionally split across Sparks 1 & 3).
         with ThreadPoolExecutor(max_workers=4) as pos_ex:
             pos_futs = [pos_ex.submit(_run_pos_one, i, t) for i, t in enumerate(sample)]
-            _call_vllm_completion(args.endpoint, model=args.model, prompt="Return ONLY the integer 42.", max_tokens=16, timeout_s=300.0)
             with ThreadPoolExecutor(max_workers=4) as vllm_ex:
-                vllm_futs = [(dt, vllm_ex.submit(_call_vllm_completion, args.endpoint, model=args.model, prompt=str(dt["prompt"]), max_tokens=max_tok)) for dt in smoke_tasks]
+                vllm_futs = [
+                    (dt, vllm_ex.submit(_call_vllm_completion, peer_ep if (peer_ep and str(dt["domain"]) == ArenaDomain.TRITON_BLACKWELL_KERNELS.value) else args.endpoint, model=args.model, prompt=str(dt["prompt"]), max_tokens=max_tok))
+                    for dt in smoke_tasks
+                ]
                 for dt, fut in vllm_futs:
                     raw, c_tok, f_reason = fut.result()
                     live_vllm_smoke_count += 1
@@ -4393,6 +4412,7 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
     passed = (pos_rate >= 0.80) and (trunc_rate <= 0.05) and red_ok and spark_checks_ok
     receipt = {
         "schema": SCHEMA_G0_SMOKE, "mode": mode.value, "smoke_scope": "base_fleet_pre_hotswap", "model": args.model,
+        "peer_endpoint_used": bool(peer_ep),
         "n_positive_controls": len(sample), "positive_control_passed": pos_passed, "positive_control_rate": round(pos_rate, 6),
         "live_vllm_smoke_count": live_vllm_smoke_count, "live_vllm_trunc_count": live_vllm_trunc_count,
         "live_vllm_smoke_details": live_vllm_smoke_details, "truncation_rate": round(trunc_rate, 6),
@@ -4485,6 +4505,7 @@ def build_parser() -> argparse.ArgumentParser:
     sm = sub.add_parser("g0-live-smoke", help="Run mandatory <=90s G0 base-fleet live smoke & positive-control gate")
     sm.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
     sm.add_argument("--endpoint", default="")
+    sm.add_argument("--peer-endpoint", default="")
     sm.add_argument("--model", default="nemotron-3.5-lightning-30b-a3b-bf16")
     sm.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     sm.add_argument("--out", default="")

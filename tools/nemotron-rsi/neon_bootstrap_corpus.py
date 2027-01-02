@@ -507,6 +507,11 @@ def build_single_load_trainer_manifest(
     import parity_arena_gen as pag
 
     l6_scale = _validate_last_sixth_lr_scale(last_sixth_lr_scale)
+    req_steps = int(max_steps)
+    if req_steps < 0:
+        raise CorpusError("E_INVALID_MAX_STEPS", f"max_steps must be >= 0 (got {max_steps})")
+    if req_steps == 0 and not str(init_adapter_dir or "").strip():
+        raise CorpusError("E_ZERO_STEPS_REQUIRES_INIT_ADAPTER", "max_steps == 0 requires init_adapter_dir")
     adapter_bk = str(candidate_arm).strip() or f"B{wave}"
     adapter_placebo = str(placebo_arm).strip() or f"placebo_B{wave}"
     rdir = remote_work_dir.rstrip("/")
@@ -571,12 +576,6 @@ def build_routed_specialist_trainer_manifest(
     import parity_arena_gen as pag
 
     l6_scale = _validate_last_sixth_lr_scale(last_sixth_lr_scale)
-    steps_map = dict(ROUTED_SPECIALIST_DEFAULT_STEPS)
-    if slot_steps:
-        for k, v in slot_steps.items():
-            if int(v) <= 0:
-                raise CorpusError("E_INVALID_SLOT_STEPS", f"slot_steps[{k!r}] must be > 0 (got {v})")
-            steps_map[str(k)] = int(v)
     has_parent_init = bool(parent_slot_init_adapters)
     init_by_slot: dict[str, str] = {}
     if has_parent_init and parent_slot_init_adapters is not None:
@@ -585,6 +584,15 @@ def build_routed_specialist_trainer_manifest(
             if not val:
                 raise CorpusError("E_PARENT_INIT_ADAPTER_MISSING", f"Missing parent init_adapter_dir for slot={slot!r}")
             init_by_slot[slot] = val
+    steps_map = dict(ROUTED_SPECIALIST_DEFAULT_STEPS)
+    if slot_steps:
+        for k, v in slot_steps.items():
+            iv = int(v)
+            if iv < 0:
+                raise CorpusError("E_INVALID_SLOT_STEPS", f"slot_steps[{k!r}] must be >= 0 (got {v})")
+            if iv == 0 and not init_by_slot.get(str(k)):
+                raise CorpusError("E_ZERO_STEPS_REQUIRES_INIT_ADAPTER", f"slot_steps[{k!r}] == 0 requires warm-start init_adapter_dir")
+            steps_map[str(k)] = iv
 
     rdir = remote_work_dir.rstrip("/")
     eff_out_receipt = f"{rdir}/trainer_receipt_w{wave}.json" if rdir else str(out_dir / f"trainer_receipt_w{wave}.json")

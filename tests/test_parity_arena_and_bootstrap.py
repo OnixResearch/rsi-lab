@@ -764,20 +764,23 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
         "_verify_triton_spark_gpu",
         lambda task, code: (cuda_called.append(task["task_id"]) or {"passed": True, "error_code": "", "detail": "", "backend": "spark2_gb10_cuda_isolated"}),
     )
-    # 1. Clean live vLLM smoke (0 truncated) -> PASS
+    # 1. Clean live vLLM smoke (no max_tokens=16 pre-call) + 1b dual-Spark --peer-endpoint routing
+    smoke_calls, checked_eps = [], []
+    monkeypatch.setattr(pag, "verify_served_model", lambda ep, m: (checked_eps.append(ep), [m])[1])
+    monkeypatch.setattr(pag, "_call_vllm_completion", lambda ep, **kw: (smoke_calls.append((ep, int(kw["max_tokens"]))), ("```python\ndef bad(): return 0\n```", 20, "stop"))[1])
     smoke_ok_path = tmp_path / "smoke_ok.json"
-    rc_s1 = pag.main([
-        "g0-live-smoke", "--mode", "spark_gpu", "--endpoint", "http://127.0.0.1:18101/v1",
-        "--model", "nemotron-3.5-lightning-30b-a3b-bf16", "--out", str(smoke_ok_path),
-    ])
-    assert rc_s1 == 0
+    assert pag.main(["g0-live-smoke", "--mode", "spark_gpu", "--endpoint", "http://127.0.0.1:18101/v1", "--model", "nemotron-3.5-lightning-30b-a3b-bf16", "--out", str(smoke_ok_path)]) == 0
     s1 = json.loads(smoke_ok_path.read_text(encoding="utf-8"))
-    assert s1["passed"] is True
-    assert s1["smoke_scope"] == "base_fleet_pre_hotswap"
-    assert s1["live_vllm_smoke_count"] == 4
-    assert s1["cuda_positive_control_ok"] is True
-    assert s1["noble_positive_control_ok"] is True
-    assert len(cuda_called) == 1
+    assert s1["passed"] is True and s1["peer_endpoint_used"] is False and s1["smoke_scope"] == "base_fleet_pre_hotswap"
+    assert s1["live_vllm_smoke_count"] == 4 and s1["cuda_positive_control_ok"] is True and s1["noble_positive_control_ok"] is True
+    assert len(cuda_called) == 1 and len(smoke_calls) == 4 and all(mt == pag.DEFAULT_MAX_TOKENS for _, mt in smoke_calls)
+    smoke_calls.clear(); checked_eps.clear()
+    smoke_peer_path = tmp_path / "smoke_peer.json"
+    assert pag.main(["g0-live-smoke", "--mode", "spark_gpu", "--endpoint", "http://127.0.0.1:18101/v1", "--peer-endpoint", "http://127.0.0.1:18103/v1", "--model", "nemotron-3.5-lightning-30b-a3b-bf16", "--out", str(smoke_peer_path)]) == 0
+    sp = json.loads(smoke_peer_path.read_text(encoding="utf-8"))
+    assert sp["passed"] is True and sp["peer_endpoint_used"] is True and set(checked_eps) == {"http://127.0.0.1:18101/v1", "http://127.0.0.1:18103/v1"}
+    assert sum(ep == "http://127.0.0.1:18103/v1" for ep, _ in smoke_calls) == 1 and sum(ep == "http://127.0.0.1:18101/v1" for ep, _ in smoke_calls) == 3
+    assert all(mt == pag.DEFAULT_MAX_TOKENS for _, mt in smoke_calls)
 
     # 2. Truncated live vLLM smoke (completion_tokens == max_tokens) -> FAIL CLOSED
     monkeypatch.setattr(pag, "_call_vllm_completion", lambda ep, **kw: ("cut off", 1536, "length"))
@@ -819,6 +822,10 @@ def test_wave1b_triton_sandbox_preserves_annotations_and_safe_primitives(tmp_pat
             return (gate_ptr, up_ptr, out_ptr, n_elements, BLOCK_M)
 
         def {fn_name}(gate, up):
+            assert torch.cuda.is_available() and torch.cuda.current_device() == 0
+            with torch.cuda.device(0):
+                torch.cuda.synchronize()
+            _ = (tl.num_programs, tl.static_range, tl.multiple_of, tl.max_contiguous, tl.split, tl.join, tl.math, tl.floor, tl.ceil, tl.zeros_like, tl.full_like)
             _ = torch.promote_types(gate.dtype, torch.float32)
             _ = torch.result_type(gate, up)
             out = torch.empty_like(gate)
@@ -832,6 +839,7 @@ def test_wave1b_triton_sandbox_preserves_annotations_and_safe_primitives(tmp_pat
     assert 'exec(compile(source, cand_file, "exec", dont_inherit=True), g)' in script
     assert '"reshape"' in script and '"promote_types"' in script and '"result_type"' in script
     assert '"int8"' in script and '"uint8"' in script
+    assert '"cuda": safe_cuda' in script and all(f'"{k}"' in script for k in ("num_programs", "static_range", "multiple_of", "max_contiguous", "split", "join", "math", "floor", "ceil", "zeros_like", "full_like"))
 
     # WW1: Extract & execute the ACTUAL emitted `_CHILD_CODE` verbatim against mock torch/triton packages!
     mod_ns: dict[str, object] = {}
@@ -912,15 +920,22 @@ def test_wave1b_triton_sandbox_preserves_annotations_and_safe_primitives(tmp_pat
                 def record(self): pass
                 def elapsed_time(self, other): return 1.0
 
+            class _CudaDevCtx:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+
             class _Cuda:
-                @staticmethod
-                def is_available(): return True
-                @staticmethod
-                def get_device_name(i): return "Mock-GB10-Blackwell"
-                @staticmethod
-                def manual_seed_all(s): pass
-                @staticmethod
-                def synchronize(): pass
+                is_available = staticmethod(lambda: True)
+                current_device = staticmethod(lambda: 0)
+                device_count = staticmethod(lambda: 1)
+                device = staticmethod(lambda i: _CudaDevCtx())
+                get_device_name = staticmethod(lambda i: "Mock-GB10-Blackwell")
+                current_stream = staticmethod(lambda: object())
+                get_device_capability = staticmethod(lambda i=0: (12, 1))
+                get_device_properties = staticmethod(lambda i=0: object())
+                memory_snapshot = staticmethod(lambda: "UNSAFE_SNAPSHOT")
+                manual_seed_all = staticmethod(lambda s: None)
+                synchronize = staticmethod(lambda: None)
                 Event = _Event
 
             cuda = _Cuda()
@@ -934,15 +949,11 @@ def test_wave1b_triton_sandbox_preserves_annotations_and_safe_primitives(tmp_pat
     (fake_pkgs / "triton" / "language.py").write_text(
         textwrap.dedent(
             """\
-            class constexpr:
-                pass
-            def program_id(x): return 0
-            def arange(a, b): return []
-            def load(*a, **kw): return 0
-            def store(*a, **kw): return None
-            def reshape(x, s): return x
-            float32 = "f32"
-            int64 = "i64"
+            class constexpr: pass
+            program_id, num_programs, arange, static_range = (lambda x: 0), (lambda x: 1), (lambda a, b: []), range
+            multiple_of = max_contiguous = join = full_like = lambda x, v: x
+            load, store, reshape, split, floor, ceil, zeros_like = (lambda *a, **kw: 0), (lambda *a, **kw: None), (lambda x, s: x), (lambda x: x), (lambda x: x), (lambda x: x), (lambda x: x)
+            math, float32, int64 = object(), "f32", "i64"
             """
         ),
         encoding="utf-8",
@@ -991,6 +1002,13 @@ def test_wave1b_triton_sandbox_preserves_annotations_and_safe_primitives(tmp_pat
     assert res["triton_available"] is True
     assert res["triton_used"] is True
     assert res["max_abs_err"] <= 1e-3
+
+    # Negative controls: forbidden imports, unsafe torch.cuda attrs, and proxy mutation MUST fail closed
+    base_payload = json.loads(payload_json)
+    for bad_src, exp_substr in (("import os", "E_FORBIDDEN_IMPORT"), ("import subprocess", "E_FORBIDDEN_IMPORT"), ("import torch\n_ = torch.cuda.memory_snapshot", "memory_snapshot"), ("import torch\ntorch.cuda.evil = 1", "immutable proxy")):
+        bp = subprocess.run([sys.executable, str(child_file)], env={**os.environ, "ARENA_CUDA_PAYLOAD": json.dumps({**base_payload, "source": bad_src})}, capture_output=True, text=True, timeout=30, check=False)
+        bres = json.loads(bp.stdout.strip().splitlines()[-1])
+        assert bp.returncode == 0 and bres["ok"] is False and exp_substr in bres["detail"], f"Expected {exp_substr!r} in {bres}"
 
 
 def test_wave1b_custom_arm_names_and_wave_tag_isolation(tmp_path: Path) -> None:

@@ -313,10 +313,17 @@ class TestShiftLeftV3TrainerAndSurgery(unittest.TestCase):
             self.assertTrue(np.all(np.isfinite(a)), msg=f"{name} lora_A non-finite")
             self.assertTrue(np.all(np.isfinite(b)), msg=f"{name} lora_B non-finite")
 
-        # Verify `scale_0.75` matches exact 0.75 * dW_trained
+        # Verify `scale_0.75` projects warm-start delta (0.25 * W_init + 0.75 * W_raw) and scales 0.75 * W_raw on cold-start
+        dw_init = init_b @ init_a
         dw_raw = cand_map["raw_trained"][f"{mod}.lora_B.weight"] @ cand_map["raw_trained"][f"{mod}.lora_A.weight"]
         dw_scale = cand_map["scale_0.75"][f"{mod}.lora_B.weight"] @ cand_map["scale_0.75"][f"{mod}.lora_A.weight"]
-        np.testing.assert_allclose(dw_scale, 0.75 * dw_raw, rtol=1e-10, atol=1e-10)
+        u_t, s_t, vt_t = np.linalg.svd(0.25 * dw_init + 0.75 * dw_raw, full_matrices=False)
+        np.testing.assert_allclose(dw_scale, (u_t[:, :r] * s_t[:r]) @ vt_t[:r, :], rtol=1e-9, atol=1e-9)
+        cands_none = dict(rst.build_weight_surgery_candidates(None, trained_sd))
+        np.testing.assert_allclose(
+            cands_none["scale_0.75"][f"{mod}.lora_B.weight"] @ cands_none["scale_0.75"][f"{mod}.lora_A.weight"],
+            0.75 * dw_raw, rtol=1e-10, atol=1e-10,
+        )
 
         # Verify `svd_denoise_0.92` retains >= 92% of squared spectral energy while denoising tail
         _, s_raw, _ = lws.low_rank_svd(tr_a, tr_b)

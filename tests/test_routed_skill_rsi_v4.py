@@ -768,6 +768,66 @@ class TestRoutedSkillV4Tasks(unittest.TestCase):
         )
         self.assertEqual((p0_cold, k0_cold), (None, "cold_none"))
 
+    def test_wave2b_warmup_warmstart_surgery_and_zero_step_carry_forward(self) -> None:
+        import tempfile, numpy as np
+        import neon_bootstrap_corpus as nbc, routed_skill_trainer as rst
+
+        # (a) LR warmup starts <= 0.5x on step 0 for total_steps >= 4 (10 & 18)
+        self.assertLessEqual(rst.cosine_lr_multiplier(0, 10), 0.5)
+        self.assertLessEqual(rst.cosine_lr_multiplier(0, 18), 0.5)
+        self.assertAlmostEqual(rst.cosine_lr_multiplier(1, 10), 1.0, places=6)
+
+        # (b) Warm-start scale_0.75 & scale_1.25 scale delta (W_trained - W_init), not total W_trained
+        rng, r, d_in, d_out = np.random.default_rng(20270102), 4, 16, 12
+        mod = "base_model.model.backbone.layers.26.mixer.q_proj"
+        ka, kb = f"{mod}.lora_A.weight", f"{mod}.lora_B.weight"
+        a1, b1 = np.zeros((r, d_in)), np.zeros((d_out, r))
+        a1[:2], b1[:, :2] = rng.normal(size=(2, d_in)), rng.normal(size=(d_out, 2))
+        a2, b2 = a1.copy(), b1.copy()
+        a2[2:], b2[:, 2:] = rng.normal(size=(2, d_in)), rng.normal(size=(d_out, 2))
+        dw_init, dw_tr = b1 @ a1, b2 @ a2
+        cmap = dict(rst.build_weight_surgery_candidates({ka: a1, kb: b1}, {ka: a2, kb: b2}, include_extrapolation=True))
+        dw_75, dw_125 = cmap["scale_0.75"][kb] @ cmap["scale_0.75"][ka], cmap["scale_1.25"][kb] @ cmap["scale_1.25"][ka]
+        np.testing.assert_allclose(dw_75, 0.25 * dw_init + 0.75 * dw_tr, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(dw_125, -0.25 * dw_init + 1.25 * dw_tr, rtol=1e-10, atol=1e-10)
+        self.assertGreater(float(np.linalg.norm(dw_75 - 0.75 * dw_tr)), 0.1)
+        cold = dict(rst.build_weight_surgery_candidates(None, {ka: a2, kb: b2}))
+        np.testing.assert_allclose(cold["scale_0.75"][kb] @ cold["scale_0.75"][ka], 0.75 * dw_tr, rtol=1e-10, atol=1e-10)
+
+        # (c) Zero-step carry-forward allowed with init_adapter_dir, fail-closed without it
+        with tempfile.TemporaryDirectory(prefix="wave2b-cf-") as td:
+            root = Path(td)
+            sf = {s: {k: root / f"{s}_{k}.jsonl" for k in ("sft_bk", "replay_bk", "sft_placebo", "replay_placebo")} for s in nbc.ROUTED_SPECIALIST_SLOTS}
+            rm = {"regime": "sleep_consolidation", "is_rsi_claim_eligible": True, "bootstrap_teacher": None, "teacher_calls": 0}
+            c_ads, p_ads = {s: f"B2b_{s}" for s in nbc.ROUTED_SPECIALIST_SLOTS}, {s: f"placebo_B2b_{s}" for s in nbc.ROUTED_SPECIALIST_SLOTS}
+            inits = {s: str(root / f"B1d_{s}") for s in nbc.ROUTED_SPECIALIST_SLOTS}
+            man = nbc.build_routed_specialist_trainer_manifest(
+                wave=2, regime_meta=rm, base_model_dir="/m", out_dir=root, slot_files=sf,
+                candidate_adapters=c_ads, placebo_adapters=p_ads, parent_slot_init_adapters=inits,
+                slot_steps={"nssa": 0, "triton": 12, "pyfix_sys": 14},
+            )
+            nssa_j = [j for j in man["jobs"] if j["specialist_slot"] == "nssa"]
+            self.assertEqual([j["max_steps"] for j in nssa_j], [0, 0])
+            self.assertTrue(all(j["init_adapter_dir"] == inits["nssa"] for j in nssa_j))
+            with self.assertRaises(nbc.CorpusError) as ctx_z:
+                nbc.build_routed_specialist_trainer_manifest(
+                    wave=2, regime_meta=rm, base_model_dir="/m", out_dir=root, slot_files=sf,
+                    candidate_adapters=c_ads, placebo_adapters=p_ads, parent_slot_init_adapters=None, slot_steps={"nssa": 0},
+                )
+            self.assertEqual(ctx_z.exception.code, "E_ZERO_STEPS_REQUIRES_INIT_ADAPTER")
+            src_ad, dst_ad = root / "B1d_nssa", root / "adapters" / "B2b_nssa"
+            src_ad.mkdir(parents=True, exist_ok=True)
+            hdr = json.dumps({"base_model.model.x.lora_A.weight": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}).encode()
+            (src_ad / "adapter_model.safetensors").write_bytes(len(hdr).to_bytes(8, "little") + hdr + b"\x00\x00\x00\x00")
+            (src_ad / "adapter_config.json").write_text('{"r": 32}\n', encoding="utf-8")
+            cf = rst.carry_forward_peft_adapter_dir(src_ad, dst_ad)
+            self.assertEqual((cf["tensor_count"], len(cf["weights_sha256"])), (1, 64))
+            self.assertEqual((dst_ad / "adapter_model.safetensors").read_bytes(), (src_ad / "adapter_model.safetensors").read_bytes())
+            self.assertEqual(rst.compute_pre_eval_gate_verdict(
+                [{"adapter_name": "g2_c0", "skipped": False, "carried_forward": True, "placebo_shuffled": False, "logit_margin_probe": None}],
+                enable_logit_margin_probe=True, strict_weak_kill=True,
+            ), "PROCEED_EVAL")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import time
 from typing import Any, Callable, Mapping, Sequence
 
@@ -168,7 +169,8 @@ def compute_dynamic_step_cap(
 def cosine_lr_multiplier(step: int, total_steps: int, warmup_ratio: float = 0.10, min_lr_ratio: float = 0.10) -> float:
     if total_steps <= 1:
         return 1.0
-    warmup = max(1, int(round(total_steps * warmup_ratio)))
+    min_warmup = 2 if total_steps >= 4 else 1
+    warmup = min(total_steps - 1, max(min_warmup, int(round(total_steps * warmup_ratio))))
     if step < warmup:
         return float(step + 1) / float(warmup)
     prog = float(step - warmup) / float(max(1, total_steps - warmup))
@@ -290,6 +292,14 @@ def tokenize_training_pair(
     return full_ids, p_len
 
 
+def _chmod_peft_dir(out_dir: Path, *files: Path) -> None:
+    for p, mode in [(out_dir.parent, 0o755), (out_dir, 0o755), *((f, 0o644) for f in files)]:
+        try:
+            os.chmod(p, mode)
+        except OSError:
+            pass
+
+
 def write_peft_adapter_dir(
     *,
     out_dir: Path,
@@ -303,36 +313,33 @@ def write_peft_adapter_dir(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = {
-        "peft_type": "LORA",
-        "task_type": "CAUSAL_LM",
-        "r": int(rank),
-        "lora_alpha": float(lora_alpha),
-        "lora_dropout": 0.0,
-        "bias": "none",
-        "fan_in_fan_out": False,
-        "target_modules": list(target_modules),
+        "peft_type": "LORA", "task_type": "CAUSAL_LM", "r": int(rank), "lora_alpha": float(lora_alpha),
+        "lora_dropout": 0.0, "bias": "none", "fan_in_fan_out": False, "target_modules": list(target_modules),
     }
-    cfg_path = out_dir / "adapter_config.json"
+    cfg_path, weights_path = out_dir / "adapter_config.json", out_dir / "adapter_model.safetensors"
     cfg_path.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    weights_path = out_dir / "adapter_model.safetensors"
     save_file(dict(lora_state_bf16), str(weights_path))
-    for d in (out_dir.parent, out_dir):
-        try:
-            os.chmod(d, 0o755)
-        except OSError:
-            pass
-    for fp in (cfg_path, weights_path):
-        try:
-            os.chmod(fp, 0o644)
-        except OSError:
-            pass
-    sha = hashlib.sha256(weights_path.read_bytes()).hexdigest()
-    return {
-        "adapter_dir": str(out_dir),
-        "weights_bytes": weights_path.stat().st_size,
-        "weights_sha256": sha,
-        "tensor_count": len(lora_state_bf16),
-    }
+    _chmod_peft_dir(out_dir, cfg_path, weights_path)
+    raw = weights_path.read_bytes()
+    return {"adapter_dir": str(out_dir), "weights_bytes": len(raw), "weights_sha256": hashlib.sha256(raw).hexdigest(), "tensor_count": len(lora_state_bf16)}
+
+
+def carry_forward_peft_adapter_dir(init_dir: Path, out_dir: Path) -> dict[str, Any]:
+    """Copy a frozen parent PEFT adapter verbatim into `out_dir` for 0-step carry-forward."""
+    src_w, src_c = init_dir / "adapter_model.safetensors", init_dir / "adapter_config.json"
+    if not src_w.is_file() or not src_c.is_file():
+        raise RoutedSkillTrainError("E_CARRY_FORWARD_MISSING_INIT", f"Missing adapter_model.safetensors or adapter_config.json in {init_dir}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dst_w, dst_c = out_dir / "adapter_model.safetensors", out_dir / "adapter_config.json"
+    for src, dst in ((src_w, dst_w), (src_c, dst_c)):
+        if src.resolve() != dst.resolve():
+            shutil.copy2(src, dst)
+    _chmod_peft_dir(out_dir, dst_c, dst_w)
+    raw = dst_w.read_bytes()
+    hlen = int.from_bytes(raw[:8], "little") if len(raw) >= 8 else 0
+    hdr = json.loads(raw[8 : 8 + hlen].decode("utf-8")) if hlen and len(raw) >= 8 + hlen else {}
+    t_cnt = sum(1 for k in hdr if k != "__metadata__") if isinstance(hdr, dict) else 0
+    return {"adapter_dir": str(out_dir), "weights_bytes": len(raw), "weights_sha256": hashlib.sha256(raw).hexdigest(), "tensor_count": t_cnt}
 
 
 MAX_REF_CACHE_ENTRIES = 512
@@ -489,8 +496,8 @@ def build_weight_surgery_candidates(
 
     Generates:
       1. `"raw_trained"`: exact trained LoRA weights.
-      2. `"scale_0.75"`: 0.75x shrinkage (`B_out = 0.75 * B_trained`).
-      3. `"scale_1.25"`: 1.25x extrapolation (`B_out = 1.25 * B_trained`, only when `include_extrapolation=True`).
+      2. `"scale_0.75"`: 0.75x shrinkage (`W_init + 0.75 * (W_trained - W_init)` when warm-started, else `0.75 * W_trained`).
+      3. `"scale_1.25"`: 1.25x extrapolation (`W_init + 1.25 * (W_trained - W_init)` when warm-started, else `1.25 * W_trained`).
       4. `"ortho_stack_b1.0"`: exact right-nullspace projection protecting `init_sd` (only when `init_sd` is non-zero).
       5. `"svd_denoise_0.92"`: 92%-energy SVD spectral denoising preserving exact rank & shapes.
 
@@ -534,26 +541,17 @@ def build_weight_surgery_candidates(
         raw_sd[ka] = a2.copy()
         raw_sd[kb] = b2.copy()
 
-        scale_sd[ka] = a2.copy()
-        scale_sd[kb] = b2 * 0.75
-
-        if include_extrapolation:
-            scale_125_sd[ka] = a2.copy()
-            scale_125_sd[kb] = b2 * 1.25
-
         if has_nonzero_init and init_pairs is not None:
             a1, b1 = init_pairs[mod]
+            a_cat = np.concatenate([a1, a2], axis=0)
+            u_s, s_s, vt_s = lws.low_rank_svd(a_cat, np.concatenate([0.25 * b1, 0.75 * b2], axis=1))
+            scale_sd[ka], scale_sd[kb] = lws.factor_svd_to_lora(u_s, s_s, vt_s, out_rank=r)
+            if include_extrapolation:
+                u_e, s_e, vt_e = lws.low_rank_svd(a_cat, np.concatenate([-0.25 * b1, 1.25 * b2], axis=1))
+                scale_125_sd[ka], scale_125_sd[kb] = lws.factor_svd_to_lora(u_e, s_e, vt_e, out_rank=r)
             ao, bo, o_metrics = lws.orthogonal_stack_pair(
-                a1,
-                b1,
-                a2,
-                b2,
-                module_key=mod,
-                out_rank=r,
-                ortho_beta=1.0,
-                g1_protect_energy=0.95,
-                svd_keep_energy=0.98,
-                residual_scale=1.0,
+                a1, b1, a2, b2, module_key=mod, out_rank=r,
+                ortho_beta=1.0, g1_protect_energy=0.95, svd_keep_energy=0.98, residual_scale=1.0,
             )
             ortho_sd[ka] = ao
             ortho_sd[kb] = bo
@@ -563,6 +561,12 @@ def build_weight_surgery_candidates(
             n_or = math.sqrt(max(0.0, lws.low_rank_inner_product(ao, bo, ao, bo)))
             if n_tr > 1e-12 and n_or > 1e-12:
                 ortho_cosines.append(lws.low_rank_inner_product(a2, b2, ao, bo) / (n_tr * n_or))
+        else:
+            scale_sd[ka] = a2.copy()
+            scale_sd[kb] = b2 * 0.75
+            if include_extrapolation:
+                scale_125_sd[ka] = a2.copy()
+                scale_125_sd[kb] = b2 * 1.25
 
         u2, s2, vt2 = lws.low_rank_svd(a2, b2)
         s2_sq = s2 * s2
@@ -863,7 +867,7 @@ def compute_pre_eval_gate_verdict(
         return "PROCEED_EVAL"
     eligible: list[Mapping[str, Any]] = []
     for jr in job_receipts:
-        if bool(jr.get("skipped", False)):
+        if bool(jr.get("skipped", False)) or bool(jr.get("carried_forward", False)):
             continue
         if bool(jr.get("placebo_shuffled", False)):
             continue
@@ -1555,20 +1559,12 @@ class _ResidentTrainerSession:
             if len(self.ref_cache) >= MAX_REF_CACHE_ENTRIES:
                 self.ref_cache.clear()
             full_ids_cpu, p_len = tokenize_training_pair(
-                self.tokenizer,
-                p_text,
-                c_text,
-                max_seq_len=max_seq_len,
-                model_arch=model_arch,
-                system_prompt=eff_sys,
-                use_chat_template=use_chat_template,
+                self.tokenizer, p_text, c_text, max_seq_len=max_seq_len,
+                model_arch=model_arch, system_prompt=eff_sys, use_chat_template=use_chat_template,
             )
             if full_ids_cpu.shape[1] >= max_seq_len:
                 if fail_on_truncate:
-                    raise RoutedSkillTrainError(
-                        "VOID_TRAJ_TRUNCATED",
-                        f"Training trajectory length {int(full_ids_cpu.shape[1])} >= max_seq_len={max_seq_len}",
-                    )
+                    raise RoutedSkillTrainError("VOID_TRAJ_TRUNCATED", f"Training trajectory length {int(full_ids_cpu.shape[1])} >= max_seq_len={max_seq_len}")
                 self.ref_cache[key] = None
                 return None
             with torch.no_grad():
@@ -1596,6 +1592,20 @@ class _ResidentTrainerSession:
             pos_rows = [json.loads(l) for l in pos_path.read_text(encoding="utf-8").splitlines() if l.strip()] if pos_path.is_file() else []
             rep_rows = [json.loads(l) for l in rep_path.read_text(encoding="utf-8").splitlines() if l.strip()] if rep_path.is_file() else []
             req_steps = int(job.get("max_steps", 20))
+            if req_steps == 0:
+                if not init_dir_raw or not Path(init_dir_raw).is_dir():
+                    raise RoutedSkillTrainError("E_ZERO_STEPS_WITHOUT_INIT", f"Job {job_name!r} requested max_steps=0 without existing init_adapter_dir={init_dir_raw!r}")
+                export_info = carry_forward_peft_adapter_dir(Path(init_dir_raw), out_dir)
+                print(f"[routed_skill_trainer] carried_forward adapter={job_name} from={init_dir_raw} sha={export_info['weights_sha256'][:12]}", flush=True)
+                job_receipts.append(export_info | {
+                    "adapter_name": job_name, "manifest_job_index": orig_idx, "skipped": False, "carried_forward": True,
+                    "init_from": str(init_dir_raw), "n_pos": len(pos_rows), "n_replay": len(rep_rows),
+                    "n_unique": len({str(r.get("task_id", i)) for i, r in enumerate(pos_rows + rep_rows)}),
+                    "max_steps": 0, "requested_steps": 0, "executed_steps": 0, "realized_epochs": 0.0,
+                    "final_loss": 0.0, "mean_kl": 0.0, "max_step_kl": 0.0, "delta_frob": 0.0, "placebo_shuffled": placebo_shuf,
+                    "logit_margin_probe": None, "weight_surgery_sweep": None, "elapsed_secs": 0.0, "secs_per_step": 0.0,
+                })
+                continue
             job_lr = float(job.get("learning_rate", lr))
             unique_ids = {str(r.get("task_id", i)) for i, r in enumerate(pos_rows + rep_rows)}
             cap_by_pos_only = bool(job.get("cap_steps_by_pos_only", False))
@@ -1654,27 +1664,11 @@ class _ResidentTrainerSession:
                         row_sys = _resolve_row_system_prompt(rec, system_prompt)
                         pk = (row_sys, str(rec.get("prompt", "")), str(rec.get("completion", "")))
                         if pk not in init_ref_cache:
-                            init_ref_cache[pk] = _get_cached_ref(
-                                pk[1],
-                                pk[2],
-                                anchor_tag=anchor_tag,
-                                use_loaded_lora=True,
-                                row_system_prompt=row_sys,
-                            )
+                            init_ref_cache[pk] = _get_cached_ref(pk[1], pk[2], anchor_tag=anchor_tag, use_loaded_lora=True, row_system_prompt=row_sys)
                             if len(init_ref_cache) % 25 == 0:
-                                cur_gb = (
-                                    round(torch.cuda.max_memory_allocated() / (1024.0**3), 2)
-                                    if torch.cuda.is_available()
-                                    else 0.0
-                                )
-                                print(
-                                    f"[routed_skill_trainer] job={job_name} ref_cache={len(init_ref_cache)} gpu_gb={cur_gb:.2f}",
-                                    flush=True,
-                                )
-                print(
-                    f"[routed_skill_trainer] job={job_name} ref_cache_done={len(init_ref_cache)}",
-                    flush=True,
-                )
+                                cur_gb = round(torch.cuda.max_memory_allocated() / (1024.0**3), 2) if torch.cuda.is_available() else 0.0
+                                print(f"[routed_skill_trainer] job={job_name} ref_cache={len(init_ref_cache)} gpu_gb={cur_gb:.2f}", flush=True)
+                print(f"[routed_skill_trainer] job={job_name} ref_cache_done={len(init_ref_cache)}", flush=True)
 
             raw_l6 = job.get("last_sixth_lr_scale")
             if raw_l6 is None:
@@ -1707,13 +1701,7 @@ class _ResidentTrainerSession:
                     cached = (
                         init_ref_cache.get((row_sys, p_text, c_text))
                         if use_init_kl_anchor
-                        else _get_cached_ref(
-                            p_text,
-                            c_text,
-                            anchor_tag="base",
-                            use_loaded_lora=False,
-                            row_system_prompt=row_sys,
-                        )
+                        else _get_cached_ref(p_text, c_text, anchor_tag="base", use_loaded_lora=False, row_system_prompt=row_sys)
                     )
                     if cached is None:
                         continue
@@ -1734,20 +1722,12 @@ class _ResidentTrainerSession:
                         rk = (row_sys, p_text, orpo_rej_text)
                         if rk not in rej_token_cache:
                             r_ids, r_plen = tokenize_training_pair(
-                                self.tokenizer,
-                                p_text,
-                                orpo_rej_text,
-                                max_seq_len=max_seq_len,
-                                model_arch=model_arch,
-                                system_prompt=row_sys,
-                                use_chat_template=use_chat_template,
+                                self.tokenizer, p_text, orpo_rej_text, max_seq_len=max_seq_len,
+                                model_arch=model_arch, system_prompt=row_sys, use_chat_template=use_chat_template,
                             )
                             if r_ids.shape[1] >= max_seq_len:
                                 if fail_on_truncate:
-                                    raise RoutedSkillTrainError(
-                                        "VOID_TRAJ_TRUNCATED",
-                                        f"ORPO rejected trajectory length {int(r_ids.shape[1])} >= max_seq_len={max_seq_len}",
-                                    )
+                                    raise RoutedSkillTrainError("VOID_TRAJ_TRUNCATED", f"ORPO rejected trajectory length {int(r_ids.shape[1])} >= max_seq_len={max_seq_len}")
                                 rej_token_cache[rk] = None
                             else:
                                 rej_token_cache[rk] = (r_ids, r_plen)
@@ -1787,23 +1767,15 @@ class _ResidentTrainerSession:
                                     rej_ids = rej_ids_cpu_cached[0, rej_p_len_cached:].tolist()
                                 else:
                                     rej_full_ids_cpu, rej_p_len = tokenize_training_pair(
-                                        self.tokenizer,
-                                        p_text,
-                                        rej_text,
-                                        max_seq_len=max_seq_len,
-                                        model_arch=model_arch,
-                                        system_prompt=row_sys,
-                                        use_chat_template=use_chat_template,
+                                        self.tokenizer, p_text, rej_text, max_seq_len=max_seq_len,
+                                        model_arch=model_arch, system_prompt=row_sys, use_chat_template=use_chat_template,
                                     )
                                     rej_ids = rej_full_ids_cpu[0, rej_p_len:].tolist()
                                 mask_res = diff_mask_fn(
-                                    rej_ids,
-                                    comp_ids,
+                                    rej_ids, comp_ids,
                                     diff_weight=repair_diff_weight if repair_diff_weight > 1.0 else 2.0,
-                                    context_weight=repair_context_weight,
-                                    boilerplate_weight=repair_boilerplate_weight,
-                                    context_radius=2,
-                                    normalize_mean=True,
+                                    context_weight=repair_context_weight, boilerplate_weight=repair_boilerplate_weight,
+                                    context_radius=2, normalize_mean=True,
                                 )
                                 diff_weight_cache[dk] = torch.tensor(mask_res.weights, dtype=torch.float32)
                             dw_cpu = diff_weight_cache[dk]
@@ -1818,7 +1790,8 @@ class _ResidentTrainerSession:
                         sft_nll = -(tok_w * lp_cur).mean()
                     else:
                         sft_nll = -lp_cur.mean()
-                    kl = (torch.exp(torch.clamp(lp_ref - lp_cur, -10.0, 10.0)) - (lp_ref - lp_cur) - 1.0).mean()
+                    delta_lp = torch.clamp(lp_ref - lp_cur, -5.0, 5.0)
+                    kl = torch.clamp((torch.exp(delta_lp) - delta_lp - 1.0).mean(), max=20.0)
 
                     orpo_rej_pack: tuple[Any, int, float] | None = None
                     orpo_cur_coeff = 0.0
@@ -1885,16 +1858,8 @@ class _ResidentTrainerSession:
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
                 if (step_i + 1) % 10 == 0 or (step_i + 1) == len(batches):
-                    cur_gb = (
-                        round(torch.cuda.max_memory_allocated() / (1024.0**3), 2)
-                        if torch.cuda.is_available()
-                        else 0.0
-                    )
-                    print(
-                        f"[routed_skill_trainer] job={job_name} step={step_i + 1}/{len(batches)} "
-                        f"loss={step_loss:.4f} kl={step_kl:.4f} gpu_gb={cur_gb:.2f}",
-                        flush=True,
-                    )
+                    cur_gb = round(torch.cuda.max_memory_allocated() / (1024.0**3), 2) if torch.cuda.is_available() else 0.0
+                    print(f"[routed_skill_trainer] job={job_name} step={step_i + 1}/{len(batches)} loss={step_loss:.4f} kl={step_kl:.4f} gpu_gb={cur_gb:.2f}", flush=True)
 
             j_secs = round(time.perf_counter() - t_j, 2)
             total_train_steps += len(losses)
@@ -2028,27 +1993,19 @@ class _ResidentTrainerSession:
                                 (best_summary, False),
                             )
                             weight_surgery_sweep_info = {
-                                "selected_candidate": best_name,
-                                "selection_reason": sel_reason,
+                                "selected_candidate": best_name, "selection_reason": sel_reason,
                                 "surgery_include_extrapolation": surgery_include_extrapolation,
                                 "raw_trained_delta_margin": None if raw_ep else raw_summ.mean_delta_margin,
-                                "raw_trained_pair_count": raw_summ.pair_count,
-                                "raw_trained_early_pruned": raw_ep,
+                                "raw_trained_pair_count": raw_summ.pair_count, "raw_trained_early_pruned": raw_ep,
                                 "selected_delta_margin": best_summary.mean_delta_margin,
-                                "probe_batch_size": probe_batch_size,
-                                "probe_max_pairs": probe_max_pairs,
+                                "probe_batch_size": probe_batch_size, "probe_max_pairs": probe_max_pairs,
                                 "early_pruned_count": sum(1 for _, _, ep in sweep_res.candidate_results if ep),
-                                "all_early_pruned_fallback": sweep_res.all_early_pruned_fallback,
-                                "elapsed_secs": sweep_secs,
+                                "all_early_pruned_fallback": sweep_res.all_early_pruned_fallback, "elapsed_secs": sweep_secs,
                                 "candidates": [
                                     {
-                                        "name": n,
-                                        "verdict": s.verdict.value,
-                                        "mean_delta_margin": s.mean_delta_margin,
-                                        "improved_pairs": s.improved_pairs,
-                                        "antipattern_inflations": s.antipattern_inflations,
-                                        "early_pruned": ep,
-                                        "spectral_metrics": cand_spectral_metrics.get(n, {}),
+                                        "name": n, "verdict": s.verdict.value, "mean_delta_margin": s.mean_delta_margin,
+                                        "improved_pairs": s.improved_pairs, "antipattern_inflations": s.antipattern_inflations,
+                                        "early_pruned": ep, "spectral_metrics": cand_spectral_metrics.get(n, {}),
                                     }
                                     for n, s, ep in sweep_res.candidate_results
                                 ],
@@ -2081,18 +2038,12 @@ class _ResidentTrainerSession:
                             else "PROBE_WEAK_MARGIN"
                         )
                     logit_margin_probe_info = {
-                        "verdict": eff_verdict,
-                        "mean_delta_margin": probe_summary.mean_delta_margin,
-                        "task_only_mean_delta_margin": task_only_delta,
-                        "task_pair_count": task_pair_count,
-                        "mean_parent_margin": probe_summary.mean_parent_margin,
-                        "mean_child_margin": probe_summary.mean_child_margin,
-                        "improved_pairs": probe_summary.improved_pairs,
-                        "antipattern_inflations": probe_summary.antipattern_inflations,
-                        "pair_count": probe_summary.pair_count,
-                        "probe_batch_size": probe_batch_size,
-                        "probe_max_pairs": probe_max_pairs,
-                        "elapsed_secs": probe_secs,
+                        "verdict": eff_verdict, "mean_delta_margin": probe_summary.mean_delta_margin,
+                        "task_only_mean_delta_margin": task_only_delta, "task_pair_count": task_pair_count,
+                        "mean_parent_margin": probe_summary.mean_parent_margin, "mean_child_margin": probe_summary.mean_child_margin,
+                        "improved_pairs": probe_summary.improved_pairs, "antipattern_inflations": probe_summary.antipattern_inflations,
+                        "pair_count": probe_summary.pair_count, "probe_batch_size": probe_batch_size,
+                        "probe_max_pairs": probe_max_pairs, "elapsed_secs": probe_secs,
                     }
                     del trained_sd_snapshot
                 self._set_lora_enabled(True)
@@ -2100,10 +2051,7 @@ class _ResidentTrainerSession:
 
             sd_bf16, frob = self._export_state_bf16()
             export_info = write_peft_adapter_dir(
-                out_dir=out_dir,
-                lora_state_bf16=sd_bf16,
-                rank=rank,
-                lora_alpha=lora_alpha,
+                out_dir=out_dir, lora_state_bf16=sd_bf16, rank=rank, lora_alpha=lora_alpha,
                 target_modules=target_modules_for_arch(model_arch, shared_experts_only=shared_only),
             )
             del opt
@@ -2131,6 +2079,7 @@ class _ResidentTrainerSession:
                     "last_sixth_lr_scale": round(last_sixth_lr_scale, 6),
                     "final_loss": round(losses[-1], 6) if losses else 0.0,
                     "mean_kl": round(sum(kls) / max(1, len(kls)), 6),
+                    "max_step_kl": round(max(kls) if kls else 0.0, 6),
                     "orpo_active": bool(orpo_lambda > 0.0 and not placebo_shuf),
                     "orpo_lambda": 0.0 if placebo_shuf else orpo_lambda,
                     "orpo_diff_mask": bool(orpo_diff_mask and not placebo_shuf),

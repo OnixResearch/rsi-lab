@@ -187,6 +187,25 @@ class TestDevHoldSplit(unittest.TestCase):
             dhg.split_dev_pool_stratified(dev_tasks, hold_per_domain=40)
         self.assertIs(ctx_cfg.exception.code, dhg.DevHoldErrorCode.E_DEV_HOLD_INVALID_SPLIT_CONFIG)
 
+    def test_archetype_stratified_split_backward_compat_and_dev_w2_coverage(self) -> None:
+        # 1. Backward compat when `archetype` is absent: exact flat SHA-256 ranking
+        no_arch = [{k: v for k, v in t.items() if k != "archetype"} for t in pag.generate_pool_tasks(pag.PoolId.DEV_W1, strip_internal=True)]
+        flat_res = dhg.split_dev_pool_stratified(no_arch, hold_per_domain=4, seed=20270101)
+        for dom in DOMAINS:
+            dom_tasks = [t for t in no_arch if t["domain"] == dom]
+            exp_ids = sorted(t["task_id"] for t in sorted(dom_tasks, key=lambda t: (dhg._sha256_bytes(f"20270101:DEV_W1:{dom}:{t['task_id']}".encode()), str(t["task_id"])))[:4])
+            self.assertEqual(sorted(t["task_id"] for t in flat_res["dev_hold"] if t["domain"] == dom), exp_ids)
+        # 2. DEV_W2 with `archetype` present (hold_per_domain=6): order-invariant, 0% overlap, exact archetype coverage
+        dev_w2 = pag.generate_pool_tasks(pag.PoolId.DEV_W2, strip_internal=True)
+        r1 = dhg.split_dev_pool_stratified(dev_w2, hold_per_domain=6, seed=20270101)
+        r2 = dhg.split_dev_pool_stratified(list(reversed(dev_w2)), hold_per_domain=6, seed=20270101)
+        self.assertEqual((r1["manifest"], r1["manifest_sha256"]), (r2["manifest"], r2["manifest_sha256"]))
+        self.assertTrue(r1["manifest"]["overlap_ok"])
+        self.assertEqual(r1["manifest"]["overlap_counts"], {"task_id": 0, "normalized_prompt_sha256": 0, "symbol_name": 0})
+        self.assertEqual((len(r1["dev_hold"]), len(r1["dev_train"])), (24, 136))
+        for dom, exp_n in (("triton_blackwell_kernels", 6), ("systems_and_meta_policy", 4), ("multifile_python_bugfix", 6), ("latest_noble_nssa_kernels", 6)):
+            self.assertEqual(len({t["archetype"] for t in r1["dev_hold"] if t["domain"] == dom}), exp_n)
+
 
 class TestDevHoldGate(unittest.TestCase):
     def test_gate_proceed_when_all_criteria_met(self) -> None:

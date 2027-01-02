@@ -1345,6 +1345,8 @@ pub struct DevTaskRecord {
     #[serde(default)]
     pub symbols: Vec<String>,
     #[serde(default)]
+    pub archetype: String,
+    #[serde(default)]
     pub prompt: String,
     #[serde(default)]
     pub normalized_prompt_sha256: String,
@@ -1645,18 +1647,80 @@ fn partition_domains_deterministically(
                 ),
             });
         }
-        dom_tasks.sort_by(|a, b| {
-            let ka = sha256_hex_bytes(
-                format!("{seed}:{source_pool_id}:{}:{}", domain.as_str(), a.task_id).as_bytes(),
-            );
-            let kb = sha256_hex_bytes(
-                format!("{seed}:{source_pool_id}:{}:{}", domain.as_str(), b.task_id).as_bytes(),
-            );
-            ka.cmp(&kb).then_with(|| a.task_id.cmp(&b.task_id))
-        });
+        let domain_str = domain.as_str();
+        let has_arch = dom_tasks.iter().any(|t| !t.archetype.trim().is_empty());
+        let (mut selected_hold, mut selected_train) = if !has_arch {
+            dom_tasks.sort_by_cached_key(|t| {
+                (
+                    sha256_hex_bytes(
+                        format!("{seed}:{source_pool_id}:{domain_str}:{}", t.task_id).as_bytes(),
+                    ),
+                    t.task_id.clone(),
+                )
+            });
+            let train = dom_tasks.split_off(hold_per_domain);
+            (dom_tasks, train)
+        } else {
+            let mut by_arch: BTreeMap<String, Vec<DevTaskRecord>> = BTreeMap::new();
+            for task in dom_tasks {
+                let arch_key = task.archetype.trim().to_owned();
+                by_arch.entry(arch_key).or_default().push(task);
+            }
+            for bucket in by_arch.values_mut() {
+                bucket.sort_by_cached_key(|t| {
+                    (
+                        sha256_hex_bytes(
+                            format!("{seed}:{source_pool_id}:{domain_str}:{}", t.task_id)
+                                .as_bytes(),
+                        ),
+                        t.task_id.clone(),
+                    )
+                });
+            }
+            let mut ordered_archs: Vec<String> = by_arch.keys().cloned().collect();
+            ordered_archs.sort_by_cached_key(|arch| {
+                (
+                    sha256_hex_bytes(
+                        format!("{seed}:{source_pool_id}:{domain_str}:arch:{arch}").as_bytes(),
+                    ),
+                    arch.clone(),
+                )
+            });
 
-        let mut selected_train = dom_tasks.split_off(hold_per_domain);
-        let mut selected_hold = dom_tasks;
+            let mut cursors: BTreeMap<String, usize> =
+                ordered_archs.iter().map(|a| (a.clone(), 0usize)).collect();
+            let mut hold: Vec<DevTaskRecord> = Vec::with_capacity(hold_per_domain);
+            while hold.len() < hold_per_domain {
+                let mut took_any = false;
+                for arch in &ordered_archs {
+                    if hold.len() >= hold_per_domain {
+                        break;
+                    }
+                    if let (Some(bucket), Some(cursor)) =
+                        (by_arch.get(arch), cursors.get_mut(arch))
+                        && let Some(task) = bucket.get(*cursor)
+                    {
+                        hold.push(task.clone());
+                        *cursor = cursor.saturating_add(1);
+                        took_any = true;
+                    }
+                }
+                if !took_any {
+                    break;
+                }
+            }
+
+            let mut train: Vec<DevTaskRecord> = Vec::new();
+            for arch in &ordered_archs {
+                if let (Some(bucket), Some(&cursor)) = (by_arch.get(arch), cursors.get(arch))
+                    && let Some(rem) = bucket.get(cursor..)
+                {
+                    train.extend(rem.iter().cloned());
+                }
+            }
+            (hold, train)
+        };
+
         selected_hold.sort_by(|a, b| a.task_id.cmp(&b.task_id));
         selected_train.sort_by(|a, b| a.task_id.cmp(&b.task_id));
         domain_counts_hold.insert(domain, selected_hold.len());
@@ -2168,6 +2232,7 @@ mod tests {
                     domain: dom,
                     symbol_name: format!("sym_{}_{i:03}", dom.as_str()),
                     symbols: Vec::new(),
+                    archetype: String::new(),
                     normalized_prompt_sha256: normalize_prompt_hash(&prompt),
                     prompt,
                 });
@@ -3274,5 +3339,164 @@ mod tests {
             resolve_wave_verdict(PoolId::ValW4, 4, true, false),
             WaveVerdict::Promote
         );
+    }
+
+    #[test]
+    fn test_dev_hold_split_archetype_stratified() {
+        let domain_archs: &[(ArenaDomain, &[&str])] = &[
+            (
+                ArenaDomain::TritonBlackwellKernels,
+                &[
+                    "fused_rmsnorm",
+                    "swiglu_mlp",
+                    "flash_attn_causal",
+                    "rope_apply",
+                    "cross_entropy_fused",
+                    "moe_topk_softmax",
+                ],
+            ),
+            (
+                ArenaDomain::SystemsAndMetaPolicy,
+                &["wal_crc", "token_bucket", "raft_quorum", "ring_sched"],
+            ),
+            (
+                ArenaDomain::MultifilePythonBugfix,
+                &[
+                    "cache_evict",
+                    "dag_topo",
+                    "retry_backoff",
+                    "semver_range",
+                    "rate_limit",
+                    "json_patch",
+                    "ini_merge",
+                    "cron_next",
+                ],
+            ),
+            (
+                ArenaDomain::LatestNobleNssaKernels,
+                &[
+                    "dot_q16",
+                    "crc32_fold",
+                    "ring_push",
+                    "bitvec_scan",
+                    "ct_mux",
+                    "wal_commit",
+                ],
+            ),
+        ];
+
+        let mut tasks = Vec::new();
+        for &(dom, archs) in domain_archs {
+            for i in 0..40usize {
+                let arch = archs[i % archs.len()];
+                let tid = format!("DEV_W2_{}_{i:03}", dom.as_str());
+                let prompt = format!("Solve {tid} ({arch}) param={i}");
+                tasks.push(DevTaskRecord {
+                    task_id: tid.clone(),
+                    pool_id: "DEV_W2".to_owned(),
+                    domain: dom,
+                    symbol_name: format!("sym_{}_{i:03}", dom.as_str()),
+                    symbols: Vec::new(),
+                    archetype: arch.to_owned(),
+                    normalized_prompt_sha256: normalize_prompt_hash(&prompt),
+                    prompt,
+                });
+            }
+        }
+
+        let res = split_dev_pool_stratified(&tasks, 6, DEFAULT_SPLIT_SEED)
+            .expect("archetype-stratified split must succeed");
+        assert!(res.manifest.overlap_ok);
+        assert!(res.manifest.overlap_counts.is_zero());
+        assert!(verify_split_manifest_seal(&res.manifest));
+        assert_eq!(res.dev_hold.len(), 24);
+        assert_eq!(res.dev_train.len(), 136);
+
+        // Verify full archetype coverage: 6/6 for 6-archetype domains, 4/4 for 4-archetype domain,
+        // and 6/8 distinct archetypes for 8-archetype domain.
+        let mut hold_archs_by_dom: BTreeMap<ArenaDomain, BTreeSet<String>> = BTreeMap::new();
+        for t in &res.dev_hold {
+            hold_archs_by_dom
+                .entry(t.domain)
+                .or_default()
+                .insert(t.archetype.clone());
+        }
+        assert_eq!(
+            hold_archs_by_dom
+                .get(&ArenaDomain::TritonBlackwellKernels)
+                .map_or(0, BTreeSet::len),
+            6
+        );
+        assert_eq!(
+            hold_archs_by_dom
+                .get(&ArenaDomain::LatestNobleNssaKernels)
+                .map_or(0, BTreeSet::len),
+            6
+        );
+        assert_eq!(
+            hold_archs_by_dom
+                .get(&ArenaDomain::SystemsAndMetaPolicy)
+                .map_or(0, BTreeSet::len),
+            4
+        );
+        assert_eq!(
+            hold_archs_by_dom
+                .get(&ArenaDomain::MultifilePythonBugfix)
+                .map_or(0, BTreeSet::len),
+            6
+        );
+
+        // Order invariance: reversing and rotating input must yield bit-identical split & manifest.
+        let mut permuted = tasks.clone();
+        permuted.reverse();
+        permuted.rotate_left(17);
+        let res_perm = split_dev_pool_stratified(&permuted, 6, DEFAULT_SPLIT_SEED)
+            .expect("permuted split must succeed");
+        assert_eq!(
+            res_perm.manifest.dev_hold_task_ids,
+            res.manifest.dev_hold_task_ids
+        );
+        assert_eq!(res_perm.manifest_sha256, res.manifest_sha256);
+
+        // Backward compatibility when `archetype` is empty (or whitespace-only): exact flat SHA-256 sort.
+        let flat_tasks = make_synthetic_dev_pool("DEV_W1", 10);
+        let mut ws_tasks = flat_tasks.clone();
+        for t in &mut ws_tasks {
+            t.archetype = "   ".to_owned();
+        }
+        let flat_res = split_dev_pool_stratified(&flat_tasks, 4, DEFAULT_SPLIT_SEED)
+            .expect("flat split must succeed");
+        let ws_res = split_dev_pool_stratified(&ws_tasks, 4, DEFAULT_SPLIT_SEED)
+            .expect("whitespace archetype split must match flat split");
+        assert_eq!(
+            flat_res.manifest.dev_hold_task_ids,
+            ws_res.manifest.dev_hold_task_ids
+        );
+        assert_eq!(flat_res.manifest_sha256, ws_res.manifest_sha256);
+
+        for dom in ArenaDomain::ALL {
+            let mut expected: Vec<String> = flat_tasks
+                .iter()
+                .filter(|t| t.domain == dom)
+                .map(|t| t.task_id.clone())
+                .collect();
+            expected.sort_by_cached_key(|tid| {
+                (
+                    sha256_hex_bytes(
+                        format!("{DEFAULT_SPLIT_SEED}:DEV_W1:{}:{tid}", dom.as_str()).as_bytes(),
+                    ),
+                    tid.clone(),
+                )
+            });
+            let mut exp_hold: Vec<String> = expected.into_iter().take(4).collect();
+            exp_hold.sort();
+            let got_hold: Vec<String> = flat_res
+                .dev_hold
+                .iter()
+                .filter(|t| t.domain == dom)
+                .map(|t| t.task_id.clone())
+                .collect();
+            assert_eq!(got_hold, exp_hold);
+        }
     }
 }
