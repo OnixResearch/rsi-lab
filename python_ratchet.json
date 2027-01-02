@@ -1,0 +1,23 @@
+{
+  "policy": "no_new_python_rust_and_noble_only",
+  "allowed_code_extensions": [
+    "rs",
+    "nssa",
+    "nsrc",
+    "ncl",
+    "toml",
+    "nix",
+    "md",
+    "adoc",
+    "json",
+    "jsonl",
+    "sh"
+  ],
+  "banned_new_extensions": [
+    "py",
+    "pyi",
+    "ipynb"
+  ],
+  "max_py_files": 264,
+  "max_py_loc": 192192
+}

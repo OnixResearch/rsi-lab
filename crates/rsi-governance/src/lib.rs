@@ -19,5 +19,6 @@ pub mod custody;
 pub mod derive_world_gate;
 pub mod events;
 pub mod godel_corpus;
+pub mod parity_arena_gate;
 pub mod ratchet;
 pub mod stats;

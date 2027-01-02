@@ -10,13 +10,18 @@
 //!   Cholesky whitening, and FISTA box-constrained dual QP solver with adaptive restart and exact trust-region bisection.
 //! - [`trace`]: causal ordering, monotonic per-agent timestamps, and paired baseline-vs-candidate trace diff audits.
 //! - [`round`]: pure-Rust zero-teacher weight-compiler round orchestrator (`RoundConfig`, `RoundReport`, candidate sweep, Option A gate).
+//! - [`domain_router`]: prompt-only DEV-fitted TF-IDF + optional SplitMix64 Engram n-gram domain specialist router with SHA-256 tamper seal.
+//! - [`lora_surgery`]: dependency-free `f64` thin-QR/Jacobi low-rank SVD and Sinkhorn-Knopp Birkhoff polytope LoRA consolidation.
 
 pub mod ablation;
 pub mod compiler;
 pub mod counterfactual;
 pub mod custody;
+pub mod domain_router;
 pub mod gate;
 pub mod gdn;
+pub mod lora_surgery;
+pub mod noble_gate_shell;
 pub mod planning;
 pub mod projection;
 pub mod qp;

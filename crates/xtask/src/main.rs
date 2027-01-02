@@ -1,3 +1,5 @@
+mod python_ratchet;
+
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use std::env;
@@ -32,6 +34,8 @@ pub enum Commands {
     CkptParity(CkptParityArgs),
     /// Install (or --check) the Lattice shift-left pre-commit hook backed by workflows/pre-commit.ncl
     InstallHooks(InstallHooksArgs),
+    /// Enforce the No-New-Python monotonic ratchet (python_ratchet.json)
+    PythonRatchet,
 }
 
 #[derive(Args, Debug, PartialEq, Default)]
@@ -594,6 +598,9 @@ fn main() -> Result<()> {
         Commands::InstallHooks(args) => {
             run_install_hooks(&repo_root, &args)?;
         }
+        Commands::PythonRatchet => {
+            python_ratchet::run_python_ratchet(&repo_root)?;
+        }
     }
 
     Ok(())
@@ -680,6 +687,10 @@ mod tests {
             cli.command,
             Commands::InstallHooks(InstallHooksArgs { check: true })
         );
+
+        // python-ratchet
+        let cli = Cli::try_parse_from(["xtask", "python-ratchet"]).unwrap();
+        assert_eq!(cli.command, Commands::PythonRatchet);
     }
 
     #[test]

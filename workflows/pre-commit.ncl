@@ -4,9 +4,9 @@
 # `.git/hooks/pre-commit` via `cargo xtask install-hooks`).
 #
 # Routes staged changes concurrently across specialized shift-left gates:
-#   - Always: `lattice pre-commit hygiene` (host paths, lockfile SSH, secrets, vault policy)
+#   - Always: fast No-New-Python ratchet (`python_ratchet.json`) -> `lattice pre-commit hygiene` (host paths, lockfile SSH, secrets, vault policy)
 #   - `*.rs`                                 -> `vein pre-commit` + fail-closed `cargo-octet guard --stdin --fail-on-errors`
-#   - `*.nssa`                               -> `noble guard-nssa --stdin --file <rel> --fastvc` (when `noble` is installed)
+#   - `*.nssa`, `*.nsrc`                     -> `noble guard-nssa --stdin --file <rel> --fastvc` (`.nssa`) + `noble playground --file <blob> --json` / offline syntax check (`.nsrc`)
 #   - `docs/architecture.mneme`, `.cairn/**` -> `cairn validate --mneme-check` + `.cairn/claim-units.ncl` Nickel check
 #   - `docs/vault/*.adoc`, `AGENTS.md`       -> `AGENTS.md` 22 KB size-cap/mandate check + Mneme vault AsciiDoc hygiene
 #   - `tools/nemotron-rsi/*.py`              -> shift-left Python compile + AST undefined-name (`NameError`) gate on staged blobs
@@ -167,6 +167,7 @@ let route_nssa = 4 in
 let route_contracts = 5 in
 let route_vault_agents = 6 in
 let route_nemotron_py = 7 in
+let python_ratchet = 8 in
 let check_rust = 10 in
 let check_nssa = 11 in
 let check_contracts = 12 in
@@ -178,20 +179,21 @@ let merge_settled = 20 in
   {
     meta = {
       name = "rsi-lab-pre-commit",
-      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: hygiene shield, Rust vein pre-commit + fail-closed Octet guard, optional staged-blob .nssa FastVC guard, Cairn + Mneme architecture contract validation, AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene, and shift-left Python compile + AST undefined-name gate for tools/nemotron-rsi/*.py.",
+      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: zero-compile-latency No-New-Python ratchet, hygiene shield, Rust vein pre-commit + fail-closed Octet guard, staged-blob .nssa FastVC + .nsrc Noble validation, Cairn + Mneme architecture contract validation, AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene, and shift-left Python compile + AST undefined-name gate for legacy tools/nemotron-rsi/*.py.",
       created = "2026-12-29T00:00:00Z",
-      modified = "2026-12-31T11:50:00Z",
+      modified = "2027-01-02T02:20:00Z",
     },
     nodes = [
       root_shell_node classify "classify-staged" 0 200,
-      root_shell_node hygiene "hygiene-shield" 0 0,
+      root_shell_node python_ratchet "python-ratchet-gate" 0 0,
+      routed_shell_node hygiene "hygiene-shield" 220 0,
       route_node route_rust "route-rust" 220 120 "run_rust",
       route_node route_nssa "route-nssa" 220 220 "run_nssa",
       route_node route_contracts "route-contracts" 220 320 "run_contracts",
       route_node route_vault_agents "route-vault-agents" 220 420 "run_vault_agents",
       route_node route_nemotron_py "route-nemotron-py" 220 520 "run_nemotron_py",
       routed_shell_node check_rust "vein-and-octet-rust-gate" 480 120,
-      routed_shell_node check_nssa "guard-nssa-fastvc-gate" 480 220,
+      routed_shell_node check_nssa "guard-noble-nssa-nsrc-gate" 480 220,
       routed_shell_node check_contracts "cairn-mneme-contract-gate" 480 320,
       routed_shell_node check_vault_agents "vault-and-agents-hygiene-gate" 480 420,
       routed_shell_node check_nemotron_py "nemotron-py-shift-left-gate" 480 520,
@@ -224,6 +226,7 @@ let merge_settled = 20 in
       { source = route_contracts * 10 + 1, target = check_contracts * 10 },
       { source = route_vault_agents * 10 + 1, target = check_vault_agents * 10 },
       { source = route_nemotron_py * 10 + 1, target = check_nemotron_py * 10 },
+      { source = python_ratchet * 10 + 1, target = hygiene * 10 },
       { source = hygiene * 10 + 1, target = 200 },
       { source = check_rust * 10 + 1, target = 201 },
       { source = check_nssa * 10 + 1, target = 202 },
@@ -236,7 +239,77 @@ let merge_settled = 20 in
         classify
         30
         []
-        "lattice pre-commit classify --rule rust=*.rs --rule nssa=*.nssa --rule contracts=docs/architecture.mneme,.cairn/** --rule vault_agents=docs/vault/*.adoc,AGENTS.md --rule nemotron_py=tools/nemotron-rsi/*.py --json",
+        "lattice pre-commit classify --rule rust=*.rs --rule nssa=*.nssa,*.nsrc --rule contracts=docs/architecture.mneme,.cairn/** --rule vault_agents=docs/vault/*.adoc,AGENTS.md --rule nemotron_py=tools/nemotron-rsi/*.py --json",
+      shell_config
+        python_ratchet
+        30
+        []
+        m%"
+set -eu
+if [ ! -f python_ratchet.json ]; then
+  echo "python-ratchet FAILED: missing python_ratchet.json at repo root" >&2
+  exit 1
+fi
+if [ -x ./target/release/xtask ] && ./target/release/xtask python-ratchet --help >/dev/null 2>&1; then
+  ./target/release/xtask python-ratchet
+  exit 0
+fi
+if [ -x ./target/debug/xtask ] && ./target/debug/xtask python-ratchet --help >/dev/null 2>&1; then
+  ./target/debug/xtask python-ratchet
+  exit 0
+fi
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+git -c core.quotepath=false diff --cached --diff-filter=A --name-only > "$tmp_dir/added.txt"
+violations=0
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  lower="$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')"
+  case "$lower" in
+    *.py|*.pyi|*.ipynb)
+      echo "python-ratchet FAILED [NewPythonFileForbidden]: $rel (new Python files are banned; use .rs, .nssa, .nsrc, or .ncl)" >&2
+      violations=$((violations + 1))
+      ;;
+  esac
+done < "$tmp_dir/added.txt"
+if command -v jq >/dev/null 2>&1; then
+  max_files="$(jq -er '.max_py_files' python_ratchet.json)"
+  max_loc="$(jq -er '.max_py_loc' python_ratchet.json)"
+else
+  max_files="$(sed -n 's/.*"max_py_files"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' python_ratchet.json | head -n 1)"
+  max_loc="$(sed -n 's/.*"max_py_loc"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' python_ratchet.json | head -n 1)"
+fi
+if [ -z "$max_files" ] || [ -z "$max_loc" ]; then
+  echo "python-ratchet FAILED: unable to parse max_py_files/max_py_loc from python_ratchet.json" >&2
+  exit 1
+fi
+git -c core.quotepath=false ls-files -z -- '*.py' > "$tmp_dir/py_files.nul"
+cur_files=0
+cur_loc=0
+if [ -s "$tmp_dir/py_files.nul" ]; then
+  cur_files="$(tr -cd '\0' < "$tmp_dir/py_files.nul" | wc -c | tr -d '[:space:]')"
+  cur_loc="$(xargs -0 sh -c '
+    for f in "$@"; do
+      if [ -f "$f" ]; then
+        cat "$f"
+      fi
+    done | wc -l | tr -d "[:space:]"
+    echo ""
+  ' _ < "$tmp_dir/py_files.nul" | awk '{s+=$1} END {print s+0}')"
+fi
+if [ "$cur_files" -gt "$max_files" ]; then
+  echo "python-ratchet FAILED [PyFileCountExceeded]: tracked .py files $cur_files > ceiling $max_files" >&2
+  violations=$((violations + 1))
+fi
+if [ "$cur_loc" -gt "$max_loc" ]; then
+  echo "python-ratchet FAILED [PyLocExceeded]: tracked .py LOC $cur_loc > ceiling $max_loc" >&2
+  violations=$((violations + 1))
+fi
+if [ "$violations" -gt 0 ]; then
+  exit 1
+fi
+echo "python-ratchet: PASS (py_files=${cur_files}/${max_files}, py_loc=${cur_loc}/${max_loc}, staged_new_py=0)"
+"%,
       shell_config
         hygiene
         30
@@ -287,25 +360,73 @@ echo "rust-gate: PASS (vein pre-commit + cargo-octet guard)"
         staged_worktree_env
         m%"
 set -eu
-if ! command -v noble >/dev/null 2>&1; then
-  echo "guard-nssa: noble binary not installed on PATH; skipping FastVC pre-check"
-  exit 0
-fi
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 export RSI_NSSA_TMP="$tmp_dir"
 git -c core.quotepath=false -c diff.renames=false diff --cached --name-only --no-renames --diff-filter=ACMT -z -- '*.nssa' > "$tmp_dir/nssa_files.nul"
-if [ ! -s "$tmp_dir/nssa_files.nul" ]; then
-  echo "guard-nssa: 0 staged .nssa files"
+git -c core.quotepath=false -c diff.renames=false diff --cached --name-only --no-renames --diff-filter=ACMT -z -- '*.nsrc' > "$tmp_dir/nsrc_files.nul"
+if [ ! -s "$tmp_dir/nssa_files.nul" ] && [ ! -s "$tmp_dir/nsrc_files.nul" ]; then
+  echo "guard-noble: 0 staged .nssa/.nsrc files"
   exit 0
 fi
-xargs -0 -r -n 1 sh -eu -c '
-  rel="$1"
-  blob="$RSI_NSSA_TMP/blob.nssa"
-  git show ":$rel" > "$blob"
-  noble guard-nssa --stdin --file "$rel" --fastvc < "$blob"
-' _ < "$tmp_dir/nssa_files.nul"
-echo "guard-nssa: PASS"
+if [ -s "$tmp_dir/nssa_files.nul" ]; then
+  if ! command -v noble >/dev/null 2>&1; then
+    echo "guard-nssa: noble binary not installed on PATH; skipping FastVC pre-check"
+  else
+    xargs -0 -r -n 1 sh -eu -c '
+      rel="$1"
+      blob="$RSI_NSSA_TMP/blob.nssa"
+      git show ":$rel" > "$blob"
+      noble guard-nssa --stdin --file "$rel" --fastvc < "$blob"
+    ' _ < "$tmp_dir/nssa_files.nul"
+    echo "guard-nssa: PASS"
+  fi
+fi
+if [ -s "$tmp_dir/nsrc_files.nul" ]; then
+  xargs -0 -r -n 1 sh -eu -c '
+    rel="$1"
+    blob="$RSI_NSSA_TMP/blob.nsrc"
+    err_log="$RSI_NSSA_TMP/nsrc.err"
+    git show ":$rel" > "$blob"
+    if command -v noble >/dev/null 2>&1; then
+      if noble playground --file "$blob" --json >"$RSI_NSSA_TMP/nsrc.out" 2>"$err_log"; then
+        echo "guard-nsrc: PASS (noble playground: $rel)"
+        exit 0
+      fi
+      if ! grep -q "E_PLAYGROUND_BASE_ENV" "$err_log" 2>/dev/null; then
+        cat "$err_log" >&2
+        echo "guard-nsrc FAILED: noble playground rejected $rel" >&2
+        exit 1
+      fi
+      echo "guard-nsrc: noble playground offline base-env unavailable for $rel; running syntax pre-check"
+    else
+      echo "guard-nsrc: noble binary not installed on PATH; running offline syntax pre-check for $rel"
+    fi
+    if [ ! -s "$blob" ]; then
+      echo "guard-nsrc FAILED: empty .nsrc file $rel" >&2
+      exit 1
+    fi
+    awk "
+      {
+        n = length(\$0)
+        for (i = 1; i <= n; i++) {
+          c = substr(\$0, i, 1)
+          if (c == \"{\") braces++
+          else if (c == \"}\") braces--
+          else if (c == \"(\") parens++
+          else if (c == \")\") parens--
+          if (braces < 0 || parens < 0) exit 1
+        }
+      }
+      END { if (braces != 0 || parens != 0) exit 1 }
+    " "$blob" || {
+      echo "guard-nsrc FAILED: unbalanced braces/parens in $rel" >&2
+      exit 1
+    }
+    echo "guard-nsrc: syntax pre-check PASS ($rel)"
+  ' _ < "$tmp_dir/nsrc_files.nul"
+fi
+echo "guard-noble: PASS (.nssa/.nsrc)"
 "%,
       shell_config
         check_contracts

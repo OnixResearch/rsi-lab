@@ -16,6 +16,7 @@ pub mod ca_store;
 pub mod kernel;
 pub mod lower;
 pub mod native_exec;
+pub mod nssa_gate;
 pub mod port;
 pub mod proof;
 pub mod rlvr_m2_ultra;
@@ -36,6 +37,16 @@ pub use lower::{
     RegallocLowerReceipt, StoreWorldArtifactReceipt, StoreWorldLowerEnvelope,
 };
 pub use native_exec::{LoadedNativeKernel, NativeExecError};
+pub use nssa_gate::{
+    is_valid_blake3_hex64, parse_ct_policy_header, parse_pre_directives,
+    parse_pre_directives_strict, run_noble_gate_smoke_with_port, validate_check_payload,
+    validate_guard_payload, validate_lower_payload, validate_playground_payload,
+    verify_ct_policy_covers_secrets, verify_nsrc_with_port, verify_nssa_with_port,
+    verify_pre_directives_exact, CtPolicyRequirement, CtPolicySpec, LowerMode,
+    LoweredArtifactInput, LoweredCodeSummary, NobleCheckHazard, NobleCheckPayload, NobleGateError, NobleGatePort,
+    NobleGateSmokeReport, NobleToolchainPaths, NsrcPlaygroundOptions, NsrcPlaygroundReceipt,
+    NssaGateOptions, NssaGateReceipt, PreDirective, SmokeCheckOutcome, ValidatedGuardSummary,
+};
 pub use port::{
     admit_candidate_kernel, verify_all_builtin_kernels, BuiltinKernelReceipt, CliNobleToolchain,
     NobleCoreError, NobleToolchainPort,
