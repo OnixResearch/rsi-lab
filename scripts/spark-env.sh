@@ -10,41 +10,45 @@ if [[ -d "${HOME}/.cargo/bin" ]]; then
   export PATH="${HOME}/.cargo/bin:${PATH}"
 fi
 
-_add_latest_nix_bin() {
+_add_latest_store_bin() {
   local pattern="$1"
   local exclude="${2:-}"
-  local match=""
-  for d in /nix/store/*-"${pattern}"*/bin; do
-    if [[ -d "$d" ]]; then
-      if [[ -n "$exclude" && "$d" == *"$exclude"* ]]; then
-        continue
+  local root match="" d
+  for root in /mantle/store /nix/store; do
+    match=""
+    for d in "${root}"/*-"${pattern}"*/bin; do
+      if [[ -d "$d" ]]; then
+        if [[ -n "$exclude" && "$d" == *"$exclude"* ]]; then
+          continue
+        fi
+        match="$d"
       fi
-      match="$d"
+    done
+    if [[ -n "$match" ]]; then
+      export PATH="${match}:${PATH}"
+      return 0
     fi
   done
-  if [[ -n "$match" ]]; then
-    export PATH="${match}:${PATH}"
-  fi
 }
 
 if ! command -v cargo >/dev/null 2>&1; then
-  _add_latest_nix_bin "cargo-1."
+  _add_latest_store_bin "cargo-1."
 fi
 if ! command -v rustc >/dev/null 2>&1; then
   # Prefer full bundled toolchains (rust-stable / rustc-wrapper) over bare bootstrap rustc tarballs!
-  _add_latest_nix_bin "rust-stable-1." "-man"
+  _add_latest_store_bin "rust-stable-1." "-man"
 fi
 if ! command -v rustc >/dev/null 2>&1; then
-  _add_latest_nix_bin "rustc-wrapper-1." "-man"
+  _add_latest_store_bin "rustc-wrapper-1." "-man"
 fi
 if ! command -v rustc >/dev/null 2>&1; then
-  _add_latest_nix_bin "rustc-1." "-aarch64-unknown-linux-gnu"
+  _add_latest_store_bin "rustc-1." "-aarch64-unknown-linux-gnu"
 fi
 if ! command -v cargo-clippy >/dev/null 2>&1; then
-  _add_latest_nix_bin "clippy-1."
+  _add_latest_store_bin "clippy-1."
 fi
 if ! command -v cc >/dev/null 2>&1; then
-  _add_latest_nix_bin "gcc-wrapper-"
+  _add_latest_store_bin "gcc-wrapper-"
 fi
 
 CUDA_LIB_DIR="/mnt/dgx-os/usr/local/cuda-13.0/targets/sbsa-linux/lib"

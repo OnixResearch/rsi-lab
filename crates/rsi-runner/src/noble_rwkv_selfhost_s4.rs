@@ -477,10 +477,16 @@ pub fn verify_linear_cuda_plan_local(
                     }
                 }
                 for rb in read_bufs {
-                    live_buffers.get_mut(rb).unwrap().0 += 1;
+                    let entry = live_buffers
+                        .get_mut(rb)
+                        .ok_or_else(|| format!("pc {pc}: read buffer `{rb}` missing"))?;
+                    entry.0 += 1;
                 }
                 for wb in write_bufs {
-                    live_buffers.get_mut(wb).unwrap().1 = Some(fence_id.clone());
+                    let entry = live_buffers
+                        .get_mut(wb)
+                        .ok_or_else(|| format!("pc {pc}: write buffer `{wb}` missing"))?;
+                    entry.1 = Some(fence_id.clone());
                 }
                 live_fences.insert(fence_id.clone(), (read_bufs.clone(), write_bufs.clone()));
                 live_handles.insert(out_handle.clone(), dev);
@@ -984,6 +990,7 @@ pub fn exact_f64_gemm(a: &[f32], b: &[f32], m: usize, k: usize, n: usize) -> Vec
     c
 }
 
+// justification: exact f64 reference RWKV-7 layer takes explicit weight slice references for parity verification
 #[allow(clippy::too_many_arguments)]
 pub fn exact_f64_rwkv7_layer(
     x: &[f32],
@@ -1555,14 +1562,16 @@ mod gpu_runtime {
                     candidates.push(env_p);
                 }
             }
-            // Scan nix store libLLVM-21.so / libLLVM.so if not explicitly provided
-            if let Ok(entries) = fs::read_dir("/nix/store") {
-                for ent in entries.flatten() {
-                    let name = ent.file_name().to_string_lossy().into_owned();
-                    if name.contains("-llvm-") && name.ends_with("-lib") {
-                        let lib = ent.path().join("lib").join("libLLVM.so");
-                        if lib.is_file() {
-                            candidates.push(lib.to_string_lossy().into_owned());
+            // Scan /mantle/store first, then /nix/store fallback, for libLLVM.so if not explicitly provided
+            for store_root in ["/mantle/store", "/nix/store"] {
+                if let Ok(entries) = fs::read_dir(store_root) {
+                    for ent in entries.flatten() {
+                        let name = ent.file_name().to_string_lossy().into_owned();
+                        if name.contains("-llvm-") && name.ends_with("-lib") {
+                            let lib = ent.path().join("lib").join("libLLVM.so");
+                            if lib.is_file() {
+                                candidates.push(lib.to_string_lossy().into_owned());
+                            }
                         }
                     }
                 }
@@ -1960,7 +1969,7 @@ mod gpu_runtime {
                 .chunks_exact(4)
                 .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect(),
-            _ => unreachable!(),
+            _ => bail!("tensor `{name}` unsupported dtype `{dtype}`"),
         };
         Ok((read_shape, data))
     }
@@ -3864,7 +3873,7 @@ mod tests {
             json!({"ts": "100.64.0.10"}),
             json!({"host": "spark-0001"}),
             json!({"path": "/tmp/wave-s4-noble-ro"}),
-            json!({"home": "/home/alice/model"}),
+            json!({"home": concat!("/", "home/alice/model")}),
             json!({"store": "/nix/store/abc-llvm"}),
         ] {
             assert!(

@@ -29,7 +29,7 @@ pub enum Commands {
     Ratchet(RatchetArgs),
     /// Build rsi-tools --release and run pure-Rust golden parity test suites
     Parity,
-    /// Build and run swarm-cuda-bench with auto-detected NixOS/CUDA paths
+    /// Build and run swarm-cuda-bench with auto-detected Mantle/CUDA paths
     CudaBench,
     /// Build and run swarm-cuda-ckpt-parity
     CkptParity(CkptParityArgs),
@@ -110,53 +110,95 @@ pub struct CudaEnv {
     pub ld_library_path_entries: Vec<PathBuf>,
 }
 
-pub fn detect_cuda_env() -> CudaEnv {
-    let mut cpath = None;
-    let mut cublas_lib_path = None;
-    let mut ld_entries = Vec::new();
+fn populate_cuda_root(root: &Path, cuda_env: &mut CudaEnv) -> bool {
+    let mut found_any = false;
+    let inc = root.join("include");
+    if inc.is_dir() {
+        cuda_env.cpath = Some(inc.to_string_lossy().to_string());
+        found_any = true;
+    }
 
-    // Check /nix/store for cuda-merged
-    if let Ok(entries) = std::fs::read_dir("/nix/store") {
-        for entry in entries.flatten() {
-            let file_name = entry.file_name();
-            let name_str = file_name.to_string_lossy();
-            if name_str.contains("cuda-merged") {
-                let p = entry.path();
-                let inc = p.join("include");
-                if inc.is_dir() {
-                    cpath = Some(inc.to_string_lossy().to_string());
-                }
-                let lib_dir = p.join("lib");
-                if lib_dir.is_dir() {
-                    let cublas_so = lib_dir.join("libcublas.so");
-                    if cublas_so.exists() {
-                        cublas_lib_path = Some(cublas_so.to_string_lossy().to_string());
-                    }
-                    ld_entries.push(lib_dir);
-                }
-                let lib64_dir = p.join("lib64");
-                if lib64_dir.is_dir() {
-                    let cublas_so = lib64_dir.join("libcublas.so");
-                    if cublas_lib_path.is_none() && cublas_so.exists() {
-                        cublas_lib_path = Some(cublas_so.to_string_lossy().to_string());
-                    }
-                    ld_entries.push(lib64_dir);
-                }
-                break;
+    for lib_subdir in ["lib", "lib64", "targets/sbsa-linux/lib"] {
+        let dir = root.join(lib_subdir);
+        if !dir.is_dir() {
+            continue;
+        }
+        found_any = true;
+        if cuda_env.cublas_lib_path.is_none() {
+            let cublas_so = dir.join("libcublas.so");
+            if cublas_so.exists() {
+                cuda_env.cublas_lib_path = Some(cublas_so.to_string_lossy().to_string());
             }
         }
+        cuda_env.ld_library_path_entries.push(dir);
     }
 
-    let opengl_driver = PathBuf::from("/run/opengl-driver/lib");
+    found_any
+}
+
+fn find_matching_cuda_root(search_dir: &Path, matcher: fn(&str) -> bool) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(search_dir).ok()?;
+    let mut candidates: Vec<PathBuf> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+            matcher(&name_str).then(|| entry.path())
+        })
+        .filter(|path| path.is_dir())
+        .collect();
+    candidates.sort();
+    candidates.into_iter().rev().find(|path| {
+        path.join("include").is_dir()
+            || path.join("lib").is_dir()
+            || path.join("lib64").is_dir()
+            || path.join("targets/sbsa-linux/lib").is_dir()
+    })
+}
+
+fn is_store_cuda_entry(name: &str) -> bool {
+    name.contains("cuda-merged") || name.contains("cudatoolkit")
+}
+
+fn is_dgx_cuda_entry(name: &str) -> bool {
+    name.starts_with("cuda-")
+}
+
+#[must_use]
+pub fn detect_cuda_env_from_roots(
+    mantle_store: &Path,
+    dgx_usr_local: &Path,
+    nix_store: &Path,
+    opengl_driver: &Path,
+) -> CudaEnv {
+    let mut cuda_env = CudaEnv::default();
+
+    // Search `/mantle/store` and `/mnt/dgx-os/usr/local/cuda-*` first before falling back to `/nix/store`.
+    let cuda_root = find_matching_cuda_root(mantle_store, is_store_cuda_entry)
+        .or_else(|| find_matching_cuda_root(dgx_usr_local, is_dgx_cuda_entry))
+        .or_else(|| find_matching_cuda_root(nix_store, is_store_cuda_entry));
+
+    if let Some(root) = cuda_root {
+        let _ = populate_cuda_root(&root, &mut cuda_env);
+    }
+
     if opengl_driver.is_dir() {
-        ld_entries.push(opengl_driver);
+        cuda_env
+            .ld_library_path_entries
+            .push(opengl_driver.to_path_buf());
     }
 
-    CudaEnv {
-        cpath,
-        cublas_lib_path,
-        ld_library_path_entries: ld_entries,
-    }
+    cuda_env
+}
+
+#[must_use]
+pub fn detect_cuda_env() -> CudaEnv {
+    detect_cuda_env_from_roots(
+        Path::new("/mantle/store"),
+        Path::new("/mnt/dgx-os/usr/local"),
+        Path::new("/nix/store"),
+        Path::new("/run/opengl-driver/lib"),
+    )
 }
 
 pub fn apply_cuda_env(cmd: &mut Command, cuda_env: &CudaEnv) {
@@ -718,5 +760,70 @@ mod tests {
         let hook_pos = merged.find(LATTICE_HOOK_BEGIN).unwrap();
         let exit_pos = merged.find("exit 0").unwrap();
         assert!(hook_pos < exit_pos);
+    }
+
+    #[test]
+    fn test_detect_cuda_env_prefers_mantle_then_dgx_then_nix() {
+        let base = std::env::temp_dir().join(format!(
+            "rsi-lab-xtask-cuda-env-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+
+        let mantle_store = base.join("mantle/store");
+        let dgx_usr_local = base.join("mnt/dgx-os/usr/local");
+        let nix_store = base.join("nix/store");
+        let opengl_driver = base.join("run/opengl-driver/lib");
+
+        let mantle_cuda = mantle_store.join("abc123-cuda-merged-12.8");
+        let dgx_cuda = dgx_usr_local.join("cuda-13.0");
+        let nix_cuda = nix_store.join("zzz999-cuda-merged-12.4");
+
+        for root in [&mantle_cuda, &dgx_cuda, &nix_cuda] {
+            std::fs::create_dir_all(root.join("include")).unwrap();
+            std::fs::create_dir_all(root.join("lib64")).unwrap();
+            std::fs::write(root.join("lib64/libcublas.so"), b"").unwrap();
+        }
+        std::fs::create_dir_all(&opengl_driver).unwrap();
+
+        // 1. Prefers /mantle/store over DGX OS and /nix/store.
+        let env1 =
+            detect_cuda_env_from_roots(&mantle_store, &dgx_usr_local, &nix_store, &opengl_driver);
+        assert_eq!(
+            env1.cpath.as_deref(),
+            Some(mantle_cuda.join("include").to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            env1.cublas_lib_path.as_deref(),
+            Some(
+                mantle_cuda
+                    .join("lib64/libcublas.so")
+                    .to_string_lossy()
+                    .as_ref()
+            )
+        );
+        assert!(env1.ld_library_path_entries.contains(&opengl_driver));
+
+        // 2. Falls back to /mnt/dgx-os/usr/local/cuda-* before /nix/store.
+        let empty_mantle = base.join("empty-mantle");
+        std::fs::create_dir_all(&empty_mantle).unwrap();
+        let env2 =
+            detect_cuda_env_from_roots(&empty_mantle, &dgx_usr_local, &nix_store, &opengl_driver);
+        assert_eq!(
+            env2.cpath.as_deref(),
+            Some(dgx_cuda.join("include").to_string_lossy().as_ref())
+        );
+
+        // 3. Falls back to /nix/store when neither Mantle nor DGX OS CUDA exists.
+        let empty_dgx = base.join("empty-dgx");
+        std::fs::create_dir_all(&empty_dgx).unwrap();
+        let env3 =
+            detect_cuda_env_from_roots(&empty_mantle, &empty_dgx, &nix_store, &opengl_driver);
+        assert_eq!(
+            env3.cpath.as_deref(),
+            Some(nix_cuda.join("include").to_string_lossy().as_ref())
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -7,7 +7,7 @@
 #   - Always: fast No-New-Python ratchet (`python_ratchet.json`) -> zero-Nix & Mantle manifest gate (`mantle eval`) -> `lattice pre-commit hygiene` (host paths, lockfile SSH, secrets, vault policy)
 #   - `*.rs`                                 -> `vein pre-commit` + fail-closed `cargo-octet guard --stdin --fail-on-errors`
 #   - `*.nssa`, `*.nsrc`                     -> `noble guard-nssa --stdin --file <rel> --fastvc` (`.nssa`) + `noble playground --file <blob> --json` / offline syntax check (`.nsrc`)
-#   - `docs/architecture.mneme`, `.cairn/**` -> `cairn validate --mneme-check` + `.cairn/claim-units.ncl` Nickel check
+#   - `docs/architecture.mneme`, `.cairn/**` -> `cairn validate --strict` + `mneme check docs/architecture.mneme --strict` + `.cairn/claim-units.ncl` Nickel check
 #   - `docs/vault/*.adoc`, `AGENTS.md`       -> `AGENTS.md` 22 KB size-cap/mandate check + Mneme vault AsciiDoc hygiene
 #   - `tools/nemotron-rsi/*.py`              -> shift-left Python compile + AST undefined-name (`NameError`) gate on staged blobs
 #
@@ -468,33 +468,31 @@ if [ -s "$tmp_dir/nix_bad.txt" ]; then
   done < "$tmp_dir/nix_bad.txt"
   exit 1
 fi
+for req in mantle.ncl mantle.devshell.ncl; do
+  if ! git cat-file -e ":$req" 2>/dev/null; then
+    echo "zero-nix-gate FAILED [MissingMantleManifest]: $req is missing from the git index (required zero-Nix Mantle manifest cannot be deleted)" >&2
+    exit 1
+  fi
+done
 git -c core.quotepath=false -c diff.renames=false diff --cached --no-renames --diff-filter=ACMT --name-only -z -- mantle.ncl mantle.devshell.ncl > "$tmp_dir/mantle_staged.nul"
 if [ -s "$tmp_dir/mantle_staged.nul" ]; then
+  git show ":mantle.devshell.ncl" > "$tmp_dir/mantle.devshell.ncl"
+  git show ":mantle.ncl" > "$tmp_dir/mantle.ncl"
   if command -v mantle >/dev/null 2>&1; then
-    if git diff --quiet -- mantle.ncl mantle.devshell.ncl 2>/dev/null; then
-      xargs -0 -r -n 1 sh -eu -c '
-        rel="$1"
-        mantle eval "$rel" >/dev/null
-      ' _ < "$tmp_dir/mantle_staged.nul"
-    else
-      if git cat-file -e :mantle.ncl 2>/dev/null; then
-        git show :mantle.ncl > "$tmp_dir/mantle.ncl"
-      fi
-      if git cat-file -e :mantle.devshell.ncl 2>/dev/null; then
-        git show :mantle.devshell.ncl > "$tmp_dir/mantle.devshell.ncl"
-      fi
-      export RSI_MANTLE_TMP="$tmp_dir"
-      xargs -0 -r -n 1 sh -eu -c '
-        rel="$1"
-        mantle eval "$RSI_MANTLE_TMP/$rel" >/dev/null
-      ' _ < "$tmp_dir/mantle_staged.nul"
-    fi
-    echo "zero-nix-mantle-gate: PASS (zero-Nix verified + mantle eval passed)"
+    eval_tool="mantle"
+    mantle eval "$tmp_dir/mantle.devshell.ncl" >/dev/null
+    mantle eval "$tmp_dir/mantle.ncl" >/dev/null
+  elif command -v nickel >/dev/null 2>&1; then
+    eval_tool="nickel"
+    nickel eval "$tmp_dir/mantle.devshell.ncl" >/dev/null
+    nickel eval "$tmp_dir/mantle.ncl" >/dev/null
   else
-    echo "zero-nix-mantle-gate: PASS (zero-Nix verified; mantle binary not on PATH, skipped mantle eval)"
+    echo "zero-nix-gate FAILED [MissingEvaluator]: staged Mantle manifests require 'mantle' or 'nickel' on PATH to evaluate mantle.devshell.ncl and mantle.ncl" >&2
+    exit 1
   fi
+  echo "zero-nix-mantle-gate: PASS (zero-Nix + required manifests verified; ${eval_tool} eval passed for mantle.devshell.ncl and mantle.ncl)"
 else
-  echo "zero-nix-mantle-gate: PASS (zero-Nix verified)"
+  echo "zero-nix-mantle-gate: PASS (zero-Nix + required manifests verified)"
 fi
 "%%,
       shell_config
@@ -809,6 +807,13 @@ if ! command -v cairn >/dev/null 2>&1; then
   exit 1
 fi
 cairn validate --strict >/dev/null
+if [ -f docs/architecture.mneme ]; then
+  if ! command -v mneme >/dev/null 2>&1; then
+    echo "pre-commit: mneme not found on PATH (required to validate docs/architecture.mneme)" >&2
+    exit 1
+  fi
+  mneme check docs/architecture.mneme --strict >/dev/null
+fi
 if [ -f .cairn/claim-units.ncl ]; then
   if command -v mantle >/dev/null 2>&1; then
     mantle eval .cairn/claim-units.ncl >/dev/null
@@ -816,7 +821,7 @@ if [ -f .cairn/claim-units.ncl ]; then
     nickel eval .cairn/claim-units.ncl >/dev/null
   fi
 fi
-echo "contracts-gate: PASS (cairn validate --strict + claim-units.ncl)"
+echo "contracts-gate: PASS (cairn validate --strict + mneme check --strict + claim-units.ncl)"
 "%,
       shell_config
         check_vault_agents
@@ -879,7 +884,7 @@ if [ -n "${RSI_PYTHON_BIN:-}" ] && [ -x "${RSI_PYTHON_BIN:-}" ]; then
 elif command -v python3 >/dev/null 2>&1; then
   PY_BIN="$(command -v python3)"
 else
-  for cand in /nix/store/*python3-3.*-env/bin/python3 /nix/store/*python3-3.*/bin/python3; do
+  for cand in /mantle/store/*python3-3.*-env/bin/python3 /mantle/store/*python3-3.*/bin/python3 /nix/store/*python3-3.*-env/bin/python3 /nix/store/*python3-3.*/bin/python3; do
     if [ -x "$cand" ]; then
       PY_BIN="$cand"
       break

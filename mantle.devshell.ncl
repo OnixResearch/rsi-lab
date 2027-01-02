@@ -324,6 +324,7 @@ in
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold",
     MANTLE_COMPAT_MODE = "strict",
     MANTLE_DEVSHELL_SCHEMA = "mantle.devshell.v1",
+    ROCPROFILER_REGISTER_ENABLED = "0",
     RUST_TOOLCHAIN_VERSION = "1.97.1",
   },
   env_policy = {
@@ -376,7 +377,7 @@ in
     },
     rsi-tools = {
       description = "Run pure-Rust rsi-tools CLI (custody, QP compiler, Noble gate, stats)",
-      command = ["cargo", "run", "--release", "-p", "rsi-tools", "--"],
+      command = ["cargo", "run", "--release", "-p", "rsi-tools", "--bin", "rsi-tools", "--"],
     },
     rsi-runner = {
       description = "Run pure-Rust rsi-run execution and fleet orchestration CLI",
@@ -400,6 +401,7 @@ in
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold"
     export CARGO_INCREMENTAL="0"
     export MANTLE_COMPAT_MODE="strict"
+    export ROCPROFILER_REGISTER_ENABLED="0"
 
     # Expose NVIDIA driver libs cleanly on aarch64 DGX Spark without leaking distro glibc/libstdc++.
     if [ "$(uname -m)" = "aarch64" ]; then

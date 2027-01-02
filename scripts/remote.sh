@@ -14,10 +14,10 @@ usage: scripts/remote.sh sync
 sync   Mirror this repo (including .git/) to $REMOTE_HOST:$REMOTE_DIR. Remote files
        that no longer exist locally are deleted, EXCEPT excluded paths, which are
        never touched remotely: target/ .venv/ __pycache__/ *.pyc /models/ /runs/
-       /.cache/ /.mantle/ .direnv/ /result*, generated data (/data/ /python/data/
+       /.cache/ /.mantle/ /.devenv* .direnv/ /result*, generated data (/data/ /python/data/
        /python/runs/) and node keys (/configs/**/keys/ /configs/**/run/ *.key):
        never sent, never deleted. Remotely generated lockfiles (/Cargo.lock,
-       /mantle.lock) are kept when absent locally.
+       /mantle.lock, uv.lock) are kept when absent locally.
 run    sync, then run <cmd> in $REMOTE_DIR under a bash login shell (system/user
        profile, mantle, cargo on PATH). One argument is a bash snippet
        ('cargo build && cargo test'); several arguments are an exact argv
@@ -178,10 +178,10 @@ cmd_sync() {
   # Mirrors .gitignore; unlike gitignore, rsync's `/configs/**/keys/` needs at least
   # one directory in between, hence both forms.
   local filters=(
-    --filter='P /Cargo.lock' --filter='P /mantle.lock'
+    --filter='P /Cargo.lock' --filter='P /mantle.lock' --filter='P uv.lock'
     --exclude=target/ --exclude=.venv/ --exclude=__pycache__/ --exclude='*.pyc'
     --exclude=/models/ --exclude=/runs/ --exclude=/.cache/
-    --exclude='/.mantle/' --exclude=.direnv/ --exclude='/result' --exclude='/result-*'
+    --exclude='/.mantle/' --exclude='/.devenv*' --exclude=.direnv/ --exclude='/result' --exclude='/result-*'
     --exclude=/data/ --exclude=/python/data/ --exclude=/python/runs/
     --exclude='/configs/keys/' --exclude='/configs/**/keys/'
     --exclude='/configs/run/' --exclude='/configs/**/run/' --exclude='*.key'
@@ -291,9 +291,19 @@ write_status() { # <state> <exit_code|null> <ended_at json|null> <reason json|nu
   } >"$JOB_DIR/status.json.tmp" && mv -f -- "$JOB_DIR/status.json.tmp" "$JOB_DIR/status.json"
 }
 
+# True only when `mantle shell` supports native zero-Nix `mantle.ncl` directly
+# (succeeds cleanly without falling back to a legacy `.devenv/` DEVENV_PROFILE).
+mantle_native_shell_ready() {
+  type -P mantle >/dev/null && [[ -f mantle.ncl ]] || return 1
+  local env_out
+  env_out=$(mantle shell --no-hook --print-env sh 2>/dev/null) || return 1
+  [[ -n $env_out && $env_out != *DEVENV_PROFILE=* ]]
+}
+
 # Body of runs/jobs/<name>/wrapper.sh, the job's supervisor. It records the attempt, its budget and
-# its deadline before anything runs, then runs the command inside `mantle shell` (when `mantle`
-# and `mantle.ncl` are present, else direct `bash`) in a session of its own with
+# its deadline before anything runs, then runs the command inside `mantle shell` (only when native
+# zero-Nix `mantle.ncl` shell support is live without legacy DEVENV_PROFILE fallback, else direct
+# `bash` with zero-Nix PATH + ROCPROFILER_REGISTER_ENABLED=0) in a session of its own with
 # RWKV_CLM_JOB_ATTEMPT set. It stops the attempt's processes (stop_attempt) when the deadline passes,
 # when it is cancelled (`job kill` sends it SIGTERM), and after the command exits, for whatever the
 # command left running. The terminal reason is recorded apart from whether that cleanup is settled.
@@ -301,7 +311,7 @@ job_main() { # <name> <dir> <attempt> <budget s, 0 = none> <grace s>
   JOB_NAME=$1 JOB_DIR=$2 JOB_ATTEMPT=$3 JOB_GRACE=$5 JOB_PID=$$ JOB_CMD_SID=null
   JOB_BUDGET=null JOB_DEADLINE=null
   JOB_STARTED=$(date -Is)
-  local budget=$4 deadline=0 cancelled='' rc reason='' cleanup state ended cpid st
+  local budget=$4 deadline=0 cancelled='' rc reason='' cleanup state ended cpid st job_path
   if ((budget > 0)); then
     JOB_BUDGET=$budget
     deadline=$(($(date +%s) + budget))
@@ -314,10 +324,14 @@ job_main() { # <name> <dir> <attempt> <budget s, 0 = none> <grace s>
   printf '[job %s] %s start (git %s, attempt %s, budget %s, grace %s s)\n' "$JOB_NAME" "$JOB_STARTED" \
     "$JOB_GIT" "$JOB_ATTEMPT" "$( ((budget > 0)) && echo "$budget s" || echo none)" "$JOB_GRACE" >>"$JOB_DIR/log"
   # Not a process-group leader, so setsid starts a new session without forking: its sid is $!.
-  if type -P mantle >/dev/null && [[ -f mantle.ncl ]]; then
-    RWKV_CLM_JOB_ATTEMPT=$JOB_ATTEMPT setsid mantle shell -c bash "$JOB_DIR/cmd.sh" >>"$JOB_DIR/log" 2>&1 </dev/null &
+  if mantle_native_shell_ready; then
+    RWKV_CLM_JOB_ATTEMPT=$JOB_ATTEMPT ROCPROFILER_REGISTER_ENABLED=${ROCPROFILER_REGISTER_ENABLED:-0} \
+      setsid mantle shell -c bash "$JOB_DIR/cmd.sh" >>"$JOB_DIR/log" 2>&1 </dev/null &
   else
-    RWKV_CLM_JOB_ATTEMPT=$JOB_ATTEMPT setsid bash "$JOB_DIR/cmd.sh" >>"$JOB_DIR/log" 2>&1 </dev/null &
+    job_path=$PATH
+    [[ :$job_path: == *":$HOME/.local/bin:"* ]] || job_path="$HOME/.local/bin:$job_path"
+    RWKV_CLM_JOB_ATTEMPT=$JOB_ATTEMPT PATH=$job_path ROCPROFILER_REGISTER_ENABLED=${ROCPROFILER_REGISTER_ENABLED:-0} \
+      setsid bash "$JOB_DIR/cmd.sh" >>"$JOB_DIR/log" 2>&1 </dev/null &
   fi
   cpid=$!
   JOB_CMD_SID=$cpid
@@ -386,7 +400,7 @@ job_start() { # <name> <command> <budget s, 0 = none> <grace s>
   mkdir -p -- "$dir"
   attempt=$(</proc/sys/kernel/random/uuid)
   printf '%s\n' "$2" >"$dir/cmd.sh"
-  { declare -f json_str write_status attempt_pids stop_attempt job_main; echo 'job_main "$@"'; } >"$dir/wrapper.sh"
+  { declare -f json_str write_status attempt_pids stop_attempt mantle_native_shell_ready job_main; echo 'job_main "$@"'; } >"$dir/wrapper.sh"
   setsid nohup bash "$dir/wrapper.sh" "$name" "$dir" "$attempt" "$3" "$4" </dev/null >/dev/null 2>&1 9>&- &
   for ((i = 0; i < 100; i++)); do [[ -f $dir/status.json ]] && break; sleep 0.1; done
   cat -- "$dir/status.json"

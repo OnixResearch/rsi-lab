@@ -31,9 +31,19 @@ rm -rf "$OUT"
 mkdir -p "$OUT/runs"
 
 # ---- build ------------------------------------------------------------------------------
+mantle_native_shell_ready() {
+  type -P mantle >/dev/null && [[ -f "$ROOT/mantle.ncl" ]] || return 1
+  local env_out
+  env_out=$(mantle shell --no-hook --print-env sh 2>/dev/null) || return 1
+  [[ -n $env_out && $env_out != *DEVENV_PROFILE=* ]]
+}
+
+export ROCPROFILER_REGISTER_ENABLED=${ROCPROFILER_REGISTER_ENABLED:-0}
+[[ :$PATH: == *":$HOME/.local/bin:"* ]] || export PATH="$HOME/.local/bin:$PATH"
+
 t0=$SECONDS
 build_cmd=(cargo build --release --locked -j 6 -p swarm-cli)
-if type -P mantle >/dev/null && [[ -f "$ROOT/mantle.ncl" ]]; then
+if mantle_native_shell_ready; then
   build_cmd=(mantle shell -c "${build_cmd[@]}")
 fi
 if ! nice -n 5 "${build_cmd[@]}" >"$OUT/build.log" 2>&1; then

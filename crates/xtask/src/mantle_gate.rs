@@ -1,12 +1,17 @@
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const REQUIRED_MANTLE_MANIFESTS: [&str; 2] = ["mantle.ncl", "mantle.devshell.ncl"];
 pub const MANTLE_EVAL_TARGETS: [&str; 2] = ["mantle.devshell.ncl", "mantle.ncl"];
 pub const FORBIDDEN_NIX_FILENAMES: [&str; 3] = ["flake.lock", "devenv.lock", "devenv.yaml"];
+
+const MAX_TEMP_DIR_ATTEMPTS: usize = 64;
+static EVAL_TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MantleViolation {
@@ -41,6 +46,28 @@ impl ZeroNixReport {
     pub fn is_ok(&self) -> bool {
         self.violations.is_empty()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestEvaluatorKind {
+    Mantle,
+    Nickel,
+}
+
+impl ManifestEvaluatorKind {
+    #[must_use]
+    pub const fn binary_name(self) -> &'static str {
+        match self {
+            Self::Mantle => "mantle",
+            Self::Nickel => "nickel",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestEvaluator {
+    pub kind: ManifestEvaluatorKind,
+    pub path: PathBuf,
 }
 
 /// Returns `true` if `path` matches any forbidden Nix file (`*.nix`, `flake.lock`,
@@ -114,6 +141,79 @@ fn read_git_nul_paths(repo_root: &Path, args: &[&str]) -> Result<Vec<String>> {
     Ok(paths)
 }
 
+fn read_git_index_bytes(repo_root: &Path, rel_path: &str) -> Result<Vec<u8>> {
+    let spec = format!(":{rel_path}");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["show", &spec])
+        .output()
+        .with_context(|| format!("failed to execute git show {spec}"))?;
+    if !output.status.success() {
+        bail!(
+            "git show {spec} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(output.stdout)
+}
+
+fn allocate_unique_eval_dir() -> Result<PathBuf> {
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    for _ in 0..MAX_TEMP_DIR_ATTEMPTS {
+        let seq = EVAL_TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = base.join(format!("rsi-lab-mantle-eval-{pid}-{seq}"));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!(
+                        "failed to create staged manifest eval directory {}",
+                        candidate.display()
+                    )
+                });
+            }
+        }
+    }
+    bail!(
+        "failed to allocate unique staged manifest eval directory after {MAX_TEMP_DIR_ATTEMPTS} attempts"
+    );
+}
+
+struct StagedManifestDir {
+    path: PathBuf,
+}
+
+impl StagedManifestDir {
+    fn extract_from_index(repo_root: &Path) -> Result<Self> {
+        let path = allocate_unique_eval_dir()?;
+        let staged = Self { path };
+        for rel in MANTLE_EVAL_TARGETS {
+            let bytes = read_git_index_bytes(repo_root, rel)?;
+            let dest = staged.path.join(rel);
+            std::fs::write(&dest, bytes)
+                .with_context(|| format!("failed to write staged manifest {}", dest.display()))?;
+        }
+        Ok(staged)
+    }
+
+    #[must_use]
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for StagedManifestDir {
+    fn drop(&mut self) {
+        for rel in MANTLE_EVAL_TARGETS {
+            let _ = std::fs::remove_file(self.path.join(rel));
+        }
+        let _ = std::fs::remove_dir(&self.path);
+    }
+}
+
 fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
@@ -132,9 +232,9 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-fn find_binary_on_path(binary_name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
+fn find_binary_in_path(path_var: Option<&OsStr>, binary_name: &str) -> Option<PathBuf> {
+    let path_var = path_var?;
+    for dir in std::env::split_paths(path_var) {
         let candidate = dir.join(binary_name);
         if is_executable_file(&candidate) {
             return Some(candidate);
@@ -143,15 +243,37 @@ fn find_binary_on_path(binary_name: &str) -> Option<PathBuf> {
     None
 }
 
-fn run_mantle_eval(mantle_bin: &Path, repo_root: &Path, manifest_rel: &str) -> Result<()> {
-    let output = Command::new(mantle_bin)
-        .current_dir(repo_root)
+/// Resolves the Nickel manifest evaluator from `PATH`, preferring `mantle` over `nickel`.
+#[must_use]
+pub fn resolve_manifest_evaluator(path_var: Option<&OsStr>) -> Option<ManifestEvaluator> {
+    if let Some(path) = find_binary_in_path(path_var, ManifestEvaluatorKind::Mantle.binary_name()) {
+        return Some(ManifestEvaluator {
+            kind: ManifestEvaluatorKind::Mantle,
+            path,
+        });
+    }
+    if let Some(path) = find_binary_in_path(path_var, ManifestEvaluatorKind::Nickel.binary_name()) {
+        return Some(ManifestEvaluator {
+            kind: ManifestEvaluatorKind::Nickel,
+            path,
+        });
+    }
+    None
+}
+
+fn run_manifest_eval(
+    evaluator: &ManifestEvaluator,
+    eval_dir: &Path,
+    manifest_rel: &str,
+) -> Result<()> {
+    let output = Command::new(&evaluator.path)
+        .current_dir(eval_dir)
         .args(["eval", manifest_rel])
         .output()
         .with_context(|| {
             format!(
                 "failed to execute {} eval {manifest_rel}",
-                mantle_bin.display()
+                evaluator.path.display()
             )
         })?;
     if !output.status.success() {
@@ -161,7 +283,8 @@ fn run_mantle_eval(mantle_bin: &Path, repo_root: &Path, manifest_rel: &str) -> R
         };
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!(
-            "mantle eval {manifest_rel} failed ({status_desc}): {}",
+            "{} eval {manifest_rel} failed ({status_desc}): {}",
+            evaluator.kind.binary_name(),
             stderr.trim()
         );
     }
@@ -170,6 +293,12 @@ fn run_mantle_eval(mantle_bin: &Path, repo_root: &Path, manifest_rel: &str) -> R
 
 /// Imperative shell entry point for `cargo xtask mantle-check`.
 pub fn run_mantle_check(repo_root: &Path) -> Result<()> {
+    let path_var = std::env::var_os("PATH");
+    run_mantle_check_with_path(repo_root, path_var.as_deref())
+}
+
+/// Runs the zero-Nix and staged-index Mantle manifest validation gate with an explicit `PATH`.
+pub fn run_mantle_check_with_path(repo_root: &Path, path_var: Option<&OsStr>) -> Result<()> {
     let indexed_paths = read_git_nul_paths(repo_root, &["ls-files", "-z"])?;
     let staged_added_paths = read_git_nul_paths(
         repo_root,
@@ -198,20 +327,24 @@ pub fn run_mantle_check(repo_root: &Path) -> Result<()> {
         );
     }
 
-    if let Some(mantle_bin) = find_binary_on_path("mantle") {
-        for target in MANTLE_EVAL_TARGETS {
-            run_mantle_eval(&mantle_bin, repo_root, target)?;
-        }
-        println!(
-            "mantle-check: PASS (indexed={}, staged_added={}, zero_nix=ok, mantle_eval=ok)",
-            report.indexed_count, report.staged_added_count,
+    let Some(evaluator) = resolve_manifest_evaluator(path_var) else {
+        bail!(
+            "mantle-check failed: neither `mantle` nor `nickel` is available on PATH; refusing to skip manifest evaluation ({})",
+            MANTLE_EVAL_TARGETS.join(", ")
         );
-    } else {
-        println!(
-            "mantle-check: PASS (indexed={}, staged_added={}, zero_nix=ok, mantle_eval=skipped: mantle not on PATH)",
-            report.indexed_count, report.staged_added_count,
-        );
+    };
+
+    let staged_dir = StagedManifestDir::extract_from_index(repo_root)?;
+    for target in MANTLE_EVAL_TARGETS {
+        run_manifest_eval(&evaluator, staged_dir.path(), target)?;
     }
+
+    println!(
+        "mantle-check: PASS (indexed={}, staged_added={}, zero_nix=ok, eval={} [staged-index])",
+        report.indexed_count,
+        report.staged_added_count,
+        evaluator.kind.binary_name(),
+    );
 
     Ok(())
 }
@@ -219,7 +352,6 @@ pub fn run_mantle_check(repo_root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEMP_REPO_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -377,6 +509,131 @@ mod tests {
     }
 
     #[test]
+    fn missing_both_mantle_and_nickel_fails_closed() {
+        let repo = TempGitRepo::new("no-evaluator");
+        repo.write("mantle.ncl", "{ name = \"rsi-lab\" }\n");
+        repo.write(
+            "mantle.devshell.ncl",
+            "{ devShell = { name = \"rsi-lab\" } }\n",
+        );
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-q", "-m", "init"]);
+
+        let empty_bin = repo.dir.join("empty-bin");
+        std::fs::create_dir_all(&empty_bin).expect("create empty bin dir");
+
+        assert_eq!(resolve_manifest_evaluator(None), None);
+        assert_eq!(
+            resolve_manifest_evaluator(Some(empty_bin.as_os_str())),
+            None
+        );
+
+        let err_none = run_mantle_check_with_path(&repo.dir, None)
+            .expect_err("missing PATH with neither mantle nor nickel must fail closed");
+        assert!(
+            err_none
+                .to_string()
+                .contains("neither `mantle` nor `nickel`"),
+            "unexpected error: {err_none}"
+        );
+
+        let err_empty = run_mantle_check_with_path(&repo.dir, Some(empty_bin.as_os_str()))
+            .expect_err("empty PATH without mantle or nickel must fail closed");
+        assert!(
+            err_empty
+                .to_string()
+                .contains("neither `mantle` nor `nickel`"),
+            "unexpected error: {err_empty}"
+        );
+    }
+
+    #[test]
+    fn staged_broken_mantle_ncl_over_valid_worktree_fails_closed() {
+        let path_var = std::env::var_os("PATH");
+        assert!(
+            resolve_manifest_evaluator(path_var.as_deref()).is_some(),
+            "test host must have `mantle` or `nickel` on PATH to verify staged-index eval"
+        );
+
+        let repo = TempGitRepo::new("staged-split-brain");
+        let valid_devshell = "{ schema = \"mantle.devshell.v1\", name = \"rsi-lab\" }\n";
+        let valid_root = "let ds = import \"mantle.devshell.ncl\" in { devShell = ds }\n";
+        repo.write("mantle.devshell.ncl", valid_devshell);
+        repo.write("mantle.ncl", valid_root);
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-q", "-m", "init"]);
+
+        // Stage a broken mantle.ncl, then restore the working tree to a valid file.
+        // The gate MUST evaluate the staged index (:mantle.ncl), NOT the working tree.
+        repo.write("mantle.ncl", "{ broken = [ }\n");
+        repo.git(&["add", "mantle.ncl"]);
+        repo.write("mantle.ncl", valid_root);
+
+        let err = run_mantle_check(&repo.dir)
+            .expect_err("staging broken mantle.ncl over valid working tree must fail closed");
+        assert!(
+            err.to_string().contains("eval mantle.ncl failed"),
+            "unexpected error: {err}"
+        );
+
+        // Reset index, then verify mirror case: broken staged mantle.devshell.ncl
+        // imported by valid mantle.ncl over a valid working tree MUST also fail closed.
+        repo.git(&["reset", "-q", "--hard", "HEAD"]);
+        repo.write("mantle.devshell.ncl", "{ broken = [ }\n");
+        repo.git(&["add", "mantle.devshell.ncl"]);
+        repo.write("mantle.devshell.ncl", valid_devshell);
+
+        let err_devshell = run_mantle_check(&repo.dir).expect_err(
+            "staging broken mantle.devshell.ncl over valid working tree must fail closed",
+        );
+        assert!(
+            err_devshell
+                .to_string()
+                .contains("eval mantle.devshell.ncl failed"),
+            "unexpected error: {err_devshell}"
+        );
+
+        // Reset index, then verify converse: valid index with unstaged broken worktree passes.
+        repo.git(&["reset", "-q", "--hard", "HEAD"]);
+        repo.write("mantle.ncl", "{ unstaged_broken = [ }\n");
+        run_mantle_check(&repo.dir)
+            .expect("valid staged index must pass even when unstaged worktree is broken");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nickel_fallback_evaluates_staged_manifests_when_mantle_absent() {
+        let path_var = std::env::var_os("PATH");
+        let Some(nickel_bin) = find_binary_in_path(path_var.as_deref(), "nickel") else {
+            return;
+        };
+
+        let repo = TempGitRepo::new("nickel-fallback");
+        repo.write(
+            "mantle.devshell.ncl",
+            "{ schema = \"mantle.devshell.v1\" }\n",
+        );
+        repo.write(
+            "mantle.ncl",
+            "let ds = import \"mantle.devshell.ncl\" in { devShell = ds }\n",
+        );
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-q", "-m", "init"]);
+
+        let nickel_only_bin = repo.dir.join("nickel-only-bin");
+        std::fs::create_dir_all(&nickel_only_bin).expect("create nickel-only bin dir");
+        std::os::unix::fs::symlink(&nickel_bin, nickel_only_bin.join("nickel"))
+            .expect("symlink nickel");
+
+        let evaluator = resolve_manifest_evaluator(Some(nickel_only_bin.as_os_str()))
+            .expect("nickel fallback must resolve");
+        assert_eq!(evaluator.kind, ManifestEvaluatorKind::Nickel);
+
+        run_mantle_check_with_path(&repo.dir, Some(nickel_only_bin.as_os_str()))
+            .expect("nickel fallback must pass on valid staged manifests");
+    }
+
+    #[test]
     fn e2e_git_repo_enforces_zero_nix_and_mantle_eval() {
         let repo = TempGitRepo::new("e2e");
         repo.write("mantle.ncl", "{ name = \"rsi-lab\" }\n");
@@ -422,15 +679,14 @@ mod tests {
         );
         repo.git(&["reset", "-q", "--hard", "HEAD"]);
 
-        // Invalid Nickel syntax in mantle.ncl must fail closed when `mantle` is installed.
-        if find_binary_on_path("mantle").is_some() {
-            repo.write("mantle.ncl", "{ broken = [ }\n");
-            let err = run_mantle_check(&repo.dir)
-                .expect_err("invalid mantle.ncl must fail closed via mantle eval");
-            assert!(
-                err.to_string().contains("mantle eval mantle.ncl failed"),
-                "unexpected error: {err}"
-            );
-        }
+        // Invalid Nickel syntax staged in mantle.ncl must fail closed.
+        repo.write("mantle.ncl", "{ broken = [ }\n");
+        repo.git(&["add", "mantle.ncl"]);
+        let err = run_mantle_check(&repo.dir)
+            .expect_err("invalid staged mantle.ncl must fail closed via manifest eval");
+        assert!(
+            err.to_string().contains("eval mantle.ncl failed"),
+            "unexpected error: {err}"
+        );
     }
 }

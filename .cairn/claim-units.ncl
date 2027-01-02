@@ -22,7 +22,6 @@
     "Cargo.toml",
     "mantle.ncl",
     "mantle.devshell.ncl",
-    ".envrc",
     "README.md",
     "docs/RESULTS.md",
   ],

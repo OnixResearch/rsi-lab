@@ -88,6 +88,7 @@ if [ "$RUN_MODE" = "exchange" ]; then
 
   NICKEL_BIN="$(find_bin "${NICKEL_BIN:-}" \
     "$(command -v nickel 2>/dev/null || true)" \
+    /mantle/store/*-nickel-*/bin/nickel \
     /nix/store/*-nickel-1.*/bin/nickel)" || {
       echo "error: nickel CLI not found (set NICKEL_BIN)" >&2
       exit 1

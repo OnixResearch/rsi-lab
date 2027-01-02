@@ -969,8 +969,8 @@ From the development machine, `scripts/remote.sh run '<cmd>'` syncs the tree and
 in `~/git/rwkv-clm` on that host. Long jobs use `scripts/remote.sh job start <name> --
 '<cmd>'`. See [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md). The commands below are written as
 run on the host from the repo root inside the zero-Nix Mantle devshell (`mantle shell` or
-`mantle direnv`); wrap them in `scripts/remote.sh run 'mantle shell -c bash -c "…"'` from
-the development machine.
+`mantle direnv hook <shell>` / `mantle direnv export --format sh`); wrap them in
+`scripts/remote.sh run 'mantle shell -c bash -c "…"'` from the development machine.
 
 Build and test:
 
@@ -1066,11 +1066,11 @@ work, and training resumes from `<out>/train/<variant>/latest`. The larger confi
 `CONFIG=python/configs/train_large.json` and `OUT=runs/stage_c/large`.
 
 ```sh
-scripts/remote.sh job start stage-c-smoke -- bash -c 'mantle shell -c bash -c "cd python && \
+scripts/remote.sh job start stage-c-smoke -- bash -c 'cd python && \
   uv run --extra rocm python -m rwkv_clm_adapter.train.cli generate --config configs/gen_smoke_runtime.json \
     --out ../runs/stage_c/smoke/episodes.jsonl && cd .. && \
   DATA=runs/stage_c/smoke/episodes.jsonl OUT=runs/stage_c/smoke CONFIG=python/configs/train_smoke.json \
-    BENCH_N=100 bash python/scripts/stage_c_pipeline.sh"'
+    BENCH_N=100 bash python/scripts/stage_c_pipeline.sh'
 scripts/remote.sh job status stage-c-smoke; scripts/remote.sh job log stage-c-smoke -n 50
 scripts/remote.sh fetch runs/stage_c/smoke/eval_test.json runs/stage_c/smoke/
 ```
@@ -1084,9 +1084,9 @@ config is `python/configs/stage_d_large.json`; the historical run took about 5�
 can run in pieces.
 
 ```sh
-scripts/remote.sh job start stage-d-smoke -- bash -c 'mantle shell -c bash -c "\
-  STAGE_C=runs/stage_c/smoke_v5 OUT=runs/stage_d/smoke CONFIG=python/configs/stage_d_smoke.json \
-  bash python/scripts/stage_d_pipeline.sh"'
+scripts/remote.sh job start stage-d-smoke -- bash -c 'STAGE_C=runs/stage_c/smoke_v5 \
+  OUT=runs/stage_d/smoke CONFIG=python/configs/stage_d_smoke.json \
+  bash python/scripts/stage_d_pipeline.sh'
 scripts/remote.sh job status stage-d-smoke; scripts/remote.sh job log stage-d-smoke -n 50
 scripts/remote.sh fetch runs/stage_d/smoke/eval.json runs/stage_d/smoke/
 # in-sim evaluation alone (inside python/, `uv run --extra rocm python -m rwkv_clm_adapter.train.cli ...`)
@@ -1106,8 +1106,8 @@ uv run --extra rocm python -m rwkv_clm_adapter.server --socket ../runs/stage_d/a
 S="configs/eval/suite-v2/random-2026006078-n2.json configs/eval/suite-v2/random-2026006082-n2-dependent.json \
    configs/eval/suite-v2/random-2026006084-n3.json configs/eval/suite-v2/random-2026006087-n3-dependent.json"
 P=runs/stage_d/smoke/rl/policy/best
-scripts/remote.sh job start rt-hybrid-learned -- bash -c "mantle shell -c bash -c \"BACKEND=hybrid COMM=learned \
-  POLICY=$P OUT=runs/stage_d/rt_hybrid_learned TIMEOUT_MS=180000 SUITE='$S' bash python/scripts/run_runtime_eval.sh\""
+scripts/remote.sh job start rt-hybrid-learned -- bash -c "BACKEND=hybrid COMM=learned \
+  POLICY=$P OUT=runs/stage_d/rt_hybrid_learned TIMEOUT_MS=180000 SUITE='$S' bash python/scripts/run_runtime_eval.sh"
 ```
 
 The rules-comm and reference runtime evals (`rt-hybrid-rules`, `rt-reference`), the
@@ -1121,9 +1121,9 @@ guard, resumes when re-run. On the APU host bonsai, follow docs/TRAINING.md "GPU
 single steps are in docs/TRAINING.md ("DAgger").
 
 ```sh
-scripts/remote.sh job start dagger-smoke -- bash -c 'mantle shell -c bash -c "\
-  STAGE_C=runs/stage_c/smoke_v5 POOL=runs/stage_d/smoke/pool OUT=runs/dagger/smoke \
-  CONFIG=python/configs/dagger_smoke.json bash python/scripts/dagger_pipeline.sh"'
+scripts/remote.sh job start dagger-smoke -- bash -c 'STAGE_C=runs/stage_c/smoke_v5 \
+  POOL=runs/stage_d/smoke/pool OUT=runs/dagger/smoke \
+  CONFIG=python/configs/dagger_smoke.json bash python/scripts/dagger_pipeline.sh'
 scripts/remote.sh fetch runs/dagger/smoke/eval.json runs/dagger/smoke/
 ```
 

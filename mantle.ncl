@@ -1,9 +1,20 @@
 # Canonical unified Mantle repository manifest (`mantle.repo.v1`) for OnixResearch/rsi-lab (`rwkv-clm`).
 #
 # Replaces legacy `flake.nix` and `devenv.nix` with a self-contained, zero-Nix, typechecked
-# Nickel source of truth unifying:
+# Nickel source of truth aligned with upstream `OnixResearch/mantle/lib/repo_manifest.ncl`
+# (`schema = "mantle.repo.v1"`), populating all upstream core fields (`repo`, `devShell`,
+# `packages`, `checks`, `ratchets.{max_nix_files, max_allow_suppressions,
+# max_remove_dir_all_sites, min_verus_proofs, max_devshell_wall_ms}`, `workflows`) while
+# preserving `rsi-lab`-specific extensions (`devShell.{supported_systems, rust_toolchain,
+# runtime_libs, env, aarch64_cuda_policy, scripts, shell_hook}`, `packages.*.supported_arches`,
+# `ratchets.{max_py_files, max_py_loc, max_agents_md_bytes}`) until upstream `repo_manifest.ncl`
+# opens its record contracts (`..`) for repo extensions.
+#
+# Unifies:
 # - `devShell` (directly importing `mantle.devshell.ncl`)
-# - `packages` (`xtask`, `rsi-tools`, `rsi-runner`, `swarm-server`, `swarm-cli`, `rsi-noble-ca`)
+# - `packages` (all 11 workspace binaries across 8 crates: `xtask`, `rsi-tools`,
+#   `rsi-noble-m2-rlvr`, `rsi-runner`, `rsi-sim`, `swarm-server`, `swarm-cli`, `rsi-noble-ca`,
+#   `swarm-cuda-bench`, `swarm-cuda-batch-bench`, `swarm-cuda-ckpt-parity`)
 # - `checks` (`zero-nix`, `python-ratchet`, `rust-tests`, `noble-gate-smoke`, `lattice-pre-commit`, `agents-md-size-cap`)
 # - `ratchets` (`max_nix_files = 0`, `max_py_files = 264`, `max_py_loc = 192192`, `max_agents_md_bytes = 22000`)
 # - `workflows` (key Lattice Nickel DAGs governing pre-commit and 3-Spark RSI campaigns)
@@ -253,11 +264,16 @@ let CheckSpec = {
 in
 
 let RatchetSpec = {
+  # Upstream `OnixResearch/mantle/lib/repo_manifest.ncl` core fields:
   max_nix_files | NonNegInt,
+  max_allow_suppressions | NonNegInt,
+  max_remove_dir_all_sites | NonNegInt,
+  min_verus_proofs | NonNegInt,
+  max_devshell_wall_ms | PositiveInt | default = 1000,
+  # `rsi-lab` repository ratchet extensions:
   max_py_files | NonNegInt,
   max_py_loc | NonNegInt,
   max_agents_md_bytes | PositiveInt,
-  max_devshell_wall_ms | PositiveInt | default = 1000,
 }
 in
 
@@ -309,9 +325,25 @@ let devshell = import "mantle.devshell.ncl" in
       store_prefix = "/mantle/store",
       hermetic_sandbox = true,
     },
+    rsi-noble-m2-rlvr = {
+      bin = "rsi-noble-m2-rlvr",
+      crate = "rsi-tools",
+      arch = "x86_64-linux",
+      supported_arches = ["x86_64-linux", "aarch64-linux"],
+      store_prefix = "/mantle/store",
+      hermetic_sandbox = true,
+    },
     rsi-runner = {
       bin = "rsi-run",
       crate = "rsi-runner",
+      arch = "x86_64-linux",
+      supported_arches = ["x86_64-linux", "aarch64-linux"],
+      store_prefix = "/mantle/store",
+      hermetic_sandbox = true,
+    },
+    rsi-sim = {
+      bin = "rsi-sim",
+      crate = "rsi-sim",
       arch = "x86_64-linux",
       supported_arches = ["x86_64-linux", "aarch64-linux"],
       store_prefix = "/mantle/store",
@@ -341,19 +373,38 @@ let devshell = import "mantle.devshell.ncl" in
       store_prefix = "/mantle/store",
       hermetic_sandbox = true,
     },
+    swarm-cuda-bench = {
+      bin = "swarm-cuda-bench",
+      crate = "swarm-cuda",
+      arch = "x86_64-linux",
+      supported_arches = ["x86_64-linux", "aarch64-linux"],
+      store_prefix = "/mantle/store",
+      hermetic_sandbox = true,
+    },
+    swarm-cuda-batch-bench = {
+      bin = "swarm-cuda-batch-bench",
+      crate = "swarm-cuda",
+      arch = "x86_64-linux",
+      supported_arches = ["x86_64-linux", "aarch64-linux"],
+      store_prefix = "/mantle/store",
+      hermetic_sandbox = true,
+    },
+    swarm-cuda-ckpt-parity = {
+      bin = "swarm-cuda-ckpt-parity",
+      crate = "swarm-cuda",
+      arch = "x86_64-linux",
+      supported_arches = ["x86_64-linux", "aarch64-linux"],
+      store_prefix = "/mantle/store",
+      hermetic_sandbox = true,
+    },
   },
 
   checks = {
     zero-nix = {
-      command = [
-        "sh",
-        "-eu",
-        "-c",
-        "test -z \"$(git ls-files '*.nix' 'flake.lock' 'devenv.yaml' 'devenv.lock')\" && mantle eval mantle.devshell.ncl >/dev/null && mantle eval mantle.ncl >/dev/null",
-      ],
+      command = ["cargo", "xtask", "mantle-check"],
       timeout_secs = 60,
       nix_invocations_cap = 0,
-      description = "Zero-Nix repository hygiene and canonical Mantle manifest evaluation gate",
+      description = "Zero-Nix repository hygiene and canonical staged-index Mantle manifest evaluation gate",
     },
     python-ratchet = {
       command = ["cargo", "xtask", "python-ratchet"],
@@ -368,7 +419,7 @@ let devshell = import "mantle.devshell.ncl" in
       description = "Full pure-Rust workspace unit, parity, governance, and Noble core test suite",
     },
     noble-gate-smoke = {
-      command = ["cargo", "run", "--release", "-p", "rsi-tools", "--", "noble-gate", "smoke"],
+      command = ["cargo", "run", "--release", "-p", "rsi-tools", "--bin", "rsi-tools", "--", "noble-gate", "smoke"],
       timeout_secs = 180,
       nix_invocations_cap = 0,
       description = "Live Noble v3 .nssa/.nsrc formal verification and playground smoke gate",
@@ -394,10 +445,13 @@ let devshell = import "mantle.devshell.ncl" in
 
   ratchets = {
     max_nix_files = 0,
+    max_allow_suppressions = 363,
+    max_remove_dir_all_sites = 235,
+    min_verus_proofs = 0,
+    max_devshell_wall_ms = 1000,
     max_py_files = 264,
     max_py_loc = 192192,
     max_agents_md_bytes = 22000,
-    max_devshell_wall_ms = 1000,
   },
 
   workflows = [

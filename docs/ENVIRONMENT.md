@@ -43,7 +43,9 @@ on 2026-09-26 unless dated otherwise or marked [inferred].
   ```
 
   - `scripts/remote.sh` maps only `REMOTE_HOST=linux-host-a` to `HostKeyAlias=linux-host-a`, so set the
-    alias as above. The linux-host-0-cache workaround (`REMOTE_NIX_CONFIG`) applies to any host.
+    alias as above. With zero-Nix Mantle (`mantle.ncl` / `mantle.devshell.ncl`), no Nix daemon or
+    substituter cache workaround is needed on any host (`ROCPROFILER_REGISTER_ENABLED=0` is exported
+    directly by `mantle.devshell.ncl`).
   - Plain ssh: the ssh command at the top of this section plus `-J workstation-host`, targeting
     `user@192.168.1.239`.
   - On 2026-09-27 from 11:30 to 11:46 EDT linux-host-a did not answer at that address (Known
@@ -633,7 +635,7 @@ The build/run host on 2026-09-27 while linux-host-a was offline, until the resea
 | GPU | Radeon 890M iGPU, gfx1150, 16 CUs, amdgpu. VRAM carve-out 16 GiB and GTT 23.33 GiB; torch sees one 23.33 GiB pool. `/dev/kfd` and `renderD128` are world read/write |
 | Disk | `/` (NVMe, 1.9 TB) holds `~` and `/nix`: 470 GB free before setup. `/tmp` tmpfs 24 GB |
 | Network | Wi-Fi only (192.168.1.36, home LAN). About 16 MiB/s from download.pytorch.org; Hugging Face, crates.io, PyPI and GitHub reachable |
-| Toolchain | git, rsync, C toolchain; zero-Nix Mantle (`mantle shell`, `mantle direnv`) |
+| Toolchain | git, rsync, C toolchain; zero-Nix Mantle (`mantle shell`, `mantle direnv hook <shell>` / `mantle direnv export --format sh`) |
 | Other load | Prometheus, Grafana, Loki and Alloy (about 1.3 GB RAM). No GPU services and GPU idle at the baseline/pre-v8 launch inspection; authorized v8 CHECK actor PID `1925802` subsequently started |
 
 - **GPU verdict: torch works natively on gfx1150.** `torch==2.14.0+rocm7.2` ships gfx1150 kernels,
@@ -655,7 +657,8 @@ The build/run host on 2026-09-27 while linux-host-a was offline, until the resea
   Inside `mantle shell`, the devshell exports a working C compiler (`CC`/`cc`) so the fla kernels
   compile and run cleanly.
 - **Zero-Nix Mantle environment** (`mantle.ncl`, `mantle.devshell.ncl`, `.envrc`). Enter the
-  project environment with `mantle shell` (or auto-load via `mantle direnv`), and validate the
+  project environment with `mantle shell` (or auto-load via `mantle direnv hook <shell>` /
+  `mantle direnv export --format sh`), and validate the
   manifest with `mantle eval mantle.ncl` or `cargo xtask mantle-check`. Historically, Bonsai
   bootstrapped with a user-profile devshell before the repository migrated to zero-Nix Mantle.
 - **Checked on bonsai:**
@@ -1151,7 +1154,8 @@ Build/run hosts from 2026-09-27: **A = gb10-node-3** (DAgger path) and **B = gb1
 
 - **Zero-Nix Mantle environment** on A and B:
   Ubuntu's `~/.profile` puts `~/.local/bin` on the PATH of login shells (as used by `remote.sh`).
-  Enter the project shell with `mantle shell` (or `mantle direnv`), and validate with
+  Enter the project shell with `mantle shell` (or `mantle direnv hook <shell>` /
+  `mantle direnv export --format sh`), and validate with
   `mantle eval mantle.ncl` / `cargo xtask mantle-check`.
 - **Rust on aarch64 (A), inside `mantle shell`:** `cargo fmt --all --check` and
   `cargo clippy --all-targets -- -D warnings` are clean (clippy 20 s cold). `cargo test -j 8
@@ -1637,7 +1641,7 @@ linux-host-a system packages: mantle, direnv 2.37.1, git 2.55.0, rsync 3.5.0, cu
 **Project environment (`mantle.ncl` / `mantle.devshell.ncl` / `.envrc`):**
 
 - Pure zero-Nix Mantle environment declared in `mantle.ncl` and `mantle.devshell.ncl`, auto-loaded
-  by `.envrc` (`mantle direnv`).
+  by `.envrc` (`mantle direnv hook <shell>` / `mantle direnv export --format sh`).
 - Provides the Rust toolchain (cargo, rustc, clippy, rustfmt), C compiler, `pkg-config`, and
   workspace tools (`cargo xtask`).
 - The minimum Rust version is 1.91, from iroh 1.2.0, irpc 0.17.0 and irpc-iroh 0.17.0. iroh's
@@ -1738,8 +1742,10 @@ At these state sizes, thousands of agent states fit in memory.
 1. **Unreliable tailnet path.** DERP-relay periods bring multi-second round-trip times and packet
    loss. `scripts/remote.sh` retries and multiplexes connections. Run anything longer than a few
    minutes with `scripts/remote.sh job` and poll it with `job status`.
-2. **linux-host-a's `nix.conf` still lists the offline linux-host-0 cache.** `REMOTE_NIX_CONFIG` works around
-   it. The fix belongs in onix-core and was not made here.
+2. **Historical linux-host-a Nix cache issue (resolved by zero-Nix Mantle).** linux-host-a's legacy
+   `nix.conf` listed the offline linux-host-0 cache; the repository now uses zero-Nix Mantle
+   (`mantle.ncl` / `mantle.devshell.ncl`, which also exports `ROCPROFILER_REGISTER_ENABLED=0`), so
+   no Nix substituter workaround is needed.
 3. **The local `/tmp` is full.** Set `TMPDIR` under `$HOME` for local tools; `sort` and `nix`
    fail without it.
 4. **vLLM on gfx1151 is untested.** Use transformers with last-token pooling for Qwen3-8B
