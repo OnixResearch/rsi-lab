@@ -170,6 +170,8 @@ impl ArenaDomain {
 pub enum WaveVerdict {
     Promote,
     Hold,
+    #[serde(rename = "WAVE0_CALIBRATED")]
+    Wave0Calibrated,
     NemotronParityConfirmed,
     VoidRuleSolvable,
 }
@@ -181,6 +183,7 @@ impl WaveVerdict {
         match self {
             Self::Promote => "PROMOTE",
             Self::Hold => "HOLD",
+            Self::Wave0Calibrated => "WAVE0_CALIBRATED",
             Self::NemotronParityConfirmed => "NEMOTRON_PARITY_CONFIRMED",
             Self::VoidRuleSolvable => "VOID_RULE_SOLVABLE",
         }
@@ -191,7 +194,7 @@ impl WaveVerdict {
     pub const fn is_promoted(self) -> bool {
         match self {
             Self::Promote | Self::NemotronParityConfirmed => true,
-            Self::Hold | Self::VoidRuleSolvable => false,
+            Self::Hold | Self::Wave0Calibrated | Self::VoidRuleSolvable => false,
         }
     }
 }
@@ -330,6 +333,9 @@ pub enum ParityGateError {
 
     #[error("E_LOCKBOX_IO_ERROR: failed to persist lockbox state at `{path}`: {detail}")]
     LockboxIoError { path: String, detail: String },
+
+    #[error("E_LOCKBOX_STORE_REQUIRED: single-use {pool_id} requires a LockboxStore to enforce single-use custody")]
+    LockboxStoreRequired { pool_id: String },
 }
 
 impl ParityGateError {
@@ -347,6 +353,7 @@ impl ParityGateError {
             Self::TaskMismatch { .. } => "E_DEV_HOLD_TASK_MISMATCH",
             Self::InvalidParameter { .. } => "E_DEV_HOLD_INVALID_PARAM",
             Self::LockboxIoError { .. } => "E_LOCKBOX_IO_ERROR",
+            Self::LockboxStoreRequired { .. } => "E_LOCKBOX_STORE_REQUIRED",
         }
     }
 }
@@ -933,9 +940,39 @@ struct AggregatedWaveCounts {
     per_domain_trunc_exceeded: Vec<ArenaDomain>,
 }
 
+fn validate_neon_task_coverage(
+    candidate: &BTreeMap<String, TaskEvalResult>,
+    neon_per_task: &BTreeMap<String, TaskEvalResult>,
+) -> Result<(), ParityGateError> {
+    for (tid, cand_res) in candidate {
+        let Some(neon_res) = neon_per_task.get(tid) else {
+            return Err(ParityGateError::TaskMismatch {
+                detail: format!("task_id `{tid}` missing in neon_receipt.per_task"),
+            });
+        };
+        if cand_res.domain != neon_res.domain {
+            return Err(ParityGateError::TaskMismatch {
+                detail: format!(
+                    "domain mismatch for task_id `{tid}`: candidate={} != neon_receipt={}",
+                    cand_res.domain.as_str(),
+                    neon_res.domain.as_str()
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn validate_wave_gate_inputs(input: &WaveParityGateInput<'_>) -> Result<usize, ParityGateError> {
-    if let Some(store) = input.lockbox_store {
-        check_lockbox_unconsumed(store, input.pool_id)?;
+    match (input.pool_id.is_lockbox(), input.lockbox_store) {
+        (true, Some(store)) => check_lockbox_unconsumed(store, input.pool_id)?,
+        (true, None) => {
+            return Err(ParityGateError::LockboxStoreRequired {
+                pool_id: input.pool_id.as_str().to_owned(),
+            });
+        }
+        (false, Some(store)) => check_lockbox_unconsumed(store, input.pool_id)?,
+        (false, None) => {}
     }
     if !input.alpha.is_finite() || !(0.0 < input.alpha && input.alpha <= 1.0) {
         return Err(ParityGateError::InvalidParameter {
@@ -964,6 +1001,7 @@ fn validate_wave_gate_inputs(input: &WaveParityGateInput<'_>) -> Result<usize, P
             context: "evaluate_wave_parity_gate".to_owned(),
         });
     }
+    validate_neon_task_coverage(input.candidate_results, &input.neon_receipt.per_task)?;
     if let Some(parent) = input.parent_results {
         validate_matching_task_set(input.candidate_results, parent, "parent")?;
     }
@@ -1153,7 +1191,12 @@ fn evaluate_lockbox_promotion_gates(
     }
 }
 
-fn resolve_wave_verdict(pool_id: PoolId, promote: bool, rule_void: bool) -> WaveVerdict {
+fn resolve_wave_verdict(
+    pool_id: PoolId,
+    wave: u32,
+    promote: bool,
+    rule_void: bool,
+) -> WaveVerdict {
     if rule_void {
         return WaveVerdict::VoidRuleSolvable;
     }
@@ -1167,7 +1210,13 @@ fn resolve_wave_verdict(pool_id: PoolId, promote: bool, rule_void: bool) -> Wave
         | PoolId::ValW0
         | PoolId::ValW1
         | PoolId::ValW1b
-        | PoolId::ValW2 => WaveVerdict::Promote,
+        | PoolId::ValW2 => {
+            if wave == 0 {
+                WaveVerdict::Wave0Calibrated
+            } else {
+                WaveVerdict::Promote
+            }
+        }
     }
 }
 
@@ -1184,7 +1233,10 @@ fn maybe_consume_lockbox_for_wave(
             input.now_unix.unwrap_or(0),
         )
         .map(Some),
-        (true, None) | (false, _) => Ok(None),
+        (true, None) => Err(ParityGateError::LockboxStoreRequired {
+            pool_id: input.pool_id.as_str().to_owned(),
+        }),
+        (false, _) => Ok(None),
     }
 }
 
@@ -1233,7 +1285,7 @@ pub fn evaluate_wave_parity_gate(
     };
 
     let promote = failed_gates.is_empty();
-    let verdict = resolve_wave_verdict(input.pool_id, promote, rule_void);
+    let verdict = resolve_wave_verdict(input.pool_id, input.wave, promote, rule_void);
     let lockbox_state = maybe_consume_lockbox_for_wave(input, verdict)?;
 
     Ok(WaveParityScoreboard {
@@ -2610,7 +2662,13 @@ mod tests {
         })
         .expect("wave 0 boundary should succeed");
         assert!(sb_ok.promote);
-        assert_eq!(sb_ok.verdict, WaveVerdict::Promote);
+        assert_eq!(sb_ok.verdict, WaveVerdict::Wave0Calibrated);
+        assert_eq!(sb_ok.verdict.as_str(), "WAVE0_CALIBRATED");
+        assert!(!sb_ok.verdict.is_promoted());
+        assert_eq!(
+            serde_json::to_string(&sb_ok.verdict).expect("serialize Wave0Calibrated"),
+            "\"WAVE0_CALIBRATED\""
+        );
         assert!(sb_ok.difficulty_band.as_ref().is_some_and(|d| d.passed));
     }
 
@@ -3062,5 +3120,113 @@ mod tests {
             split_dev_pool_stratified(&mixed_dev, 2, DEFAULT_SPLIT_SEED),
             Err(ParityGateError::InvalidSplitConfig { .. })
         ));
+    }
+
+    #[test]
+    fn test_lockbox_arena_without_store_fails_closed() {
+        let tasks = make_48_task_ids();
+        let pool_sha = "8".repeat(64);
+        let empty_tr = BTreeSet::new();
+        let neon_receipt = NeonReceipt {
+            pool_sha256: pool_sha.clone(),
+            per_task: make_eval_map(&tasks, 44, &empty_tr),
+        };
+        let cand = make_eval_map(&tasks, 40, &empty_tr);
+        let parent = make_eval_map(&tasks, 20, &empty_tr);
+        let placebo = make_eval_map(&tasks, 18, &empty_tr);
+
+        let err = evaluate_wave_parity_gate(&WaveParityGateInput {
+            pool_id: PoolId::LockboxArena,
+            pool_sha256: &pool_sha,
+            wave: 3,
+            candidate_results: &cand,
+            parent_results: Some(&parent),
+            placebo_results: Some(&placebo),
+            neon_receipt: &neon_receipt,
+            rule_results: None,
+            candidate_retention: None,
+            parent_retention: None,
+            candidate_anchors: None,
+            parent_anchors: None,
+            target_parity: DEFAULT_TARGET_PARITY,
+            alpha: DEFAULT_MCNEMAR_ALPHA,
+            lockbox_store: None,
+            now_unix: Some(1_800_000_999),
+        })
+        .expect_err("LOCKBOX_ARENA with lockbox_store=None MUST fail closed");
+        assert!(matches!(err, ParityGateError::LockboxStoreRequired { .. }));
+        assert_eq!(err.error_code(), "E_LOCKBOX_STORE_REQUIRED");
+    }
+
+    #[test]
+    fn test_missing_neon_task_id_or_domain_mismatch_fails_closed_without_burning_lockbox() {
+        let store = InMemoryLockboxStore::new();
+        let tasks = make_48_task_ids();
+        let pool_sha = "6".repeat(64);
+        let empty_tr = BTreeSet::new();
+        let cand = make_eval_map(&tasks, 40, &empty_tr);
+        let parent = make_eval_map(&tasks, 20, &empty_tr);
+        let placebo = make_eval_map(&tasks, 18, &empty_tr);
+
+        // Drop one task ID from neon_receipt.per_task -> must fail closed with TaskMismatch.
+        let mut neon_missing_map = make_eval_map(&tasks, 44, &empty_tr);
+        let dropped_tid = tasks[0].0.clone();
+        neon_missing_map.remove(&dropped_tid);
+        let neon_missing = NeonReceipt {
+            pool_sha256: pool_sha.clone(),
+            per_task: neon_missing_map,
+        };
+        let err_missing = evaluate_wave_parity_gate(&WaveParityGateInput {
+            pool_id: PoolId::LockboxArena,
+            pool_sha256: &pool_sha,
+            wave: 3,
+            candidate_results: &cand,
+            parent_results: Some(&parent),
+            placebo_results: Some(&placebo),
+            neon_receipt: &neon_missing,
+            rule_results: None,
+            candidate_retention: None,
+            parent_retention: None,
+            candidate_anchors: None,
+            parent_anchors: None,
+            target_parity: DEFAULT_TARGET_PARITY,
+            alpha: DEFAULT_MCNEMAR_ALPHA,
+            lockbox_store: Some(&store),
+            now_unix: Some(1_800_000_888),
+        })
+        .expect_err("missing Neon task_id must fail closed");
+        assert!(matches!(err_missing, ParityGateError::TaskMismatch { .. }));
+        assert!(store.read_lockbox().expect("read store").is_none());
+
+        // Mismatched domain in neon_receipt.per_task -> must also fail closed without burning lockbox.
+        let mut neon_bad_dom_map = make_eval_map(&tasks, 44, &empty_tr);
+        if let Some(entry) = neon_bad_dom_map.get_mut(&dropped_tid) {
+            entry.domain = ArenaDomain::SystemsAndMetaPolicy;
+        }
+        let neon_bad_dom = NeonReceipt {
+            pool_sha256: pool_sha.clone(),
+            per_task: neon_bad_dom_map,
+        };
+        let err_dom = evaluate_wave_parity_gate(&WaveParityGateInput {
+            pool_id: PoolId::LockboxArena,
+            pool_sha256: &pool_sha,
+            wave: 3,
+            candidate_results: &cand,
+            parent_results: Some(&parent),
+            placebo_results: Some(&placebo),
+            neon_receipt: &neon_bad_dom,
+            rule_results: None,
+            candidate_retention: None,
+            parent_retention: None,
+            candidate_anchors: None,
+            parent_anchors: None,
+            target_parity: DEFAULT_TARGET_PARITY,
+            alpha: DEFAULT_MCNEMAR_ALPHA,
+            lockbox_store: Some(&store),
+            now_unix: Some(1_800_000_889),
+        })
+        .expect_err("Neon task domain mismatch must fail closed");
+        assert!(matches!(err_dom, ParityGateError::TaskMismatch { .. }));
+        assert!(store.read_lockbox().expect("read store").is_none());
     }
 }

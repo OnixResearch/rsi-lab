@@ -241,7 +241,12 @@ pub fn discover_noble_toolchain_with_env(
         match resolve_binary_in_env("noble-witness-check", "NOBLE_WITNESS_CHECK_BIN", env, home_dir)
         {
             BinaryLookupOutcome::Found(p) => Some(p),
-            BinaryLookupOutcome::EnvOverrideMissing { .. } | BinaryLookupOutcome::Missing => None,
+            BinaryLookupOutcome::EnvOverrideMissing { env_var, requested } => {
+                return Err(NobleGateError::NobleBinaryMissing {
+                    detail: format!("{env_var}=`{requested}` does not point to an executable file"),
+                });
+            }
+            BinaryLookupOutcome::Missing => None,
         };
 
     Ok(NobleToolchainPaths {
@@ -682,11 +687,45 @@ mod tests {
         let err4 = discover_noble_toolchain_with_env(&env4, Some(&fake_home))
             .expect_err("broken NOBLE_LOWER_BIN must fail closed");
         assert!(matches!(err4, NobleGateError::NobleLowerMissing { .. }));
+
+        let mut env5 = BTreeMap::new();
+        env5.insert(
+            "NOBLE_WITNESS_CHECK_BIN".to_owned(),
+            tmp.path()
+                .join("missing_witness_check")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        let err5 = discover_noble_toolchain_with_env(&env5, Some(&fake_home))
+            .expect_err("broken NOBLE_WITNESS_CHECK_BIN must fail closed");
+        assert!(matches!(err5, NobleGateError::NobleBinaryMissing { .. }));
+    }
+
+    fn discover_live_toolchain_or_skip() -> Option<NobleToolchainPaths> {
+        match discover_noble_toolchain() {
+            Ok(tc) => Some(tc),
+            Err(err) => {
+                let require_noble = std::env::var("RSI_REQUIRE_NOBLE")
+                    .ok()
+                    .is_some_and(|v| v.trim() == "1");
+                if require_noble {
+                    panic!(
+                        "RSI_REQUIRE_NOBLE=1 but live Noble toolchain discovery failed: {err}"
+                    );
+                }
+                eprintln!(
+                    "skipping live Noble binary test (set RSI_REQUIRE_NOBLE=1 to enforce): {err}"
+                );
+                None
+            }
+        }
     }
 
     #[test]
     fn live_verify_nssa_end_to_end_passes_store_world_and_regalloc() {
-        let tc = discover_noble_toolchain().expect("discover live Noble toolchain");
+        let Some(tc) = discover_live_toolchain_or_skip() else {
+            return;
+        };
         let expected_pre = [PreDirective::readable_const(0, 16)];
 
         let sw_opts = NssaGateOptions {
@@ -726,7 +765,9 @@ mod tests {
 
     #[test]
     fn live_verify_nssa_rejects_ct_hazard_missing_policy_and_pre_mismatch() {
-        let tc = discover_noble_toolchain().expect("discover live Noble toolchain");
+        let Some(tc) = discover_live_toolchain_or_skip() else {
+            return;
+        };
 
         let leaky_opts = NssaGateOptions {
             expected_fn: Some("leaky_ct_smoke"),
@@ -771,7 +812,9 @@ mod tests {
 
     #[test]
     fn live_verify_nsrc_via_playground_checks_parity_expected_return_and_z3() {
-        let tc = discover_noble_toolchain().expect("discover live Noble toolchain");
+        let Some(tc) = discover_live_toolchain_or_skip() else {
+            return;
+        };
 
         let ok_opts = NsrcPlaygroundOptions {
             args: SMOKE_NSRC_ARGS,
@@ -807,14 +850,24 @@ mod tests {
             use_z3: true,
             ..ok_opts
         };
-        let z3_rcpt = verify_nsrc_via_playground(&tc, SMOKE_NSRC_SOURCE, &z3_opts)
-            .expect("live .nsrc playground with --z3 must pass");
-        assert_eq!(z3_rcpt.return_value, SMOKE_NSRC_EXPECTED_RETURN);
-        assert!(z3_rcpt.z3_status.is_object());
+        let z3_err = verify_nsrc_via_playground(&tc, SMOKE_NSRC_SOURCE, &z3_opts)
+            .expect_err("unannotated .nsrc with use_z3=true must fail closed");
+        match z3_err {
+            NobleGateError::NsrcPlaygroundFailed { detail } => {
+                assert!(
+                    detail.contains("not_annotated") || detail.contains("unsat_hint_only"),
+                    "expected fail-closed Z3 status diagnostic, got: {detail}"
+                );
+            }
+            other => panic!("expected NsrcPlaygroundFailed for unannotated --z3, got {other:?}"),
+        }
     }
 
     #[test]
     fn live_run_noble_gate_smoke_passes_all_four_checks() {
+        let Some(_tc) = discover_live_toolchain_or_skip() else {
+            return;
+        };
         let report = run_noble_gate_smoke().expect("live smoke gate must complete");
         assert_eq!(report.schema, NOBLE_GATE_SMOKE_SCHEMA_V1);
         assert_eq!(report.checks.len(), 4);

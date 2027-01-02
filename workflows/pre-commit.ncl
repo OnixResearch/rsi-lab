@@ -244,12 +244,8 @@ let merge_settled = 20 in
         python_ratchet
         30
         []
-        m%"
+        m%%"
 set -eu
-if [ ! -f python_ratchet.json ]; then
-  echo "python-ratchet FAILED: missing python_ratchet.json at repo root" >&2
-  exit 1
-fi
 if [ -x ./target/release/xtask ] && ./target/release/xtask python-ratchet --help >/dev/null 2>&1; then
   ./target/release/xtask python-ratchet
   exit 0
@@ -260,56 +256,179 @@ if [ -x ./target/debug/xtask ] && ./target/debug/xtask python-ratchet --help >/d
 fi
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
-git -c core.quotepath=false diff --cached --diff-filter=A --name-only > "$tmp_dir/added.txt"
+has_head_cfg=0
+if git cat-file -e HEAD:python_ratchet.json 2>/dev/null; then
+  git show HEAD:python_ratchet.json > "$tmp_dir/head_ratchet.json"
+  has_head_cfg=1
+fi
+if git cat-file -e :python_ratchet.json 2>/dev/null; then
+  git show :python_ratchet.json > "$tmp_dir/staged_ratchet.json"
+elif [ "$has_head_cfg" -eq 1 ]; then
+  echo "python-ratchet FAILED: python_ratchet.json was removed from the git index (self-tamper blocked)" >&2
+  exit 1
+elif [ -f python_ratchet.json ]; then
+  cp python_ratchet.json "$tmp_dir/staged_ratchet.json"
+else
+  echo "python-ratchet FAILED: missing python_ratchet.json at repo root" >&2
+  exit 1
+fi
+parse_cfg_field() {
+  cfg_file="$1"
+  field="$2"
+  if command -v jq >/dev/null 2>&1; then
+    jq -er ".$field" "$cfg_file"
+  else
+    sed -n "s/.*\"$field\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p" "$cfg_file" | head -n 1
+  fi
+}
+parse_banned_csv() {
+  cfg_file="$1"
+  if command -v jq >/dev/null 2>&1; then
+    jq -er '.banned_new_extensions | if type != "array" or length == 0 then error("empty") else map(ascii_downcase | ltrimstr(".")) | join(",") end' "$cfg_file"
+  else
+    awk '
+      /"banned_new_extensions"/ { in_arr=1 }
+      in_arr {
+        line=$0
+        while (match(line, /"[^"]+"/)) {
+          tok=substr(line, RSTART+1, RLENGTH-2)
+          line=substr(line, RSTART+RLENGTH)
+          if (tok != "banned_new_extensions") {
+            sub(/^\./, "", tok)
+            out = (out == "" ? tolower(tok) : out "," tolower(tok))
+          }
+        }
+        if ($0 ~ /\]/) { in_arr=0 }
+      }
+      END { print out }
+    ' "$cfg_file"
+  fi
+}
+max_files="$(parse_cfg_field "$tmp_dir/staged_ratchet.json" max_py_files)"
+max_loc="$(parse_cfg_field "$tmp_dir/staged_ratchet.json" max_py_loc)"
+staged_banned="$(parse_banned_csv "$tmp_dir/staged_ratchet.json")"
+if [ -z "$max_files" ] || [ -z "$max_loc" ] || [ -z "$staged_banned" ]; then
+  echo "python-ratchet FAILED: unable to parse staged python_ratchet.json" >&2
+  exit 1
+fi
 violations=0
-while IFS= read -r rel; do
-  [ -n "$rel" ] || continue
-  lower="$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')"
-  case "$lower" in
-    *.py|*.pyi|*.ipynb)
-      echo "python-ratchet FAILED [NewPythonFileForbidden]: $rel (new Python files are banned; use .rs, .nssa, .nsrc, or .ncl)" >&2
+staged_banned_csv=",$staged_banned,"
+effective_banned_csv=",py,pyi,ipynb,$staged_banned,"
+for req in py pyi ipynb; do
+  case "$staged_banned_csv" in
+    *",$req,"*) ;;
+    *)
+      echo "python-ratchet FAILED [BannedExtensionRemoved]: required extension '$req' missing from banned_new_extensions" >&2
       violations=$((violations + 1))
       ;;
   esac
-done < "$tmp_dir/added.txt"
-if command -v jq >/dev/null 2>&1; then
-  max_files="$(jq -er '.max_py_files' python_ratchet.json)"
-  max_loc="$(jq -er '.max_py_loc' python_ratchet.json)"
-else
-  max_files="$(sed -n 's/.*"max_py_files"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' python_ratchet.json | head -n 1)"
-  max_loc="$(sed -n 's/.*"max_py_loc"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' python_ratchet.json | head -n 1)"
+done
+if [ "$has_head_cfg" -eq 1 ]; then
+  head_max_files="$(parse_cfg_field "$tmp_dir/head_ratchet.json" max_py_files)"
+  head_max_loc="$(parse_cfg_field "$tmp_dir/head_ratchet.json" max_py_loc)"
+  head_banned="$(parse_banned_csv "$tmp_dir/head_ratchet.json")"
+  if [ -z "$head_max_files" ] || [ -z "$head_max_loc" ] || [ -z "$head_banned" ]; then
+    echo "python-ratchet FAILED: unable to parse HEAD:python_ratchet.json" >&2
+    exit 1
+  fi
+  if [ "$max_files" -gt "$head_max_files" ]; then
+    echo "python-ratchet FAILED [RatchetCeilingRaised]: staged max_py_files ($max_files) exceeds HEAD ($head_max_files)" >&2
+    violations=$((violations + 1))
+  fi
+  if [ "$max_loc" -gt "$head_max_loc" ]; then
+    echo "python-ratchet FAILED [RatchetCeilingRaised]: staged max_py_loc ($max_loc) exceeds HEAD ($head_max_loc)" >&2
+    violations=$((violations + 1))
+  fi
+  effective_banned_csv="${effective_banned_csv}${head_banned},"
+  old_ifs="$IFS"
+  IFS=','
+  for ext in $head_banned; do
+    IFS="$old_ifs"
+    [ -n "$ext" ] || continue
+    case "$ext" in
+      py|pyi|ipynb) continue ;;
+    esac
+    case "$staged_banned_csv" in
+      *",$ext,"*) ;;
+      *)
+        echo "python-ratchet FAILED [BannedExtensionRemoved]: HEAD banned extension '$ext' removed from python_ratchet.json" >&2
+        violations=$((violations + 1))
+        ;;
+    esac
+  done
+  IFS="$old_ifs"
 fi
-if [ -z "$max_files" ] || [ -z "$max_loc" ]; then
-  echo "python-ratchet FAILED: unable to parse max_py_files/max_py_loc from python_ratchet.json" >&2
-  exit 1
+export RSI_RATCHET_BANNED="$effective_banned_csv"
+git -c core.quotepath=false -c diff.renames=false diff --cached --no-renames --diff-filter=A --name-only -z > "$tmp_dir/added.nul"
+if [ -s "$tmp_dir/added.nul" ]; then
+  added_bad="$(xargs -0 sh -eu -c '
+    for rel in "$@"; do
+      base="${rel##*/}"
+      case "$base" in
+        ?*.*) ext="$(printf "%s" "${base##*.}" | tr "[:upper:]" "[:lower:]")" ;;
+        *) ext="" ;;
+      esac
+      case "$RSI_RATCHET_BANNED" in
+        *",$ext,"*)
+          echo "python-ratchet FAILED [NewPythonFileForbidden]: $rel (new Python files are banned; use .rs, .nssa, .nsrc, or .ncl)" >&2
+          echo "1"
+          ;;
+      esac
+    done
+  ' _ < "$tmp_dir/added.nul" | wc -l | tr -d '[:space:]')"
+  violations=$((violations + added_bad))
 fi
-git -c core.quotepath=false ls-files -z -- '*.py' > "$tmp_dir/py_files.nul"
+git -c core.quotepath=false ls-files -z -s > "$tmp_dir/index.nul"
 cur_files=0
 cur_loc=0
-if [ -s "$tmp_dir/py_files.nul" ]; then
-  cur_files="$(tr -cd '\0' < "$tmp_dir/py_files.nul" | wc -c | tr -d '[:space:]')"
-  cur_loc="$(xargs -0 sh -c '
-    for f in "$@"; do
-      if [ -f "$f" ]; then
-        cat "$f"
+if [ -s "$tmp_dir/index.nul" ]; then
+  xargs -0 sh -eu -c '
+    tab="$(printf "\t")"
+    for rec in "$@"; do
+      meta="${rec%%"$tab"*}"
+      rel="${rec#*"$tab"}"
+      mode="${meta%% *}"
+      rest="${meta#* }"
+      oid="${rest%% *}"
+      if [ "$mode" = "160000" ]; then
+        continue
       fi
-    done | wc -l | tr -d "[:space:]"
-    echo ""
-  ' _ < "$tmp_dir/py_files.nul" | awk '{s+=$1} END {print s+0}')"
+      base="${rel##*/}"
+      case "$base" in
+        ?*.*) ext="$(printf "%s" "${base##*.}" | tr "[:upper:]" "[:lower:]")" ;;
+        *) ext="" ;;
+      esac
+      case "$RSI_RATCHET_BANNED" in
+        *",$ext,"*)
+          printf "%s %s\n" "$oid" "$rel"
+          ;;
+      esac
+    done
+  ' _ < "$tmp_dir/index.nul" | awk '{ oid=$1; sub(/^[^ ]+ /, ""); if (!seen[$0]++) print oid }' > "$tmp_dir/oids.txt"
+  if [ -s "$tmp_dir/oids.txt" ]; then
+    cur_files="$(wc -l < "$tmp_dir/oids.txt" | tr -d '[:space:]')"
+    non_blobs="$(git cat-file --batch-check='%(objecttype)' < "$tmp_dir/oids.txt" | grep -vc '^blob$' || true)"
+    if [ "$non_blobs" -gt 0 ]; then
+      echo "python-ratchet FAILED: indexed Python entry resolved to missing/non-blob git object" >&2
+      exit 1
+    fi
+    raw_nl="$(git cat-file --batch < "$tmp_dir/oids.txt" | tr -cd '\n' | wc -c | tr -d '[:space:]')"
+    cur_loc=$((raw_nl - 2 * cur_files))
+  fi
 fi
 if [ "$cur_files" -gt "$max_files" ]; then
-  echo "python-ratchet FAILED [PyFileCountExceeded]: tracked .py files $cur_files > ceiling $max_files" >&2
+  echo "python-ratchet FAILED [PyFileCountExceeded]: indexed Python files $cur_files > ceiling $max_files" >&2
   violations=$((violations + 1))
 fi
 if [ "$cur_loc" -gt "$max_loc" ]; then
-  echo "python-ratchet FAILED [PyLocExceeded]: tracked .py LOC $cur_loc > ceiling $max_loc" >&2
+  echo "python-ratchet FAILED [PyLocExceeded]: indexed Python LOC $cur_loc > ceiling $max_loc" >&2
   violations=$((violations + 1))
 fi
 if [ "$violations" -gt 0 ]; then
   exit 1
 fi
 echo "python-ratchet: PASS (py_files=${cur_files}/${max_files}, py_loc=${cur_loc}/${max_loc}, staged_new_py=0)"
-"%,
+"%%,
       shell_config
         hygiene
         30
@@ -358,11 +477,21 @@ echo "rust-gate: PASS (vein pre-commit + cargo-octet guard)"
         check_nssa
         120
         staged_worktree_env
-        m%"
+        m%%"
 set -eu
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 export RSI_NSSA_TMP="$tmp_dir"
+if [ -z "${NOBLE_LEAN_BIN_DIR:-}" ] && [ -x "$HOME/.local/share/noble-lean-4.35.0/bin/lean" ] && [ -x "$HOME/.local/share/noble-lean-4.35.0/bin/leanexport" ]; then
+  export NOBLE_LEAN_BIN_DIR="$HOME/.local/share/noble-lean-4.35.0/bin"
+fi
+if [ -z "${NOBLE_REPO_ROOT:-}" ]; then
+  if [ -d "$HOME/git/noble" ]; then
+    export NOBLE_REPO_ROOT="$HOME/git/noble"
+  elif [ -d "$HOME/git/OnixResearch/noble-lang" ]; then
+    export NOBLE_REPO_ROOT="$HOME/git/OnixResearch/noble-lang"
+  fi
+fi
 git -c core.quotepath=false -c diff.renames=false diff --cached --name-only --no-renames --diff-filter=ACMT -z -- '*.nssa' > "$tmp_dir/nssa_files.nul"
 git -c core.quotepath=false -c diff.renames=false diff --cached --name-only --no-renames --diff-filter=ACMT -z -- '*.nsrc' > "$tmp_dir/nsrc_files.nul"
 if [ ! -s "$tmp_dir/nssa_files.nul" ] && [ ! -s "$tmp_dir/nsrc_files.nul" ]; then
@@ -371,6 +500,10 @@ if [ ! -s "$tmp_dir/nssa_files.nul" ] && [ ! -s "$tmp_dir/nsrc_files.nul" ]; the
 fi
 if [ -s "$tmp_dir/nssa_files.nul" ]; then
   if ! command -v noble >/dev/null 2>&1; then
+    if [ "${RSI_REQUIRE_NOBLE:-0}" = "1" ]; then
+      echo "guard-nssa FAILED: RSI_REQUIRE_NOBLE=1 but noble binary not installed on PATH" >&2
+      exit 1
+    fi
     echo "guard-nssa: noble binary not installed on PATH; skipping FastVC pre-check"
   else
     xargs -0 -r -n 1 sh -eu -c '
@@ -383,51 +516,220 @@ if [ -s "$tmp_dir/nssa_files.nul" ]; then
   fi
 fi
 if [ -s "$tmp_dir/nsrc_files.nul" ]; then
+  cat <<'EOF_NSRC_AWK' > "$tmp_dir/check_nsrc.awk"
+BEGIN {
+  in_block_comment = 0
+  in_str = 0
+  in_char = 0
+  braces = 0
+  parens = 0
+  brackets = 0
+  stripped = ""
+  err = ""
+}
+{
+  line = $0
+  n = length(line)
+  i = 1
+  out = ""
+  while (i <= n) {
+    c = substr(line, i, 1)
+    c2 = (i < n) ? substr(line, i, 2) : ""
+    if (in_block_comment) {
+      if (c2 == "*/") {
+        in_block_comment = 0
+        out = out " "
+        i += 2
+      } else {
+        i++
+      }
+      continue
+    }
+    if (in_str) {
+      if (c == "\\" && i < n) {
+        i += 2
+      } else if (c == "\"") {
+        in_str = 0
+        out = out " \"\" "
+        i++
+      } else {
+        i++
+      }
+      continue
+    }
+    if (in_char) {
+      if (c == "\\" && i < n) {
+        i += 2
+      } else if (c == "'") {
+        in_char = 0
+        out = out " '' "
+        i++
+      } else {
+        i++
+      }
+      continue
+    }
+    if (c2 == "//") {
+      break
+    }
+    if (c2 == "/*") {
+      in_block_comment = 1
+      out = out " "
+      i += 2
+      continue
+    }
+    if (c == "\"") {
+      in_str = 1
+      i++
+      continue
+    }
+    if (c == "'") {
+      in_char = 1
+      i++
+      continue
+    }
+    if (c == "{") braces++
+    else if (c == "}") braces--
+    else if (c == "(") parens++
+    else if (c == ")") parens--
+    else if (c == "[") brackets++
+    else if (c == "]") brackets--
+    if (braces < 0 || parens < 0 || brackets < 0) {
+      err = "unbalanced closing delimiter"
+      exit 1
+    }
+    out = out c
+    i++
+  }
+  if (in_str) {
+    err = "unterminated string literal"
+    exit 1
+  }
+  if (in_char) {
+    err = "unterminated char literal"
+    exit 1
+  }
+  stripped = stripped out "\n"
+}
+END {
+  if (err != "") {
+    print "ERR:" err > "/dev/stderr"
+    exit 1
+  }
+  if (in_block_comment) {
+    print "ERR:unterminated block comment" > "/dev/stderr"
+    exit 1
+  }
+  if (braces != 0 || parens != 0 || brackets != 0) {
+    print "ERR:unbalanced delimiters (braces=" braces " parens=" parens " brackets=" brackets ")" > "/dev/stderr"
+    exit 1
+  }
+  flat = stripped
+  gsub(/[ \t\r\n]+/, " ", flat)
+  sub(/^ /, "", flat)
+  sub(/ $/, "", flat)
+  if (flat == "") {
+    print "ERR:empty .nsrc source after stripping comments" > "/dev/stderr"
+    exit 1
+  }
+  if (flat !~ /^(pub[ ]+)?(fn|struct|enum|const|type|use|mod)[ ]/ && flat !~ /^[#@]/) {
+    print "ERR:unexpected top-level token (expected fn, struct, enum, #[...], or @...)" > "/dev/stderr"
+    exit 1
+  }
+  if (!match(flat, /(^|[ ;})\]])fn[ ]+[A-Za-z_][A-Za-z0-9_]*[ ]*\([^()]*\)[^{]*\{/)) {
+    print "ERR:missing valid `fn <ident>(...) { ... }` declaration" > "/dev/stderr"
+    exit 1
+  }
+  sig = substr(flat, RSTART, RLENGTH)
+  p1 = index(sig, "(")
+  p2 = index(sig, ")")
+  params = substr(sig, p1 + 1, p2 - p1 - 1)
+  sub(/^ /, "", params)
+  sub(/ $/, "", params)
+  arg_count = 0
+  if (params != "") {
+    n_parts = split(params, parts, ",")
+    for (k = 1; k <= n_parts; k++) {
+      part = parts[k]
+      sub(/^ /, "", part)
+      sub(/ $/, "", part)
+      if (part == "") continue
+      if (part !~ /^[A-Za-z_][A-Za-z0-9_]*([ ]*:[ ]*[^,]+)?$/) {
+        print "ERR:invalid parameter syntax `" part "`" > "/dev/stderr"
+        exit 1
+      }
+      arg_count++
+    }
+  }
+  print arg_count
+}
+EOF_NSRC_AWK
   xargs -0 -r -n 1 sh -eu -c '
     rel="$1"
     blob="$RSI_NSSA_TMP/blob.nsrc"
     err_log="$RSI_NSSA_TMP/nsrc.err"
+    awk_err="$RSI_NSSA_TMP/nsrc_awk.err"
     git show ":$rel" > "$blob"
+    if [ ! -s "$blob" ]; then
+      echo "guard-nsrc FAILED: empty .nsrc file $rel" >&2
+      exit 1
+    fi
+    awk_ok=0
+    arg_count=0
+    if parsed_args="$(awk -f "$RSI_NSSA_TMP/check_nsrc.awk" "$blob" 2>"$awk_err")"; then
+      awk_ok=1
+      arg_count="$parsed_args"
+    fi
     if command -v noble >/dev/null 2>&1; then
-      if noble playground --file "$blob" --json >"$RSI_NSSA_TMP/nsrc.out" 2>"$err_log"; then
-        echo "guard-nsrc: PASS (noble playground: $rel)"
-        exit 0
+      args_csv=""
+      i=0
+      while [ "$i" -lt "$arg_count" ]; do
+        if [ -z "$args_csv" ]; then
+          args_csv="0"
+        else
+          args_csv="${args_csv},0"
+        fi
+        i=$((i + 1))
+      done
+      if [ -n "$args_csv" ]; then
+        if noble playground --file "$blob" --args "$args_csv" --json >"$RSI_NSSA_TMP/nsrc.out" 2>"$err_log"; then
+          echo "guard-nsrc: PASS (noble playground --args $args_csv: $rel)"
+          exit 0
+        fi
+      else
+        if noble playground --file "$blob" --json >"$RSI_NSSA_TMP/nsrc.out" 2>"$err_log"; then
+          echo "guard-nsrc: PASS (noble playground: $rel)"
+          exit 0
+        fi
       fi
       if ! grep -q "E_PLAYGROUND_BASE_ENV" "$err_log" 2>/dev/null; then
         cat "$err_log" >&2
         echo "guard-nsrc FAILED: noble playground rejected $rel" >&2
         exit 1
       fi
-      echo "guard-nsrc: noble playground offline base-env unavailable for $rel; running syntax pre-check"
+      if [ "${RSI_REQUIRE_NOBLE:-0}" = "1" ]; then
+        cat "$err_log" >&2
+        echo "guard-nsrc FAILED: RSI_REQUIRE_NOBLE=1 and Lean base-env unavailable for $rel" >&2
+        exit 1
+      fi
+      echo "guard-nsrc: noble playground offline base-env unavailable for $rel; enforcing strict structural .nsrc syntax check"
     else
-      echo "guard-nsrc: noble binary not installed on PATH; running offline syntax pre-check for $rel"
+      if [ "${RSI_REQUIRE_NOBLE:-0}" = "1" ]; then
+        echo "guard-nsrc FAILED: RSI_REQUIRE_NOBLE=1 but noble binary not installed on PATH" >&2
+        exit 1
+      fi
+      echo "guard-nsrc: noble binary not installed on PATH; enforcing strict structural .nsrc syntax check for $rel"
     fi
-    if [ ! -s "$blob" ]; then
-      echo "guard-nsrc FAILED: empty .nsrc file $rel" >&2
+    if [ "$awk_ok" -ne 1 ]; then
+      cat "$awk_err" >&2
+      echo "guard-nsrc FAILED: invalid .nsrc syntax in $rel" >&2
       exit 1
     fi
-    awk "
-      {
-        n = length(\$0)
-        for (i = 1; i <= n; i++) {
-          c = substr(\$0, i, 1)
-          if (c == \"{\") braces++
-          else if (c == \"}\") braces--
-          else if (c == \"(\") parens++
-          else if (c == \")\") parens--
-          if (braces < 0 || parens < 0) exit 1
-        }
-      }
-      END { if (braces != 0 || parens != 0) exit 1 }
-    " "$blob" || {
-      echo "guard-nsrc FAILED: unbalanced braces/parens in $rel" >&2
-      exit 1
-    }
-    echo "guard-nsrc: syntax pre-check PASS ($rel)"
+    echo "guard-nsrc: strict structural syntax check PASS ($rel, args=$arg_count)"
   ' _ < "$tmp_dir/nsrc_files.nul"
 fi
 echo "guard-noble: PASS (.nssa/.nsrc)"
-"%,
+"%%,
       shell_config
         check_contracts
         60

@@ -22,6 +22,7 @@ pub mod gate;
 pub mod gdn;
 pub mod lora_surgery;
 pub mod noble_gate_shell;
+pub mod parity_cli;
 pub mod planning;
 pub mod projection;
 pub mod qp;

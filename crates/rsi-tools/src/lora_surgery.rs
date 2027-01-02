@@ -516,7 +516,7 @@ pub fn thin_qr(mat: &Mat64) -> Result<(Mat64, Mat64), WeightSurgeryError> {
         }
 
         let norm = v.iter().map(|&x| x * x).sum::<f64>().sqrt();
-        let tol = 1e-14 * orig_norm.max(1.0);
+        let tol = 1e-14 * orig_norm.max(1e-300);
         if norm > tol && norm.is_finite() {
             r.set_unchecked_in_bounds(j, j, norm);
             for x in &mut v {
@@ -551,6 +551,74 @@ pub fn thin_qr(mat: &Mat64) -> Result<(Mat64, Mat64), WeightSurgeryError> {
     Ok((q, r))
 }
 
+fn symmetrize_matrix(mat: &Mat64) -> Result<(Mat64, f64), WeightSurgeryError> {
+    let n = mat.rows();
+    let mut a = Mat64::zeros(n, n)?;
+    let mut diag_scale = 0.0_f64;
+    for i in 0..n {
+        for j in 0..n {
+            let sym = 0.5 * (mat.get_in_bounds(i, j) + mat.get_in_bounds(j, i));
+            a.set_unchecked_in_bounds(i, j, sym);
+            if sym.abs() > diag_scale {
+                diag_scale = sym.abs();
+            }
+        }
+    }
+    Ok((a, diag_scale))
+}
+
+fn apply_jacobi_eigen_rotation(a: &mut Mat64, v: &mut Mat64, p: usize, q: usize, apq: f64) {
+    let n = a.rows();
+    let app = a.get_in_bounds(p, p);
+    let aqq = a.get_in_bounds(q, q);
+    let tau = (aqq - app) / (2.0 * apq);
+    let t = if tau >= 0.0 {
+        1.0 / (tau + (1.0 + tau * tau).sqrt())
+    } else {
+        -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+    };
+    let c = 1.0 / (1.0 + t * t).sqrt();
+    let s = t * c;
+
+    a.set_unchecked_in_bounds(p, p, app - t * apq);
+    a.set_unchecked_in_bounds(q, q, aqq + t * apq);
+    a.set_unchecked_in_bounds(p, q, 0.0);
+    a.set_unchecked_in_bounds(q, p, 0.0);
+
+    for r in 0..n {
+        if r != p && r != q {
+            let arp = a.get_in_bounds(r, p);
+            let arq = a.get_in_bounds(r, q);
+            let nrp = c * arp - s * arq;
+            let nrq = s * arp + c * arq;
+            a.set_unchecked_in_bounds(r, p, nrp);
+            a.set_unchecked_in_bounds(p, r, nrp);
+            a.set_unchecked_in_bounds(r, q, nrq);
+            a.set_unchecked_in_bounds(q, r, nrq);
+        }
+        let vrp = v.get_in_bounds(r, p);
+        let vrq = v.get_in_bounds(r, q);
+        v.set_unchecked_in_bounds(r, p, c * vrp - s * vrq);
+        v.set_unchecked_in_bounds(r, q, s * vrp + c * vrq);
+    }
+}
+
+fn assemble_sorted_eigen(a: &Mat64, v: &Mat64) -> Result<(Vec<f64>, Mat64), WeightSurgeryError> {
+    let n = a.rows();
+    let mut order: Vec<(usize, f64)> = (0..n).map(|i| (i, a.get_in_bounds(i, i))).collect();
+    order.sort_by(|x, y| y.1.total_cmp(&x.1).then_with(|| x.0.cmp(&y.0)));
+
+    let mut eigvals = Vec::with_capacity(n);
+    let mut eigvecs = Mat64::zeros(n, n)?;
+    for (new_col, &(old_col, val)) in order.iter().enumerate() {
+        eigvals.push(val);
+        for r in 0..n {
+            eigvecs.set_unchecked_in_bounds(r, new_col, v.get_in_bounds(r, old_col));
+        }
+    }
+    Ok((eigvals, eigvecs))
+}
+
 /// Cyclic symmetric Jacobi eigendecomposition `A = V diag(lambda) V^T` for a real symmetric `n x n` matrix.
 ///
 /// Returns `(eigenvalues_desc, eigenvectors_cols)` sorted in descending order of eigenvalue.
@@ -566,20 +634,9 @@ pub fn symmetric_jacobi_eigen(mat: &Mat64) -> Result<(Vec<f64>, Mat64), WeightSu
         return Ok((Vec::new(), Mat64::zeros(0, 0)?));
     }
 
-    // Symmetrize input defensively to eliminate tiny floating-point asymmetry.
-    let mut a = Mat64::zeros(n, n)?;
-    let mut diag_scale = 0.0_f64;
-    for i in 0..n {
-        for j in 0..n {
-            let sym = 0.5 * (mat.get_in_bounds(i, j) + mat.get_in_bounds(j, i));
-            a.set_unchecked_in_bounds(i, j, sym);
-            if sym.abs() > diag_scale {
-                diag_scale = sym.abs();
-            }
-        }
-    }
+    let (mut a, diag_scale) = symmetrize_matrix(mat)?;
     let mut v = Mat64::identity(n)?;
-    let tol = 1e-15 * diag_scale.max(1.0);
+    let tol = 1e-15 * diag_scale.max(1e-300);
 
     let mut converged = n <= 1;
     for _sweep in 0..MAX_JACOBI_SWEEPS {
@@ -590,40 +647,8 @@ pub fn symmetric_jacobi_eigen(mat: &Mat64) -> Result<(Vec<f64>, Mat64), WeightSu
                 if apq.abs() > max_off {
                     max_off = apq.abs();
                 }
-                if apq.abs() <= tol {
-                    continue;
-                }
-                let app = a.get_in_bounds(p, p);
-                let aqq = a.get_in_bounds(q, q);
-                let tau = (aqq - app) / (2.0 * apq);
-                let t = if tau >= 0.0 {
-                    1.0 / (tau + (1.0 + tau * tau).sqrt())
-                } else {
-                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
-                };
-                let c = 1.0 / (1.0 + t * t).sqrt();
-                let s = t * c;
-
-                a.set_unchecked_in_bounds(p, p, app - t * apq);
-                a.set_unchecked_in_bounds(q, q, aqq + t * apq);
-                a.set_unchecked_in_bounds(p, q, 0.0);
-                a.set_unchecked_in_bounds(q, p, 0.0);
-
-                for r in 0..n {
-                    if r != p && r != q {
-                        let arp = a.get_in_bounds(r, p);
-                        let arq = a.get_in_bounds(r, q);
-                        let nrp = c * arp - s * arq;
-                        let nrq = s * arp + c * arq;
-                        a.set_unchecked_in_bounds(r, p, nrp);
-                        a.set_unchecked_in_bounds(p, r, nrp);
-                        a.set_unchecked_in_bounds(r, q, nrq);
-                        a.set_unchecked_in_bounds(q, r, nrq);
-                    }
-                    let vrp = v.get_in_bounds(r, p);
-                    let vrq = v.get_in_bounds(r, q);
-                    v.set_unchecked_in_bounds(r, p, c * vrp - s * vrq);
-                    v.set_unchecked_in_bounds(r, q, s * vrp + c * vrq);
+                if apq.abs() > tol {
+                    apply_jacobi_eigen_rotation(&mut a, &mut v, p, q, apq);
                 }
             }
         }
@@ -639,19 +664,7 @@ pub fn symmetric_jacobi_eigen(mat: &Mat64) -> Result<(Vec<f64>, Mat64), WeightSu
             max_sweeps: MAX_JACOBI_SWEEPS,
         });
     }
-
-    let mut order: Vec<(usize, f64)> = (0..n).map(|i| (i, a.get_in_bounds(i, i))).collect();
-    order.sort_by(|x, y| y.1.total_cmp(&x.1).then_with(|| x.0.cmp(&y.0)));
-
-    let mut eigvals = Vec::with_capacity(n);
-    let mut eigvecs = Mat64::zeros(n, n)?;
-    for (new_col, &(old_col, val)) in order.iter().enumerate() {
-        eigvals.push(val);
-        for r in 0..n {
-            eigvecs.set_unchecked_in_bounds(r, new_col, v.get_in_bounds(r, old_col));
-        }
-    }
-    Ok((eigvals, eigvecs))
+    assemble_sorted_eigen(&a, &v)
 }
 
 /// Exact thin SVD `M = U @ diag(S) @ Vt` of a small dense matrix via one-sided Jacobi rotations.
@@ -680,88 +693,63 @@ pub fn svd_small(mat: &Mat64) -> Result<ThinSvd, WeightSurgeryError> {
     svd_small_tall(mat)
 }
 
-fn svd_small_tall(mat: &Mat64) -> Result<ThinSvd, WeightSurgeryError> {
-    let m = mat.rows();
-    let n = mat.cols();
-    // Column-major working buffers for fast cache-friendly column rotations.
-    let mut b_cols: Vec<Vec<f64>> = (0..n)
-        .map(|c| (0..m).map(|r| mat.get_in_bounds(r, c)).collect())
-        .collect();
-    let mut v_cols: Vec<Vec<f64>> = (0..n)
-        .map(|c| {
-            let mut col = vec![0.0_f64; n];
-            if let Some(slot) = col.get_mut(c) {
-                *slot = 1.0;
-            }
-            col
-        })
-        .collect();
+fn rotate_svd_column_pair(
+    b_cols: &mut [Vec<f64>],
+    v_cols: &mut [Vec<f64>],
+    p: usize,
+    q: usize,
+) -> f64 {
+    let (left_b, right_b) = b_cols.split_at_mut(q);
+    let col_bp = &mut left_b[p];
+    let col_bq = &mut right_b[0];
 
-    let mut converged = n <= 1;
-    for _sweep in 0..MAX_JACOBI_SWEEPS {
-        let mut max_cos = 0.0_f64;
-        for p in 0..n {
-            for q in (p + 1)..n {
-                let (left_b, right_b) = b_cols.split_at_mut(q);
-                let col_bp = &mut left_b[p];
-                let col_bq = &mut right_b[0];
-
-                let mut alpha = 0.0_f64;
-                let mut beta = 0.0_f64;
-                let mut gamma = 0.0_f64;
-                for (&bp, &bq) in col_bp.iter().zip(col_bq.iter()) {
-                    alpha += bp * bp;
-                    beta += bq * bq;
-                    gamma += bp * bq;
-                }
-                let denom = (alpha * beta).sqrt();
-                if denom <= 1e-30 {
-                    continue;
-                }
-                let cos_pq = gamma.abs() / denom;
-                if cos_pq > max_cos {
-                    max_cos = cos_pq;
-                }
-                if cos_pq <= 1e-14 {
-                    continue;
-                }
-                let zeta = (beta - alpha) / (2.0 * gamma);
-                let t = if zeta >= 0.0 {
-                    1.0 / (zeta + (1.0 + zeta * zeta).sqrt())
-                } else {
-                    -1.0 / (-zeta + (1.0 + zeta * zeta).sqrt())
-                };
-                let c = 1.0 / (1.0 + t * t).sqrt();
-                let s = t * c;
-
-                for (bp, bq) in col_bp.iter_mut().zip(col_bq.iter_mut()) {
-                    let old_p = *bp;
-                    let old_q = *bq;
-                    *bp = c * old_p - s * old_q;
-                    *bq = s * old_p + c * old_q;
-                }
-                let (left_v, right_v) = v_cols.split_at_mut(q);
-                for (vp, vq) in left_v[p].iter_mut().zip(right_v[0].iter_mut()) {
-                    let old_p = *vp;
-                    let old_q = *vq;
-                    *vp = c * old_p - s * old_q;
-                    *vq = s * old_p + c * old_q;
-                }
-            }
-        }
-        if max_cos <= 1e-14 {
-            converged = true;
-            break;
-        }
+    let mut alpha = 0.0_f64;
+    let mut beta = 0.0_f64;
+    let mut gamma = 0.0_f64;
+    for (&bp, &bq) in col_bp.iter().zip(col_bq.iter()) {
+        alpha += bp * bp;
+        beta += bq * bq;
+        gamma += bp * bq;
     }
-
-    if !converged {
-        return Err(WeightSurgeryError::ConvergenceFailed {
-            algorithm: "one_sided_jacobi_svd",
-            max_sweeps: MAX_JACOBI_SWEEPS,
-        });
+    let denom = alpha.sqrt() * beta.sqrt();
+    if denom <= 1e-300 || !denom.is_finite() {
+        return 0.0;
     }
+    let cos_pq = gamma.abs() / denom;
+    if cos_pq <= 1e-14 {
+        return cos_pq;
+    }
+    let zeta = (beta - alpha) / (2.0 * gamma);
+    let t = if zeta >= 0.0 {
+        1.0 / (zeta + (1.0 + zeta * zeta).sqrt())
+    } else {
+        -1.0 / (-zeta + (1.0 + zeta * zeta).sqrt())
+    };
+    let c = 1.0 / (1.0 + t * t).sqrt();
+    let s = t * c;
 
+    for (bp, bq) in col_bp.iter_mut().zip(col_bq.iter_mut()) {
+        let old_p = *bp;
+        let old_q = *bq;
+        *bp = c * old_p - s * old_q;
+        *bq = s * old_p + c * old_q;
+    }
+    let (left_v, right_v) = v_cols.split_at_mut(q);
+    for (vp, vq) in left_v[p].iter_mut().zip(right_v[0].iter_mut()) {
+        let old_p = *vp;
+        let old_q = *vq;
+        *vp = c * old_p - s * old_q;
+        *vq = s * old_p + c * old_q;
+    }
+    cos_pq
+}
+
+fn assemble_sorted_svd(
+    m: usize,
+    b_cols: &[Vec<f64>],
+    v_cols: &[Vec<f64>],
+) -> Result<ThinSvd, WeightSurgeryError> {
+    let n = b_cols.len();
     let mut indexed: Vec<(usize, f64)> = b_cols
         .iter()
         .enumerate()
@@ -770,7 +758,7 @@ fn svd_small_tall(mat: &Mat64) -> Result<ThinSvd, WeightSurgeryError> {
     indexed.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     let max_sigma = indexed.first().map_or(0.0, |&(_, s)| s);
-    let zero_tol = 1e-14 * max_sigma.max(1.0);
+    let zero_tol = 1e-14 * max_sigma.max(1e-300);
 
     let mut u_cols: Vec<Vec<f64>> = Vec::with_capacity(n);
     let mut s_out = Vec::with_capacity(n);
@@ -782,7 +770,6 @@ fn svd_small_tall(mat: &Mat64) -> Result<ThinSvd, WeightSurgeryError> {
         }
         if sigma > zero_tol {
             let mut u_col: Vec<f64> = b_cols[old_idx].iter().map(|&x| x / sigma).collect();
-            // Single re-orthogonalization polish pass against preceding U columns.
             for prev in &u_cols {
                 let proj: f64 = u_col.iter().zip(prev.iter()).map(|(&a, &b)| a * b).sum();
                 for (ui, &pi) in u_col.iter_mut().zip(prev.iter()) {
@@ -811,6 +798,46 @@ fn svd_small_tall(mat: &Mat64) -> Result<ThinSvd, WeightSurgeryError> {
     }
 
     Ok(ThinSvd { u, s: s_out, vt })
+}
+
+fn svd_small_tall(mat: &Mat64) -> Result<ThinSvd, WeightSurgeryError> {
+    let m = mat.rows();
+    let n = mat.cols();
+    let mut b_cols: Vec<Vec<f64>> = (0..n)
+        .map(|c| (0..m).map(|r| mat.get_in_bounds(r, c)).collect())
+        .collect();
+    let mut v_cols: Vec<Vec<f64>> = (0..n)
+        .map(|c| {
+            let mut col = vec![0.0_f64; n];
+            if let Some(slot) = col.get_mut(c) {
+                *slot = 1.0;
+            }
+            col
+        })
+        .collect();
+
+    let mut converged = n <= 1;
+    for _sweep in 0..MAX_JACOBI_SWEEPS {
+        let mut max_cos = 0.0_f64;
+        for p in 0..n {
+            for q in (p + 1)..n {
+                max_cos = max_cos.max(rotate_svd_column_pair(&mut b_cols, &mut v_cols, p, q));
+            }
+        }
+        if max_cos <= 1e-14 {
+            converged = true;
+            break;
+        }
+    }
+
+    if !converged {
+        return Err(WeightSurgeryError::ConvergenceFailed {
+            algorithm: "one_sided_jacobi_svd",
+            max_sweeps: MAX_JACOBI_SWEEPS,
+        });
+    }
+
+    assemble_sorted_svd(m, &b_cols, &v_cols)
 }
 
 /// Top singular value (spectral / operator 2-norm) of a small dense matrix.
@@ -1003,6 +1030,140 @@ fn round_places(v: f64, scale: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
+fn validate_adapters_and_norms(
+    adapters: &[(&Mat64, &Mat64)],
+) -> Result<Vec<f64>, WeightSurgeryError> {
+    let mut norms = Vec::with_capacity(adapters.len());
+    let mut expected_dims: Option<(usize, usize)> = None;
+    for &(a, b) in adapters {
+        if b.cols() != a.rows() {
+            return Err(WeightSurgeryError::RankMismatch {
+                b_cols: b.cols(),
+                a_rows: a.rows(),
+            });
+        }
+        let dims = (b.rows(), a.cols());
+        match expected_dims {
+            None => expected_dims = Some(dims),
+            Some(exp) if exp != dims => {
+                return Err(WeightSurgeryError::ShapeMismatch {
+                    context: "sinkhorn_svd_merge_adapters".to_string(),
+                    expected: exp,
+                    actual: dims,
+                });
+            }
+            Some(_) => {}
+        }
+        let ip = low_rank_inner_product(a, b, a, b)?;
+        norms.push(ip.max(0.0).sqrt());
+    }
+    Ok(norms)
+}
+
+fn normalize_prior_weights(
+    k_n: usize,
+    prior_weights: Option<&[f64]>,
+    eps: f64,
+) -> Result<Vec<f64>, WeightSurgeryError> {
+    match prior_weights {
+        None => Ok(vec![1.0 / (k_n as f64); k_n]),
+        Some(ws) => {
+            if ws.len() != k_n {
+                return Err(WeightSurgeryError::WeightCountMismatch {
+                    weights: ws.len(),
+                    adapters: k_n,
+                });
+            }
+            if !ws.iter().all(|w| w.is_finite()) {
+                return Err(WeightSurgeryError::NonFiniteWeight {
+                    name: "prior_weights".to_string(),
+                });
+            }
+            let clamped: Vec<f64> = ws.iter().map(|&w| w.max(0.0)).collect();
+            let w_sum: f64 = clamped.iter().sum();
+            if w_sum <= eps {
+                return Err(WeightSurgeryError::WeightSumZero);
+            }
+            Ok(clamped.into_iter().map(|w| w / w_sum).collect())
+        }
+    }
+}
+
+fn build_cosine_affinity_matrix(
+    adapters: &[(&Mat64, &Mat64)],
+    norms: &[f64],
+) -> Result<Mat64, WeightSurgeryError> {
+    let k_n = adapters.len();
+    let mut affinity = Mat64::zeros(k_n, k_n)?;
+    for i in 0..k_n {
+        affinity.set_unchecked_in_bounds(i, i, 2.0_f64.exp());
+        for j in (i + 1)..k_n {
+            let denom = norms[i] * norms[j];
+            let cos = if denom > 1e-12 {
+                let ip = low_rank_inner_product(
+                    adapters[i].0,
+                    adapters[i].1,
+                    adapters[j].0,
+                    adapters[j].1,
+                )?;
+                (ip / denom).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            let aff = (2.0 * cos.abs()).exp();
+            affinity.set_unchecked_in_bounds(i, j, aff);
+            affinity.set_unchecked_in_bounds(j, i, aff);
+        }
+    }
+    Ok(affinity)
+}
+
+fn compute_effective_weights(
+    prior: &[f64],
+    ds_mat: &Mat64,
+    post_softcap: f64,
+    eps: f64,
+) -> Vec<f64> {
+    let k_n = prior.len();
+    let mut eff_w: Vec<f64> = (0..k_n)
+        .map(|i| prior[i] * ds_mat.get_in_bounds(i, i))
+        .collect();
+    let denom1 = eff_w.iter().sum::<f64>().max(eps);
+    for w in &mut eff_w {
+        *w /= denom1;
+    }
+    if post_softcap > 0.0 {
+        for w in &mut eff_w {
+            *w = post_softcap * (*w / post_softcap).tanh();
+        }
+        let denom2 = eff_w.iter().sum::<f64>().max(eps);
+        for w in &mut eff_w {
+            *w /= denom2;
+        }
+    }
+    eff_w
+}
+
+fn max_doubly_stochastic_err(ds_mat: &Mat64) -> f64 {
+    let k_n = ds_mat.rows();
+    let mut max_err = 0.0_f64;
+    for r in 0..k_n {
+        let mut rs = 0.0_f64;
+        for c in 0..k_n {
+            rs += ds_mat.get_in_bounds(r, c);
+        }
+        max_err = max_err.max((rs - 1.0).abs());
+    }
+    for c in 0..k_n {
+        let mut cs = 0.0_f64;
+        for r in 0..k_n {
+            cs += ds_mat.get_in_bounds(r, c);
+        }
+        max_err = max_err.max((cs - 1.0).abs());
+    }
+    max_err
+}
+
 /// Non-expansive doubly-stochastic spectral LoRA consolidation via Sinkhorn-Knopp + thin-QR SVD.
 ///
 /// 1. Computes the exact `K x K` pairwise `dW = B @ A` cosine affinity matrix in `O(K^2 (out+in) r^2)`.
@@ -1042,98 +1203,11 @@ pub fn sinkhorn_svd_merge_adapters(
         });
     }
 
-    let mut norms = Vec::with_capacity(k_n);
-    let mut expected_dims: Option<(usize, usize)> = None;
-    for &(a, b) in adapters {
-        if b.cols() != a.rows() {
-            return Err(WeightSurgeryError::RankMismatch {
-                b_cols: b.cols(),
-                a_rows: a.rows(),
-            });
-        }
-        let dims = (b.rows(), a.cols());
-        match expected_dims {
-            None => expected_dims = Some(dims),
-            Some(exp) if exp != dims => {
-                return Err(WeightSurgeryError::ShapeMismatch {
-                    context: "sinkhorn_svd_merge_adapters".to_string(),
-                    expected: exp,
-                    actual: dims,
-                });
-            }
-            Some(_) => {}
-        }
-        let ip = low_rank_inner_product(a, b, a, b)?;
-        norms.push(ip.max(0.0).sqrt());
-    }
-
-    let prior: Vec<f64> = match prior_weights {
-        None => vec![1.0 / (k_n as f64); k_n],
-        Some(ws) => {
-            if ws.len() != k_n {
-                return Err(WeightSurgeryError::WeightCountMismatch {
-                    weights: ws.len(),
-                    adapters: k_n,
-                });
-            }
-            if !ws.iter().all(|w| w.is_finite()) {
-                return Err(WeightSurgeryError::NonFiniteWeight {
-                    name: "prior_weights".to_string(),
-                });
-            }
-            let clamped: Vec<f64> = ws.iter().map(|&w| w.max(0.0)).collect();
-            let w_sum: f64 = clamped.iter().sum();
-            if w_sum <= eps {
-                return Err(WeightSurgeryError::WeightSumZero);
-            }
-            clamped.into_iter().map(|w| w / w_sum).collect()
-        }
-    };
-
-    // Exact O((out + in) * r^2) pairwise cosine affinity matrix.
-    let mut affinity = Mat64::zeros(k_n, k_n)?;
-    for i in 0..k_n {
-        affinity.set_unchecked_in_bounds(i, i, 2.0_f64.exp());
-        for j in (i + 1)..k_n {
-            let denom = norms[i] * norms[j];
-            let cos = if denom > 1e-12 {
-                let ip = low_rank_inner_product(
-                    adapters[i].0,
-                    adapters[i].1,
-                    adapters[j].0,
-                    adapters[j].1,
-                )?;
-                (ip / denom).clamp(-1.0, 1.0)
-            } else {
-                0.0
-            };
-            let aff = (2.0 * cos.abs()).exp();
-            affinity.set_unchecked_in_bounds(i, j, aff);
-            affinity.set_unchecked_in_bounds(j, i, aff);
-        }
-    }
-
+    let norms = validate_adapters_and_norms(adapters)?;
+    let prior = normalize_prior_weights(k_n, prior_weights, eps)?;
+    let affinity = build_cosine_affinity_matrix(adapters, &norms)?;
     let ds_mat = sinkhorn_doubly_stochastic(&affinity, sinkhorn_iters, eps)?;
-
-    let mut eff_w: Vec<f64> = (0..k_n)
-        .map(|i| prior[i] * ds_mat.get_in_bounds(i, i))
-        .collect();
-    let sum1: f64 = eff_w.iter().sum();
-    let denom1 = sum1.max(eps);
-    for w in &mut eff_w {
-        *w /= denom1;
-    }
-
-    if post_softcap > 0.0 {
-        for w in &mut eff_w {
-            *w = post_softcap * (*w / post_softcap).tanh();
-        }
-        let sum2: f64 = eff_w.iter().sum();
-        let denom2 = sum2.max(eps);
-        for w in &mut eff_w {
-            *w /= denom2;
-        }
-    }
+    let eff_w = compute_effective_weights(&prior, &ds_mat, post_softcap, eps);
 
     let mut scaled_bs: Vec<Mat64> = Vec::with_capacity(k_n);
     let mut a_refs: Vec<&Mat64> = Vec::with_capacity(k_n);
@@ -1142,10 +1216,7 @@ pub fn sinkhorn_svd_merge_adapters(
         a_refs.push(adapters[i].0);
     }
     let b_refs: Vec<&Mat64> = scaled_bs.iter().collect();
-
-    let b_cat = Mat64::hstack(&b_refs)?;
-    let a_cat = Mat64::vstack(&a_refs)?;
-    let svd = low_rank_svd(&a_cat, &b_cat)?;
+    let svd = low_rank_svd(&Mat64::vstack(&a_refs)?, &Mat64::hstack(&b_refs)?)?;
     let merged = factor_svd_to_lora(&svd.u, &svd.s, &svd.vt, out_rank)?;
 
     let total_e: f64 = svd.s.iter().map(|&x| x * x).sum();
@@ -1155,41 +1226,21 @@ pub fn sinkhorn_svd_merge_adapters(
     } else {
         1.0
     };
-
-    let mut max_row_col_err = 0.0_f64;
-    for r in 0..k_n {
-        let mut rs = 0.0_f64;
-        for c in 0..k_n {
-            rs += ds_mat.get_in_bounds(r, c);
-        }
-        max_row_col_err = max_row_col_err.max((rs - 1.0).abs());
-    }
-    for c in 0..k_n {
-        let mut cs = 0.0_f64;
-        for r in 0..k_n {
-            cs += ds_mat.get_in_bounds(r, c);
-        }
-        max_row_col_err = max_row_col_err.max((cs - 1.0).abs());
-    }
-
     let merged_ip = low_rank_inner_product(
         &merged.lora_a,
         &merged.lora_b,
         &merged.lora_a,
         &merged.lora_b,
     )?;
-    let merged_norm = merged_ip.max(0.0).sqrt();
-
     let diag = SinkhornMergeDiagnostics {
         n_adapters: k_n,
         out_rank,
         sinkhorn_iters,
         effective_weights: eff_w.iter().map(|&x| round_places(x, 1e6)).collect(),
-        max_row_col_err: round_places(max_row_col_err, 1e8),
+        max_row_col_err: round_places(max_doubly_stochastic_err(&ds_mat), 1e8),
         rank_energy_retained: round_places(rank_energy_retained, 1e6),
-        merged_norm: round_places(merged_norm, 1e6),
+        merged_norm: round_places(merged_ip.max(0.0).sqrt(), 1e6),
     };
-
     Ok((merged, diag))
 }
 
@@ -1434,6 +1485,64 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "E_SINKHORN_EMPTY"
+        );
+    }
+
+    #[test]
+    fn tiny_scale_1e_16_matrices_survive_thin_qr_low_rank_svd_and_jacobi_eigen() {
+        let mut rng = DetRng::new(2027);
+        // 1. Direct 1e-16-scale matrix through thin_qr
+        let tiny_m = rng.mat(12, 4, 1e-16);
+        let (q, r) = thin_qr(&tiny_m).unwrap();
+        let qr_recon = q.matmul(&r).unwrap();
+        let qr_rel_err = tiny_m.max_abs_diff(&qr_recon).unwrap() / tiny_m.frobenius_norm();
+        assert!(
+            qr_rel_err < 1e-10,
+            "thin_qr relative error on 1e-16 matrix must be < 1e-10, got {qr_rel_err:e}"
+        );
+        let qtq = q.transpose().unwrap().matmul(&q).unwrap();
+        assert!(qtq.max_abs_diff(&Mat64::identity(4).unwrap()).unwrap() < 1e-12);
+
+        // 2. 1e-16-scale LoRA product B @ A through low_rank_svd (both factors 1e-8 -> product 1e-16,
+        //    and also one factor 1e-16 with unit partner)
+        for (scale_a, scale_b) in [(1e-8, 1e-8), (1e-16, 1.0)] {
+            let a = rng.mat(4, 16, scale_a);
+            let b = rng.mat(12, 4, scale_b);
+            let dense = b.matmul(&a).unwrap();
+            let dense_norm = dense.frobenius_norm();
+            assert!(dense_norm > 0.0 && dense_norm < 1e-13);
+
+            let svd = low_rank_svd(&a, &b).unwrap();
+            assert!(
+                svd.s[0] > 0.0,
+                "1e-16-scale singular value must not be zeroed by tolerance floor"
+            );
+            let refactored = factor_svd_to_lora(&svd.u, &svd.s, &svd.vt, 4).unwrap();
+            let recon = refactored.lora_b.matmul(&refactored.lora_a).unwrap();
+            let svd_rel_err = dense.max_abs_diff(&recon).unwrap() / dense_norm;
+            assert!(
+                svd_rel_err < 1e-10,
+                "low_rank_svd relative error for scales ({scale_a:e}, {scale_b:e}) must be < 1e-10, got {svd_rel_err:e}"
+            );
+        }
+
+        // 3. 1e-16-scale symmetric matrix through symmetric_jacobi_eigen
+        let sym_base = rng.mat(5, 5, 1e-8);
+        let sym_tiny = sym_base.transpose().unwrap().matmul(&sym_base).unwrap();
+        let (vals, vecs) = symmetric_jacobi_eigen(&sym_tiny).unwrap();
+        let mut diag = Mat64::zeros(5, 5).unwrap();
+        for (i, &v) in vals.iter().enumerate() {
+            assert!(diag.set(i, i, v));
+        }
+        let eig_recon = vecs
+            .matmul(&diag)
+            .unwrap()
+            .matmul(&vecs.transpose().unwrap())
+            .unwrap();
+        let eig_rel_err = sym_tiny.max_abs_diff(&eig_recon).unwrap() / sym_tiny.frobenius_norm();
+        assert!(
+            eig_rel_err < 1e-10,
+            "symmetric_jacobi_eigen relative error on 1e-16 matrix must be < 1e-10, got {eig_rel_err:e}"
         );
     }
 }

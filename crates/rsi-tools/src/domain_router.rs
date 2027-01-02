@@ -172,6 +172,34 @@ impl PartialOrd for DomainClass {
     }
 }
 
+/// Whether to augment prompt lexical tokens with SplitMix64 hashed n-gram Engram features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngramMode {
+    #[default]
+    Disabled,
+    Enabled,
+}
+
+impl EngramMode {
+    const fn from_bool(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+
+    /// Return `true` when Engram n-gram hashing is enabled.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        match self {
+            Self::Disabled => false,
+            Self::Enabled => true,
+        }
+    }
+}
+
 /// Evaluation role for symmetric specialist vs placebo adapter dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,6 +234,13 @@ pub enum RouterError {
     MissingClasses {
         missing: Vec<String>,
         present: Vec<String>,
+    },
+
+    #[error(
+        "E_ROUTER_TOO_FEW_DOCS_PER_CLASS: DEV classes need >= 2 documents for stratified CV: insufficient={insufficient:?}"
+    )]
+    TooFewDocsPerClass {
+        insufficient: Vec<(String, usize)>,
     },
 
     #[error("E_ROUTER_CV_TOO_LOW: DEV {folds}-fold CV slot accuracy {accuracy:.4} < {min_accuracy:.4}")]
@@ -264,6 +299,7 @@ impl RouterError {
             RouterError::EmptyCorpus => "E_ROUTER_EMPTY_CORPUS",
             RouterError::MissingAdapter { .. } => "E_ROUTER_MISSING_ADAPTER",
             RouterError::MissingClasses { .. } => "E_ROUTER_MISSING_CLASSES",
+            RouterError::TooFewDocsPerClass { .. } => "E_ROUTER_TOO_FEW_DOCS_PER_CLASS",
             RouterError::CvBelowThreshold { .. } => "E_ROUTER_CV_TOO_LOW",
             RouterError::InvalidSchema { .. } => "E_ROUTER_SCHEMA_INVALID",
             RouterError::MissingSha => "E_ROUTER_SHA_MISSING",
@@ -701,12 +737,109 @@ fn collapse_whitespace(s: &str) -> String {
     out
 }
 
+fn match_prefixed_token(
+    bytes: &[u8],
+    start: usize,
+    prefix: &[u8],
+    pred: fn(u8) -> bool,
+) -> Option<usize> {
+    if !bytes[start..].starts_with(prefix) {
+        return None;
+    }
+    let body_start = start + prefix.len();
+    let mut j = body_start;
+    while j < bytes.len() && pred(bytes[j]) {
+        j += 1;
+    }
+    (j > body_start).then_some(j)
+}
+
+fn match_doc_annotation(bytes: &[u8], start: usize) -> Option<usize> {
+    if !bytes[start..].starts_with(b"///") {
+        return None;
+    }
+    let mut j = start + 3;
+    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+        j += 1;
+    }
+    if j >= bytes.len() || bytes[j] != b'@' {
+        return None;
+    }
+    let tag_start = j + 1;
+    let mut k = tag_start;
+    while k < bytes.len() && (bytes[k].is_ascii_lowercase() || bytes[k] == b'_') {
+        k += 1;
+    }
+    (k > tag_start).then_some(k)
+}
+
+fn is_lower_or_underscore(b: u8) -> bool {
+    b.is_ascii_lowercase() || b == b'_'
+}
+
+fn is_lower_or_digit(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit()
+}
+
+fn is_lower_digit_or_underscore(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+}
+
+fn is_ascii_lower(b: u8) -> bool {
+    b.is_ascii_lowercase()
+}
+
+fn match_next_feature_token(bytes: &[u8], i: usize) -> Option<usize> {
+    if let Some(end) = match_prefixed_token(bytes, i, b"```", is_fence_char) {
+        return Some(end);
+    }
+    if let Some(end) = match_doc_annotation(bytes, i) {
+        return Some(end);
+    }
+    if let Some(end) = match_prefixed_token(bytes, i, b"@", is_lower_or_underscore) {
+        return Some(end);
+    }
+    if let Some(end) = match_prefixed_token(bytes, i, b"buf.", is_lower_or_digit) {
+        return Some(end);
+    }
+    if let Some(end) = match_prefixed_token(bytes, i, b"i64.", is_ascii_lower) {
+        return Some(end);
+    }
+    if let Some(end) = match_prefixed_token(bytes, i, b"tl.", is_lower_digit_or_underscore) {
+        return Some(end);
+    }
+    if let Some(end) = match_prefixed_token(bytes, i, b"torch.", is_lower_digit_or_underscore) {
+        return Some(end);
+    }
+    if is_ident_start(bytes[i]) {
+        let mut j = i + 1;
+        while j < bytes.len() && is_ident_cont(bytes[j]) {
+            j += 1;
+        }
+        if j >= i + 2 {
+            return Some(j);
+        }
+    }
+    None
+}
+
+fn prompt_length_bucket(text: &str) -> &'static str {
+    let n_chars = text.trim().chars().count();
+    if n_chars < 220 {
+        "__len_short__"
+    } else if n_chars < 700 {
+        "__len_med__"
+    } else {
+        "__len_long__"
+    }
+}
+
 /// Extract deterministic lexical + structural code-marker tokens strictly from raw prompt text.
 ///
 /// Strips `Task ID:` / `Domain:` header lines and pool-specific ID tokens before emitting lexical
 /// markers, optional SplitMix64 `2..=3`-gram Engram hashes, and coarse prompt-length bucket tags.
 #[must_use]
-pub fn tokenize_prompt_features(prompt: &str, include_engram_ngrams: bool) -> Vec<String> {
+pub fn tokenize_prompt_features(prompt: &str, engram_mode: EngramMode) -> Vec<String> {
     let text = strip_metadata_headers(prompt);
     let bytes = text.as_bytes();
     let len = bytes.len();
@@ -714,108 +847,7 @@ pub fn tokenize_prompt_features(prompt: &str, include_engram_ngrams: bool) -> Ve
     let mut i = 0usize;
 
     while i < len && feats.len() < MAX_TOKENS_PER_PROMPT {
-        let mut matched_end: Option<usize> = None;
-
-        // 1. Code fence language tag: ```[a-z0-9_+-]+
-        if bytes[i..].starts_with(b"```") {
-            let mut j = i + 3;
-            while j < len && is_fence_char(bytes[j]) {
-                j += 1;
-            }
-            if j > i + 3 {
-                matched_end = Some(j);
-            }
-        }
-
-        // 2. Doc-annotation marker: ///\s*@[a-z_]+
-        if matched_end.is_none() && bytes[i..].starts_with(b"///") {
-            let mut j = i + 3;
-            while j < len && bytes[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if j < len && bytes[j] == b'@' {
-                let start_tag = j + 1;
-                let mut k = start_tag;
-                while k < len && (bytes[k].is_ascii_lowercase() || bytes[k] == b'_') {
-                    k += 1;
-                }
-                if k > start_tag {
-                    matched_end = Some(k);
-                }
-            }
-        }
-
-        // 3. Attribute/decorator marker: @[a-z_]+
-        if matched_end.is_none() && bytes[i] == b'@' {
-            let mut j = i + 1;
-            while j < len && (bytes[j].is_ascii_lowercase() || bytes[j] == b'_') {
-                j += 1;
-            }
-            if j > i + 1 {
-                matched_end = Some(j);
-            }
-        }
-
-        // 4. NSSA buffer op: buf\.[a-z0-9]+
-        if matched_end.is_none() && bytes[i..].starts_with(b"buf.") {
-            let mut j = i + 4;
-            while j < len && (bytes[j].is_ascii_lowercase() || bytes[j].is_ascii_digit()) {
-                j += 1;
-            }
-            if j > i + 4 {
-                matched_end = Some(j);
-            }
-        }
-
-        // 5. NSSA integer op: i64\.[a-z]+
-        if matched_end.is_none() && bytes[i..].starts_with(b"i64.") {
-            let mut j = i + 4;
-            while j < len && bytes[j].is_ascii_lowercase() {
-                j += 1;
-            }
-            if j > i + 4 {
-                matched_end = Some(j);
-            }
-        }
-
-        // 6. Triton op: tl\.[a-z0-9_]+
-        if matched_end.is_none() && bytes[i..].starts_with(b"tl.") {
-            let mut j = i + 3;
-            while j < len
-                && (bytes[j].is_ascii_lowercase() || bytes[j].is_ascii_digit() || bytes[j] == b'_')
-            {
-                j += 1;
-            }
-            if j > i + 3 {
-                matched_end = Some(j);
-            }
-        }
-
-        // 7. PyTorch op: torch\.[a-z0-9_]+
-        if matched_end.is_none() && bytes[i..].starts_with(b"torch.") {
-            let mut j = i + 6;
-            while j < len
-                && (bytes[j].is_ascii_lowercase() || bytes[j].is_ascii_digit() || bytes[j] == b'_')
-            {
-                j += 1;
-            }
-            if j > i + 6 {
-                matched_end = Some(j);
-            }
-        }
-
-        // 8. General identifier: [a-z_][a-z0-9_]{1,}
-        if matched_end.is_none() && is_ident_start(bytes[i]) {
-            let mut j = i + 1;
-            while j < len && is_ident_cont(bytes[j]) {
-                j += 1;
-            }
-            if j >= i + 2 {
-                matched_end = Some(j);
-            }
-        }
-
-        if let Some(end) = matched_end {
+        if let Some(end) = match_next_feature_token(bytes, i) {
             if let Some(slice) = text.get(i..end) {
                 let clean = collapse_whitespace(slice);
                 if !clean.is_empty() && !is_pool_metadata_token(&clean) {
@@ -832,20 +864,13 @@ pub fn tokenize_prompt_features(prompt: &str, include_engram_ngrams: bool) -> Ve
         }
     }
 
-    if include_engram_ngrams {
+    if engram_mode.is_enabled() {
         let ngrams =
             splitmix64_ngram_hashes(&feats, DEFAULT_ENGRAM_MAX_N, DEFAULT_ENGRAM_BUCKETS);
         feats.extend(ngrams);
     }
 
-    let n_chars = text.trim().chars().count();
-    if n_chars < 220 {
-        feats.push("__len_short__".to_string());
-    } else if n_chars < 700 {
-        feats.push("__len_med__".to_string());
-    } else {
-        feats.push("__len_long__".to_string());
-    }
+    feats.push(prompt_length_bucket(&text).to_string());
     feats
 }
 
@@ -860,24 +885,22 @@ fn round6(v: f64) -> f64 {
 }
 
 type CentroidMap = BTreeMap<DomainClass, BTreeMap<String, f64>>;
+type TermFreqMap = BTreeMap<String, usize>;
+type TokenizedDocs = Vec<(DomainClass, TermFreqMap)>;
 
-fn fit_tfidf_centroids(
+fn build_idf_and_tf(
     docs: &[(DomainClass, &str)],
     max_vocab: usize,
-    include_engram_ngrams: bool,
-) -> Result<(BTreeMap<String, f64>, CentroidMap), RouterError> {
+    engram_mode: EngramMode,
+) -> (BTreeMap<String, f64>, TokenizedDocs) {
     let n_docs = docs.len();
-    if n_docs == 0 {
-        return Err(RouterError::EmptyCorpus);
-    }
     let eff_vocab = max_vocab.max(1);
-
-    let mut df: BTreeMap<String, usize> = BTreeMap::new();
-    let mut tokenized: Vec<(DomainClass, BTreeMap<String, usize>)> = Vec::with_capacity(n_docs);
+    let mut df: TermFreqMap = BTreeMap::new();
+    let mut tokenized: TokenizedDocs = Vec::with_capacity(n_docs);
 
     for &(cls, prompt) in docs {
-        let toks = tokenize_prompt_features(prompt, include_engram_ngrams);
-        let mut tf: BTreeMap<String, usize> = BTreeMap::new();
+        let toks = tokenize_prompt_features(prompt, engram_mode);
+        let mut tf: TermFreqMap = BTreeMap::new();
         for t in toks {
             *tf.entry(t).or_insert(0) += 1;
         }
@@ -897,11 +920,17 @@ fn fit_tfidf_centroids(
         let w = ((n_docs_f + 1.0) / (freq as f64 + 1.0)).ln() + 1.0;
         idf.insert(term, round6(w));
     }
+    (idf, tokenized)
+}
 
+fn build_class_centroids(
+    tokenized: &[(DomainClass, TermFreqMap)],
+    idf: &BTreeMap<String, f64>,
+) -> CentroidMap {
     let mut sums_by_class: BTreeMap<DomainClass, BTreeMap<String, f64>> = BTreeMap::new();
     let mut counts_by_class: BTreeMap<DomainClass, usize> = BTreeMap::new();
 
-    for (cls, tf) in &tokenized {
+    for (cls, tf) in tokenized {
         let mut vec_terms: Vec<(&String, f64)> = Vec::with_capacity(tf.len());
         let mut norm_sq = 0.0_f64;
         for (term, &cnt) in tf {
@@ -944,7 +973,19 @@ fn fit_tfidf_centroids(
         }
         centroids.insert(cls, cent);
     }
+    centroids
+}
 
+fn fit_tfidf_centroids(
+    docs: &[(DomainClass, &str)],
+    max_vocab: usize,
+    engram_mode: EngramMode,
+) -> Result<(BTreeMap<String, f64>, CentroidMap), RouterError> {
+    if docs.is_empty() {
+        return Err(RouterError::EmptyCorpus);
+    }
+    let (idf, tokenized) = build_idf_and_tf(docs, max_vocab, engram_mode);
+    let centroids = build_class_centroids(&tokenized, &idf);
     Ok((idf, centroids))
 }
 
@@ -952,9 +993,9 @@ fn score_prompt_against_centroids(
     prompt: &str,
     idf: &BTreeMap<String, f64>,
     centroids: &CentroidMap,
-    include_engram_ngrams: bool,
+    engram_mode: EngramMode,
 ) -> Vec<(DomainClass, f64)> {
-    let toks = tokenize_prompt_features(prompt, include_engram_ngrams);
+    let toks = tokenize_prompt_features(prompt, engram_mode);
     let mut tf: BTreeMap<String, usize> = BTreeMap::new();
     for t in toks {
         if idf.contains_key(&t) {
@@ -1017,13 +1058,24 @@ fn canonical_sha256_of_json_object(val: &serde_json::Value) -> Result<String, Ro
     Ok(sha256_bytes(&raw))
 }
 
-/// Fit a prompt-only TF-IDF (+ optional SplitMix64 Engram) domain specialist router strictly on
-/// DEV rows, verify leak-free stratified K-fold CV accuracy, and seal with `router_sha256`.
-pub fn fit_domain_specialist_router(
-    training_rows: &[TrainingRow],
+type GroupedDocs<'a> = (
+    Vec<(DomainClass, &'a str)>,
+    BTreeMap<DomainClass, Vec<(DomainClass, &'a str)>>,
+);
+
+struct CvEvaluation {
+    eff_folds: usize,
+    correct: usize,
+    total: usize,
+    accuracy: f64,
+    by_slot: BTreeMap<DomainSlot, SlotCvStats>,
+}
+
+fn validate_fit_config(
+    training_rows_len: usize,
     config: &RouterFitConfig,
-) -> Result<RouterState, RouterError> {
-    if training_rows.len() > MAX_CORPUS_DOCS {
+) -> Result<(), RouterError> {
+    if training_rows_len > MAX_CORPUS_DOCS {
         return Err(RouterError::CapacityExceeded {
             kind: "training_rows",
             limit: MAX_CORPUS_DOCS,
@@ -1031,7 +1083,10 @@ pub fn fit_domain_specialist_router(
     }
     if !(0.0..=1.0).contains(&config.min_cv_accuracy) || !config.min_cv_accuracy.is_finite() {
         return Err(RouterError::InvalidParam {
-            message: format!("min_cv_accuracy must be in [0, 1], got {}", config.min_cv_accuracy),
+            message: format!(
+                "min_cv_accuracy must be in [0, 1], got {}",
+                config.min_cv_accuracy
+            ),
         });
     }
     if config.n_folds < 2 {
@@ -1044,15 +1099,13 @@ pub fn fit_domain_specialist_router(
             message: "max_vocab must be >= 1".to_string(),
         });
     }
+    Ok(())
+}
 
-    let candidate_adapters = config
-        .candidate_adapters
-        .validate_and_expand(RouterRole::Candidate, &config.frozen_adapter)?;
-    let placebo_adapters = config
-        .placebo_adapters
-        .validate_and_expand(RouterRole::Placebo, &config.frozen_adapter)?;
-
-    let mut docs: Vec<(DomainClass, &str)> = Vec::new();
+fn group_and_validate_dev_docs<'a>(
+    training_rows: &'a [TrainingRow],
+) -> Result<GroupedDocs<'a>, RouterError> {
+    let mut docs: Vec<(DomainClass, &'a str)> = Vec::new();
     for row in training_rows {
         let dom_str = row.domain.trim();
         let prompt_str = row.prompt.trim();
@@ -1063,12 +1116,11 @@ pub fn fit_domain_specialist_router(
             docs.push((cls, prompt_str));
         }
     }
-
     if docs.is_empty() {
         return Err(RouterError::EmptyCorpus);
     }
 
-    let mut by_class: BTreeMap<DomainClass, Vec<(DomainClass, &str)>> = BTreeMap::new();
+    let mut by_class: BTreeMap<DomainClass, Vec<(DomainClass, &'a str)>> = BTreeMap::new();
     for &doc in &docs {
         by_class.entry(doc.0).or_default().push(doc);
     }
@@ -1086,15 +1138,33 @@ pub fn fit_domain_specialist_router(
         });
     }
 
-    // Leak-free stratified K-fold CV: re-fits IDF and centroids strictly inside each fold.
-    let min_class_count = by_class.values().map(Vec::len).min().unwrap_or(0);
-    let eff_folds = config.n_folds.min(min_class_count).max(2);
+    let insufficient: Vec<(String, usize)> = DomainClass::ALL
+        .iter()
+        .filter_map(|cls| {
+            let count = by_class.get(cls).map_or(0, Vec::len);
+            (count < 2).then(|| (cls.as_str().to_string(), count))
+        })
+        .collect();
+    if !insufficient.is_empty() {
+        return Err(RouterError::TooFewDocsPerClass { insufficient });
+    }
 
-    let mut cv_total = 0usize;
-    let mut cv_correct = 0usize;
-    let mut cv_by_slot: BTreeMap<DomainSlot, SlotCvStats> = BTreeMap::new();
+    Ok((docs, by_class))
+}
+
+fn run_stratified_cv(
+    by_class: &BTreeMap<DomainClass, Vec<(DomainClass, &str)>>,
+    config: &RouterFitConfig,
+    engram_mode: EngramMode,
+) -> Result<CvEvaluation, RouterError> {
+    let min_class_count = by_class.values().map(Vec::len).min().unwrap_or(0);
+    let eff_folds = config.n_folds.min(min_class_count);
+
+    let mut total = 0usize;
+    let mut correct = 0usize;
+    let mut by_slot: BTreeMap<DomainSlot, SlotCvStats> = BTreeMap::new();
     for slot in DomainSlot::ALL {
-        cv_by_slot.insert(slot, SlotCvStats::default());
+        by_slot.insert(slot, SlotCvStats::default());
     }
 
     for fold_idx in 0..eff_folds {
@@ -1109,43 +1179,58 @@ pub fn fit_domain_specialist_router(
                 }
             }
         }
-        let (f_idf, f_cent) = fit_tfidf_centroids(
-            &train_fold,
-            config.max_vocab,
-            config.include_engram_ngrams,
-        )?;
+        let (f_idf, f_cent) = fit_tfidf_centroids(&train_fold, config.max_vocab, engram_mode)?;
         for &(true_cls, prompt) in &val_fold {
-            let scores = score_prompt_against_centroids(
-                prompt,
-                &f_idf,
-                &f_cent,
-                config.include_engram_ngrams,
-            );
+            let scores = score_prompt_against_centroids(prompt, &f_idf, &f_cent, engram_mode);
             let Some(&(pred_cls, _)) = scores.first() else {
                 return Err(RouterError::EmptyCentroids);
             };
             let true_slot = true_cls.slot();
-            let pred_slot = pred_cls.slot();
-            cv_total += 1;
-            let entry = cv_by_slot.entry(true_slot).or_default();
+            total += 1;
+            let entry = by_slot.entry(true_slot).or_default();
             entry.total += 1;
-            if pred_slot == true_slot {
-                cv_correct += 1;
+            if pred_cls.slot() == true_slot {
+                correct += 1;
                 entry.correct += 1;
             }
         }
     }
 
-    let cv_acc = (cv_correct as f64) / (cv_total.max(1) as f64);
-    if cv_acc < config.min_cv_accuracy {
+    let accuracy = (correct as f64) / (total.max(1) as f64);
+    if accuracy < config.min_cv_accuracy {
         return Err(RouterError::CvBelowThreshold {
             folds: eff_folds,
-            accuracy: cv_acc,
+            accuracy,
             min_accuracy: config.min_cv_accuracy,
         });
     }
+    Ok(CvEvaluation {
+        eff_folds,
+        correct,
+        total,
+        accuracy,
+        by_slot,
+    })
+}
 
-    let (idf, centroids) = fit_tfidf_centroids(&docs, config.max_vocab, config.include_engram_ngrams)?;
+/// Fit a prompt-only TF-IDF (+ optional SplitMix64 Engram) domain specialist router strictly on
+/// DEV rows, verify leak-free stratified K-fold CV accuracy, and seal with `router_sha256`.
+pub fn fit_domain_specialist_router(
+    training_rows: &[TrainingRow],
+    config: &RouterFitConfig,
+) -> Result<RouterState, RouterError> {
+    validate_fit_config(training_rows.len(), config)?;
+    let candidate_adapters = config
+        .candidate_adapters
+        .validate_and_expand(RouterRole::Candidate, &config.frozen_adapter)?;
+    let placebo_adapters = config
+        .placebo_adapters
+        .validate_and_expand(RouterRole::Placebo, &config.frozen_adapter)?;
+
+    let (docs, by_class) = group_and_validate_dev_docs(training_rows)?;
+    let engram_mode = EngramMode::from_bool(config.include_engram_ngrams);
+    let cv = run_stratified_cv(&by_class, config, engram_mode)?;
+    let (idf, centroids) = fit_tfidf_centroids(&docs, config.max_vocab, engram_mode)?;
 
     let mut class_counts = BTreeMap::new();
     let mut class_to_slot = BTreeMap::new();
@@ -1166,11 +1251,11 @@ pub fn fit_domain_specialist_router(
         candidate_adapters,
         placebo_adapters,
         frozen_adapter: config.frozen_adapter.clone(),
-        dev_cv_folds: eff_folds,
-        dev_cv_correct: cv_correct,
-        dev_cv_total: cv_total,
-        dev_cv_slot_accuracy: round6(cv_acc),
-        dev_cv_by_slot: cv_by_slot,
+        dev_cv_folds: cv.eff_folds,
+        dev_cv_correct: cv.correct,
+        dev_cv_total: cv.total,
+        dev_cv_slot_accuracy: round6(cv.accuracy),
+        dev_cv_by_slot: cv.by_slot,
         idf,
         centroids,
         router_sha256: String::new(),
@@ -1334,7 +1419,7 @@ pub fn route_prompt(
         prompt,
         &state.idf,
         &state.centroids,
-        state.include_engram_ngrams,
+        EngramMode::from_bool(state.include_engram_ngrams),
     );
     let Some(&(best_cls, best_score)) = scores.first() else {
         return Err(RouterError::EmptyCentroids);
@@ -1436,7 +1521,7 @@ mod tests {
         let prompt = "Task ID: arena_vw2_nssa_001\n\
                       Domain: latest_noble_nssa_kernels\n\
                       fn foo(buf.u8 %io) -> i64 { %a = i64.add %x, %y }";
-        let toks = tokenize_prompt_features(prompt, false);
+        let toks = tokenize_prompt_features(prompt, EngramMode::Disabled);
         assert!(!toks.iter().any(|t| t == "latest_noble_nssa_kernels"));
         assert!(!toks.iter().any(|t| t == "domain"));
         assert!(!toks.iter().any(|t| t.starts_with("arena_vw2_")));
@@ -1475,6 +1560,35 @@ mod tests {
         match err {
             RouterError::MissingClasses { missing, .. } => {
                 assert_eq!(missing, vec!["v58_dev_noble_replay".to_string()]);
+            }
+            other => panic!("unexpected error variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn single_document_class_fails_closed_for_stratified_cv() {
+        let mut rows: Vec<TrainingRow> = Vec::new();
+        for cls in DomainClass::ALL {
+            rows.push(TrainingRow::new(
+                cls.as_str(),
+                format!("unique token for {}", cls.as_str()),
+            ));
+            if cls != DomainClass::LatestNobleNssaKernels {
+                rows.push(TrainingRow::new(
+                    cls.as_str(),
+                    format!("second unique token for {}", cls.as_str()),
+                ));
+            }
+        }
+        let err = fit_domain_specialist_router(&rows, &default_fit_config(false))
+            .expect_err("class with < 2 docs must fail closed");
+        assert_eq!(err.code(), "E_ROUTER_TOO_FEW_DOCS_PER_CLASS");
+        match err {
+            RouterError::TooFewDocsPerClass { insufficient } => {
+                assert_eq!(
+                    insufficient,
+                    vec![("latest_noble_nssa_kernels".to_string(), 1)]
+                );
             }
             other => panic!("unexpected error variant: {other:?}"),
         }

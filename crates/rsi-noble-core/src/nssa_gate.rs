@@ -13,7 +13,7 @@
 //!   ([`verify_nssa_with_port`], [`verify_nsrc_with_port`],
 //!   [`run_noble_gate_smoke_with_port`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -392,6 +392,7 @@ pub struct ValidatedGuardSummary {
     pub bounds_error_count: usize,
     pub proved_obligations: usize,
     pub verus_checked_certs: usize,
+    pub fn_canonical_blake3: BTreeMap<String, String>,
 }
 
 /// Raw lowering bytes returned by a [`NobleGatePort`] implementation for pure validation.
@@ -414,6 +415,7 @@ pub struct LoweredCodeSummary {
     pub code_bytes: usize,
     pub frame_bytes: usize,
     pub static_stack_bound_bytes: usize,
+    pub ssa_blake3: String,
     pub linked_text_blake3: String,
     pub elf_blake3: Option<String>,
 }
@@ -423,7 +425,7 @@ struct RawPlaygroundOutput {
     #[serde(default)]
     schema: String,
     #[serde(default)]
-    source_format: String,
+    source_format: Option<String>,
     #[serde(default)]
     fn_name: String,
     return_value: Option<i64>,
@@ -443,7 +445,7 @@ struct RawPlaygroundOutput {
     #[serde(default)]
     wasm_blake3: String,
     #[serde(default)]
-    wasm_bytes_len: usize,
+    wasm_bytes_len: Option<usize>,
     #[serde(default)]
     cic_steps: usize,
     #[serde(default)]
@@ -636,9 +638,11 @@ fn extract_ct_clause_params(rest: &str, keyword: &str) -> Option<Vec<String>> {
     None
 }
 
-/// Parse the first `// @contract.ct public(...) secret(...)` header from `.nssa` source (zero I/O).
-#[must_use]
-pub fn parse_ct_policy_header(src: &str) -> Option<CtPolicySpec> {
+/// Strictly parse the unique `// @contract.ct public(...) secret(...)` header from `.nssa` source,
+/// failing closed with [`NobleGateError::CtPolicyMissing`] if duplicate headers are present (zero I/O).
+#[must_use = "strict CT policy header parse result must be checked"]
+pub fn parse_ct_policy_header_strict(src: &str) -> Result<Option<CtPolicySpec>, NobleGateError> {
+    let mut found: Vec<CtPolicySpec> = Vec::new();
     for raw_line in src.lines() {
         let trimmed = raw_line.trim();
         let Some(after_slashes) = trimmed.strip_prefix("//") else {
@@ -653,13 +657,29 @@ pub fn parse_ct_policy_header(src: &str) -> Option<CtPolicySpec> {
         }
         let public_params = extract_ct_clause_params(after_tag, "public").unwrap_or_default();
         let secret_params = extract_ct_clause_params(after_tag, "secret").unwrap_or_default();
-        return Some(CtPolicySpec {
+        found.push(CtPolicySpec {
             public_params,
             secret_params,
             raw_line: trimmed.to_owned(),
         });
     }
-    None
+    if found.len() > 1 {
+        return Err(NobleGateError::CtPolicyMissing {
+            detail: format!(
+                "duplicate `// @contract.ct` headers detected (count={}); exactly one header is allowed",
+                found.len()
+            ),
+        });
+    }
+    Ok(found.into_iter().next())
+}
+
+/// Parse the unique `// @contract.ct public(...) secret(...)` header from `.nssa` source (zero I/O).
+///
+/// Fails closed to `None` if zero or duplicate `// @contract.ct` headers are present.
+#[must_use]
+pub fn parse_ct_policy_header(src: &str) -> Option<CtPolicySpec> {
+    parse_ct_policy_header_strict(src).ok().flatten()
 }
 
 fn normalize_ct_param_name(name: &str) -> &str {
@@ -698,6 +718,12 @@ pub fn verify_ct_policy_covers_secrets(
             detail: format!(
                 "CT policy declares parameter(s) as both public and secret: {overlap:?}"
             ),
+        });
+    }
+    if secret_set.is_empty() {
+        return Err(NobleGateError::CtPolicyMissing {
+            detail: "CT policy declares vacuous empty `secret(...)`; at least one secret parameter is required"
+                .to_owned(),
         });
     }
 
@@ -801,30 +827,29 @@ impl CtPolicyRequirement {
     }
 }
 
-/// Pure validator for `noble guard-nssa --fastvc --json` stdout bytes.
-#[must_use = "guard-nssa validation result must be checked"]
-pub fn validate_guard_payload(
-    json_bytes: &[u8],
-    ct_policy: CtPolicyRequirement,
-) -> Result<ValidatedGuardSummary, NobleGateError> {
-    let report: NssaGuardReport =
-        serde_json::from_slice(json_bytes).map_err(|err| NobleGateError::GuardFailed {
-            detail: format!("invalid JSON from `noble guard-nssa`: {err}"),
-        })?;
-
-    if report.schema != GUARD_NSSA_SCHEMA_V1 {
-        return Err(NobleGateError::GuardFailed {
-            detail: format!(
-                "unexpected schema `{}` (expected `{GUARD_NSSA_SCHEMA_V1}`)",
-                report.schema
-            ),
-        });
+fn collect_guard_fn_digests(
+    report: &NssaGuardReport,
+) -> Result<BTreeMap<String, String>, NobleGateError> {
+    let mut fn_canonical_blake3 = BTreeMap::new();
+    for func in &report.functions {
+        if !is_valid_blake3_hex64(&func.canonical_fn_blake3) {
+            return Err(NobleGateError::GuardFailed {
+                detail: format!(
+                    "invalid canonical_fn_blake3 for `{}`: `{}`",
+                    func.name, func.canonical_fn_blake3
+                ),
+            });
+        }
+        fn_canonical_blake3.insert(func.name.clone(), func.canonical_fn_blake3.clone());
     }
-    let Some(fastvc) = report.fastvc else {
-        return Err(NobleGateError::GuardFailed {
-            detail: "`noble guard-nssa --fastvc` omitted `fastvc` report object".to_owned(),
-        });
-    };
+    Ok(fn_canonical_blake3)
+}
+
+fn validate_fastvc_report(
+    report_ok: bool,
+    fastvc: &crate::port::FastVcReport,
+    ct_policy: CtPolicyRequirement,
+) -> Result<(), NobleGateError> {
     if fastvc.execution_admitted {
         return Err(NobleGateError::GuardFailed {
             detail: "trust boundary violation: FastVC MUST NOT set execution_admitted=true"
@@ -852,25 +877,64 @@ pub fn validate_guard_payload(
             detail: "`noble guard-nssa --fastvc` reported `ct_policy_declared == false`".to_owned(),
         });
     }
-    if !report.ok || !fastvc.ok || fastvc.bounds_error_count != 0 {
+    if !report_ok
+        || !fastvc.ok
+        || fastvc.bounds_error_count != 0
+        || fastvc.overflow_hazard_count != 0
+        || fastvc.missing_invariant_count != 0
+    {
         return Err(NobleGateError::GuardFailed {
             detail: format!(
-                "guard_ok={}, fastvc_ok={}, bounds_error_count={}, diagnostics={:?}",
-                report.ok, fastvc.ok, fastvc.bounds_error_count, fastvc.diagnostics
+                "guard_ok={report_ok}, fastvc_ok={}, bounds_error_count={}, overflow_hazard_count={}, missing_invariant_count={}, diagnostics={:?}",
+                fastvc.ok,
+                fastvc.bounds_error_count,
+                fastvc.overflow_hazard_count,
+                fastvc.missing_invariant_count,
+                fastvc.diagnostics
             ),
         });
     }
+    Ok(())
+}
+
+/// Pure validator for `noble guard-nssa --fastvc --json` stdout bytes.
+#[must_use = "guard-nssa validation result must be checked"]
+pub fn validate_guard_payload(
+    json_bytes: &[u8],
+    ct_policy: CtPolicyRequirement,
+) -> Result<ValidatedGuardSummary, NobleGateError> {
+    let report: NssaGuardReport =
+        serde_json::from_slice(json_bytes).map_err(|err| NobleGateError::GuardFailed {
+            detail: format!("invalid JSON from `noble guard-nssa`: {err}"),
+        })?;
+    if report.schema != GUARD_NSSA_SCHEMA_V1 {
+        return Err(NobleGateError::GuardFailed {
+            detail: format!(
+                "unexpected schema `{}` (expected `{GUARD_NSSA_SCHEMA_V1}`)",
+                report.schema
+            ),
+        });
+    }
+    let Some(ref fastvc) = report.fastvc else {
+        return Err(NobleGateError::GuardFailed {
+            detail: "`noble guard-nssa --fastvc` omitted `fastvc` report object".to_owned(),
+        });
+    };
+    validate_fastvc_report(report.ok, fastvc, ct_policy)?;
+    let fn_canonical_blake3 = collect_guard_fn_digests(&report)?;
     Ok(ValidatedGuardSummary {
         guard_ok: report.ok && fastvc.ok,
         bounds_error_count: fastvc.bounds_error_count,
         proved_obligations: fastvc.proved_obligations,
         verus_checked_certs: fastvc.verus_checked_certs,
+        fn_canonical_blake3,
     })
 }
 
 fn validate_store_world_lower(
     envelope_json: &[u8],
     bin_bytes: &[u8],
+    expected_fn: &str,
 ) -> Result<LoweredCodeSummary, NobleGateError> {
     let env: StoreWorldLowerEnvelope =
         serde_json::from_slice(envelope_json).map_err(|err| NobleGateError::LowerFailed {
@@ -882,6 +946,19 @@ fn validate_store_world_lower(
                 "unexpected compile-store-world envelope: schema=`{}`, status=`{}`",
                 env.schema, env.status
             ),
+        });
+    }
+    if env.artifact.fn_name != expected_fn {
+        return Err(NobleGateError::LowerFailed {
+            detail: format!(
+                "store-world fn_name=`{}` != expected `{expected_fn}`",
+                env.artifact.fn_name
+            ),
+        });
+    }
+    if !is_valid_blake3_hex64(&env.artifact.ssa_blake3) {
+        return Err(NobleGateError::LowerFailed {
+            detail: format!("invalid store-world ssa_blake3: `{}`", env.artifact.ssa_blake3),
         });
     }
     if bin_bytes.is_empty() || bin_bytes.len() != env.artifact.linked_text_len {
@@ -914,9 +991,24 @@ fn validate_store_world_lower(
         code_bytes: bin_bytes.len(),
         frame_bytes: env.artifact.frame_bytes,
         static_stack_bound_bytes: env.artifact.static_stack_bound_bytes,
+        ssa_blake3: env.artifact.ssa_blake3,
         linked_text_blake3: env.artifact.linked_text_blake3,
         elf_blake3: None,
     })
+}
+
+fn verify_lower_blob_blake3(
+    bytes: &[u8],
+    expected_blake3: &str,
+    label: &str,
+) -> Result<(), NobleGateError> {
+    let actual_b3 = blake3::hash(bytes).to_hex().to_string();
+    if actual_b3 != expected_blake3 {
+        return Err(NobleGateError::LowerFailed {
+            detail: format!("{label} BLAKE3 mismatch: receipt={expected_blake3}, actual={actual_b3}"),
+        });
+    }
+    Ok(())
 }
 
 fn validate_regalloc_lower(
@@ -945,6 +1037,11 @@ fn validate_regalloc_lower(
             ),
         });
     }
+    if !is_valid_blake3_hex64(&receipt.ssa_blake3) {
+        return Err(NobleGateError::LowerFailed {
+            detail: format!("invalid regalloc ssa_blake3: `{}`", receipt.ssa_blake3),
+        });
+    }
     if bin_bytes.is_empty()
         || bin_bytes.len() != receipt.regalloc_text_len
         || !elf_bytes.starts_with(b"\x7fELF")
@@ -958,28 +1055,13 @@ fn validate_regalloc_lower(
             ),
         });
     }
-    let actual_bin_b3 = blake3::hash(bin_bytes).to_hex().to_string();
-    if actual_bin_b3 != receipt.raw_text_blake3 {
-        return Err(NobleGateError::LowerFailed {
-            detail: format!(
-                "regalloc .bin BLAKE3 mismatch: receipt={}, actual={actual_bin_b3}",
-                receipt.raw_text_blake3
-            ),
-        });
-    }
-    let actual_elf_b3 = blake3::hash(elf_bytes).to_hex().to_string();
-    if actual_elf_b3 != receipt.elf_blake3 {
-        return Err(NobleGateError::LowerFailed {
-            detail: format!(
-                "regalloc ELF64 BLAKE3 mismatch: receipt={}, actual={actual_elf_b3}",
-                receipt.elf_blake3
-            ),
-        });
-    }
+    verify_lower_blob_blake3(bin_bytes, &receipt.raw_text_blake3, "regalloc .bin")?;
+    verify_lower_blob_blake3(elf_bytes, &receipt.elf_blake3, "regalloc ELF64")?;
     Ok(LoweredCodeSummary {
         code_bytes: bin_bytes.len(),
         frame_bytes: receipt.regalloc_frame_bytes,
         static_stack_bound_bytes: receipt.static_stack_bound_bytes,
+        ssa_blake3: receipt.ssa_blake3,
         linked_text_blake3: receipt.regalloc_text_blake3,
         elf_blake3: Some(receipt.elf_blake3),
     })
@@ -995,13 +1077,33 @@ pub fn validate_lower_payload(
         LoweredArtifactInput::StoreWorld {
             envelope_json,
             bin_bytes,
-        } => validate_store_world_lower(envelope_json, bin_bytes),
+        } => validate_store_world_lower(envelope_json, bin_bytes, expected_fn),
         LoweredArtifactInput::StoreWorldRegalloc {
             receipt_json,
             bin_bytes,
             elf_bytes,
         } => validate_regalloc_lower(receipt_json, bin_bytes, elf_bytes, expected_fn),
     }
+}
+
+/// Verify that a `noble playground --z3 --json` `z3_status` object explicitly passed.
+///
+/// Noble's closed `PlaygroundZ3Status` enum emits `{"status": "unsat_hint_only", "checked_clauses": N}`
+/// on a verified pass; all other statuses (`skipped`, `not_annotated`, `counterexample`,
+/// `unknown`, `solver_unavailable`, or missing/empty objects) fail closed.
+fn validate_z3_status_passed(z3_status: &serde_json::Value) -> Result<(), String> {
+    let status = z3_status
+        .get("status")
+        .and_then(serde_json::Value::as_str);
+    let checked_clauses = z3_status
+        .get("checked_clauses")
+        .and_then(serde_json::Value::as_u64);
+    if status == Some("unsat_hint_only") && checked_clauses.is_some_and(|n| n > 0) {
+        return Ok(());
+    }
+    Err(format!(
+        "use_z3=true requires z3_status.status == \"unsat_hint_only\" with checked_clauses > 0, got {z3_status}"
+    ))
 }
 
 fn collect_playground_errors(
@@ -1013,6 +1115,13 @@ fn collect_playground_errors(
         errors.push(format!(
             "unexpected schema `{}` (expected `{PLAYGROUND_RESPONSE_SCHEMA_V1}`)",
             raw.schema
+        ));
+    }
+    if let Some(ref fmt) = raw.source_format
+        && fmt != "nsrc"
+    {
+        errors.push(format!(
+            "unexpected `source_format` `{fmt}` (expected `nsrc`)"
         ));
     }
     if raw.fn_name.trim().is_empty() {
@@ -1030,6 +1139,11 @@ fn collect_playground_errors(
     if !is_valid_blake3_hex64(&raw.wasm_blake3) {
         errors.push(format!("invalid `wasm_blake3`: `{}`", raw.wasm_blake3));
     }
+    if let Some(wasm_len) = raw.wasm_bytes_len
+        && wasm_len == 0
+    {
+        errors.push("invalid `wasm_bytes_len`: expected > 0, got 0".to_owned());
+    }
     let (ret_val, flat_ret_val) =
         if let (Some(r), Some(f)) = (raw.return_value, raw.flat_eval_return_value) {
             (r, f)
@@ -1045,6 +1159,11 @@ fn collect_playground_errors(
     }
     if options.require_bytearray_ref && !raw.bytearray_ref_verified {
         errors.push("`bytearray_ref_verified` returned false".to_owned());
+    }
+    if options.use_z3
+        && let Err(z3_err) = validate_z3_status_passed(&raw.z3_status)
+    {
+        errors.push(z3_err);
     }
     if let Some(expected) = options.expected_return
         && ret_val != expected
@@ -1076,7 +1195,7 @@ pub fn validate_playground_payload(
     }
     Ok(NsrcPlaygroundReceipt {
         schema: raw.schema,
-        source_format: raw.source_format,
+        source_format: raw.source_format.unwrap_or_default(),
         fn_name: raw.fn_name,
         args: args.to_vec(),
         return_value: ret_val,
@@ -1088,7 +1207,7 @@ pub fn validate_playground_payload(
         lowered_nssa: raw.lowered_nssa,
         ssa_blake3: raw.ssa_blake3,
         wasm_blake3: raw.wasm_blake3,
-        wasm_bytes_len: raw.wasm_bytes_len,
+        wasm_bytes_len: raw.wasm_bytes_len.unwrap_or(0),
         cic_steps: raw.cic_steps,
         z3_status: raw.z3_status,
     })
@@ -1137,7 +1256,7 @@ fn check_ct_stage(
     check: &NobleCheckPayload,
     options: &NssaGateOptions<'_>,
 ) -> Result<Option<CtPolicySpec>, NobleGateError> {
-    let parsed_ct = parse_ct_policy_header(nssa_source);
+    let parsed_ct = parse_ct_policy_header_strict(nssa_source)?;
     if options.require_ct_policy {
         verify_ct_policy_covers_secrets(parsed_ct.as_ref(), options.required_secrets)?;
         if !check.ct_policy_declared {
@@ -1165,6 +1284,40 @@ fn check_ct_stage(
         });
     }
     Ok(parsed_ct)
+}
+
+fn verify_stage_digest_cross_binding(
+    nssa_source: &str,
+    check: &NobleCheckPayload,
+    guard: &ValidatedGuardSummary,
+    lowered: &LoweredCodeSummary,
+) -> Result<(), NobleGateError> {
+    let actual_source_b3 = blake3::hash(nssa_source.as_bytes()).to_hex().to_string();
+    if check.source_blake3 != actual_source_b3 {
+        return Err(NobleGateError::CheckFailed {
+            detail: format!(
+                "source_blake3 mismatch: check=`{}`, actual=`{actual_source_b3}`",
+                check.source_blake3
+            ),
+        });
+    }
+    // Live `noble guard-nssa` emits the StoreWorld canonical function digest (`canonical_fn_blake3`)
+    // matching `noble-lower`'s `ssa_blake3` (both StoreWorld and Regalloc), whereas `noble check`
+    // emits `noble-ssa-ast`'s alpha-canonical `ssa_blake3`. Fail closed unless `lowered.ssa_blake3`
+    // matches `guard.fn_canonical_blake3[fn_name]` (or `check.ssa_blake3` when guard omits functions).
+    let expected_lower_ssa = guard
+        .fn_canonical_blake3
+        .get(&check.fn_name)
+        .map_or(check.ssa_blake3.as_str(), String::as_str);
+    if lowered.ssa_blake3 != expected_lower_ssa {
+        return Err(NobleGateError::LowerFailed {
+            detail: format!(
+                "lowered ssa_blake3 mismatch for `{}`: lowered=`{}`, expected=`{expected_lower_ssa}`",
+                check.fn_name, lowered.ssa_blake3
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Pure fail-closed end-to-end `.nssa` gate orchestrating `check` -> CT & `@pre` -> `guard-nssa`
@@ -1199,6 +1352,7 @@ pub fn verify_nssa_with_port(
 
     let lower_input = port.run_lower_artifacts(nssa_source, &check.fn_name, options.lower_mode)?;
     let lowered = validate_lower_payload(&lower_input, &check.fn_name)?;
+    verify_stage_digest_cross_binding(nssa_source, &check, &guard, &lowered)?;
 
     Ok(NssaGateReceipt {
         fn_name: check.fn_name,
@@ -1460,8 +1614,8 @@ mod tests {
             .expect("serialize valid check"))
         }
 
-        fn run_guard_json(&self, _nssa_source: &str) -> Result<Vec<u8>, NobleGateError> {
-            let b3 = "ab".repeat(32);
+        fn run_guard_json(&self, nssa_source: &str) -> Result<Vec<u8>, NobleGateError> {
+            let b3 = blake3::hash(nssa_source.as_bytes()).to_hex().to_string();
             Ok(serde_json::to_vec(&serde_json::json!({
                 "schema": GUARD_NSSA_SCHEMA_V1,
                 "ok": true,
@@ -1495,13 +1649,13 @@ mod tests {
 
         fn run_lower_artifacts(
             &self,
-            _nssa_source: &str,
+            nssa_source: &str,
             fn_name: &str,
             mode: LowerMode,
         ) -> Result<LoweredArtifactInput, NobleGateError> {
             let bin = vec![0x90u8; 64];
             let bin_b3 = blake3::hash(&bin).to_hex().to_string();
-            let ssa_b3 = "cd".repeat(32);
+            let ssa_b3 = blake3::hash(nssa_source.as_bytes()).to_hex().to_string();
             match mode {
                 LowerMode::StoreWorld => {
                     let env_json = serde_json::to_vec(&serde_json::json!({
@@ -1726,5 +1880,295 @@ fn dual(buf.u8 %ctx, buf.u8 %io, %len: i64) -> i64 {
         assert_eq!(report.schema, NOBLE_GATE_SMOKE_SCHEMA_V1);
         assert_eq!(report.checks.len(), 4);
         assert!(report.passed, "stub smoke checks failed: {:?}", report.checks);
+    }
+
+    #[test]
+    fn validate_playground_payload_enforces_z3_source_format_and_wasm_len() {
+        let valid_b3 = "0123456789abcdef".repeat(4);
+        let make_pg = |source_format: Option<&str>,
+                       wasm_len: Option<usize>,
+                       z3_status: serde_json::Value| {
+            let mut obj = serde_json::json!({
+                "schema": PLAYGROUND_RESPONSE_SCHEMA_V1,
+                "fn_name": "mix_u64",
+                "return_value": 42,
+                "flat_eval_return_value": 42,
+                "parity_ok": true,
+                "bytearray_ref_verified": true,
+                "execution_admitted": false,
+                "lowered_nssa": "fn mix_u64() -> i64 { ret 42 }\n",
+                "ssa_blake3": valid_b3,
+                "wasm_blake3": valid_b3,
+                "cic_steps": 10,
+                "z3_status": z3_status
+            });
+            if let Some(fmt) = source_format {
+                obj["source_format"] = serde_json::json!(fmt);
+            }
+            if let Some(len) = wasm_len {
+                obj["wasm_bytes_len"] = serde_json::json!(len);
+            }
+            serde_json::to_vec(&obj).expect("serialize playground")
+        };
+
+        let z3_opts = NsrcPlaygroundOptions {
+            use_z3: true,
+            ..NsrcPlaygroundOptions::default()
+        };
+
+        // Explicit Z3 pass (`unsat_hint_only` with checked_clauses > 0) succeeds.
+        let ok_z3 = make_pg(
+            Some("nsrc"),
+            Some(90),
+            serde_json::json!({"status": "unsat_hint_only", "checked_clauses": 2}),
+        );
+        let rcpt = validate_playground_payload(&ok_z3, &[], &z3_opts)
+            .expect("explicit Z3 unsat_hint_only pass must succeed");
+        assert_eq!(rcpt.source_format, "nsrc");
+        assert_eq!(rcpt.wasm_bytes_len, 90);
+
+        // All non-pass Z3 statuses MUST fail closed when use_z3 == true.
+        for bad_z3 in [
+            serde_json::json!({"status": "skipped"}),
+            serde_json::json!({"status": "not_annotated", "detail": "no clauses"}),
+            serde_json::json!({"status": "counterexample", "bindings": {}, "failing_clause": "ret > 0"}),
+            serde_json::json!({"status": "unknown", "reason": "timeout"}),
+            serde_json::json!({"status": "solver_unavailable", "searched": "z3"}),
+            serde_json::json!({"status": "unsat_hint_only", "checked_clauses": 0}),
+            serde_json::json!({}),
+            serde_json::Value::Null,
+        ] {
+            let bytes = make_pg(Some("nsrc"), Some(90), bad_z3.clone());
+            assert!(
+                matches!(
+                    validate_playground_payload(&bytes, &[], &z3_opts),
+                    Err(NobleGateError::NsrcPlaygroundFailed { .. })
+                ),
+                "expected use_z3=true to reject {bad_z3}"
+            );
+        }
+
+        // Non-nsrc source_format and zero wasm_bytes_len MUST fail closed when present.
+        let wrong_fmt = make_pg(Some("nssa"), Some(90), serde_json::json!({"status": "skipped"}));
+        assert!(matches!(
+            validate_playground_payload(&wrong_fmt, &[], &NsrcPlaygroundOptions::default()),
+            Err(NobleGateError::NsrcPlaygroundFailed { .. })
+        ));
+        let zero_wasm = make_pg(Some("nsrc"), Some(0), serde_json::json!({"status": "skipped"}));
+        assert!(matches!(
+            validate_playground_payload(&zero_wasm, &[], &NsrcPlaygroundOptions::default()),
+            Err(NobleGateError::NsrcPlaygroundFailed { .. })
+        ));
+
+        // Omitted optional source_format / wasm_bytes_len remains compatible.
+        let minimal = make_pg(None, None, serde_json::json!({"status": "skipped"}));
+        validate_playground_payload(&minimal, &[], &NsrcPlaygroundOptions::default())
+            .expect("omitted optional fields should still validate");
+    }
+
+    #[test]
+    fn validate_store_world_lower_enforces_fn_name_and_cross_binds_ssa_blake3() {
+        let bin = vec![0x90u8; 32];
+        let bin_b3 = blake3::hash(&bin).to_hex().to_string();
+        let valid_ssa = "11".repeat(32);
+
+        let wrong_fn = LoweredArtifactInput::StoreWorld {
+            envelope_json: serde_json::to_vec(&serde_json::json!({
+                "schema": LOWER_STORE_WORLD_SCHEMA_V1,
+                "status": "ok",
+                "artifact": {
+                    "fn_name": "other_kernel",
+                    "ssa_blake3": valid_ssa,
+                    "linked_text_len": bin.len(),
+                    "linked_text_blake3": bin_b3,
+                    "raw_linked_text_blake3": bin_b3,
+                    "frame_bytes": 16,
+                    "num_slots": 2,
+                    "static_stack_bound_bytes": 24
+                }
+            }))
+            .expect("json"),
+            bin_bytes: bin,
+        };
+        assert!(matches!(
+            validate_lower_payload(&wrong_fn, "expected_kernel"),
+            Err(NobleGateError::LowerFailed { .. })
+        ));
+
+        // Cross-binding: mismatched lowered ssa_blake3 fails closed with LowerFailed.
+        struct TamperedLowerSsaPort {
+            inner: StubNobleGatePort,
+            omit_guard_functions: bool,
+        }
+        impl NobleGatePort for TamperedLowerSsaPort {
+            fn toolchain_paths(&self) -> &NobleToolchainPaths {
+                self.inner.toolchain_paths()
+            }
+            fn run_check_json(&self, nssa_source: &str) -> Result<Vec<u8>, NobleGateError> {
+                self.inner.run_check_json(nssa_source)
+            }
+            fn run_guard_json(&self, nssa_source: &str) -> Result<Vec<u8>, NobleGateError> {
+                let mut val: serde_json::Value =
+                    serde_json::from_slice(&self.inner.run_guard_json(nssa_source)?)
+                        .expect("parse guard");
+                if self.omit_guard_functions {
+                    val["functions"] = serde_json::json!([]);
+                }
+                Ok(serde_json::to_vec(&val).expect("serialize guard"))
+            }
+            fn run_lower_artifacts(
+                &self,
+                _nssa_source: &str,
+                fn_name: &str,
+                _mode: LowerMode,
+            ) -> Result<LoweredArtifactInput, NobleGateError> {
+                let bin = vec![0x90u8; 64];
+                let bin_b3 = blake3::hash(&bin).to_hex().to_string();
+                let forged_ssa = "ff".repeat(32);
+                Ok(LoweredArtifactInput::StoreWorld {
+                    envelope_json: serde_json::to_vec(&serde_json::json!({
+                        "schema": LOWER_STORE_WORLD_SCHEMA_V1,
+                        "status": "ok",
+                        "artifact": {
+                            "fn_name": fn_name,
+                            "ssa_blake3": forged_ssa,
+                            "linked_text_len": bin.len(),
+                            "linked_text_blake3": bin_b3,
+                            "raw_linked_text_blake3": bin_b3,
+                            "frame_bytes": 64,
+                            "num_slots": 8,
+                            "static_stack_bound_bytes": 72
+                        }
+                    }))
+                    .expect("json"),
+                    bin_bytes: bin,
+                })
+            }
+            fn run_playground_json(
+                &self,
+                nsrc_source: &str,
+                args: &[i64],
+                use_z3: bool,
+            ) -> Result<Vec<u8>, NobleGateError> {
+                self.inner.run_playground_json(nsrc_source, args, use_z3)
+            }
+        }
+
+        let opts = NssaGateOptions {
+            expected_fn: Some(SMOKE_VALID_CT_NSSA_FN),
+            require_ct_policy: true,
+            required_secrets: &["%io"],
+            expected_pre_directives: None,
+            lower_mode: LowerMode::StoreWorld,
+        };
+        let port_vs_guard = TamperedLowerSsaPort {
+            inner: StubNobleGatePort::new(),
+            omit_guard_functions: false,
+        };
+        assert!(matches!(
+            verify_nssa_with_port(&port_vs_guard, SMOKE_VALID_CT_NSSA, &opts),
+            Err(NobleGateError::LowerFailed { .. })
+        ));
+        let port_vs_check = TamperedLowerSsaPort {
+            inner: StubNobleGatePort::new(),
+            omit_guard_functions: true,
+        };
+        assert!(matches!(
+            verify_nssa_with_port(&port_vs_check, SMOKE_VALID_CT_NSSA, &opts),
+            Err(NobleGateError::LowerFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_guard_payload_rejects_overflow_and_missing_invariant_hazards() {
+        let make_guard = |overflow: usize, missing_inv: usize| {
+            serde_json::to_vec(&serde_json::json!({
+                "schema": GUARD_NSSA_SCHEMA_V1,
+                "ok": true,
+                "file": "kernel.nssa",
+                "functions": [{
+                    "name": "k",
+                    "canonical_fn_blake3": "ab".repeat(32),
+                    "has_precondition": true,
+                    "param_count": 2
+                }],
+                "diagnostics": [],
+                "fastvc": {
+                    "ok": true,
+                    "trust_role": "fastvc_static_precheck_only",
+                    "execution_admitted": false,
+                    "spec_verified": false,
+                    "solver_status": "certified_local_verus",
+                    "proved_obligations": 1,
+                    "verus_checked_certs": 1,
+                    "bundle_blake3": null,
+                    "ct_policy_declared": true,
+                    "ct_hazard_count": 0,
+                    "bounds_error_count": 0,
+                    "overflow_hazard_count": overflow,
+                    "missing_invariant_count": missing_inv,
+                    "diagnostics": []
+                }
+            }))
+            .expect("serialize guard")
+        };
+
+        validate_guard_payload(&make_guard(0, 0), CtPolicyRequirement::Required)
+            .expect("zero hazards must pass");
+        assert!(matches!(
+            validate_guard_payload(&make_guard(1, 0), CtPolicyRequirement::Required),
+            Err(NobleGateError::GuardFailed { .. })
+        ));
+        assert!(matches!(
+            validate_guard_payload(&make_guard(0, 2), CtPolicyRequirement::Required),
+            Err(NobleGateError::GuardFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn ct_policy_rejects_duplicate_headers_and_vacuous_empty_secret_list() {
+        let dup_src = "\
+// @contract.ct public(%len) secret(%io)
+// @contract.ct public(%len, %io) secret()
+fn ct_xor_smoke(buf.u8 %io, %len: i64) -> i64 {
+  ret 0
+}
+";
+        assert!(parse_ct_policy_header(dup_src).is_none());
+        assert!(matches!(
+            parse_ct_policy_header_strict(dup_src),
+            Err(NobleGateError::CtPolicyMissing { .. })
+        ));
+
+        let vacuous_src = "\
+// @contract.ct public(%len, %seed) secret()
+fn ct_xor_smoke(buf.u8 %io, %len: i64, %seed: i64) -> i64 {
+  ret 0
+}
+";
+        let vacuous_spec =
+            parse_ct_policy_header(vacuous_src).expect("single header parses syntactically");
+        assert!(vacuous_spec.secret_params.is_empty());
+        assert!(matches!(
+            verify_ct_policy_covers_secrets(Some(&vacuous_spec), &[]),
+            Err(NobleGateError::CtPolicyMissing { .. })
+        ));
+
+        let port = StubNobleGatePort::new();
+        let req_no_named_secrets = NssaGateOptions {
+            expected_fn: Some(SMOKE_VALID_CT_NSSA_FN),
+            require_ct_policy: true,
+            required_secrets: &[],
+            expected_pre_directives: None,
+            lower_mode: LowerMode::StoreWorld,
+        };
+        assert!(matches!(
+            verify_nssa_with_port(&port, dup_src, &req_no_named_secrets),
+            Err(NobleGateError::CtPolicyMissing { .. })
+        ));
+        assert!(matches!(
+            verify_nssa_with_port(&port, vacuous_src, &req_no_named_secrets),
+            Err(NobleGateError::CtPolicyMissing { .. })
+        ));
     }
 }

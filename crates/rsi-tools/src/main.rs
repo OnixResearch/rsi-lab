@@ -1,8 +1,8 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use rsi_tools::{
-    ablation, compiler, counterfactual, custody, gate, gdn, projection, qp, ratchet, round,
-    strategy, trace, vjp, world,
+    ablation, compiler, counterfactual, custody, gate, gdn, parity_cli, projection, qp, ratchet,
+    round, strategy, trace, vjp, world,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -105,6 +105,26 @@ enum Cmd {
     CampaignStats {
         #[command(subcommand)]
         sub: CampaignStatsCmd,
+    },
+    /// Pure-Rust native Noble `.nssa`/`.nsrc` verification gate (`discover`, `smoke`, `verify-nssa`, `verify-nsrc`).
+    NobleGate {
+        #[command(subcommand)]
+        sub: parity_cli::NobleGateCmd,
+    },
+    /// Pure-Rust prompt-only DEV domain specialist router (`fit`, `route`, `verify`).
+    DomainRouter {
+        #[command(subcommand)]
+        sub: parity_cli::DomainRouterCmd,
+    },
+    /// Pure-Rust algebraic LoRA weight surgery (`sinkhorn-merge`).
+    LoraSurgery {
+        #[command(subcommand)]
+        sub: parity_cli::LoraSurgeryCmd,
+    },
+    /// Pure-Rust Parity Arena & shift-left `DEV_HOLD` governance gate (`dev-hold-split`, `dev-hold-eval`, `wave-eval`).
+    ParityGate {
+        #[command(subcommand)]
+        sub: parity_cli::ParityGateCmd,
     },
 }
 
@@ -588,6 +608,10 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&res)?);
             }
         },
+        Cmd::NobleGate { sub } => parity_cli::run_noble_gate_cmd(sub)?,
+        Cmd::DomainRouter { sub } => parity_cli::run_domain_router_cmd(sub)?,
+        Cmd::LoraSurgery { sub } => parity_cli::run_lora_surgery_cmd(sub)?,
+        Cmd::ParityGate { sub } => parity_cli::run_parity_gate_cmd(sub)?,
     }
     Ok(())
 }
