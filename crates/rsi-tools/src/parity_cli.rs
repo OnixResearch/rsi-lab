@@ -20,7 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
 use rsi_governance::parity_arena_gate::{
-    DEFAULT_HOLD_PER_DOMAIN, DEFAULT_MCNEMAR_ALPHA, DEFAULT_MAX_TRUNC_RATE,
+    DEFAULT_HOLD_PER_DOMAIN, DEFAULT_MAX_TRUNC_RATE, DEFAULT_MCNEMAR_ALPHA,
     DEFAULT_MIN_HARD_DOMAIN_PASSES, DEFAULT_MIN_NET_GAIN, DEFAULT_SPLIT_SEED,
     DEFAULT_TARGET_PARITY, DevHoldGateConfig, DevHoldGateReceipt, DevHoldSplitManifest,
     DevTaskRecord, LockboxState, LockboxStore, NeonReceipt, ParityGateError, PoolId,
@@ -28,9 +28,7 @@ use rsi_governance::parity_arena_gate::{
     WaveParityScoreboard, evaluate_dev_hold_gate, evaluate_wave_parity_gate,
     split_dev_pool_stratified,
 };
-use rsi_noble_core::nssa_gate::{
-    LowerMode, NsrcPlaygroundOptions, NssaGateOptions, PreDirective,
-};
+use rsi_noble_core::nssa_gate::{LowerMode, NsrcPlaygroundOptions, NssaGateOptions, PreDirective};
 use serde::{Deserialize, Serialize};
 
 use crate::domain_router::{
@@ -886,13 +884,11 @@ fn run_wave_eval(
     lockbox_state: Option<PathBuf>,
     out: Option<&Path>,
 ) -> Result<WaveParityScoreboard> {
-    let raw = fs::read_to_string(input_path)
-        .with_context(|| format!("read {}", input_path.display()))?;
+    let raw =
+        fs::read_to_string(input_path).with_context(|| format!("read {}", input_path.display()))?;
     let payload: WaveEvalCliInput = serde_json::from_str(&raw)?;
     let file_store = lockbox_state.map(FileLockboxStore::new);
-    let store_ref: Option<&dyn LockboxStore> = file_store
-        .as_ref()
-        .map(|s| s as &dyn LockboxStore);
+    let store_ref: Option<&dyn LockboxStore> = file_store.as_ref().map(|s| s as &dyn LockboxStore);
     let gate_input = WaveParityGateInput {
         pool_id: payload.pool_id,
         pool_sha256: &payload.pool_sha256,
@@ -1080,7 +1076,9 @@ mod tests {
             ));
             rows.push(TrainingRow::new(
                 "oof_36_chat_replay",
-                format!("Explain in two sentences how photosynthesis turns sunlight {i} into glucose."),
+                format!(
+                    "Explain in two sentences how photosynthesis turns sunlight {i} into glucose."
+                ),
             ));
         }
 
@@ -1118,7 +1116,10 @@ mod tests {
 
         let route_out = execute_domain_router_cmd(DomainRouterCmd::Route {
             state: state_path,
-            prompt: Some("```nssa\n/// @kernel\nfn f(buf.u8 %x) -> i64 { %z = i64.add %a, %b ret %z }```".into()),
+            prompt: Some(
+                "```nssa\n/// @kernel\nfn f(buf.u8 %x) -> i64 { %z = i64.add %a, %b ret %z }```"
+                    .into(),
+            ),
             prompt_file: None,
             role: CliRouterRole::Placebo,
         })

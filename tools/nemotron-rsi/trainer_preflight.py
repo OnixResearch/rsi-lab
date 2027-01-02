@@ -524,10 +524,11 @@ class _MiniAutogradBackend:
             def float(self) -> _Tensor:
                 return self.to(np.float32)
 
-            def to(self, target: Any) -> _Tensor:
-                if target == "cpu" or target is None:
+            def to(self, target: Any = None, *, device: Any = None, dtype: Any = None) -> _Tensor:
+                t = dtype if dtype is not None else target
+                if t == "cpu" or t is None:
                     return self
-                dt = np.dtype(target)
+                dt = np.dtype(t)
                 if dt == self.data.dtype:
                     return self
                 req = bool(backend._grad_enabled and self.requires_grad)

@@ -1,8 +1,8 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use rsi_tools::{
-    ablation, compiler, counterfactual, custody, gate, gdn, parity_cli, projection, qp, ratchet,
-    round, strategy, trace, vjp, world,
+    ablation, compiler, counterfactual, custody, gate, gdn, iroh_ca_cli, parity_cli, projection,
+    qp, ratchet, round, strategy, trace, vjp, world,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -125,6 +125,16 @@ enum Cmd {
     ParityGate {
         #[command(subcommand)]
         sub: parity_cli::ParityGateCmd,
+    },
+    /// Pure-Rust tamper-checked content-addressed deterministic eval memo store (`key`, `put`, `get`, `stats`).
+    CaMemo {
+        #[command(subcommand)]
+        sub: iroh_ca_cli::CaMemoCmd,
+    },
+    /// Pure-Rust Bao/Iroh-verified P2P adapter digest & sync bridge (`digest`, `share`, `pull`).
+    CaSync {
+        #[command(subcommand)]
+        sub: iroh_ca_cli::CaSyncCmd,
     },
 }
 
@@ -612,6 +622,18 @@ fn main() -> Result<()> {
         Cmd::DomainRouter { sub } => parity_cli::run_domain_router_cmd(sub)?,
         Cmd::LoraSurgery { sub } => parity_cli::run_lora_surgery_cmd(sub)?,
         Cmd::ParityGate { sub } => parity_cli::run_parity_gate_cmd(sub)?,
+        Cmd::CaMemo { sub } => {
+            let exit_code = iroh_ca_cli::run_ca_memo_cmd(sub)?;
+            if exit_code != iroh_ca_cli::CliExitCode::Ok {
+                std::process::exit(exit_code.as_i32());
+            }
+        }
+        Cmd::CaSync { sub } => {
+            let exit_code = iroh_ca_cli::run_ca_sync_cmd(sub)?;
+            if exit_code != iroh_ca_cli::CliExitCode::Ok {
+                std::process::exit(exit_code.as_i32());
+            }
+        }
     }
     Ok(())
 }

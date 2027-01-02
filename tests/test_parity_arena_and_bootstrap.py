@@ -369,25 +369,11 @@ def test_regime_separation_and_single_load_manifest(tmp_path: Path) -> None:
     nbc.main(["materialize-b0-blend", "--out-dir", str(tmp_path / "b0")])
 
     # 1. Fail-closed: sleep_consolidation MUST reject teacher_calls > 0
-    rc_bad = nbc.main(
-        [
-            "verify-dev-corpus",
-            "--regime",
-            "sleep_consolidation",
-            "--wave",
-            "3",
-            "--dev-pool",
-            str(pools_dir / "DEV_W1.jsonl"),
-            "--exclude-pools-dir",
-            str(pools_dir),
-            "--out-dir",
-            str(tmp_path / "bad_sc"),
-            "--mode",
-            "cpu_smoke",
-            "--teacher-calls",
-            "5",
-        ]
-    )
+    rc_bad = nbc.main([
+        "verify-dev-corpus", "--regime", "sleep_consolidation", "--wave", "3",
+        "--dev-pool", str(pools_dir / "DEV_W1.jsonl"), "--exclude-pools-dir", str(pools_dir),
+        "--out-dir", str(tmp_path / "bad_sc"), "--mode", "cpu_smoke", "--teacher-calls", "5",
+    ])
     assert rc_bad != 0
 
     # 2. Valid Wave 1 teacher_bootstrap_distillation with mixed valid + broken + truncated candidates
@@ -436,29 +422,12 @@ def test_regime_separation_and_single_load_manifest(tmp_path: Path) -> None:
     cand_path.write_text("\n".join(json.dumps(r) for r in cands) + "\n", encoding="utf-8")
 
     out_w1 = tmp_path / "corpus_w1"
-    rc_ok = nbc.main(
-        [
-            "verify-dev-corpus",
-            "--regime",
-            "teacher_bootstrap_distillation",
-            "--wave",
-            "1",
-            "--dev-pool",
-            str(pools_dir / "DEV_W1.jsonl"),
-            "--candidates",
-            str(cand_path),
-            "--exclude-pools-dir",
-            str(pools_dir),
-            "--out-dir",
-            str(out_w1),
-            "--b0-manifest",
-            str(tmp_path / "b0" / "b0_manifest.json"),
-            "--mode",
-            "cpu_smoke",
-            "--teacher-calls",
-            "10",
-        ]
-    )
+    rc_ok = nbc.main([
+        "verify-dev-corpus", "--regime", "teacher_bootstrap_distillation", "--wave", "1",
+        "--dev-pool", str(pools_dir / "DEV_W1.jsonl"), "--candidates", str(cand_path),
+        "--exclude-pools-dir", str(pools_dir), "--out-dir", str(out_w1),
+        "--b0-manifest", str(tmp_path / "b0" / "b0_manifest.json"), "--mode", "cpu_smoke", "--teacher-calls", "10",
+    ])
     assert rc_ok == 0
     receipt = json.loads((out_w1 / "dev_corpus_receipt_w1.json").read_text(encoding="utf-8"))
     assert receipt["n_verified"] == 8
@@ -672,25 +641,11 @@ def test_cb1_cb2_cb9_cw1_cw2_corpus_and_workflow_hardening(tmp_path: Path) -> No
         + "\n",
         encoding="utf-8",
     )
-    rc_cw2 = nbc.main(
-        [
-            "verify-dev-corpus",
-            "--regime",
-            "teacher_bootstrap_distillation",
-            "--wave",
-            "1",
-            "--dev-pool",
-            str(pools_dir / "DEV_W1.jsonl"),
-            "--candidates",
-            str(missing_tok_cands),
-            "--out-dir",
-            str(tmp_path / "cw2_out"),
-            "--mode",
-            "spark_gpu",
-            "--teacher-calls",
-            "1",
-        ]
-    )
+    rc_cw2 = nbc.main([
+        "verify-dev-corpus", "--regime", "teacher_bootstrap_distillation", "--wave", "1",
+        "--dev-pool", str(pools_dir / "DEV_W1.jsonl"), "--candidates", str(missing_tok_cands),
+        "--out-dir", str(tmp_path / "cw2_out"), "--mode", "spark_gpu", "--teacher-calls", "1",
+    ])
     assert rc_cw2 != 0
 
 
@@ -752,31 +707,18 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
     py_task = next(t for t in pag.generate_pool_tasks(pag.PoolId.VAL_W1) if t["domain"] == "multifile_python_bugfix")
     tiny_pool.write_text(json.dumps(py_task) + "\n", encoding="utf-8")
 
-    rc = pag.main(
-        [
-            "eval-vllm-lane",
-            "--pool-file",
-            str(tiny_pool),
-            "--ws",
-            str(tmp_path / "ws"),
-            "--arm",
-            "B1",
-            "--endpoint",
-            "http://127.0.0.1:18101/v1",
-            "--model",
-            "B1",
-            "--mode",
-            "spark_gpu",
-            "--include-retention",
-        ]
-    )
+    rc = pag.main([
+        "eval-vllm-lane", "--pool-file", str(tiny_pool), "--ws", str(tmp_path / "ws"),
+        "--arm", "B1", "--endpoint", "http://127.0.0.1:18101/v1", "--model", "B1",
+        "--mode", "spark_gpu", "--include-retention",
+    ])
     assert rc == 0
     assert ("spark13_vllm", True) in locks_seen
     assert len(prefix_resets) == 2
     assert ret_called_with == [("http://127.0.0.1:18101/v1", "B1")]
 
     vllm_rcpt = json.loads((tmp_path / "ws" / "evals" / "B1_vllm_lane.json").read_text(encoding="utf-8"))
-    assert vllm_rcpt["per_task"][0]["routed_adapter"] == "B1"
+    assert vllm_rcpt["per_task"][py_task["task_id"]]["routed_adapter"] == "B1"
     assert vllm_rcpt["vllm_lock_acquired"] is True
     assert vllm_rcpt["retention_24"]["verifier"] == "held_out_retention.eval_held_out_retention_24"
     assert vllm_rcpt["v58_anchors_16"]["verifier"] == "noble_v3_tasks.verify_noble_solution"
@@ -792,19 +734,10 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
     )
     # 1. Clean live vLLM smoke (0 truncated) -> PASS
     smoke_ok_path = tmp_path / "smoke_ok.json"
-    rc_s1 = pag.main(
-        [
-            "g0-live-smoke",
-            "--mode",
-            "spark_gpu",
-            "--endpoint",
-            "http://127.0.0.1:18101/v1",
-            "--model",
-            "nemotron-3.5-lightning-30b-a3b-bf16",
-            "--out",
-            str(smoke_ok_path),
-        ]
-    )
+    rc_s1 = pag.main([
+        "g0-live-smoke", "--mode", "spark_gpu", "--endpoint", "http://127.0.0.1:18101/v1",
+        "--model", "nemotron-3.5-lightning-30b-a3b-bf16", "--out", str(smoke_ok_path),
+    ])
     assert rc_s1 == 0
     s1 = json.loads(smoke_ok_path.read_text(encoding="utf-8"))
     assert s1["passed"] is True
@@ -817,19 +750,10 @@ def test_cb4_cb5_cb6_cb7_spark_gpu_hardening(tmp_path: Path, monkeypatch: pytest
     # 2. Truncated live vLLM smoke (completion_tokens == max_tokens) -> FAIL CLOSED
     monkeypatch.setattr(pag, "_call_vllm_completion", lambda ep, **kw: ("cut off", 1536, "length"))
     smoke_tr_path = tmp_path / "smoke_tr.json"
-    pag.main(
-        [
-            "g0-live-smoke",
-            "--mode",
-            "spark_gpu",
-            "--endpoint",
-            "http://127.0.0.1:18101/v1",
-            "--model",
-            "nemotron-3.5-lightning-30b-a3b-bf16",
-            "--out",
-            str(smoke_tr_path),
-        ]
-    )
+    pag.main([
+        "g0-live-smoke", "--mode", "spark_gpu", "--endpoint", "http://127.0.0.1:18101/v1",
+        "--model", "nemotron-3.5-lightning-30b-a3b-bf16", "--out", str(smoke_tr_path),
+    ])
     s2 = json.loads(smoke_tr_path.read_text(encoding="utf-8"))
     assert s2["passed"] is False
     assert s2["truncation_rate"] == 1.0
@@ -1239,32 +1163,12 @@ def test_wave1c_routed_corpus_orpo_harvest_guard_and_live_dag_cpu_smoke(tmp_path
     pag.main(["generate-pool", "--pool", "VAL_W2", "--out", str(pools_dir)])
 
     # 1. harvest-b0-dev-negatives MUST fail closed on any non-DEV pool (E_HARVEST_NON_DEV_FORBIDDEN)
-    rc_bad = pag.main(
-        [
-            "harvest-b0-dev-negatives",
-            "--pool-file",
-            str(pools_dir / "VAL_W2.jsonl"),
-            "--out",
-            str(tmp_path / "bad_harvest.jsonl"),
-            "--mode",
-            "cpu_smoke",
-        ]
-    )
+    rc_bad = pag.main(["harvest-b0-dev-negatives", "--pool-file", str(pools_dir / "VAL_W2.jsonl"), "--out", str(tmp_path / "bad_harvest.jsonl"), "--mode", "cpu_smoke"])
     assert rc_bad != 0
 
     # 2. Valid DEV_W1 harvest produces teacher_calls=0 failures and attaches ORPO negatives
     harvest_p = tmp_path / "b0_dev_rollouts.jsonl"
-    rc_ok = pag.main(
-        [
-            "harvest-b0-dev-negatives",
-            "--pool-file",
-            str(pools_dir / "DEV_W1.jsonl"),
-            "--out",
-            str(harvest_p),
-            "--mode",
-            "cpu_smoke",
-        ]
-    )
+    rc_ok = pag.main(["harvest-b0-dev-negatives", "--pool-file", str(pools_dir / "DEV_W1.jsonl"), "--out", str(harvest_p), "--mode", "cpu_smoke"])
     assert rc_ok == 0
     h_rows = [json.loads(l) for l in harvest_p.read_text(encoding="utf-8").splitlines() if l.strip()]
     assert len(h_rows) == 160
@@ -1396,6 +1300,207 @@ def test_river1_cleanroom_adaptations_sinkhorn_engram_and_mamba_outproj_weight()
     trainer_src = (TOOLS_DIR / "routed_skill_trainer.py").read_text(encoding="utf-8")
     assert "def weight(self)" in trainer_src and "def bias(self)" in trainer_src
     assert "last_sixth_lr_scale" in trainer_src
+
+
+# ---------------------------------------------------------------------------
+# 9. Wave 2 Multi-Epoch Curricula, Self-Win Consolidation, _PEFTLoRALinear Cast & Sharding
+# ---------------------------------------------------------------------------
+
+
+def test_wave2_per_bucket_steps_last_sixth_engram_and_self_wins(tmp_path: Path) -> None:
+    pools_dir = tmp_path / "pools"
+    pag.main(["generate-pool", "--pool", "DEV_W2", "--out", str(pools_dir)])
+    pag.main(["generate-pool", "--pool", "VAL_W2", "--out", str(pools_dir)])
+    dev_rows = [json.loads(l) for l in (pools_dir / "DEV_W2.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    val_rows = [json.loads(l) for l in (pools_dir / "VAL_W2.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    # 1. Per-bucket --steps-nssa/triton/pyfix + --last-sixth-lr-scale + --engram-ngrams via build-dev-corpus alias
+    out_w2 = tmp_path / "corpus_w2"
+    rc = nbc.main([
+        "build-dev-corpus", "--regime", "teacher_bootstrap_distillation", "--wave", "2",
+        "--dev-pool", str(pools_dir / "DEV_W2.jsonl"), "--exclude-pools-dir", str(pools_dir),
+        "--out-dir", str(out_w2), "--mode", "cpu_smoke", "--teacher-calls", "6",
+        "--routed-specialists", "--steps-nssa", "46", "--steps-triton", "46", "--steps-pyfix", "14",
+        "--last-sixth-lr-scale", "0.25", "--engram-ngrams",
+    ])
+    assert rc == 0
+    m = json.loads((out_w2 / "trainer_manifest_w2.json").read_text(encoding="utf-8"))
+    r = json.loads((out_w2 / "dev_corpus_receipt_w2.json").read_text(encoding="utf-8"))
+    rs = json.loads((out_w2 / "router_state.json").read_text(encoding="utf-8"))
+    assert [j["max_steps"] for j in m["jobs"]] == [46, 46, 46, 46, 14, 14]
+    for j in m["jobs"]:
+        if j["placebo_shuffled"]:
+            assert "last_sixth_lr_scale" not in j
+        else:
+            assert abs(float(j["last_sixth_lr_scale"]) - 0.25) < 1e-9
+    assert r["include_engram_ngrams"] is True and rs["include_engram_ngrams"] is True
+    assert abs(float(r["last_sixth_lr_scale"]) - 0.25) < 1e-9
+
+    # 2. Pure teacher_calls=0 --self-wins-jsonl promotes regime -> sleep_consolidation & is_rsi_claim_eligible=True
+    sw_rows = []
+    for dom in pag.ArenaDomain:
+        for t in [x for x in dev_rows if x["domain"] == dom.value][:3]:
+            fence = "nssa" if dom is pag.ArenaDomain.LATEST_NOBLE_NSSA_KERNELS else "python"
+            sw_rows.append({
+                "task_id": t["task_id"], "pool_id": "DEV_W2", "passed": True, "teacher_calls": 0,
+                "source": "b1_self_win", "completion": f"```{fence}\n{pag.build_reference_solution(t)}\n```",
+                "completion_tokens": 140, "max_tokens": 2560, "finish_reason": "stop",
+            })
+    sw_path = tmp_path / "self_wins.jsonl"
+    sw_path.write_text("\n".join(json.dumps(x) for x in sw_rows) + "\n", encoding="utf-8")
+    out_sw = tmp_path / "corpus_sw"
+    rc_sw = nbc.main([
+        "verify-dev-corpus", "--regime", "teacher_bootstrap_distillation", "--wave", "2",
+        "--dev-pool", str(pools_dir / "DEV_W2.jsonl"), "--exclude-pools-dir", str(pools_dir),
+        "--self-wins-jsonl", str(sw_path), "--out-dir", str(out_sw),
+        "--mode", "cpu_smoke", "--teacher-calls", "0", "--routed-specialists",
+    ])
+    assert rc_sw == 0
+    r_sw = json.loads((out_sw / "dev_corpus_receipt_w2.json").read_text(encoding="utf-8"))
+    m_sw = json.loads((out_sw / "trainer_manifest_w2.json").read_text(encoding="utf-8"))
+    assert r_sw["regime"] == "sleep_consolidation" and r_sw["is_rsi_claim_eligible"] is True
+    assert r_sw["teacher_calls"] == 0 and r_sw["self_win_fraction"] == 1.0
+    assert m_sw["regime"] == "sleep_consolidation" and m_sw["is_rsi_claim_eligible"] is True
+    assert [j["max_steps"] for j in m_sw["jobs"]] == [16, 16, 12, 12, 14, 14]
+
+    # 3. Fail-closed: VAL overlap or teacher_calls > 0 inside --self-wins-jsonl MUST fail closed
+    bad_val_sw = tmp_path / "bad_val_sw.jsonl"
+    bad_val_sw.write_text(json.dumps({"task_id": val_rows[0]["task_id"], "passed": True, "teacher_calls": 0, "completion": "x"}) + "\n", encoding="utf-8")
+    assert nbc.main(["verify-dev-corpus", "--regime", "sleep_consolidation", "--wave", "2", "--dev-pool", str(pools_dir / "DEV_W2.jsonl"), "--exclude-pools-dir", str(pools_dir), "--self-wins-jsonl", str(bad_val_sw), "--out-dir", str(tmp_path / "bad1"), "--mode", "cpu_smoke"]) != 0
+    bad_tc_sw = tmp_path / "bad_tc_sw.jsonl"
+    bad_tc_sw.write_text(json.dumps(dict(sw_rows[0], teacher_calls=1)) + "\n", encoding="utf-8")
+    assert nbc.main(["verify-dev-corpus", "--regime", "sleep_consolidation", "--wave", "2", "--dev-pool", str(pools_dir / "DEV_W2.jsonl"), "--exclude-pools-dir", str(pools_dir), "--self-wins-jsonl", str(bad_tc_sw), "--out-dir", str(tmp_path / "bad2"), "--mode", "cpu_smoke"]) != 0
+
+
+def test_peft_lora_linear_weight_device_dtype_alignment_and_last_sixth_groups() -> None:
+    import ast
+    import contextlib
+    import math
+    import types
+    import routed_skill_trainer as rst
+
+    # Extract REAL `_PEFTLoRALinear` class AST from routed_skill_trainer.py
+    src = (TOOLS_DIR / "routed_skill_trainer.py").read_text(encoding="utf-8")
+    cls_ast = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ClassDef) and n.name == "_PEFTLoRALinear")
+    mod_ast = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), cls_ast], type_ignores=[])
+    ast.fix_missing_locations(mod_ast)
+
+    # 1. Cross-device & mixed-dtype check (works on CPU-only hosts without torch)
+    to_calls: list[tuple[object, object]] = []
+
+    class _FakeT:
+        def __init__(self, arr: np.ndarray, device: str = "cpu", dtype: str = "float32") -> None:
+            self.arr, self.device, self.dtype = np.asarray(arr, dtype=np.float32), device, dtype
+        @property
+        def shape(self) -> tuple[int, ...]: return self.arr.shape
+        def to(self, target=None, *, device=None, dtype=None) -> "_FakeT":
+            to_calls.append((device, dtype))
+            return _FakeT(self.arr.copy(), device=device or (target if isinstance(target, str) and ":" in target else self.device), dtype=dtype or self.dtype)
+        def copy_(self, o: "_FakeT") -> "_FakeT": self.arr[:] = o.arr; return self
+        def zero_(self) -> "_FakeT": self.arr.fill(0.0); return self
+        def __matmul__(self, o: "_FakeT") -> "_FakeT": return _FakeT(self.arr @ o.arr, device=self.device, dtype=self.dtype)
+        def __mul__(self, s: float) -> "_FakeT": return _FakeT(self.arr * float(s), device=self.device, dtype=self.dtype)
+        def __add__(self, o: "_FakeT") -> "_FakeT":
+            assert self.device == o.device and self.dtype == o.dtype, f"Mismatch: {(self.device, self.dtype)} vs {(o.device, o.dtype)}"
+            return _FakeT(self.arr + o.arr, device=self.device, dtype=self.dtype)
+
+    class _FakeGen:
+        def manual_seed(self, s: int) -> "_FakeGen": return self
+    fake_torch = types.SimpleNamespace(
+        float32="float32", bfloat16="bfloat16", Generator=lambda device="cpu": _FakeGen(),
+        empty=lambda shape, device="cpu", dtype="float32": _FakeT(np.zeros(shape, np.float32), device, dtype),
+        zeros=lambda shape, device="cpu", dtype="float32": _FakeT(np.zeros(shape, np.float32), device, dtype),
+        no_grad=contextlib.nullcontext,
+    )
+    fake_nn = types.SimpleNamespace(Module=object, Parameter=lambda t: t, init=types.SimpleNamespace(kaiming_uniform_=lambda t, **kw: t))
+    ns: dict[str, object] = {"Any": object, "math": math, "torch": fake_torch, "nn": fake_nn, "F": types.SimpleNamespace()}
+    exec(compile(mod_ast, "<_PEFTLoRALinear>", "exec"), ns)
+    PeftCls = ns["_PEFTLoRALinear"]
+
+    base = types.SimpleNamespace(weight=_FakeT(np.ones((4, 3), np.float32), device="cuda:1", dtype="bfloat16"))
+    wr = PeftCls(base, r=2, alpha_scale=2.0)
+    wr.lora_a = _FakeT(np.full((2, 3), 0.5, np.float32), device="cpu", dtype="float32")
+    wr.lora_b = _FakeT(np.full((4, 2), 0.25, np.float32), device="cpu", dtype="float32")
+    eff_w = wr.weight
+    assert eff_w.device == "cuda:1" and eff_w.dtype == "bfloat16"
+    assert ("cuda:1", "bfloat16") in to_calls
+    assert float(np.max(np.abs(eff_w.arr - 1.5))) < 1e-6
+    wr.lora_enabled = False
+    assert wr.weight is base.weight
+
+    # 2. Real PyTorch CPU float32/bfloat16 + autograd test when torch is installed
+    try:
+        import torch  # type: ignore[import-not-found]
+        import torch.nn as nn  # type: ignore[import-not-found]
+        import torch.nn.functional as F  # type: ignore[import-not-found]
+    except ImportError:
+        torch = None  # type: ignore[assignment]
+    if torch is not None:
+        ns_t: dict[str, object] = {"Any": object, "math": math, "torch": torch, "nn": nn, "F": F}
+        exec(compile(mod_ast, "<_PEFTLoRALinear_torch>", "exec"), ns_t)
+        lin = nn.Linear(4, 6, bias=False).to(dtype=torch.bfloat16)
+        wr_t = ns_t["_PEFTLoRALinear"](lin, r=2, alpha_scale=2.0)
+        with torch.no_grad():
+            wr_t.lora_b.fill_(0.25)
+        w_eff = wr_t.weight
+        assert w_eff.dtype == torch.bfloat16 and w_eff.device == lin.weight.device
+        w_eff.float().sum().backward()
+        assert wr_t.lora_a.grad is not None and wr_t.lora_b.grad is not None
+
+    # 3. build_last_sixth_param_groups routes layers >= 43 to scaled group
+    wmap = {
+        "backbone.layers.20.mixer.out_proj": types.SimpleNamespace(lora_a="a20", lora_b="b20"),
+        "backbone.layers.45.mixer.shared_experts.up_proj": types.SimpleNamespace(lora_a="a45", lora_b="b45"),
+    }
+    _, g_scaled = rst.build_last_sixth_param_groups(wmap, model_arch=rst.MODEL_ARCH_NEMOTRON_FULL, job_lr=2e-4, last_sixth_lr_scale=0.25)
+    assert len(g_scaled) == 2 and g_scaled[0]["lr"] == 2e-4 and abs(g_scaled[1]["lr"] - 5e-5) < 1e-12
+    _, g_unit = rst.build_last_sixth_param_groups(wmap, model_arch=rst.MODEL_ARCH_NEMOTRON_FULL, job_lr=2e-4, last_sixth_lr_scale=1.0)
+    assert len(g_unit) == 1 and len(g_unit[0]["params"]) == 4
+    with pytest.raises(rst.RoutedSkillTrainError) as ei_l6:
+        rst.build_last_sixth_param_groups(wmap, model_arch=rst.MODEL_ARCH_NEMOTRON_FULL, job_lr=2e-4, last_sixth_lr_scale=0.0)
+    assert ei_l6.value.code == "E_LAST_SIXTH_LR_BOUNDS"
+
+
+def test_manifest_job_sharding_disjoint_exhaustive_and_receipt_merge(tmp_path: Path) -> None:
+    import routed_skill_trainer as rst
+
+    jobs = [{"adapter_name": nm} for nm in ("B1_nssa", "placebo_B1_nssa", "B1_triton", "placebo_B1_triton", "B1_pyfix_sys", "placebo_B1_pyfix_sys")]
+    for sc in (1, 2, 3, 4):
+        seen: list[str] = []
+        for si in range(sc):
+            part = rst.select_manifest_job_shard(jobs, shard_index=si, shard_count=sc)
+            seen.extend(j["adapter_name"] for _, j in part)
+        assert len(seen) == len(jobs) and set(seen) == {j["adapter_name"] for j in jobs}
+
+    s0 = [j["adapter_name"] for _, j in rst.select_manifest_job_shard(jobs, shard_index=0, shard_count=2)]
+    s1 = [j["adapter_name"] for _, j in rst.select_manifest_job_shard(jobs, shard_index=1, shard_count=2)]
+    assert s0 == ["B1_nssa", "B1_triton", "B1_pyfix_sys"]
+    assert s1 == ["placebo_B1_nssa", "placebo_B1_triton", "placebo_B1_pyfix_sys"]
+
+    with pytest.raises(rst.RoutedSkillTrainError) as ei_bad:
+        rst.select_manifest_job_shard(jobs, shard_index=2, shard_count=2)
+    assert ei_bad.value.code == "E_INVALID_SHARD_ARGS"
+
+    out_rcpt = tmp_path / "trainer_receipt_w2.json"
+    for si, names in ((0, s0), (1, s1)):
+        sh_p = rst.shard_receipt_path(out_rcpt, si, 2)
+        sh_p.write_text(json.dumps({
+            "schema": "nemotron_routed_skill.train_receipt.v1", "model_arch": rst.MODEL_ARCH_NEMOTRON_FULL,
+            "lora_rank": 32, "lora_alpha": 64.0, "shard_index": si, "shard_count": 2,
+            "load_secs": 20.0 + si, "total_train_steps": 30 + si, "total_train_secs": 100.0,
+            "total_elapsed_secs": 125.0 + si, "enable_logit_margin_probe": False, "strict_weak_kill": False,
+            "jobs": [{"adapter_name": nm, "manifest_job_index": [x["adapter_name"] for x in jobs].index(nm), "skipped": False} for nm in names],
+        }), encoding="utf-8")
+    assert rst.main(["--merge-shard-receipts", str(out_rcpt), "--shard-count", "2"]) == 0
+    merged = json.loads(out_rcpt.read_text(encoding="utf-8"))
+    assert merged["merged_shards"] is True and merged["total_train_steps"] == 61 and merged["total_elapsed_secs"] == 126.0
+    assert [j["adapter_name"] for j in merged["jobs"]] == [j["adapter_name"] for j in jobs]
+
+    # Missing shard fails closed
+    rst.shard_receipt_path(out_rcpt, 1, 2).unlink()
+    with pytest.raises(rst.RoutedSkillTrainError) as ei_inc:
+        rst.main(["--merge-shard-receipts", str(out_rcpt), "--shard-count", "2"])
+    assert ei_inc.value.code == "E_MERGE_INCOMPLETE_SHARDS"
 
 
 

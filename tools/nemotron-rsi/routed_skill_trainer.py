@@ -57,30 +57,14 @@ FULL_NEMOTRON_SHARED_MOE_LAYERS: frozenset[int] = frozenset(
 FULL_NEMOTRON_MAMBA_LAYERS: frozenset[int] = frozenset(
     {0, 2, 4, 7, 9, 11, 14, 16, 18, 21, 23, 25, 28, 30, 32, 35, 37, 39, 41, 44, 46, 48, 50}
 )
-FULL_NEMOTRON_TARGET_MODULES: tuple[str, ...] = (
-    "q_proj",
-    "k_proj",
-    "v_proj",
-    "o_proj",
-    "up_proj",
-    "down_proj",
-    "out_proj",
-)
+FULL_NEMOTRON_TARGET_MODULES: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj", "up_proj", "down_proj", "out_proj")
 
 # Qwen4-35B-A3B-FP8 upper native-BF16 LoRA targets (68 modules, 3.69M trainable params at r=16):
 #   - Full-attention QSA layers [23, 27, 31, 35, 39]: self_attn.{q,k,v,o}_proj (20 modules)
 #   - Upper shared experts [24..39]: mlp.shared_expert.{gate,up,down}_proj (48 modules)
 QWEN4_LOCKED_ATTN_LAYERS: frozenset[int] = frozenset({23, 27, 31, 35, 39})
 QWEN4_LOCKED_SHARED_MOE_LAYERS: frozenset[int] = frozenset(range(24, 40))
-QWEN4_LOCKED_TARGET_MODULES: tuple[str, ...] = (
-    "q_proj",
-    "k_proj",
-    "v_proj",
-    "o_proj",
-    "gate_proj",
-    "up_proj",
-    "down_proj",
-)
+QWEN4_LOCKED_TARGET_MODULES: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
 QWEN4_SHARED_ONLY_TARGET_MODULES: tuple[str, ...] = ("gate_proj", "up_proj", "down_proj")
 
 _RE_ATTN_UPPER = re.compile(r"^(?:backbone|model)\.layers\.(\d+)\.mixer\.(q_proj|k_proj|v_proj|o_proj)\.weight$")
@@ -354,15 +338,9 @@ def write_peft_adapter_dir(
 MAX_REF_CACHE_ENTRIES = 512
 
 TRAINER_CAPABILITIES: tuple[str, ...] = (
-    "orpo_2pass",
-    "orpo_exact_2pass_fast",
-    "orpo_diff_masked",
-    "svd_init_adapter_blend",
-    "logit_margin_probe_in_vram",
-    "weight_surgery_margin_sweep",
-    "batched_logit_margin_probe",
-    "antipattern_early_prune_surgery",
-    "weight_surgery_extrapolation_125",
+    "orpo_2pass", "orpo_exact_2pass_fast", "orpo_diff_masked", "svd_init_adapter_blend",
+    "logit_margin_probe_in_vram", "weight_surgery_margin_sweep", "batched_logit_margin_probe",
+    "antipattern_early_prune_surgery", "weight_surgery_extrapolation_125", "manifest_job_sharding",
 )
 
 CANONICAL_NOBLE_ANTIPATTERN_PROBES: tuple[tuple[str, str, str, str], ...] = (
@@ -604,25 +582,11 @@ def build_weight_surgery_candidates(
 
     n_mods = len(trained_pairs)
     if metrics_out is not None:
-        metrics_out["raw_trained"] = {
-            "orth_fraction": 1.0,
-            "rank_energy_retained": 1.0,
-            "dw_cosine": 1.0,
-            "modules_count": n_mods,
-        }
-        metrics_out["scale_0.75"] = {
-            "orth_fraction": 1.0,
-            "rank_energy_retained": 1.0,
-            "dw_cosine": 1.0,
-            "modules_count": n_mods,
-        }
+        unit_m = {"orth_fraction": 1.0, "rank_energy_retained": 1.0, "dw_cosine": 1.0, "modules_count": n_mods}
+        metrics_out["raw_trained"] = dict(unit_m)
+        metrics_out["scale_0.75"] = dict(unit_m)
         if include_extrapolation:
-            metrics_out["scale_1.25"] = {
-                "orth_fraction": 1.0,
-                "rank_energy_retained": 1.0,
-                "dw_cosine": 1.0,
-                "modules_count": n_mods,
-            }
+            metrics_out["scale_1.25"] = dict(unit_m)
         if has_nonzero_init:
             metrics_out["ortho_stack_b1.0"] = {
                 "orth_fraction": round(sum(ortho_fracs) / max(1, len(ortho_fracs)), 6),
@@ -945,6 +909,106 @@ def compute_surprise_token_weights(
     return [w / mean_w for w in raw]
 
 
+def build_last_sixth_param_groups(
+    wrappers: Mapping[str, Any],
+    *,
+    model_arch: str,
+    job_lr: float,
+    last_sixth_lr_scale: float = 1.0,
+) -> tuple[list[Any], list[dict[str, Any]]]:
+    """Partition LoRA params into standard vs River-1 last-sixth-layer LR groups."""
+    scale = float(last_sixth_lr_scale)
+    if scale <= 0.0 or scale > 1.0:
+        raise RoutedSkillTrainError("E_LAST_SIXTH_LR_BOUNDS", f"last_sixth_lr_scale must be in (0, 1], got {scale}")
+    cutoff = 43 if model_arch in (MODEL_ARCH_NEMOTRON, MODEL_ARCH_NEMOTRON_FULL) else 34
+    early, late = [], []
+    for mod_name, wr in wrappers.items():
+        m_idx = re.search(r"\.layers\.(\d+)\.", mod_name)
+        if scale < 1.0 and m_idx is not None and int(m_idx.group(1)) >= cutoff:
+            late.extend([wr.lora_a, wr.lora_b])
+        else:
+            early.extend([wr.lora_a, wr.lora_b])
+    groups: list[dict[str, Any]] = []
+    if early:
+        groups.append({"params": early, "lr": job_lr, "lr_scale": 1.0})
+    if late:
+        groups.append({"params": late, "lr": job_lr * scale, "lr_scale": scale})
+    return early + late, groups
+
+
+def select_manifest_job_shard(
+    jobs: Sequence[Mapping[str, Any]],
+    *,
+    shard_index: int = 0,
+    shard_count: int = 1,
+) -> list[tuple[int, dict[str, Any]]]:
+    """Partition manifest jobs deterministically into disjoint exhaustive shards (`idx % shard_count == shard_index`)."""
+    sc, si = int(shard_count), int(shard_index)
+    if sc < 1 or si < 0 or si >= sc:
+        raise RoutedSkillTrainError("E_INVALID_SHARD_ARGS", f"Invalid shard_index={si}, shard_count={sc}")
+    return [(idx, dict(j)) for idx, j in enumerate(jobs) if idx % sc == si]
+
+
+def shard_receipt_path(out_receipt: Path, shard_index: int, shard_count: int) -> Path:
+    if int(shard_count) <= 1:
+        return out_receipt
+    return out_receipt.with_name(f"{out_receipt.stem}.shard{int(shard_index)}of{int(shard_count)}{out_receipt.suffix}")
+
+
+def merge_sharded_receipts(
+    shard_receipts: Sequence[Mapping[str, Any]],
+    *,
+    out_receipt: Path | None = None,
+) -> dict[str, Any]:
+    """Merge disjoint sharded trainer receipts into one canonical receipt in original manifest job order."""
+    if not shard_receipts:
+        raise RoutedSkillTrainError("E_MERGE_EMPTY_SHARDS", "No shard receipts supplied to merge")
+    first = dict(shard_receipts[0])
+    sc = int(first.get("shard_count", len(shard_receipts)))
+    seen_shards: set[int] = set()
+    seen_adapters: set[str] = set()
+    merged_jobs: list[dict[str, Any]] = []
+    for r in shard_receipts:
+        si = int(r.get("shard_index", -1))
+        if (
+            int(r.get("shard_count", -1)) != sc
+            or str(r.get("model_arch")) != str(first.get("model_arch"))
+            or int(r.get("lora_rank", 0)) != int(first.get("lora_rank", 0))
+        ):
+            raise RoutedSkillTrainError("E_MERGE_SHARD_MISMATCH", f"Incompatible shard receipt shard_index={si}")
+        if si in seen_shards or si < 0 or si >= sc:
+            raise RoutedSkillTrainError("E_MERGE_INCOMPLETE_SHARDS", f"Invalid or duplicate shard_index={si} for shard_count={sc}")
+        seen_shards.add(si)
+        for jr in r.get("jobs") or []:
+            an = str(jr.get("adapter_name", ""))
+            if an in seen_adapters:
+                raise RoutedSkillTrainError("E_MERGE_DUPLICATE_ADAPTER", f"Duplicate adapter_name={an!r} across shards")
+            seen_adapters.add(an)
+            merged_jobs.append(dict(jr))
+    if len(seen_shards) != sc:
+        raise RoutedSkillTrainError("E_MERGE_INCOMPLETE_SHARDS", f"Got shards {sorted(seen_shards)}, expected 0..{sc - 1}")
+    merged_jobs.sort(key=lambda j: int(j.get("manifest_job_index", 0)))
+    tot_steps = sum(int(r.get("total_train_steps", 0)) for r in shard_receipts)
+    tot_train_secs = round(sum(float(r.get("total_train_secs", 0.0)) for r in shard_receipts), 2)
+    merged = {
+        **first,
+        "shard_index": 0, "shard_count": sc, "merged_shards": True,
+        "load_secs": round(max(float(r.get("load_secs", 0.0)) for r in shard_receipts), 2),
+        "total_train_steps": tot_steps, "total_train_secs": tot_train_secs,
+        "mean_secs_per_step": round(tot_train_secs / max(1, tot_steps), 3),
+        "total_elapsed_secs": round(max(float(r.get("total_elapsed_secs", 0.0)) for r in shard_receipts), 2),
+        "pre_eval_gate_verdict": compute_pre_eval_gate_verdict(
+            merged_jobs,
+            enable_logit_margin_probe=bool(first.get("enable_logit_margin_probe", False)),
+            strict_weak_kill=bool(first.get("strict_weak_kill", False)),
+        ),
+        "jobs": merged_jobs,
+    }
+    if out_receipt is not None:
+        _atomic_write_json(out_receipt, merged)
+    return merged
+
+
 class _ResidentTrainerSession:
     """Loaded 30B base model + surgical LoRA wrappers reusable across one-shot and `--daemon-dir` manifests."""
 
@@ -1055,7 +1119,7 @@ class _ResidentTrainerSession:
                 if not self.lora_enabled:
                     return self.base.weight
                 delta = (self.lora_b @ self.lora_a) * self.alpha_scale
-                return self.base.weight + delta.to(self.base.weight.dtype)
+                return self.base.weight + delta.to(device=self.base.weight.device, dtype=self.base.weight.dtype)
 
             @property
             def bias(self) -> Any:
@@ -1378,7 +1442,14 @@ class _ResidentTrainerSession:
                 sd[f"base_model.model.{mod_name}.lora_B.weight"] = wr.lora_b.detach().to(torch.bfloat16).cpu().contiguous()
         return sd, math.sqrt(frob_sq)
 
-    def run_manifest(self, manifest: Mapping[str, Any], *, include_load_secs: bool = False) -> dict[str, Any]:
+    def run_manifest(
+        self,
+        manifest: Mapping[str, Any],
+        *,
+        include_load_secs: bool = False,
+        shard_index: int = 0,
+        shard_count: int = 1,
+    ) -> dict[str, Any]:
         torch = self._torch
         model_arch = str(manifest.get("model_arch", MODEL_ARCH_NEMOTRON))
         base_model_dir = Path(manifest["base_model_dir"])
@@ -1441,12 +1512,31 @@ class _ResidentTrainerSession:
         probe_max_antipattern_logp_shift = float(manifest.get("probe_max_antipattern_logp_shift", 0.15))
         probe_max_pairs = max(1, min(8, int(manifest.get("probe_max_pairs", 6))))
         probe_batch_size = max(1, int(manifest.get("probe_batch_size", 1)))
-        jobs: list[dict[str, Any]] = list(manifest["jobs"])
+        eff_sc = int(shard_count) if int(shard_count) > 1 else int(manifest.get("shard_count", 1))
+        eff_si = int(shard_index) if int(shard_count) > 1 else int(manifest.get("shard_index", shard_index))
+        sharded_jobs = select_manifest_job_shard(list(manifest["jobs"]), shard_index=eff_si, shard_count=eff_sc)
 
         t_run = time.perf_counter()
         job_receipts: list[dict[str, Any]] = []
         total_train_steps = 0
         total_train_secs = 0.0
+
+        def _score_rej_orpo(lp_rej: Any, full_ids_cpu: Any, p_len: int, rej_ids_cpu: Any, rej_p_len: int, c_text: str, orpo_rej_text: str) -> Any:
+            score = lp_rej.mean()
+            if orpo_diff_mask and diff_mask_fn is not None:
+                rdk = ("rej_mask", c_text, orpo_rej_text)
+                if rdk not in diff_weight_cache:
+                    rmask = diff_mask_fn(
+                        full_ids_cpu[0, p_len:].tolist(), rej_ids_cpu[0, rej_p_len:].tolist(),
+                        diff_weight=max(2.0, repair_diff_weight), context_weight=repair_context_weight,
+                        boilerplate_weight=repair_boilerplate_weight, context_radius=2, normalize_mean=True,
+                    )
+                    diff_weight_cache[rdk] = torch.tensor(rmask.weights, dtype=torch.float32)
+                rw_cpu = diff_weight_cache[rdk]
+                if rw_cpu.numel() == lp_rej.numel():
+                    rw = rw_cpu.to(device=lp_rej.device, dtype=lp_rej.dtype).view_as(lp_rej)
+                    score = ((rw / rw.mean().clamp_min(1e-6)) * lp_rej).mean()
+            return score
 
         def _get_cached_ref(
             p_text: str,
@@ -1495,11 +1585,11 @@ class _ResidentTrainerSession:
             self.ref_cache[key] = (full_ids_cpu, p_len, lp_ref)
             return self.ref_cache[key]
 
-        for j_idx, job in enumerate(jobs):
+        for orig_idx, job in sharded_jobs:
             job_name = str(job["adapter_name"])
             out_dir = Path(job["out_adapter_dir"])
             init_dir_raw = job.get("init_adapter_dir")
-            seed = int(job.get("seed", 20261206 + j_idx * 97))
+            seed = int(job.get("seed", 20261206 + orig_idx * 97))
             placebo_shuf = bool(job.get("placebo_shuffled", False))
             pos_path = Path(job["sft_jsonl"])
             rep_path = Path(job["replay_jsonl"])
@@ -1519,7 +1609,7 @@ class _ResidentTrainerSession:
                 has_replay=False if cap_by_pos_only else (len(rep_rows) > 0),
             )
             if not pos_rows or eff_steps <= 0:
-                job_receipts.append({"adapter_name": job_name, "skipped": True, "reason": "no_positive_samples"})
+                job_receipts.append({"adapter_name": job_name, "manifest_job_index": orig_idx, "skipped": True, "reason": "no_positive_samples"})
                 continue
 
             init_blend = job.get("init_adapter_blend")
@@ -1586,25 +1676,13 @@ class _ResidentTrainerSession:
                     flush=True,
                 )
 
-            last_sixth_lr_scale = float(job.get("last_sixth_lr_scale", manifest.get("last_sixth_lr_scale", 1.0)))
-            if last_sixth_lr_scale <= 0.0 or last_sixth_lr_scale > 1.0:
-                raise RoutedSkillTrainError(
-                    "E_LAST_SIXTH_LR_BOUNDS",
-                    f"last_sixth_lr_scale must be in (0, 1], got {last_sixth_lr_scale}",
-                )
-            late_layer_cutoff = 43 if model_arch in (MODEL_ARCH_NEMOTRON, MODEL_ARCH_NEMOTRON_FULL) else 34
-            early_params: list[Any] = []
-            late_params: list[Any] = []
-            for mod_name, wr in self.wrappers.items():
-                m_idx = re.search(r"\.layers\.(\d+)\.", mod_name)
-                if last_sixth_lr_scale < 1.0 and m_idx is not None and int(m_idx.group(1)) >= late_layer_cutoff:
-                    late_params.extend([wr.lora_a, wr.lora_b])
-                else:
-                    early_params.extend([wr.lora_a, wr.lora_b])
-            lora_params = early_params + late_params
-            param_groups: list[dict[str, Any]] = [{"params": early_params, "lr": job_lr, "lr_scale": 1.0}]
-            if late_params:
-                param_groups.append({"params": late_params, "lr": job_lr * last_sixth_lr_scale, "lr_scale": last_sixth_lr_scale})
+            raw_l6 = job.get("last_sixth_lr_scale")
+            if raw_l6 is None:
+                raw_l6 = manifest.get("last_sixth_lr_scale", 1.0)
+            last_sixth_lr_scale = float(1.0 if raw_l6 is None else raw_l6)
+            lora_params, param_groups = build_last_sixth_param_groups(
+                self.wrappers, model_arch=model_arch, job_lr=job_lr, last_sixth_lr_scale=last_sixth_lr_scale,
+            )
             opt = torch.optim.AdamW(param_groups, lr=job_lr, weight_decay=0.0)
             self.model.train()
             t_j = time.perf_counter()
@@ -1681,36 +1759,9 @@ class _ResidentTrainerSession:
                                 rej_ids_dev = rej_ids_cpu_cached.to(self.model.device)
                                 lp_rej = self._seq_logprobs(rej_ids_dev, rej_p_len_cached)
                                 if lp_rej.numel() > 0:
-                                    rej_score = lp_rej.mean()
-                                    if orpo_diff_mask and diff_mask_fn is not None:
-                                        rdk = ("rej_mask", c_text, orpo_rej_text)
-                                        if rdk not in diff_weight_cache:
-                                            comp_ids_m = full_ids_cpu[0, p_len:].tolist()
-                                            rej_ids_m = rej_ids_cpu_cached[0, rej_p_len_cached:].tolist()
-                                            # Swap order so changed/buggy tokens inside `rejected` get upweighted!
-                                            rmask = diff_mask_fn(
-                                                comp_ids_m,
-                                                rej_ids_m,
-                                                diff_weight=max(2.0, repair_diff_weight),
-                                                context_weight=repair_context_weight,
-                                                boilerplate_weight=repair_boilerplate_weight,
-                                                context_radius=2,
-                                                normalize_mean=True,
-                                            )
-                                            diff_weight_cache[rdk] = torch.tensor(rmask.weights, dtype=torch.float32)
-                                        rw_cpu = diff_weight_cache[rdk]
-                                        if rw_cpu.numel() == lp_rej.numel():
-                                            rw = rw_cpu.to(device=lp_rej.device, dtype=lp_rej.dtype).view_as(lp_rej)
-                                            rw = rw / rw.mean().clamp_min(1e-6)
-                                            rej_score = (rw * lp_rej).mean()
+                                    rej_score = _score_rej_orpo(lp_rej, full_ids_cpu, p_len, rej_ids_cpu_cached, rej_p_len_cached, c_text, orpo_rej_text)
                                     rej_orpo_val = float(rej_score.detach().item())
-                                    rej_orpo_grads = torch.autograd.grad(
-                                        rej_score,
-                                        lora_params,
-                                        retain_graph=False,
-                                        create_graph=False,
-                                        allow_unused=True,
-                                    )
+                                    rej_orpo_grads = torch.autograd.grad(rej_score, lora_params, retain_graph=False, create_graph=False, allow_unused=True)
                                     del rej_score
                                 del lp_rej, rej_ids_dev
 
@@ -1783,27 +1834,7 @@ class _ResidentTrainerSession:
                         with torch.no_grad():
                             lp_rej_ng = self._seq_logprobs(rej_ids_cpu_cached.to(self.model.device), rej_p_len_cached)
                         if lp_rej_ng.numel() > 0:
-                            rej_ng_score = lp_rej_ng.mean()
-                            if orpo_diff_mask and diff_mask_fn is not None:
-                                rdk = ("rej_mask", c_text, orpo_rej_text)
-                                if rdk not in diff_weight_cache:
-                                    comp_ids_m = full_ids_cpu[0, p_len:].tolist()
-                                    rej_ids_m = rej_ids_cpu_cached[0, rej_p_len_cached:].tolist()
-                                    rmask = diff_mask_fn(
-                                        comp_ids_m,
-                                        rej_ids_m,
-                                        diff_weight=repair_diff_weight if repair_diff_weight > 1.0 else 2.0,
-                                        context_weight=repair_context_weight,
-                                        boilerplate_weight=repair_boilerplate_weight,
-                                        context_radius=2,
-                                        normalize_mean=True,
-                                    )
-                                    diff_weight_cache[rdk] = torch.tensor(rmask.weights, dtype=torch.float32)
-                                rw_cpu = diff_weight_cache[rdk]
-                                if rw_cpu.numel() == lp_rej_ng.numel():
-                                    rw = rw_cpu.to(device=lp_rej_ng.device, dtype=lp_rej_ng.dtype).view_as(lp_rej_ng)
-                                    rw = rw / rw.mean().clamp_min(1e-6)
-                                    rej_ng_score = (rw * lp_rej_ng).mean()
+                            rej_ng_score = _score_rej_orpo(lp_rej_ng, full_ids_cpu, p_len, rej_ids_cpu_cached, rej_p_len_cached, c_text, orpo_rej_text)
                             margin_val = float(orpo_beta * (orpo_cur_score.detach().item() - rej_ng_score.item()))
                             sig_neg = 1.0 / (1.0 + math.exp(max(-40.0, min(40.0, margin_val))))
                             orpo_val = math.log1p(math.exp(-margin_val)) if margin_val >= 0.0 else (-margin_val + math.log1p(math.exp(margin_val)))
@@ -1841,13 +1872,7 @@ class _ResidentTrainerSession:
                         rej_ids_dev = rej_ids_cpu.to(self.model.device)
                         lp_rej_g = self._seq_logprobs(rej_ids_dev, rej_p_len_orpo)
                         if lp_rej_g.numel() > 0:
-                            rej_g_score = lp_rej_g.mean()
-                            if orpo_diff_mask and ("rej_mask", c_text, orpo_rej_text) in diff_weight_cache:
-                                rw_cpu = diff_weight_cache[("rej_mask", c_text, orpo_rej_text)]
-                                if rw_cpu.numel() == lp_rej_g.numel():
-                                    rw = rw_cpu.to(device=lp_rej_g.device, dtype=lp_rej_g.dtype).view_as(lp_rej_g)
-                                    rw = rw / rw.mean().clamp_min(1e-6)
-                                    rej_g_score = (rw * lp_rej_g).mean()
+                            rej_g_score = _score_rej_orpo(lp_rej_g, full_ids_cpu, p_len, rej_ids_cpu, rej_p_len_orpo, c_text, orpo_rej_text)
                             loss_p2 = (coeff * rej_g_score) / float(len(mb))
                             loss_p2.backward()
                             del loss_p2, rej_g_score
@@ -1887,32 +1912,15 @@ class _ResidentTrainerSession:
                 tok_map: dict[tuple[str, str], tuple[Any, int]] = {}
                 valid_pairs = []
                 for pr in raw_probe_pairs:
-                    g_key = (pr.prompt, pr.good_completion)
-                    b_key = (pr.prompt, pr.bad_completion)
-                    if g_key not in tok_map:
-                        g_ids, g_plen = tokenize_training_pair(
-                            self.tokenizer,
-                            pr.prompt,
-                            pr.good_completion,
-                            max_seq_len=max_seq_len,
-                            model_arch=model_arch,
-                            system_prompt=system_prompt,
-                            use_chat_template=use_chat_template,
-                        )
-                        if g_ids.shape[1] < max_seq_len and g_ids.shape[1] > g_plen:
-                            tok_map[g_key] = (g_ids, g_plen)
-                    if b_key not in tok_map:
-                        b_ids, b_plen = tokenize_training_pair(
-                            self.tokenizer,
-                            pr.prompt,
-                            pr.bad_completion,
-                            max_seq_len=max_seq_len,
-                            model_arch=model_arch,
-                            system_prompt=system_prompt,
-                            use_chat_template=use_chat_template,
-                        )
-                        if b_ids.shape[1] < max_seq_len and b_ids.shape[1] > b_plen:
-                            tok_map[b_key] = (b_ids, b_plen)
+                    g_key, b_key = (pr.prompt, pr.good_completion), (pr.prompt, pr.bad_completion)
+                    for key in (g_key, b_key):
+                        if key not in tok_map:
+                            k_ids, k_plen = tokenize_training_pair(
+                                self.tokenizer, key[0], key[1], max_seq_len=max_seq_len,
+                                model_arch=model_arch, system_prompt=system_prompt, use_chat_template=use_chat_template,
+                            )
+                            if k_ids.shape[1] < max_seq_len and k_ids.shape[1] > k_plen:
+                                tok_map[key] = (k_ids, k_plen)
                     if g_key in tok_map and b_key in tok_map:
                         valid_pairs.append(pr)
 
@@ -2113,75 +2121,56 @@ class _ResidentTrainerSession:
             job_receipts.append(
                 export_info
                 | {
-                    "adapter_name": job_name,
-                    "skipped": False,
+                    "adapter_name": job_name, "manifest_job_index": orig_idx, "skipped": False,
                     "init_from": f"blend:{blend_digest}" if blend_digest else (str(init_dir_raw) if init_dir_raw else "G0_raw"),
                     "init_adapter_blend": init_blend if blend_digest else None,
                     "kl_anchor": ("blended_init_adapter" if blend_digest else "init_adapter") if use_init_kl_anchor else "G0_raw",
-                    "n_pos": len(pos_rows),
-                    "n_replay": len(rep_rows),
-                    "n_unique": len(unique_ids),
-                    "requested_steps": req_steps,
-                    "executed_steps": len(losses),
+                    "n_pos": len(pos_rows), "n_replay": len(rep_rows), "n_unique": len(unique_ids),
+                    "requested_steps": req_steps, "executed_steps": len(losses),
                     "realized_epochs": round((len(losses) * grad_accum) / max(1.0, float(len(unique_ids))), 3),
+                    "last_sixth_lr_scale": round(last_sixth_lr_scale, 6),
                     "final_loss": round(losses[-1], 6) if losses else 0.0,
                     "mean_kl": round(sum(kls) / max(1, len(kls)), 6),
                     "orpo_active": bool(orpo_lambda > 0.0 and not placebo_shuf),
                     "orpo_lambda": 0.0 if placebo_shuf else orpo_lambda,
                     "orpo_diff_mask": bool(orpo_diff_mask and not placebo_shuf),
-                    "orpo_fast_2pass": bool(orpo_fast_2pass),
-                    "orpo_pairs_used": orpo_pairs_used,
+                    "orpo_fast_2pass": bool(orpo_fast_2pass), "orpo_pairs_used": orpo_pairs_used,
                     "mean_orpo_loss": round(sum(orpo_losses) / max(1, len(orpo_losses)), 6) if orpo_losses else 0.0,
-                    "repair_diff_pairs_used": repair_diff_pairs_used,
-                    "delta_frob": round(frob, 6),
-                    "verdict_corr": verdict_corr,
-                    "placebo_shuffled": placebo_shuf,
-                    "logit_margin_probe": logit_margin_probe_info,
-                    "weight_surgery_sweep": weight_surgery_sweep_info,
-                    "elapsed_secs": j_secs,
-                    "secs_per_step": round(j_secs / max(1, len(losses)), 3),
+                    "repair_diff_pairs_used": repair_diff_pairs_used, "delta_frob": round(frob, 6),
+                    "verdict_corr": verdict_corr, "placebo_shuffled": placebo_shuf,
+                    "logit_margin_probe": logit_margin_probe_info, "weight_surgery_sweep": weight_surgery_sweep_info,
+                    "elapsed_secs": j_secs, "secs_per_step": round(j_secs / max(1, len(losses)), 3),
                 }
             )
 
         pre_eval_gate_verdict = compute_pre_eval_gate_verdict(
-            job_receipts,
-            enable_logit_margin_probe=enable_logit_margin_probe,
-            strict_weak_kill=strict_weak_kill,
+            job_receipts, enable_logit_margin_probe=enable_logit_margin_probe, strict_weak_kill=strict_weak_kill,
         )
         reported_load = self.load_secs if include_load_secs else 0.0
         elapsed_run = round(time.perf_counter() - t_run + reported_load, 2)
         receipt = {
             "schema": "nemotron_routed_skill.train_receipt.v1",
-            "model_arch": model_arch,
-            "chat_template_applied": use_chat_template,
-            "base_model_dir": str(base_model_dir),
-            "target_module_count": len(self.wrappers),
-            "shared_experts_only": shared_only,
-            "lora_rank": rank,
-            "lora_alpha": lora_alpha,
-            "kl_beta": kl_beta,
-            "surprise_weight_alpha": surprise_alpha,
-            "surprise_weight_floor": surprise_floor,
-            "surprise_weight_cap": surprise_cap,
-            "repair_diff_weight": repair_diff_weight,
-            "repair_context_weight": repair_context_weight,
-            "repair_boilerplate_weight": repair_boilerplate_weight,
-            "grad_accum": grad_accum,
+            "model_arch": model_arch, "chat_template_applied": use_chat_template,
+            "base_model_dir": str(base_model_dir), "target_module_count": len(self.wrappers),
+            "shared_experts_only": shared_only, "lora_rank": rank, "lora_alpha": lora_alpha, "kl_beta": kl_beta,
+            "surprise_weight_alpha": surprise_alpha, "surprise_weight_floor": surprise_floor, "surprise_weight_cap": surprise_cap,
+            "repair_diff_weight": repair_diff_weight, "repair_context_weight": repair_context_weight,
+            "repair_boilerplate_weight": repair_boilerplate_weight, "grad_accum": grad_accum,
             "step0_max_lp_diff": round(self.step0_diff, 8),
-            "enable_logit_margin_probe": enable_logit_margin_probe,
-            "weight_surgery_sweep": weight_surgery_sweep,
-            "surgery_include_extrapolation": surgery_include_extrapolation,
-            "strict_weak_kill": strict_weak_kill,
-            "pre_eval_gate_verdict": pre_eval_gate_verdict,
-            "load_secs": reported_load,
-            "resident_daemon": not include_load_secs,
-            "total_train_steps": total_train_steps,
-            "total_train_secs": round(total_train_secs, 2),
+            "enable_logit_margin_probe": enable_logit_margin_probe, "weight_surgery_sweep": weight_surgery_sweep,
+            "surgery_include_extrapolation": surgery_include_extrapolation, "strict_weak_kill": strict_weak_kill,
+            "pre_eval_gate_verdict": pre_eval_gate_verdict, "load_secs": reported_load,
+            "resident_daemon": not include_load_secs, "shard_index": eff_si, "shard_count": eff_sc,
+            "total_train_steps": total_train_steps, "total_train_secs": round(total_train_secs, 2),
             "mean_secs_per_step": round(total_train_secs / max(1, total_train_steps), 3),
-            "total_elapsed_secs": elapsed_run,
-            "jobs": job_receipts,
+            "total_elapsed_secs": elapsed_run, "jobs": job_receipts,
         }
-        _atomic_write_json(out_receipt, receipt)
+        eff_receipt = shard_receipt_path(out_receipt, eff_si, eff_sc)
+        _atomic_write_json(eff_receipt, receipt)
+        if eff_sc > 1:
+            all_paths = [shard_receipt_path(out_receipt, k, eff_sc) for k in range(eff_sc)]
+            if all(p.is_file() for p in all_paths):
+                merge_sharded_receipts([json.loads(p.read_text(encoding="utf-8")) for p in all_paths], out_receipt=out_receipt)
         return receipt
 
 
@@ -2196,9 +2185,10 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
-    """Load 30B Nemotron ONCE and train all requested cluster PEFT adapters sequentially."""
+def run_multi_cluster_manifest(manifest_path: Path, *, shard_index: int = 0, shard_count: int = 1) -> dict[str, Any]:
+    """Load 30B Nemotron ONCE and train all requested (or sharded) cluster PEFT adapters sequentially."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    select_manifest_job_shard(list(manifest.get("jobs") or []), shard_index=shard_index, shard_count=shard_count)
     session = _ResidentTrainerSession(
         base_model_dir=Path(manifest["base_model_dir"]),
         model_arch=str(manifest.get("model_arch", MODEL_ARCH_NEMOTRON)),
@@ -2206,7 +2196,7 @@ def run_multi_cluster_manifest(manifest_path: Path) -> dict[str, Any]:
         lora_alpha=float(manifest.get("lora_alpha", 32.0)),
         shared_only=bool(manifest.get("shared_experts_only", False)),
     )
-    return session.run_manifest(manifest, include_load_secs=True)
+    return session.run_manifest(manifest, include_load_secs=True, shard_index=shard_index, shard_count=shard_count)
 
 
 def serve_trainer_daemon(
@@ -2288,7 +2278,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--lora-rank", type=int, default=16)
     p.add_argument("--lora-alpha", type=float, default=32.0)
     p.add_argument("--shared-experts-only", action="store_true")
+    p.add_argument("--shard-index", type=int, default=0, help="0-based job shard index for parallel multi-Spark training")
+    p.add_argument("--shard-count", type=int, default=1, help="Total job shard count (default: 1 = all jobs)")
+    p.add_argument("--merge-shard-receipts", default="", help="Merge all shard receipts into this target out_receipt path")
     args = p.parse_args(argv)
+    if args.merge_shard_receipts:
+        out_p = Path(args.merge_shard_receipts)
+        sc = int(args.shard_count)
+        paths = [shard_receipt_path(out_p, k, sc) for k in range(sc)]
+        missing = [str(sp) for sp in paths if not sp.is_file()]
+        if missing:
+            raise RoutedSkillTrainError("E_MERGE_INCOMPLETE_SHARDS", f"Missing shard receipts: {missing}")
+        merge_sharded_receipts([json.loads(sp.read_text(encoding="utf-8")) for sp in paths], out_receipt=out_p)
+        return 0
     if args.daemon_dir:
         if not args.base_model_dir:
             raise RoutedSkillTrainError("E_DAEMON_ARGS", "--daemon-dir requires --base-model-dir")
@@ -2303,7 +2305,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if not args.manifest:
         raise RoutedSkillTrainError("E_MISSING_MANIFEST", "Provide either --manifest or --daemon-dir")
-    run_multi_cluster_manifest(Path(args.manifest))
+    run_multi_cluster_manifest(Path(args.manifest), shard_index=int(args.shard_index), shard_count=int(args.shard_count))
     return 0
 
 

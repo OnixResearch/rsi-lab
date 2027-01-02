@@ -102,6 +102,7 @@ impl PartialOrd for DomainSlot {
 pub enum DomainClass {
     LatestNobleNssaKernels,
     MultifilePythonBugfix,
+    #[serde(rename = "oof_36_chat_replay", alias = "oof36_chat_replay")]
     Oof36ChatReplay,
     SystemsAndMetaPolicy,
     TritonBlackwellKernels,
@@ -239,11 +240,11 @@ pub enum RouterError {
     #[error(
         "E_ROUTER_TOO_FEW_DOCS_PER_CLASS: DEV classes need >= 2 documents for stratified CV: insufficient={insufficient:?}"
     )]
-    TooFewDocsPerClass {
-        insufficient: Vec<(String, usize)>,
-    },
+    TooFewDocsPerClass { insufficient: Vec<(String, usize)> },
 
-    #[error("E_ROUTER_CV_TOO_LOW: DEV {folds}-fold CV slot accuracy {accuracy:.4} < {min_accuracy:.4}")]
+    #[error(
+        "E_ROUTER_CV_TOO_LOW: DEV {folds}-fold CV slot accuracy {accuracy:.4} < {min_accuracy:.4}"
+    )]
     CvBelowThreshold {
         folds: usize,
         accuracy: f64,
@@ -865,8 +866,7 @@ pub fn tokenize_prompt_features(prompt: &str, engram_mode: EngramMode) -> Vec<St
     }
 
     if engram_mode.is_enabled() {
-        let ngrams =
-            splitmix64_ngram_hashes(&feats, DEFAULT_ENGRAM_MAX_N, DEFAULT_ENGRAM_BUCKETS);
+        let ngrams = splitmix64_ngram_hashes(&feats, DEFAULT_ENGRAM_MAX_N, DEFAULT_ENGRAM_BUCKETS);
         feats.extend(ngrams);
     }
 
@@ -961,11 +961,7 @@ fn build_class_centroids(
         }
         let inv_n = 1.0 / norm_sq.sqrt();
         let mut ranked = mean_v;
-        ranked.sort_by(|a, b| {
-            b.1.abs()
-                .total_cmp(&a.1.abs())
-                .then_with(|| a.0.cmp(&b.0))
-        });
+        ranked.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()).then_with(|| a.0.cmp(&b.0)));
         ranked.truncate(MAX_CENTROID_TERMS);
         let mut cent = BTreeMap::new();
         for (t, v) in ranked {
@@ -1510,7 +1506,11 @@ mod tests {
     fn default_fit_config(include_engram_ngrams: bool) -> RouterFitConfig {
         let mut cfg = RouterFitConfig::new(
             SpecialistAdapters::new("B1_nssa", "B1_triton", "B1_pyfix_sys"),
-            SpecialistAdapters::new("placebo_B1_nssa", "placebo_B1_triton", "placebo_B1_pyfix_sys"),
+            SpecialistAdapters::new(
+                "placebo_B1_nssa",
+                "placebo_B1_triton",
+                "placebo_B1_pyfix_sys",
+            ),
         );
         cfg.include_engram_ngrams = include_engram_ngrams;
         cfg
@@ -1540,7 +1540,11 @@ mod tests {
         assert_eq!(blake2b_64_le(b"abc"), 0x5995_d533_d814_bbd8);
         assert_eq!(blake2b_64_le(b"buf.u8"), 0x9a4d_bf8d_8cb9_b543);
         // Verify deterministic splitmix64_ngram_hashes formatting
-        let toks = vec!["buf.u8".to_string(), "i64.add".to_string(), "ret".to_string()];
+        let toks = vec![
+            "buf.u8".to_string(),
+            "i64.add".to_string(),
+            "ret".to_string(),
+        ];
         let ngrams = splitmix64_ngram_hashes(&toks, 3, 4096);
         assert_eq!(ngrams.len(), 3); // 2 bigrams + 1 trigram
         assert!(ngrams[0].starts_with("__eng2_"));

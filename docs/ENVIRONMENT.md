@@ -1663,6 +1663,51 @@ linux-host-a system packages: mantle, direnv 2.37.1, git 2.55.0, rsync 3.5.0, cu
 - vLLM on gfx1151 has not been tested. CLM's reference server runs the encoder with
   `vllm serve --runner pooling`.
 
+### Zero-Nix Mantle Stage 3, Fleet Daemons & Kiln Permissions
+
+- **Zero-Nix Stage 3 workflow (`mantle 0.1.0`):**
+  - Validate manifests and zero-Nix staged-index hygiene with `mantle eval mantle.ncl` and
+    `cargo run -p xtask -- mantle-check` (`cargo xtask mantle-check`).
+  - Inspect host store, active FUSE mounts (`lazy-store`, `omnibin`), and Stage 3 strict mode
+    with `mantle status` and `mantle onboard`.
+  - `.envrc` evaluates in `< 100 ms` (`env -i` verified at `17 ms`) with zero `cache.nixos.org`
+    calls and `DEVENV_PROFILE` unset, exporting `MANTLE_COMPAT_MODE=strict`,
+    `MANTLE_DEVSHELL_SCHEMA=mantle.devshell.v1`, `CARGO_INCREMENTAL=0`, and
+    `ROCPROFILER_REGISTER_ENABLED=0`.
+  - **Stale `.devenv/` cleanup on migrated hosts:** After confirming `git ls-files .devenv` is
+    empty and no running process holds open file descriptors or memory mappings under `.devenv/`,
+    remove the leftover untracked directory (`rm -rf .devenv`).
+- **Mantle `rust-cache`:**
+  - Inspect cache and peer metrics with `mantle rust-cache fleet-status` (there is no `status`
+    subcommand).
+  - Default `cargo` invocations keep `RUSTC_WRAPPER=""` per `mantle.ncl` (`env_policy`). For
+    opt-in cached builds, invoke `mantle rust-cache cargo-accel --workspace . -- <cargo-args...>`
+    (verified clean on `check -p xtask`).
+  - `eval "$(mantle rust-cache activate)"` currently defaults `MANTLE_RUST_CACHE_POLICY` to
+    `/var/lib/kiln-mantle/state/rust-cache/wrapper-policy.json`, which fails closed (`exit 70`,
+    `open-wrapper-policy: No such file or directory`) unless pointed at the host-provisioned
+    `/etc/kiln/mantle-rust-cache-policy.json` (fail-open when `/run/mantle-rust-cache/daemon.sock`
+    is idle). Setting `RUSTC_WRAPPER="$HOME/.local/bin/mantle-rustc-wrapper"` without a policy
+    file strips `PATH` and fails linker discovery (`linker 'cc' not found`).
+- **Live user-level fleet daemons (`systemd --user`):**
+  - Check active user services with `systemctl --user is-active`:
+    `noble-iroh-store.service`, `mnemed.service`, `mneme-aspen-code-relay.service`, and
+    `mantle-omnibin.service`.
+- **Kiln fleet claim permissions & upstream Mantle discovery notes:**
+  - **Kiln key permissions (`onix-core` admin fix):** On `linux-host-b`, `/var/lib/kiln-fleet`
+    is `drwx--x--x kiln-fleet:kiln-fleet` and `/var/lib/kiln-fleet/iroh-secret.key` is
+    `-rw-------` (`0600`) `kiln-fleet:kiln-fleet`, while the operator user is not a member of
+    `kiln-fleet`. Never bypass file permissions locally; fix upstream in `onix-core` `main` (and
+    deploy via `onix-deploy`) by either adding the operator user to
+    `users.groups.kiln-fleet.members` with group-read permissions (`0750` dir / `0640` key) or
+    configuring a user-owned Kiln client key/socket.
+  - **Upstream `OnixResearch/mantle` native `mantle.ncl` shell discovery:** Installed
+    `mantle 0.1.0` recognizes `mantle.ncl` in `mantle status` and `mantle onboard`, but
+    `mantle direnv export --format sh` and `mantle shell` still require `mantle-project.ncl` or
+    `crunch.ncl` (`no mantle-project.ncl or crunch.ncl found`). `.envrc` tolerates this cleanly
+    and applies the deterministic `mantle.devshell.v1` exports directly until upstream
+    `OnixResearch/mantle` enables native `mantle.ncl` shell discovery.
+
 ## Model and source artifacts (`~/git/rwkv-clm/models/` on the build/run host, gitignored)
 
 `scripts/fetch-models.sh` downloads the pinned revisions and is safe to re-run; the full download

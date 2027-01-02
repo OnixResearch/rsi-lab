@@ -31,7 +31,9 @@ pub const MAX_JACOBI_SWEEPS: usize = 128;
 /// Fail-closed typed error for algebraic LoRA weight surgery.
 #[derive(Debug, Error)]
 pub enum WeightSurgeryError {
-    #[error("E_INVALID_SHAPE: {name} shape ({rows}x{cols}) expects {expected_len} elements, got {actual_len}")]
+    #[error(
+        "E_INVALID_SHAPE: {name} shape ({rows}x{cols}) expects {expected_len} elements, got {actual_len}"
+    )]
     InvalidShape {
         name: String,
         rows: usize,
@@ -315,12 +317,13 @@ impl Mat64 {
                     actual: m.shape(),
                 });
             }
-            total_cols = total_cols
-                .checked_add(m.cols)
-                .ok_or(WeightSurgeryError::CapacityExceeded {
-                    kind: "hstack_cols",
-                    limit: MAX_MAT_ELEMS,
-                })?;
+            total_cols =
+                total_cols
+                    .checked_add(m.cols)
+                    .ok_or(WeightSurgeryError::CapacityExceeded {
+                        kind: "hstack_cols",
+                        limit: MAX_MAT_ELEMS,
+                    })?;
         }
         let mut out = Self::zeros(rows, total_cols)?;
         let mut col_off = 0usize;
@@ -350,12 +353,13 @@ impl Mat64 {
                     actual: m.shape(),
                 });
             }
-            total_rows = total_rows
-                .checked_add(m.rows)
-                .ok_or(WeightSurgeryError::CapacityExceeded {
-                    kind: "vstack_rows",
-                    limit: MAX_MAT_ELEMS,
-                })?;
+            total_rows =
+                total_rows
+                    .checked_add(m.rows)
+                    .ok_or(WeightSurgeryError::CapacityExceeded {
+                        kind: "vstack_rows",
+                        limit: MAX_MAT_ELEMS,
+                    })?;
         }
         let len = checked_elems(total_rows, cols)?;
         let mut data = Vec::with_capacity(len);

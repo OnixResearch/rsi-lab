@@ -22,10 +22,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use rsi_noble_core::nssa_gate::{
-    run_noble_gate_smoke_with_port, verify_nsrc_with_port, verify_nssa_with_port, LowerMode,
-    LoweredArtifactInput, NobleGateError, NobleGatePort, NobleGateSmokeReport,
-    NobleToolchainPaths, NsrcPlaygroundOptions, NsrcPlaygroundReceipt, NssaGateOptions,
-    NssaGateReceipt, NOBLE_REPO_SENTINEL,
+    LowerMode, LoweredArtifactInput, NOBLE_REPO_SENTINEL, NobleGateError, NobleGatePort,
+    NobleGateSmokeReport, NobleToolchainPaths, NsrcPlaygroundOptions, NsrcPlaygroundReceipt,
+    NssaGateOptions, NssaGateReceipt, run_noble_gate_smoke_with_port, verify_nsrc_with_port,
+    verify_nssa_with_port,
 };
 
 static SHELL_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -41,10 +41,8 @@ struct TempWorkDir {
 impl TempWorkDir {
     fn create(tag: &str) -> Result<Self, std::io::Error> {
         let seq = SHELL_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "rsi_noble_gate_{tag}_{}_{seq}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("rsi_noble_gate_{tag}_{}_{seq}", std::process::id()));
         fs::create_dir_all(&path)?;
         Ok(Self { path })
     }
@@ -132,21 +130,22 @@ fn is_valid_lean_bin_dir(dir: &Path) -> bool {
     is_executable_file(&dir.join("lean")) && is_executable_file(&dir.join("leanexport"))
 }
 
-fn discover_lean_bin_dir(env: &BTreeMap<String, String>, home_dir: Option<&Path>) -> Option<PathBuf> {
+fn discover_lean_bin_dir(
+    env: &BTreeMap<String, String>,
+    home_dir: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(raw) = env.get("NOBLE_LEAN_BIN_DIR") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             let cand = expand_tilde(trimmed, home_dir);
-            return is_valid_lean_bin_dir(&cand)
-                .then(|| fs::canonicalize(&cand).unwrap_or(cand));
+            return is_valid_lean_bin_dir(&cand).then(|| fs::canonicalize(&cand).unwrap_or(cand));
         }
     }
     if let Some(raw) = env.get("NOBLE_TOOLCHAIN_DIR") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             let cand = expand_tilde(trimmed, home_dir).join("bin");
-            return is_valid_lean_bin_dir(&cand)
-                .then(|| fs::canonicalize(&cand).unwrap_or(cand));
+            return is_valid_lean_bin_dir(&cand).then(|| fs::canonicalize(&cand).unwrap_or(cand));
         }
     }
     if let Some(path_var) = env.get("PATH") {
@@ -237,17 +236,20 @@ pub fn discover_noble_toolchain_with_env(
         }
     };
 
-    let noble_witness_check =
-        match resolve_binary_in_env("noble-witness-check", "NOBLE_WITNESS_CHECK_BIN", env, home_dir)
-        {
-            BinaryLookupOutcome::Found(p) => Some(p),
-            BinaryLookupOutcome::EnvOverrideMissing { env_var, requested } => {
-                return Err(NobleGateError::NobleBinaryMissing {
-                    detail: format!("{env_var}=`{requested}` does not point to an executable file"),
-                });
-            }
-            BinaryLookupOutcome::Missing => None,
-        };
+    let noble_witness_check = match resolve_binary_in_env(
+        "noble-witness-check",
+        "NOBLE_WITNESS_CHECK_BIN",
+        env,
+        home_dir,
+    ) {
+        BinaryLookupOutcome::Found(p) => Some(p),
+        BinaryLookupOutcome::EnvOverrideMissing { env_var, requested } => {
+            return Err(NobleGateError::NobleBinaryMissing {
+                detail: format!("{env_var}=`{requested}` does not point to an executable file"),
+            });
+        }
+        BinaryLookupOutcome::Missing => None,
+    };
 
     Ok(NobleToolchainPaths {
         noble,
@@ -419,8 +421,10 @@ impl NobleGatePort for LocalNobleGatePort {
             detail: format!("failed to create temporary workspace: {err}"),
         })?;
         let nssa_path = work.path().join("kernel.nssa");
-        fs::write(&nssa_path, nssa_source.as_bytes()).map_err(|err| NobleGateError::CheckFailed {
-            detail: format!("failed to write .nssa input file: {err}"),
+        fs::write(&nssa_path, nssa_source.as_bytes()).map_err(|err| {
+            NobleGateError::CheckFailed {
+                detail: format!("failed to write .nssa input file: {err}"),
+            }
         })?;
         let output = Command::new(&self.toolchain.noble)
             .arg("check")
@@ -428,7 +432,10 @@ impl NobleGatePort for LocalNobleGatePort {
             .arg("--json")
             .output()
             .map_err(|source| NobleGateError::CheckFailed {
-                detail: format!("failed to spawn `{}`: {source}", self.toolchain.noble.display()),
+                detail: format!(
+                    "failed to spawn `{}`: {source}",
+                    self.toolchain.noble.display()
+                ),
             })?;
         if !output.status.success() {
             let code = output.status.code().unwrap_or(-1);
@@ -447,8 +454,10 @@ impl NobleGatePort for LocalNobleGatePort {
             detail: format!("failed to create temporary workspace: {err}"),
         })?;
         let nssa_path = work.path().join("kernel.nssa");
-        fs::write(&nssa_path, nssa_source.as_bytes()).map_err(|err| NobleGateError::GuardFailed {
-            detail: format!("failed to write .nssa input file: {err}"),
+        fs::write(&nssa_path, nssa_source.as_bytes()).map_err(|err| {
+            NobleGateError::GuardFailed {
+                detail: format!("failed to write .nssa input file: {err}"),
+            }
         })?;
         let output = Command::new(&self.toolchain.noble)
             .arg("guard-nssa")
@@ -457,7 +466,10 @@ impl NobleGatePort for LocalNobleGatePort {
             .arg("--json")
             .output()
             .map_err(|source| NobleGateError::GuardFailed {
-                detail: format!("failed to spawn `{}`: {source}", self.toolchain.noble.display()),
+                detail: format!(
+                    "failed to spawn `{}`: {source}",
+                    self.toolchain.noble.display()
+                ),
             })?;
         let status_code = output.status.code().unwrap_or(-1);
         if status_code != 0 && status_code != 1 {
@@ -481,8 +493,10 @@ impl NobleGatePort for LocalNobleGatePort {
             detail: format!("failed to create temporary workspace: {err}"),
         })?;
         let nssa_path = work.path().join("kernel.nssa");
-        fs::write(&nssa_path, nssa_source.as_bytes()).map_err(|err| NobleGateError::LowerFailed {
-            detail: format!("failed to write .nssa input file: {err}"),
+        fs::write(&nssa_path, nssa_source.as_bytes()).map_err(|err| {
+            NobleGateError::LowerFailed {
+                detail: format!("failed to write .nssa input file: {err}"),
+            }
         })?;
         match mode {
             LowerMode::StoreWorld => self.run_lower_store_world(&nssa_path, work.path()),
@@ -543,7 +557,10 @@ impl NobleGatePort for LocalNobleGatePort {
         let output = cmd
             .output()
             .map_err(|source| NobleGateError::NsrcPlaygroundFailed {
-                detail: format!("failed to spawn `{}`: {source}", self.toolchain.noble.display()),
+                detail: format!(
+                    "failed to spawn `{}`: {source}",
+                    self.toolchain.noble.display()
+                ),
             })?;
         if !output.status.success() {
             let code = output.status.code().unwrap_or(-1);
@@ -609,9 +626,9 @@ pub fn run_noble_gate_smoke() -> Result<NobleGateSmokeReport, NobleGateError> {
 mod tests {
     use super::*;
     use rsi_noble_core::nssa_gate::{
-        is_valid_blake3_hex64, PreDirective, NOBLE_GATE_SMOKE_SCHEMA_V1,
-        PLAYGROUND_RESPONSE_SCHEMA_V1, SMOKE_CT_LEAKY_NSSA, SMOKE_NSRC_ARGS,
-        SMOKE_NSRC_EXPECTED_RETURN, SMOKE_NSRC_SOURCE, SMOKE_VALID_CT_NSSA, SMOKE_VALID_CT_NSSA_FN,
+        NOBLE_GATE_SMOKE_SCHEMA_V1, PLAYGROUND_RESPONSE_SCHEMA_V1, PreDirective,
+        SMOKE_CT_LEAKY_NSSA, SMOKE_NSRC_ARGS, SMOKE_NSRC_EXPECTED_RETURN, SMOKE_NSRC_SOURCE,
+        SMOKE_VALID_CT_NSSA, SMOKE_VALID_CT_NSSA_FN, is_valid_blake3_hex64,
     };
 
     fn make_fake_exec(path: &Path) {
@@ -657,7 +674,10 @@ mod tests {
         let tc1 = discover_noble_toolchain_with_env(&env1, Some(&fake_home))
             .expect("discovery with env override should succeed");
         assert_eq!(tc1.noble, fs::canonicalize(&override_noble).expect("canon"));
-        assert_eq!(tc1.noble_lower, fs::canonicalize(&local_lower).expect("canon"));
+        assert_eq!(
+            tc1.noble_lower,
+            fs::canonicalize(&local_lower).expect("canon")
+        );
         assert_eq!(
             tc1.noble_witness_check,
             Some(fs::canonicalize(&witness_bin).expect("canon"))
@@ -672,7 +692,10 @@ mod tests {
         let mut env3 = BTreeMap::new();
         env3.insert(
             "RSI_NOBLE_BIN".to_owned(),
-            tmp.path().join("does_not_exist").to_string_lossy().into_owned(),
+            tmp.path()
+                .join("does_not_exist")
+                .to_string_lossy()
+                .into_owned(),
         );
         env3.insert("PATH".to_owned(), path_bin.to_string_lossy().into_owned());
         let err3 = discover_noble_toolchain_with_env(&env3, Some(&fake_home))
@@ -682,7 +705,10 @@ mod tests {
         let mut env4 = BTreeMap::new();
         env4.insert(
             "NOBLE_LOWER_BIN".to_owned(),
-            tmp.path().join("missing_lower").to_string_lossy().into_owned(),
+            tmp.path()
+                .join("missing_lower")
+                .to_string_lossy()
+                .into_owned(),
         );
         let err4 = discover_noble_toolchain_with_env(&env4, Some(&fake_home))
             .expect_err("broken NOBLE_LOWER_BIN must fail closed");
@@ -709,9 +735,7 @@ mod tests {
                     .ok()
                     .is_some_and(|v| v.trim() == "1");
                 if require_noble {
-                    panic!(
-                        "RSI_REQUIRE_NOBLE=1 but live Noble toolchain discovery failed: {err}"
-                    );
+                    panic!("RSI_REQUIRE_NOBLE=1 but live Noble toolchain discovery failed: {err}");
                 }
                 eprintln!(
                     "skipping live Noble binary test (set RSI_REQUIRE_NOBLE=1 to enforce): {err}"
@@ -789,10 +813,8 @@ mod tests {
             other => panic!("expected CtHazardDetected, got {other:?}"),
         }
 
-        let no_ct_src = SMOKE_VALID_CT_NSSA.replace(
-            "// @contract.ct public(%len, %seed) secret(%io)\n",
-            "",
-        );
+        let no_ct_src =
+            SMOKE_VALID_CT_NSSA.replace("// @contract.ct public(%len, %seed) secret(%io)\n", "");
         let no_ct_err = verify_nssa_end_to_end(&tc, &no_ct_src, &NssaGateOptions::default())
             .expect_err("missing CT policy MUST fail closed");
         assert!(matches!(no_ct_err, NobleGateError::CtPolicyMissing { .. }));
@@ -807,7 +829,10 @@ mod tests {
         };
         let pre_err = verify_nssa_end_to_end(&tc, SMOKE_VALID_CT_NSSA, &pre_opts)
             .expect_err("mismatched @pre capacity MUST fail closed");
-        assert!(matches!(pre_err, NobleGateError::PreconditionMismatch { .. }));
+        assert!(matches!(
+            pre_err,
+            NobleGateError::PreconditionMismatch { .. }
+        ));
     }
 
     #[test]

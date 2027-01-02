@@ -12,6 +12,7 @@
 //! - [`round`]: pure-Rust zero-teacher weight-compiler round orchestrator (`RoundConfig`, `RoundReport`, candidate sweep, Option A gate).
 //! - [`domain_router`]: prompt-only DEV-fitted TF-IDF + optional SplitMix64 Engram n-gram domain specialist router with SHA-256 tamper seal.
 //! - [`lora_surgery`]: dependency-free `f64` thin-QR/Jacobi low-rank SVD and Sinkhorn-Knopp Birkhoff polytope LoRA consolidation.
+//! - [`iroh_ca_cli`]: pure-Rust content-addressed deterministic eval memoization (`ca-memo`) and Bao/Iroh-verified P2P adapter sync (`ca-sync`).
 
 pub mod ablation;
 pub mod compiler;
@@ -20,6 +21,7 @@ pub mod custody;
 pub mod domain_router;
 pub mod gate;
 pub mod gdn;
+pub mod iroh_ca_cli;
 pub mod lora_surgery;
 pub mod noble_gate_shell;
 pub mod parity_cli;

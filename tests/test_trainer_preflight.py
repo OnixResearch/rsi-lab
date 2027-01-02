@@ -432,8 +432,8 @@ class TestNemotronMambaLoRAWrapperContract(unittest.TestCase):
     def test_negative_control_weight_detaches_delta_breaks_autograd(self) -> None:
         src = TRAINER_SOURCE_PATH.read_text(encoding="utf-8")
         mutated = src.replace(
-            "return self.base.weight + delta.to(self.base.weight.dtype)",
-            "return self.base.weight + delta.detach().to(self.base.weight.dtype)",
+            "return self.base.weight + delta.to(device=self.base.weight.device, dtype=self.base.weight.dtype)",
+            "return self.base.weight + delta.detach().to(device=self.base.weight.device, dtype=self.base.weight.dtype)",
             1,
         )
         self.assertNotEqual(mutated, src)

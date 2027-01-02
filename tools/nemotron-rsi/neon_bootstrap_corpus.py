@@ -1,32 +1,11 @@
 """Regime-Separated Neon-to-Nemotron DEV Corpus & Single-Load Trainer Manifest Builder.
 
-Implements the preregistered Waves 1-3 corpus & adapter-blend contracts
-(`docs/prereg/neon-bootstrap-nemotron-parity-v1.md §2-§3`):
-  - Strict two-regime separation (`AGENTS.md §1`):
-      * `teacher_bootstrap_distillation`: Explicitly opt-in for Waves 1-2 (`teacher_calls > 0`
-        counted & logged in every manifest; `is_rsi_claim_eligible = false`).
-      * `sleep_consolidation`: Enforces `teacher_calls == 0` FAIL-CLOSED (`E_TEACHER_CALLS_FORBIDDEN`)
-        for Wave-3 autonomous RSI. NEVER modifies or weakens `repair_diff_distill.py`!
-  - `materialize-b0-blend` (self-contained so it can run directly inside Spark 2 Docker):
-      * Verifies genuine Gen-2 promoted champion `bootstrap_v58_g2`
-        (`manifest_sha256: 907b7edeb7bb34b4435b883670c3bfbc32ec358d5ba3f9962647b525eacc87a7`),
-      * Constructs equal-weight (`0.2`) SVD rank-16 blend of the 5 promoted PEFT adapters
-        (`g1_c1`, `g1_c2`, `g1_c3`, `g2_c0`, `g2_c2`) matching
-        `routed_skill_trainer.py:_load_blended_init_adapters`,
-      * Writes SHA-256-verified `b0_manifest.json` (and `adapter_model.safetensors` +
-        `adapter_config.json` when `--execute-blend` is passed).
-  - `verify-dev-corpus`:
-      * Verifies EVERY candidate DEV completion through `parity_arena_gen.verify_task_completion`,
-        rejecting failed, truncated, missing-`completion_tokens` (in `spark_gpu`), empty, or
-        VAL/LOCKBOX-overlapping items with exact stats,
-      * Mixes in `30%` `B_{k-1}` in-domain replay + `15%` `OOF_36` chat replay (disjoint from
-        `HELD_OUT_RETENTION_24`),
-      * Builds a single-load multi-job `routed_skill_trainer.py` manifest (`model_arch =
-        MODEL_ARCH_NEMOTRON = "nemotron_moe_surgical"`) containing BOTH `job_bk`
-        (`kl_anchor_init_adapter=true`, `fail_on_truncate=true`, `max_seq_len=4096`,
-        `lora_rank=16`, `lora_alpha=32.0`, `kl_beta=0.03`, `weight_surgery_sweep=true`,
-        `enable_logit_margin_probe=true`) AND `job_placebo_bk` (strictly fixed-point-free
-        prompt/target derangement!), rewriting container paths via `--remote-work-dir` when set.
+Implements preregistered Waves 1-3 corpus & adapter-blend contracts (`AGENTS.md §1`):
+  - `teacher_bootstrap_distillation` (`teacher_calls > 0`, `is_rsi_claim_eligible=False`)
+  - `sleep_consolidation` (`teacher_calls == 0` fail-closed, `is_rsi_claim_eligible=True`)
+  - `materialize-b0-blend`: equal-weight thin-QR+SVD rank-16 blend of promoted `bootstrap_v58_g2`
+  - `verify-dev-corpus` (alias `build-dev-corpus`): DEV verification, replay mixing, self-win merge,
+    and single-load/routed-specialist trainer manifest emission.
 """
 
 from __future__ import annotations
@@ -55,11 +34,7 @@ except ImportError:
     MODEL_ARCH_NEMOTRON_FULL = "nemotron_moe_full_mamba_shared"
 
 ROUTED_SPECIALIST_SLOTS: tuple[str, ...] = ("nssa", "triton", "pyfix_sys")
-ROUTED_SPECIALIST_DEFAULT_STEPS: dict[str, int] = {
-    "nssa": 16,
-    "triton": 12,
-    "pyfix_sys": 14,
-}
+ROUTED_SPECIALIST_DEFAULT_STEPS: dict[str, int] = {"nssa": 16, "triton": 12, "pyfix_sys": 14}
 
 SCHEMA_B0_MANIFEST = "rsi-lab.neon-bootstrap.b0-blend-manifest.v1"
 SCHEMA_CORPUS_RECEIPT = "rsi-lab.neon-bootstrap.dev-corpus-receipt.v1"
@@ -121,15 +96,9 @@ def _default_base_model_dir() -> str:
     return "models/nemotron-3.5-lightning-30b-a3b-bf16"
 
 
-# ---------------------------------------------------------------------------
 # Functional Core: B0 Equal-Weight SVD Rank-16 Adapter Blend
-# ---------------------------------------------------------------------------
-
-
 def build_b0_blend_specs(
-    champion_state_path: Path = DEFAULT_CHAMPION_STATE_PATH,
-    *,
-    remote_home_override: str = "",
+    champion_state_path: Path = DEFAULT_CHAMPION_STATE_PATH, *, remote_home_override: str = "",
 ) -> dict[str, Any]:
     """Validate `bootstrap_v58_g2` champion_state.json and construct equal-weight (0.2) blend specs."""
     if not champion_state_path.is_file():
@@ -137,10 +106,7 @@ def build_b0_blend_specs(
     state = json.loads(champion_state_path.read_text(encoding="utf-8"))
     epoch_id = str(state.get("epoch_id", ""))
     if epoch_id != EXPECTED_V58_EPOCH_ID:
-        raise CorpusError(
-            "E_INVALID_WARMSTART_EPOCH",
-            f"Refusing warm-start from epoch_id={epoch_id!r}; expected genuine promoted {EXPECTED_V58_EPOCH_ID!r}",
-        )
+        raise CorpusError("E_INVALID_WARMSTART_EPOCH", f"Refusing warm-start from epoch_id={epoch_id!r}; expected {EXPECTED_V58_EPOCH_ID!r}")
 
     reg = state.get("adapter_registry") or []
     by_name = {str(entry.get("adapter_name", "")): entry for entry in reg if isinstance(entry, dict)}
@@ -155,37 +121,20 @@ def build_b0_blend_specs(
         entry = by_name[nm]
         msha = str(entry.get("manifest_sha256", ""))
         if msha != EXPECTED_V58_MANIFEST_SHA256:
-            raise CorpusError(
-                "E_V58_MANIFEST_SHA_MISMATCH",
-                f"Adapter {nm} manifest_sha256={msha!r} != expected {EXPECTED_V58_MANIFEST_SHA256!r}",
-            )
+            raise CorpusError("E_V58_MANIFEST_SHA_MISMATCH", f"Adapter {nm} manifest_sha256={msha!r} != {EXPECTED_V58_MANIFEST_SHA256!r}")
         rpath = str(entry.get("remote_path", ""))
         if eff_remote_home and "/nemotron-rsi-work/" in rpath:
-            suffix = rpath.split("/nemotron-rsi-work/", 1)[1]
-            rpath = f"{eff_remote_home.rstrip('/')}/nemotron-rsi-work/{suffix}"
-        blend_specs.append(
-            {
-                "adapter_name": nm,
-                "path": rpath,
-                "weight": weight,
-                "origin_generation": int(entry.get("origin_generation", 0)),
-                "manifest_sha256": msha,
-            }
-        )
+            rpath = f"{eff_remote_home.rstrip('/')}/nemotron-rsi-work/{rpath.split('/nemotron-rsi-work/', 1)[1]}"
+        blend_specs.append({"adapter_name": nm, "path": rpath, "weight": weight, "origin_generation": int(entry.get("origin_generation", 0)), "manifest_sha256": msha})
 
     return {
-        "schema": SCHEMA_B0_MANIFEST,
-        "adapter_name": "B0_v58_blend",
-        "source_epoch_id": epoch_id,
-        "source_manifest_sha256": EXPECTED_V58_MANIFEST_SHA256,
+        "schema": SCHEMA_B0_MANIFEST, "adapter_name": "B0_v58_blend",
+        "source_epoch_id": epoch_id, "source_manifest_sha256": EXPECTED_V58_MANIFEST_SHA256,
         "base_model_id": str(state.get("base_model_id", "nemotron-3.5-lightning-30b-a3b-bf16")),
-        "blend_method": "thin_qr_svd_rank16",
-        "lora_rank": 16,
-        "lora_alpha": 32.0,
+        "blend_method": "thin_qr_svd_rank16", "lora_rank": 16, "lora_alpha": 32.0,
         "locked_upper_attention_layers": list(LOCKED_UPPER_ATTN_LAYERS),
         "locked_shared_moe_experts": list(LOCKED_SHARED_MOE_EXPERTS),
-        "blend_specs": blend_specs,
-        "weight_sum": round(sum(sp["weight"] for sp in blend_specs), 6),
+        "blend_specs": blend_specs, "weight_sum": round(sum(sp["weight"] for sp in blend_specs), 6),
         "blend_spec_sha256": _sha256_json(blend_specs),
     }
 
@@ -280,42 +229,20 @@ def execute_b0_blend_on_disk(
         st_save_np(out_sd, str(weights_path))
 
     first_cfg = Path(str(blend_specs[0]["path"])) / "adapter_config.json"
-    if first_cfg.is_file():
-        cfg = json.loads(first_cfg.read_text(encoding="utf-8"))
-    else:
-        cfg = {
-            "peft_type": "LORA",
-            "r": rank,
-            "lora_alpha": lora_alpha,
-            "task_type": "CAUSAL_LM",
-        }
-    cfg["r"] = rank
-    cfg["lora_alpha"] = lora_alpha
+    cfg = json.loads(first_cfg.read_text(encoding="utf-8")) if first_cfg.is_file() else {"peft_type": "LORA", "r": rank, "lora_alpha": lora_alpha, "task_type": "CAUSAL_LM"}
+    cfg["r"], cfg["lora_alpha"] = rank, lora_alpha
     cfg_path = out_dir / "adapter_config.json"
     _write_json(cfg_path, cfg)
-
-    weights_sha = _sha256_bytes(weights_path.read_bytes())
-    config_sha = _sha256_bytes(cfg_path.read_bytes())
     return {
-        "out_dir": str(out_dir),
-        "weights_path": str(weights_path),
-        "weights_sha256": weights_sha,
-        "config_sha256": config_sha,
-        "tensor_count": len(out_sd),
-        "dtype": "bfloat16" if use_torch else "float32",
+        "out_dir": str(out_dir), "weights_path": str(weights_path),
+        "weights_sha256": _sha256_bytes(weights_path.read_bytes()),
+        "config_sha256": _sha256_bytes(cfg_path.read_bytes()),
+        "tensor_count": len(out_sd), "dtype": "bfloat16" if use_torch else "float32",
     }
 
 
-# ---------------------------------------------------------------------------
 # Functional Core: Fixed-Point-Free Placebo Derangement & Replay Mixing
-# ---------------------------------------------------------------------------
-
-
-def build_placebo_derangement(
-    rows: Sequence[Mapping[str, Any]],
-    *,
-    seed: int = 20270101,
-) -> list[dict[str, Any]]:
+def build_placebo_derangement(rows: Sequence[Mapping[str, Any]], *, seed: int = 20270101) -> list[dict[str, Any]]:
     """Create a strictly fixed-point-free prompt/target derangement (`target[i] != orig[i]`)."""
     n = len(rows)
     if n < 2:
@@ -402,31 +329,18 @@ def build_oof36_chat_replay_rows() -> list[dict[str, Any]]:
         ans = ans.strip()
         if not ans:
             raise CorpusError("E_OOF36_EMPTY_ANSWER", f"OOF_36 anchor {item['id']} has empty expected_answers")
-        rows.append(
-            {
-                "task_id": str(item["id"]),
-                "domain": "oof_36_chat_replay",
-                "system_prompt": RETENTION_SYSTEM_PROMPT,
-                "prompt": prompt,
-                "completion": ans,
-                "source": "oof_36_chat_replay",
-                "teacher_calls": 0,
-            }
-        )
+        rows.append({
+            "task_id": str(item["id"]), "domain": "oof_36_chat_replay",
+            "system_prompt": RETENTION_SYSTEM_PROMPT, "prompt": prompt,
+            "completion": ans, "source": "oof_36_chat_replay", "teacher_calls": 0,
+        })
     return rows
 
 
 def build_v58_dev_noble_replay_rows(
-    *,
-    exclude_ids: Sequence[str] | set[str] = (),
-    exclude_hashes: Sequence[str] | set[str] = (),
+    *, exclude_ids: Sequence[str] | set[str] = (), exclude_hashes: Sequence[str] | set[str] = (),
 ) -> list[dict[str, Any]]:
-    """Build verified `v58` DEV Noble-Rust replay rows (0% overlap with `v58_anchors_16` & all EVAL/VAL pools).
-
-    Loads strictly DEV verified trajectories from `data/evidence/nemotron_noblev3_rsi_v58/`,
-    interleaved round-robin across all Tier-1 and Tier-2 task families so any 30% replay slice
-    preserves both Tier-1 and Tier-2 Noble-Rust syntax & contract skills without anchor leakage.
-    """
+    """Build verified `v58` DEV Noble-Rust replay rows (0% overlap with `v58_anchors_16` & all EVAL/VAL pools)."""
     import noble_v3_tasks as nvt
     import parity_arena_gen as pag
 
@@ -483,18 +397,11 @@ def build_v58_dev_noble_replay_rows(
             seen_ids.add(tid)
             seen_hashes.add(phash)
             fam = str(item.get("family", "noble_v58"))
-            by_family.setdefault(fam, []).append(
-                {
-                    "task_id": tid,
-                    "domain": "v58_dev_noble_replay",
-                    "family": fam,
-                    "system_prompt": nvt.NOBLE_V3_SYSTEM_PROMPT,
-                    "prompt": prompt,
-                    "completion": comp,
-                    "source": "b_prev_in_domain_replay",
-                    "teacher_calls": 0,
-                }
-            )
+            by_family.setdefault(fam, []).append({
+                "task_id": tid, "domain": "v58_dev_noble_replay", "family": fam,
+                "system_prompt": nvt.NOBLE_V3_SYSTEM_PROMPT, "prompt": prompt,
+                "completion": comp, "source": "b_prev_in_domain_replay", "teacher_calls": 0,
+            })
 
     # Round-robin interleave across families so both Tier-1 and Tier-2 families are balanced in any slice
     interleaved: list[dict[str, Any]] = []
@@ -598,6 +505,13 @@ def enforce_regime_policy(
             }
 
 
+def _validate_last_sixth_lr_scale(scale: float) -> float:
+    val = float(scale)
+    if val <= 0.0 or val > 1.0:
+        raise CorpusError("E_LAST_SIXTH_LR_BOUNDS", f"last_sixth_lr_scale must be in (0, 1], got {val}")
+    return val
+
+
 def build_single_load_trainer_manifest(
     *,
     wave: int,
@@ -615,103 +529,52 @@ def build_single_load_trainer_manifest(
     placebo_arm: str = "",
     max_steps: int = 68,
     replay_every_n_steps: int = 2,
+    last_sixth_lr_scale: float = 1.0,
     seed: int = 20270101,
 ) -> dict[str, Any]:
-    """Build single-load multi-job `routed_skill_trainer.py` manifest for `job_bk` + `job_placebo_bk`.
-
-    Uses `MODEL_ARCH_NEMOTRON` (`"nemotron_moe_surgical"`), explicit `use_chat_template=True` +
-    serving-aligned `system_prompt`, emits only keys consumed by `routed_skill_trainer.py`,
-    honors custom `candidate_arm`/`placebo_arm` names (WB2), budgets `68` steps with
-    `replay_every_n_steps=2` (`~5,000s` empirical single-load runtime inside `<= 7,200s` DEV GPU cap),
-    and rewrites paths to `remote_work_dir` when set (CB1/CB2/CW1).
-    """
+    """Build single-load multi-job `routed_skill_trainer.py` manifest for `job_bk` + `job_placebo_bk`."""
     import parity_arena_gen as pag
 
+    l6_scale = _validate_last_sixth_lr_scale(last_sixth_lr_scale)
     adapter_bk = str(candidate_arm).strip() or f"B{wave}"
     adapter_placebo = str(placebo_arm).strip() or f"placebo_B{wave}"
-
     rdir = remote_work_dir.rstrip("/")
-    if rdir:
-        eff_sft_bk = f"{rdir}/{sft_bk_path.name}"
-        eff_rep_bk = f"{rdir}/{replay_bk_path.name}"
-        eff_sft_pl = f"{rdir}/{sft_placebo_path.name}"
-        eff_rep_pl = f"{rdir}/{replay_placebo_path.name}"
-        eff_out_bk = f"{rdir}/adapters/{adapter_bk}"
-        eff_out_pl = f"{rdir}/adapters/{adapter_placebo}"
-        eff_out_receipt = f"{rdir}/trainer_receipt_w{wave}.json"
-    else:
-        out_adapters = out_dir / "adapters"
-        eff_sft_bk = str(sft_bk_path)
-        eff_rep_bk = str(replay_bk_path)
-        eff_sft_pl = str(sft_placebo_path)
-        eff_rep_pl = str(replay_placebo_path)
-        eff_out_bk = str(out_adapters / adapter_bk)
-        eff_out_pl = str(out_adapters / adapter_placebo)
-        eff_out_receipt = str(out_dir / f"trainer_receipt_w{wave}.json")
+    out_adapters = out_dir / "adapters"
+    _eff = lambda p: f"{rdir}/{p.name}" if rdir else str(p)
+    _eff_ad = lambda nm: f"{rdir}/adapters/{nm}" if rdir else str(out_adapters / nm)
+    eff_out_receipt = f"{rdir}/trainer_receipt_w{wave}.json" if rdir else str(out_dir / f"trainer_receipt_w{wave}.json")
 
     common_init: dict[str, Any] = {}
     if init_adapter_dir:
         common_init["init_adapter_dir"] = init_adapter_dir
     elif init_adapter_blend:
-        common_init["init_adapter_blend"] = [
-            {"path": str(sp["path"]), "weight": float(sp["weight"])} for sp in init_adapter_blend
-        ]
+        common_init["init_adapter_blend"] = [{"path": str(sp["path"]), "weight": float(sp["weight"])} for sp in init_adapter_blend]
 
     job_bk = {
-        "job_id": f"job_{adapter_bk.lower()}",
-        "adapter_name": adapter_bk,
-        "out_adapter_dir": eff_out_bk,
-        "sft_jsonl": eff_sft_bk,
-        "replay_jsonl": eff_rep_bk,
-        "max_steps": int(max_steps),
-        "replay_every_n_steps": int(replay_every_n_steps),
-        "learning_rate": 1.5e-4,
-        "seed": int(seed + wave * 101),
-        "placebo_shuffled": False,
-        "promotable": True,
-        **common_init,
+        "job_id": f"job_{adapter_bk.lower()}", "adapter_name": adapter_bk,
+        "out_adapter_dir": _eff_ad(adapter_bk), "sft_jsonl": _eff(sft_bk_path), "replay_jsonl": _eff(replay_bk_path),
+        "max_steps": int(max_steps), "replay_every_n_steps": int(replay_every_n_steps),
+        "learning_rate": 1.5e-4, "last_sixth_lr_scale": l6_scale,
+        "seed": int(seed + wave * 101), "placebo_shuffled": False, "promotable": True, **common_init,
     }
     job_placebo = {
-        "job_id": f"job_{adapter_placebo.lower()}",
-        "adapter_name": adapter_placebo,
-        "out_adapter_dir": eff_out_pl,
-        "sft_jsonl": eff_sft_pl,
-        "replay_jsonl": eff_rep_pl,
-        "max_steps": int(max_steps),
-        "replay_every_n_steps": int(replay_every_n_steps),
-        "learning_rate": 1.5e-4,
-        "seed": int(seed + wave * 101 + 7),
-        "placebo_shuffled": True,
-        "promotable": False,
-        **common_init,
+        "job_id": f"job_{adapter_placebo.lower()}", "adapter_name": adapter_placebo,
+        "out_adapter_dir": _eff_ad(adapter_placebo), "sft_jsonl": _eff(sft_placebo_path), "replay_jsonl": _eff(replay_placebo_path),
+        "max_steps": int(max_steps), "replay_every_n_steps": int(replay_every_n_steps),
+        "learning_rate": 1.5e-4, "seed": int(seed + wave * 101 + 7),
+        "placebo_shuffled": True, "promotable": False, **common_init,
     }
-
     return {
-        "schema": SCHEMA_TRAINER_MANIFEST,
-        "wave": int(wave),
-        "regime": str(regime_meta["regime"]),
-        "is_rsi_claim_eligible": bool(regime_meta["is_rsi_claim_eligible"]),
-        "bootstrap_teacher": regime_meta["bootstrap_teacher"],
-        "teacher_calls": int(regime_meta["teacher_calls"]),
-        "single_load_multi_job": True,
-        "model_arch": MODEL_ARCH_NEMOTRON,
-        "base_model_dir": str(base_model_dir),
-        "out_receipt": eff_out_receipt,
-        "use_chat_template": True,
-        "system_prompt": pag.ARENA_SYSTEM_PROMPT,
-        "lora_rank": 16,
-        "lora_alpha": 32.0,
-        "kl_beta": 0.03,
-        "kl_anchor_init_adapter": True,
-        "fail_on_truncate": True,
-        "max_seq_len": 4096,
-        "grad_accum": 2,
-        "max_epochs": 2.5,
-        "learning_rate": 1.5e-4,
-        "enable_logit_margin_probe": True,
-        "weight_surgery_sweep": True,
-        "surgery_include_extrapolation": False,
-        "jobs": [job_bk, job_placebo],
+        "schema": SCHEMA_TRAINER_MANIFEST, "wave": int(wave),
+        "regime": str(regime_meta["regime"]), "is_rsi_claim_eligible": bool(regime_meta["is_rsi_claim_eligible"]),
+        "bootstrap_teacher": regime_meta["bootstrap_teacher"], "teacher_calls": int(regime_meta["teacher_calls"]),
+        "single_load_multi_job": True, "model_arch": MODEL_ARCH_NEMOTRON,
+        "base_model_dir": str(base_model_dir), "out_receipt": eff_out_receipt,
+        "use_chat_template": True, "system_prompt": pag.ARENA_SYSTEM_PROMPT,
+        "lora_rank": 16, "lora_alpha": 32.0, "kl_beta": 0.03, "kl_anchor_init_adapter": True,
+        "fail_on_truncate": True, "max_seq_len": 4096, "grad_accum": 2, "max_epochs": 2.5,
+        "learning_rate": 1.5e-4, "enable_logit_margin_probe": True,
+        "weight_surgery_sweep": True, "surgery_include_extrapolation": False, "jobs": [job_bk, job_placebo],
     }
 
 
@@ -729,97 +592,56 @@ def build_routed_specialist_trainer_manifest(
     replay_every_n_steps: int = 4,
     orpo_lambda: float = 0.10,
     orpo_beta: float = 0.10,
+    last_sixth_lr_scale: float = 1.0,
     seed: int = 20270101,
 ) -> dict[str, Any]:
     """Build single-load 6-job routed-specialist manifest (`nemotron_moe_full_mamba_shared`, r=32, 93 modules)."""
     import parity_arena_gen as pag
 
+    l6_scale = _validate_last_sixth_lr_scale(last_sixth_lr_scale)
     steps_map = dict(ROUTED_SPECIALIST_DEFAULT_STEPS)
     if slot_steps:
         for k, v in slot_steps.items():
+            if int(v) <= 0:
+                raise CorpusError("E_INVALID_SLOT_STEPS", f"slot_steps[{k!r}] must be > 0 (got {v})")
             steps_map[str(k)] = int(v)
 
     rdir = remote_work_dir.rstrip("/")
     eff_out_receipt = f"{rdir}/trainer_receipt_w{wave}.json" if rdir else str(out_dir / f"trainer_receipt_w{wave}.json")
     out_adapters = out_dir / "adapters"
-
-    def _eff(p: Path) -> str:
-        return f"{rdir}/{p.name}" if rdir else str(p)
-
-    def _eff_ad(name: str) -> str:
-        return f"{rdir}/adapters/{name}" if rdir else str(out_adapters / name)
+    _eff = lambda p: f"{rdir}/{p.name}" if rdir else str(p)
+    _eff_ad = lambda nm: f"{rdir}/adapters/{nm}" if rdir else str(out_adapters / nm)
 
     jobs: list[dict[str, Any]] = []
     for idx, slot in enumerate(ROUTED_SPECIALIST_SLOTS):
         sf = slot_files[slot]
-        c_name = str(candidate_adapters[slot])
-        p_name = str(placebo_adapters[slot])
-        st = int(steps_map[slot])
-        jobs.append(
-            {
-                "job_id": f"job_{c_name.lower()}",
-                "adapter_name": c_name,
-                "specialist_slot": slot,
-                "out_adapter_dir": _eff_ad(c_name),
-                "sft_jsonl": _eff(sf["sft_bk"]),
-                "replay_jsonl": _eff(sf["replay_bk"]),
-                "max_steps": st,
-                "replay_every_n_steps": int(replay_every_n_steps),
-                "learning_rate": 2.0e-4,
-                "seed": int(seed + wave * 101 + idx * 17),
-                "placebo_shuffled": False,
-                "promotable": True,
-            }
-        )
-        jobs.append(
-            {
-                "job_id": f"job_{p_name.lower()}",
-                "adapter_name": p_name,
-                "specialist_slot": slot,
-                "out_adapter_dir": _eff_ad(p_name),
-                "sft_jsonl": _eff(sf["sft_placebo"]),
-                "replay_jsonl": _eff(sf["replay_placebo"]),
-                "max_steps": st,
-                "replay_every_n_steps": int(replay_every_n_steps),
-                "learning_rate": 2.0e-4,
-                "seed": int(seed + wave * 101 + idx * 17 + 7),
-                "placebo_shuffled": True,
-                "promotable": False,
-            }
-        )
-
+        c_name, p_name, st = str(candidate_adapters[slot]), str(placebo_adapters[slot]), int(steps_map[slot])
+        jobs.append({
+            "job_id": f"job_{c_name.lower()}", "adapter_name": c_name, "specialist_slot": slot,
+            "out_adapter_dir": _eff_ad(c_name), "sft_jsonl": _eff(sf["sft_bk"]), "replay_jsonl": _eff(sf["replay_bk"]),
+            "max_steps": st, "replay_every_n_steps": int(replay_every_n_steps),
+            "learning_rate": 2.0e-4, "last_sixth_lr_scale": l6_scale,
+            "seed": int(seed + wave * 101 + idx * 17), "placebo_shuffled": False, "promotable": True,
+        })
+        jobs.append({
+            "job_id": f"job_{p_name.lower()}", "adapter_name": p_name, "specialist_slot": slot,
+            "out_adapter_dir": _eff_ad(p_name), "sft_jsonl": _eff(sf["sft_placebo"]), "replay_jsonl": _eff(sf["replay_placebo"]),
+            "max_steps": st, "replay_every_n_steps": int(replay_every_n_steps),
+            "learning_rate": 2.0e-4, "seed": int(seed + wave * 101 + idx * 17 + 7),
+            "placebo_shuffled": True, "promotable": False,
+        })
     return {
-        "schema": SCHEMA_TRAINER_MANIFEST,
-        "wave": int(wave),
-        "routed_specialists": True,
-        "regime": str(regime_meta["regime"]),
-        "is_rsi_claim_eligible": bool(regime_meta["is_rsi_claim_eligible"]),
-        "bootstrap_teacher": regime_meta["bootstrap_teacher"],
-        "teacher_calls": int(regime_meta["teacher_calls"]),
-        "single_load_multi_job": True,
-        "model_arch": MODEL_ARCH_NEMOTRON_FULL,
-        "base_model_dir": str(base_model_dir),
-        "out_receipt": eff_out_receipt,
-        "use_chat_template": True,
-        "system_prompt": pag.ARENA_SYSTEM_PROMPT,
-        "lora_rank": 32,
-        "lora_alpha": 64.0,
-        "kl_beta": 0.03,
-        "kl_anchor_init_adapter": False,
-        "orpo_lambda": float(orpo_lambda),
-        "orpo_beta": float(orpo_beta),
-        "orpo_fast_2pass": True,
-        "fail_on_truncate": True,
-        "max_seq_len": 4096,
-        "grad_accum": 2,
-        "max_epochs": 2.5,
-        "learning_rate": 2.0e-4,
-        "enable_logit_margin_probe": True,
-        "weight_surgery_sweep": True,
-        "surgery_include_extrapolation": False,
-        "probe_batch_size": 4,
-        "probe_max_pairs": 4,
-        "jobs": jobs,
+        "schema": SCHEMA_TRAINER_MANIFEST, "wave": int(wave), "routed_specialists": True,
+        "regime": str(regime_meta["regime"]), "is_rsi_claim_eligible": bool(regime_meta["is_rsi_claim_eligible"]),
+        "bootstrap_teacher": regime_meta["bootstrap_teacher"], "teacher_calls": int(regime_meta["teacher_calls"]),
+        "single_load_multi_job": True, "model_arch": MODEL_ARCH_NEMOTRON_FULL,
+        "base_model_dir": str(base_model_dir), "out_receipt": eff_out_receipt,
+        "use_chat_template": True, "system_prompt": pag.ARENA_SYSTEM_PROMPT,
+        "lora_rank": 32, "lora_alpha": 64.0, "kl_beta": 0.03, "kl_anchor_init_adapter": False,
+        "orpo_lambda": float(orpo_lambda), "orpo_beta": float(orpo_beta), "orpo_fast_2pass": True,
+        "fail_on_truncate": True, "max_seq_len": 4096, "grad_accum": 2, "max_epochs": 2.5,
+        "learning_rate": 2.0e-4, "enable_logit_margin_probe": True, "weight_surgery_sweep": True,
+        "surgery_include_extrapolation": False, "probe_batch_size": 4, "probe_max_pairs": 4, "jobs": jobs,
     }
 
 
@@ -874,11 +696,52 @@ def _attach_b0_orpo_negatives(
     return {"loaded": loaded, "attached": attached}
 
 
-# ---------------------------------------------------------------------------
+def _is_self_win_row(row: Mapping[str, Any]) -> bool:
+    src = str(row.get("source", "")).strip()
+    return bool(row.get("is_self_win")) or src in ("b1_self_win", "self_play_verified") or src.endswith("_self_win")
+
+
+def _load_and_validate_self_win_rows(
+    self_wins_path: Path,
+    *,
+    dev_by_id: Mapping[str, Mapping[str, Any]],
+    excluded_ids: set[str],
+    excluded_hashes: set[str],
+    excluded_syms: set[str],
+) -> list[dict[str, Any]]:
+    """Load verified `teacher_calls=0` self-win trajectories with fail-closed 0% VAL/LOCKBOX overlap."""
+    import parity_arena_gen as pag
+
+    if not self_wins_path.is_file():
+        raise CorpusError("E_SELF_WINS_MISSING", f"Missing --self-wins-jsonl file: {self_wins_path}")
+    out: list[dict[str, Any]] = []
+    for row in _load_jsonl(self_wins_path):
+        if "passed" in row and not bool(row.get("passed")):
+            continue
+        tid = str(row.get("task_id", "")).strip()
+        if int(row.get("teacher_calls", 0)) != 0:
+            raise CorpusError("E_SELF_WIN_TEACHER_LEAK", f"Self-win row {tid} has teacher_calls={row.get('teacher_calls')}")
+        src_raw = str(row.get("source", "")).strip()
+        if src_raw.lower() in ("gemini_neon", "neon", "neon_repair", "teacher"):
+            raise CorpusError("E_SELF_WIN_TEACHER_LEAK", f"Self-win row {tid} has teacher source={src_raw!r}")
+        pid = str(row.get("pool_id", "")).strip()
+        if pid and not pid.startswith("DEV_"):
+            raise CorpusError("E_SELF_WIN_EVAL_OVERLAP", f"Self-win row {tid} came from non-DEV pool {pid!r}")
+        ref = dev_by_id.get(tid) or row
+        raw_prompt = str(ref.get("prompt", ""))
+        phash = str(ref.get("normalized_prompt_sha256") or (pag.normalize_prompt_hash(raw_prompt) if raw_prompt else ""))
+        syms = [str(s) for s in (ref.get("symbols") or [ref.get("symbol_name", "")]) if s]
+        if tid in excluded_ids or (phash and phash in excluded_hashes) or any(s in excluded_syms for s in syms):
+            raise CorpusError("E_SELF_WIN_EVAL_OVERLAP", f"Self-win row {tid} overlaps excluded VAL/LOCKBOX pool")
+        rec = dict(row)
+        rec["teacher_calls"] = 0
+        rec["source"] = src_raw if (src_raw in ("b1_self_win", "self_play_verified") or src_raw.endswith("_self_win")) else "self_play_verified"
+        rec["is_self_win"] = True
+        out.append(rec)
+    return out
+
+
 # CLI Subcommands
-# ---------------------------------------------------------------------------
-
-
 def cmd_materialize_b0_blend(args: argparse.Namespace) -> int:
     champion_path = Path(args.champion_state)
     out_dir = Path(args.out_dir)
@@ -940,9 +803,21 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
                     if s:
                         excluded_syms.add(str(s))
 
+    self_win_rows: list[dict[str, Any]] = []
+    if getattr(args, "self_wins_jsonl", ""):
+        self_win_rows = _load_and_validate_self_win_rows(
+            Path(args.self_wins_jsonl),
+            dev_by_id=dev_by_id,
+            excluded_ids=excluded_ids,
+            excluded_hashes=excluded_hashes,
+            excluded_syms=excluded_syms,
+        )
+
     # Load candidate completions (or generate deterministic cpu_smoke DEV completions if omitted in cpu_smoke)
     if args.candidates and Path(args.candidates).is_file():
         cand_rows = _load_jsonl(Path(args.candidates))
+    elif self_win_rows:
+        cand_rows = []
     elif mode is pag.EvalMode.CPU_SMOKE:
         cand_rows = []
         for dom in pag.ArenaDomain:
@@ -950,51 +825,37 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
             for idx, t in enumerate(dom_tasks):
                 ref = pag.build_reference_solution(t)
                 fence = "nssa" if dom is pag.ArenaDomain.LATEST_NOBLE_NSSA_KERNELS else "python"
-                src = "b1_self_win" if (wave == 2 and idx % 2 == 0) else (
-                    "self_play_verified" if regime is BootstrapRegime.SLEEP_CONSOLIDATION else "gemini_neon"
-                )
-                t_calls = 0 if src in ("b1_self_win", "self_play_verified") else 1
-                cand_rows.append(
-                    {
-                        "task_id": t["task_id"],
-                        "domain": t["domain"],
-                        "prompt": t["prompt"],
-                        "completion": f"```{fence}\n{ref}\n```",
-                        "completion_tokens": 180,
-                        "max_tokens": int(args.max_tokens),
-                        "finish_reason": "stop",
-                        "source": src,
-                        "teacher_calls": t_calls,
-                    }
-                )
+                src = "b1_self_win" if (wave == 2 and idx % 2 == 0) else ("self_play_verified" if regime is BootstrapRegime.SLEEP_CONSOLIDATION else "gemini_neon")
+                cand_rows.append({
+                    "task_id": t["task_id"], "domain": t["domain"], "prompt": t["prompt"],
+                    "completion": f"```{fence}\n{ref}\n```", "completion_tokens": 180,
+                    "max_tokens": int(args.max_tokens), "finish_reason": "stop",
+                    "source": src, "teacher_calls": 0 if src in ("b1_self_win", "self_play_verified") else 1,
+                })
     else:
         raise CorpusError("E_CANDIDATES_MISSING", "--candidates jsonl is required in spark_gpu mode")
 
-    regime_meta = enforce_regime_policy(
-        regime=regime,
-        wave=wave,
-        teacher_calls=int(args.teacher_calls),
-        candidate_rows=cand_rows,
-    )
+    all_cands = list(self_win_rows) + list(cand_rows)
+    row_tcalls = sum(int(r.get("teacher_calls", 0)) for r in all_cands)
+    has_teacher_src = any(str(r.get("source", "")).strip().lower() in ("gemini_neon", "neon", "neon_repair", "teacher") for r in all_cands)
+    eff_regime = BootstrapRegime.SLEEP_CONSOLIDATION if (self_win_rows and max(int(args.teacher_calls), row_tcalls) == 0 and not has_teacher_src) else regime
+    regime_meta = enforce_regime_policy(regime=eff_regime, wave=wave, teacher_calls=int(args.teacher_calls), candidate_rows=all_cands)
 
     verified_rows: list[dict[str, Any]] = []
+    verified_self_win_ids: set[str] = set()
     rejected_by_reason: dict[str, int] = {}
     rejected_detail_samples: list[dict[str, str]] = []
 
     def _reject(code: str, *, task_id: str = "", domain: str = "", detail: str = "") -> None:
         rejected_by_reason[code] = rejected_by_reason.get(code, 0) + 1
         if detail and len(rejected_detail_samples) < 5:
-            rejected_detail_samples.append(
-                {
-                    "task_id": str(task_id),
-                    "domain": str(domain),
-                    "error_code": str(code),
-                    "detail": str(detail)[:240],
-                }
-            )
+            rejected_detail_samples.append({"task_id": str(task_id), "domain": str(domain), "error_code": str(code), "detail": str(detail)[:240]})
 
-    for row in cand_rows:
+    for row in all_cands:
         tid = str(row.get("task_id", ""))
+        is_sw = _is_self_win_row(row)
+        if not is_sw and tid in verified_self_win_ids:
+            continue
         task = dev_by_id.get(tid)
         if task is None:
             _reject("E_UNKNOWN_DEV_TASK_ID")
@@ -1008,85 +869,46 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
         if tid in excluded_ids or phash in excluded_hashes or any(s in excluded_syms for s in t_syms):
             _reject("E_EVAL_OVERLAP")
             continue
-
-        # CW2: In spark_gpu mode, NEVER silently default missing completion_tokens to 0!
         if "completion_tokens" not in row or row.get("completion_tokens") is None:
             if mode is pag.EvalMode.SPARK_GPU:
-                raise CorpusError(
-                    "E_MISSING_COMPLETION_TOKENS",
-                    f"DEV candidate task_id={tid} omitted required `completion_tokens` in spark_gpu mode",
-                )
+                raise CorpusError("E_MISSING_COMPLETION_TOKENS", f"DEV candidate task_id={tid} omitted required `completion_tokens` in spark_gpu mode")
             _reject("E_MISSING_COMPLETION_TOKENS")
             continue
-
-        c_tok = int(row["completion_tokens"])
-        m_tok = int(row.get("max_tokens", args.max_tokens))
-        f_reason = str(row.get("finish_reason", "stop"))
+        c_tok, m_tok, f_reason = int(row["completion_tokens"]), int(row.get("max_tokens", args.max_tokens)), str(row.get("finish_reason", "stop"))
         if pag.is_raw_token_truncated(completion_tokens=c_tok, max_tokens=m_tok, finish_reason=f_reason):
             _reject("E_TRUNCATED_SAMPLE")
             continue
-
-        ver = pag.verify_task_completion(
-            task,
-            comp,
-            mode=mode,
-            completion_tokens=c_tok,
-            max_tokens=m_tok,
-            finish_reason=f_reason,
-        )
+        ver = pag.verify_task_completion(task, comp, mode=mode, completion_tokens=c_tok, max_tokens=m_tok, finish_reason=f_reason)
         if not ver["passed"]:
-            _reject(
-                str(ver.get("error_code") or "E_VERIFIER_FAILED"),
-                task_id=tid,
-                domain=str(task["domain"]),
-                detail=str(ver.get("detail") or ""),
-            )
+            _reject(str(ver.get("error_code") or "E_VERIFIER_FAILED"), task_id=tid, domain=str(task["domain"]), detail=str(ver.get("detail") or ""))
             continue
-
-        verified_rows.append(
-            {
-                "task_id": tid,
-                "domain": str(task["domain"]),
-                "system_prompt": pag.ARENA_SYSTEM_PROMPT,
-                "prompt": str(task["prompt"]),
-                "completion": comp,
-                "source": str(row.get("source", "gemini_neon")),
-                "teacher_calls": int(row.get("teacher_calls", 0)),
-                "verified": True,
-            }
-        )
+        if is_sw:
+            verified_self_win_ids.add(tid)
+        verified_rows.append({
+            "task_id": tid, "domain": str(task["domain"]), "system_prompt": pag.ARENA_SYSTEM_PROMPT,
+            "prompt": str(task["prompt"]), "completion": comp, "source": str(row.get("source", "gemini_neon")),
+            "teacher_calls": int(row.get("teacher_calls", 0)), "is_self_win": is_sw, "verified": True,
+        })
 
     if len(verified_rows) < 2:
-        raise CorpusError(
-            "E_INSUFFICIENT_VERIFIED_SAMPLES",
-            f"Only {len(verified_rows)} verified DEV samples survived (need >= 2); rejected={rejected_by_reason}",
-        )
+        raise CorpusError("E_INSUFFICIENT_VERIFIED_SAMPLES", f"Only {len(verified_rows)} verified DEV samples survived (need >= 2); rejected={rejected_by_reason}")
 
     # Mix 30% B_{k-1} in-domain DEV Noble-Rust replay (0% anchor/eval overlap) + 15% OOF_36 chat replay
     if args.b_prev_replay and Path(args.b_prev_replay).is_file():
         b_prev_rows = _load_jsonl(Path(args.b_prev_replay))
     else:
-        b_prev_rows = build_v58_dev_noble_replay_rows(
-            exclude_ids=excluded_ids,
-            exclude_hashes=excluded_hashes,
-        )
+        b_prev_rows = build_v58_dev_noble_replay_rows(exclude_ids=excluded_ids, exclude_hashes=excluded_hashes)
         if not b_prev_rows:
-            raise CorpusError(
-                "E_V58_REPLAY_EMPTY",
-                "Zero verified v58 DEV Noble-Rust replay rows found in data/evidence/nemotron_noblev3_rsi_v58",
-            )
+            raise CorpusError("E_V58_REPLAY_EMPTY", "Zero verified v58 DEV Noble-Rust replay rows found in data/evidence/nemotron_noblev3_rsi_v58")
     oof36_rows = build_oof36_chat_replay_rows()
 
-    # Optional B0 DEV failure harvesting for verifier-feedback ORPO (zero teacher calls!)
     orpo_stats = {"loaded": 0, "attached": 0}
     if getattr(args, "b0_dev_rollouts", "") and Path(args.b0_dev_rollouts).is_file():
-        orpo_stats = _attach_b0_orpo_negatives(
-            verified_rows,
-            Path(args.b0_dev_rollouts),
-            excluded_ids=excluded_ids,
-        )
+        orpo_stats = _attach_b0_orpo_negatives(verified_rows, Path(args.b0_dev_rollouts), excluded_ids=excluded_ids)
 
     base_model_dir = str(args.base_model_dir or "").strip() or _default_base_model_dir()
+    l6_scale = _validate_last_sixth_lr_scale(float(getattr(args, "last_sixth_lr_scale", 1.0)))
+    self_wins = sum(1 for r in verified_rows if _is_self_win_row(r))
 
     if getattr(args, "routed_specialists", False):
         import domain_specialist_router as dsr
@@ -1095,14 +917,11 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
         pl_prefix = str(args.placebo_arm or f"placebo_B{wave}").strip()
         candidate_adapters = {slot: f"{cand_prefix}_{slot}" for slot in ROUTED_SPECIALIST_SLOTS}
         placebo_adapters = {slot: f"{pl_prefix}_{slot}" for slot in ROUTED_SPECIALIST_SLOTS}
-
-        # Fit & cryptographically seal prompt-only DEV TF-IDF router (ZERO VAL/LOCKBOX/anchor data!)
+        use_engrams = bool(getattr(args, "engram_ngrams", False))
         router_state = dsr.fit_domain_specialist_router(
             list(verified_rows) + list(b_prev_rows) + list(oof36_rows),
-            candidate_adapters=candidate_adapters,
-            placebo_adapters=placebo_adapters,
-            frozen_adapter="B0_v58_blend",
-            min_cv_accuracy=0.98,
+            candidate_adapters=candidate_adapters, placebo_adapters=placebo_adapters,
+            frozen_adapter="B0_v58_blend", min_cv_accuracy=0.98, include_engram_ngrams=use_engrams,
         )
         router_state_path = out_dir / "router_state.json"
         dsr.save_router_state(router_state_path, router_state)
@@ -1118,11 +937,7 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
         for idx, slot in enumerate(ROUTED_SPECIALIST_SLOTS):
             bucket = slot_buckets[slot]
             if len(bucket) < 2:
-                raise CorpusError(
-                    "E_SPECIALIST_BUCKET_TOO_SMALL",
-                    f"Routed specialist slot={slot!r} has only {len(bucket)} verified DEV rows (need >= 2)",
-                )
-            # 15% OOF_36 chat replay per specialist (min 4 distinct-target rows for valid derangement; B0_v58_blend stays frozen for v58_anchors_16!)
+                raise CorpusError("E_SPECIALIST_BUCKET_TOO_SMALL", f"Routed specialist slot={slot!r} has only {len(bucket)} verified DEV rows (need >= 2)")
             n_oof = max(4, int(math.ceil(len(bucket) * 0.15)))
             rng_s = random.Random(20270101 + wave * 13 + idx * 29)
             rep_s: list[dict[str, Any]] = []
@@ -1136,143 +951,80 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
                 if len(rep_s) >= n_oof:
                     break
             rng_s.shuffle(rep_s)
-
             pl_sft = build_placebo_derangement(bucket, seed=20270101 + wave * 31 + idx * 19)
             pl_rep = build_placebo_derangement(rep_s, seed=20270101 + wave * 37 + idx * 23)
+            f_sft, f_rep = out_dir / f"sft_b{wave}_{slot}.jsonl", out_dir / f"replay_b{wave}_{slot}.jsonl"
+            f_pl_sft, f_pl_rep = out_dir / f"sft_placebo_b{wave}_{slot}.jsonl", out_dir / f"replay_placebo_b{wave}_{slot}.jsonl"
+            for fp, rows_out in ((f_sft, bucket), (f_rep, rep_s), (f_pl_sft, pl_sft), (f_pl_rep, pl_rep)):
+                _write_jsonl(fp, rows_out)
+            slot_files[slot] = {"sft_bk": f_sft, "replay_bk": f_rep, "sft_placebo": f_pl_sft, "replay_placebo": f_pl_rep}
+            slot_counts[slot] = {"n_pos": len(bucket), "n_replay": len(rep_s), "orpo_attached": sum(1 for r in bucket if r.get("orpo_rejected"))}
 
-            f_sft = out_dir / f"sft_b{wave}_{slot}.jsonl"
-            f_rep = out_dir / f"replay_b{wave}_{slot}.jsonl"
-            f_pl_sft = out_dir / f"sft_placebo_b{wave}_{slot}.jsonl"
-            f_pl_rep = out_dir / f"replay_placebo_b{wave}_{slot}.jsonl"
-            _write_jsonl(f_sft, bucket)
-            _write_jsonl(f_rep, rep_s)
-            _write_jsonl(f_pl_sft, pl_sft)
-            _write_jsonl(f_pl_rep, pl_rep)
-            slot_files[slot] = {
-                "sft_bk": f_sft,
-                "replay_bk": f_rep,
-                "sft_placebo": f_pl_sft,
-                "replay_placebo": f_pl_rep,
-            }
-            slot_counts[slot] = {
-                "n_pos": len(bucket),
-                "n_replay": len(rep_s),
-                "orpo_attached": sum(1 for r in bucket if r.get("orpo_rejected")),
-            }
-
+        slot_steps: dict[str, int] = {}
+        for slot_k, attr in (("nssa", "steps_nssa"), ("triton", "steps_triton"), ("pyfix_sys", "steps_pyfix")):
+            val = getattr(args, attr, None)
+            if val is not None:
+                slot_steps[slot_k] = int(val)
         trainer_manifest = build_routed_specialist_trainer_manifest(
-            wave=wave,
-            regime_meta=regime_meta,
-            base_model_dir=base_model_dir,
-            out_dir=out_dir,
-            slot_files=slot_files,
-            candidate_adapters=candidate_adapters,
-            placebo_adapters=placebo_adapters,
-            remote_work_dir=args.remote_work_dir,
+            wave=wave, regime_meta=regime_meta, base_model_dir=base_model_dir, out_dir=out_dir,
+            slot_files=slot_files, candidate_adapters=candidate_adapters, placebo_adapters=placebo_adapters,
+            remote_work_dir=args.remote_work_dir, slot_steps=slot_steps or None,
             replay_every_n_steps=int(getattr(args, "routed_replay_every_n_steps", 4)),
-            orpo_lambda=float(getattr(args, "orpo_lambda", 0.10)),
+            orpo_lambda=float(getattr(args, "orpo_lambda", 0.10)), last_sixth_lr_scale=l6_scale,
         )
         trainer_manifest_path = out_dir / f"trainer_manifest_w{wave}.json"
         _write_json(trainer_manifest_path, trainer_manifest)
-
-        self_wins = sum(1 for r in verified_rows if r["source"] in ("b1_self_win", "self_play_verified"))
         receipt = {
-            "schema": SCHEMA_CORPUS_RECEIPT,
-            "wave": wave,
-            "routed_specialists": True,
-            "regime": regime_meta["regime"],
-            "is_rsi_claim_eligible": regime_meta["is_rsi_claim_eligible"],
-            "teacher_calls": regime_meta["teacher_calls"],
-            "n_candidates": len(cand_rows),
-            "n_verified": len(verified_rows),
-            "n_rejected": sum(rejected_by_reason.values()),
-            "rejected_by_reason": rejected_by_reason,
-            "rejected_detail_samples": rejected_detail_samples,
-            "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
-            "orpo_negative_stats": orpo_stats,
-            "specialist_buckets": slot_counts,
-            "router_state_path": str(router_state_path),
-            "router_sha256": str(router_state["router_sha256"]),
+            "schema": SCHEMA_CORPUS_RECEIPT, "wave": wave, "routed_specialists": True,
+            "regime": regime_meta["regime"], "is_rsi_claim_eligible": regime_meta["is_rsi_claim_eligible"],
+            "teacher_calls": regime_meta["teacher_calls"], "n_candidates": len(all_cands),
+            "n_verified": len(verified_rows), "n_rejected": sum(rejected_by_reason.values()),
+            "rejected_by_reason": rejected_by_reason, "rejected_detail_samples": rejected_detail_samples,
+            "n_self_wins": self_wins, "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
+            "last_sixth_lr_scale": l6_scale, "include_engram_ngrams": bool(router_state.get("include_engram_ngrams", use_engrams)),
+            "orpo_negative_stats": orpo_stats, "specialist_buckets": slot_counts,
+            "router_state_path": str(router_state_path), "router_sha256": str(router_state["router_sha256"]),
             "router_dev_cv_accuracy": float(router_state["dev_cv_slot_accuracy"]),
-            "placebo_derangement_verified": True,
-            "trainer_manifest_path": str(trainer_manifest_path),
-            "trainer_manifest_sha256": _sha256_json(trainer_manifest),
-            "remote_work_dir": str(args.remote_work_dir or ""),
-            "passed": True,
+            "placebo_derangement_verified": True, "trainer_manifest_path": str(trainer_manifest_path),
+            "trainer_manifest_sha256": _sha256_json(trainer_manifest), "remote_work_dir": str(args.remote_work_dir or ""), "passed": True,
         }
         _write_json(out_dir / f"dev_corpus_receipt_w{wave}.json", receipt)
         print(json.dumps(receipt, sort_keys=True))
         return 0
 
     replay_rows, replay_stats = mix_replay_corpus(
-        verified_rows,
-        b_prev_replay_rows=b_prev_rows,
-        oof36_rows=oof36_rows,
-        in_domain_ratio=0.30,
-        oof_chat_ratio=0.15,
-        seed=20270101 + wave,
+        verified_rows, b_prev_replay_rows=b_prev_rows, oof36_rows=oof36_rows,
+        in_domain_ratio=0.30, oof_chat_ratio=0.15, seed=20270101 + wave,
     )
-
     placebo_sft_rows = build_placebo_derangement(verified_rows, seed=20270101 + wave * 31)
-    placebo_replay_rows = (
-        build_placebo_derangement(replay_rows, seed=20270101 + wave * 37) if len(replay_rows) >= 2 else list(replay_rows)
-    )
-
-    sft_bk_path = out_dir / f"sft_b{wave}.jsonl"
-    replay_bk_path = out_dir / f"replay_b{wave}.jsonl"
-    sft_pl_path = out_dir / f"sft_placebo_b{wave}.jsonl"
-    replay_pl_path = out_dir / f"replay_placebo_b{wave}.jsonl"
-
-    _write_jsonl(sft_bk_path, verified_rows)
-    _write_jsonl(replay_bk_path, replay_rows)
-    _write_jsonl(sft_pl_path, placebo_sft_rows)
-    _write_jsonl(replay_pl_path, placebo_replay_rows)
+    placebo_replay_rows = build_placebo_derangement(replay_rows, seed=20270101 + wave * 37) if len(replay_rows) >= 2 else list(replay_rows)
+    sft_bk_path, replay_bk_path = out_dir / f"sft_b{wave}.jsonl", out_dir / f"replay_b{wave}.jsonl"
+    sft_pl_path, replay_pl_path = out_dir / f"sft_placebo_b{wave}.jsonl", out_dir / f"replay_placebo_b{wave}.jsonl"
+    for fp, rows_out in ((sft_bk_path, verified_rows), (replay_bk_path, replay_rows), (sft_pl_path, placebo_sft_rows), (replay_pl_path, placebo_replay_rows)):
+        _write_jsonl(fp, rows_out)
 
     init_blend = None
     if not args.b_prev_adapter and args.b0_manifest and Path(args.b0_manifest).is_file():
-        b0_m = json.loads(Path(args.b0_manifest).read_text(encoding="utf-8"))
-        init_blend = b0_m.get("blend_specs")
-
-    base_model_dir = str(args.base_model_dir or "").strip() or _default_base_model_dir()
+        init_blend = json.loads(Path(args.b0_manifest).read_text(encoding="utf-8")).get("blend_specs")
     trainer_manifest = build_single_load_trainer_manifest(
-        wave=wave,
-        regime_meta=regime_meta,
-        base_model_dir=base_model_dir,
-        out_dir=out_dir,
-        sft_bk_path=sft_bk_path,
-        replay_bk_path=replay_bk_path,
-        sft_placebo_path=sft_pl_path,
-        replay_placebo_path=replay_pl_path,
-        init_adapter_dir=args.b_prev_adapter,
-        init_adapter_blend=init_blend,
-        remote_work_dir=args.remote_work_dir,
-        candidate_arm=args.candidate_arm,
-        placebo_arm=args.placebo_arm,
-        max_steps=int(args.max_steps),
-        replay_every_n_steps=int(args.replay_every_n_steps),
+        wave=wave, regime_meta=regime_meta, base_model_dir=base_model_dir, out_dir=out_dir,
+        sft_bk_path=sft_bk_path, replay_bk_path=replay_bk_path, sft_placebo_path=sft_pl_path, replay_placebo_path=replay_pl_path,
+        init_adapter_dir=args.b_prev_adapter, init_adapter_blend=init_blend, remote_work_dir=args.remote_work_dir,
+        candidate_arm=args.candidate_arm, placebo_arm=args.placebo_arm, max_steps=int(args.max_steps),
+        replay_every_n_steps=int(args.replay_every_n_steps), last_sixth_lr_scale=l6_scale,
     )
     trainer_manifest_path = out_dir / f"trainer_manifest_w{wave}.json"
     _write_json(trainer_manifest_path, trainer_manifest)
-
-    self_wins = sum(1 for r in verified_rows if r["source"] in ("b1_self_win", "self_play_verified"))
     receipt = {
-        "schema": SCHEMA_CORPUS_RECEIPT,
-        "wave": wave,
-        "regime": regime_meta["regime"],
-        "is_rsi_claim_eligible": regime_meta["is_rsi_claim_eligible"],
-        "teacher_calls": regime_meta["teacher_calls"],
-        "n_candidates": len(cand_rows),
-        "n_verified": len(verified_rows),
-        "n_rejected": sum(rejected_by_reason.values()),
-        "rejected_by_reason": rejected_by_reason,
-        "rejected_detail_samples": rejected_detail_samples,
-        "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
-        "replay_stats": replay_stats,
-        "placebo_derangement_verified": True,
-        "trainer_manifest_path": str(trainer_manifest_path),
-        "trainer_manifest_sha256": _sha256_json(trainer_manifest),
-        "remote_work_dir": str(args.remote_work_dir or ""),
-        "passed": True,
+        "schema": SCHEMA_CORPUS_RECEIPT, "wave": wave,
+        "regime": regime_meta["regime"], "is_rsi_claim_eligible": regime_meta["is_rsi_claim_eligible"],
+        "teacher_calls": regime_meta["teacher_calls"], "n_candidates": len(all_cands),
+        "n_verified": len(verified_rows), "n_rejected": sum(rejected_by_reason.values()),
+        "rejected_by_reason": rejected_by_reason, "rejected_detail_samples": rejected_detail_samples,
+        "n_self_wins": self_wins, "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
+        "last_sixth_lr_scale": l6_scale, "replay_stats": replay_stats, "placebo_derangement_verified": True,
+        "trainer_manifest_path": str(trainer_manifest_path), "trainer_manifest_sha256": _sha256_json(trainer_manifest),
+        "remote_work_dir": str(args.remote_work_dir or ""), "passed": True,
     }
     _write_json(out_dir / f"dev_corpus_receipt_w{wave}.json", receipt)
     print(json.dumps(receipt, sort_keys=True))
@@ -1290,11 +1042,12 @@ def build_parser() -> argparse.ArgumentParser:
     b0.add_argument("--execute-blend", action="store_true", help="Run thin-QR+SVD blend over local safetensors")
     b0.set_defaults(func=cmd_materialize_b0_blend)
 
-    vc = sub.add_parser("verify-dev-corpus", help="Verify DEV completions, mix replay, and build single-load trainer manifest")
+    vc = sub.add_parser("verify-dev-corpus", aliases=["build-dev-corpus"], help="Verify DEV completions, mix replay, and build single-load trainer manifest")
     vc.add_argument("--regime", choices=[r.value for r in BootstrapRegime], required=True)
     vc.add_argument("--wave", type=int, required=True)
     vc.add_argument("--dev-pool", required=True)
     vc.add_argument("--candidates", default="")
+    vc.add_argument("--self-wins-jsonl", default="", help="Optional verified teacher_calls=0 self-win trajectories JSONL")
     vc.add_argument("--exclude-pools-dir", default="")
     vc.add_argument("--out-dir", required=True)
     vc.add_argument("--b-prev-adapter", default="")
@@ -1313,8 +1066,12 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--b0-dev-rollouts", default="", help="Optional B0 DEV_W1 rollouts JSONL for verifier-feedback ORPO negatives")
     vc.add_argument("--routed-replay-every-n-steps", type=int, default=4)
     vc.add_argument("--orpo-lambda", type=float, default=0.10)
+    vc.add_argument("--steps-nssa", type=int, default=None, help="Override nssa specialist max_steps (default: 16)")
+    vc.add_argument("--steps-triton", type=int, default=None, help="Override triton specialist max_steps (default: 12)")
+    vc.add_argument("--steps-pyfix", type=int, default=None, help="Override pyfix_sys specialist max_steps (default: 14)")
+    vc.add_argument("--last-sixth-lr-scale", type=float, default=1.0, help="River-1 last-sixth LR scale in (0, 1] for non-placebo jobs")
+    vc.add_argument("--engram-ngrams", action="store_true", default=False, help="Enable SplitMix64 Engram n-grams in domain specialist router")
     vc.set_defaults(func=cmd_verify_dev_corpus)
-
     return p
 
 
