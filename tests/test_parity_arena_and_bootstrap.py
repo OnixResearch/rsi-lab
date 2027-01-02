@@ -1342,4 +1342,57 @@ def test_wave1c_routed_corpus_orpo_harvest_guard_and_live_dag_cpu_smoke(tmp_path
     assert len(lineage["adapter_sha256"]) == 64
 
 
+def test_river1_cleanroom_adaptations_sinkhorn_engram_and_mamba_outproj_weight() -> None:
+    import domain_specialist_router as dsr
+    import held_out_retention as hor
+    import lora_weight_surgery as lws
+
+    # 1. Clean-room DS-mHC 20-iter Sinkhorn-Knopp Birkhoff polytope invariants
+    raw_m = np.array([[2.0, 0.5, 0.1], [0.2, 3.0, 0.8], [0.4, 0.1, 1.5]], dtype=np.float64)
+    ds = lws.sinkhorn_doubly_stochastic(raw_m, iters=20)
+    assert float(np.max(np.abs(ds.sum(axis=1) - 1.0))) < 1e-5
+    assert float(np.max(np.abs(ds.sum(axis=0) - 1.0))) < 1e-5
+    assert float(np.linalg.norm(ds, ord=2)) <= 1.0 + 1e-5
+
+    # 2. Doubly-stochastic spectral LoRA merge: redundant duplicate pair gets down-weighted vs unique orthogonal adapter
+    rng = np.random.default_rng(7)
+    a_dup = rng.standard_normal((4, 32))
+    b_dup = rng.standard_normal((48, 4))
+    a_uniq = rng.standard_normal((4, 32))
+    b_uniq = rng.standard_normal((48, 4))
+    a_m, b_m, diag = lws.sinkhorn_svd_merge_adapters(
+        [(a_dup, b_dup), (a_dup.copy(), b_dup.copy()), (a_uniq, b_uniq)],
+        out_rank=8,
+        sinkhorn_iters=20,
+        post_softcap=3.0,
+    )
+    assert a_m.shape == (8, 32) and b_m.shape == (48, 8)
+    assert diag["max_row_col_err"] < 1e-5
+    assert abs(sum(diag["effective_weights"]) - 1.0) < 1e-5
+    assert diag["effective_weights"][2] > diag["effective_weights"][0]
+
+    # 3. Zero-VRAM SplitMix64 Engram n-gram features preserve 100% prompt-only routing on unseen VAL_W2 & Ret24
+    dev_rows = pag.generate_pool_tasks(pag.PoolId.DEV_W1)
+    v58_rows = nbc.build_v58_dev_noble_replay_rows()
+    oof_rows = nbc.build_oof36_chat_replay_rows()
+    eng_state = dsr.fit_domain_specialist_router(
+        list(dev_rows) + list(v58_rows) + list(oof_rows),
+        candidate_adapters={"nssa": "B1_nssa", "triton": "B1_triton", "pyfix_sys": "B1_pyfix_sys"},
+        placebo_adapters={"nssa": "placebo_B1_nssa", "triton": "placebo_B1_triton", "pyfix_sys": "placebo_B1_pyfix_sys"},
+        include_engram_ngrams=True,
+    )
+    assert eng_state["include_engram_ngrams"] is True
+    assert eng_state["dev_cv_slot_accuracy"] >= 0.99
+    for t in pag.generate_pool_tasks(pag.PoolId.VAL_W2):
+        assert dsr.route_prompt(eng_state, t["prompt"], role="candidate")["slot"] == dsr.CLASS_TO_SLOT[t["domain"]]
+    for t in hor.build_held_out_retention_24():
+        assert dsr.route_prompt(eng_state, t.prompt, role="candidate")["adapter_name"] == "B0_v58_blend"
+
+    # 4. Trainer source exposes `.weight` & `.bias` effective-weight properties for fused Mamba-2 `out_proj`
+    trainer_src = (TOOLS_DIR / "routed_skill_trainer.py").read_text(encoding="utf-8")
+    assert "def weight(self)" in trainer_src and "def bias(self)" in trainer_src
+    assert "last_sixth_lr_scale" in trainer_src
+
+
+
 

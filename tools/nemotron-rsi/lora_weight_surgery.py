@@ -252,6 +252,118 @@ def orthogonal_stack_pair(
     return a_out, b_out, metrics
 
 
+def sinkhorn_doubly_stochastic(
+    mat: Any,
+    *,
+    iters: int = 20,
+    eps: float = 1e-6,
+) -> np.ndarray:
+    """Clean-room Sinkhorn-Knopp projection onto the Birkhoff polytope of doubly-stochastic matrices.
+
+    Guarantees non-negative entries with all row sums and column sums converging to `1.0`
+    (hence spectral norm `<= 1.0`), preventing cross-stream / cross-adapter norm explosion.
+    """
+    m = _as_f64_2d(mat, "sinkhorn_mat")
+    if m.shape[0] != m.shape[1] or m.shape[0] == 0:
+        raise WeightSurgeryError("E_SINKHORN_SHAPE", f"Expected non-empty square matrix, got shape={m.shape}")
+    if iters < 1:
+        raise WeightSurgeryError("E_SINKHORN_ITERS", f"iters must be >= 1, got {iters}")
+    p = np.maximum(m, float(eps))
+    for _ in range(int(iters)):
+        p = p / np.maximum(np.sum(p, axis=1, keepdims=True), float(eps))
+        p = p / np.maximum(np.sum(p, axis=0, keepdims=True), float(eps))
+    return p
+
+
+def sinkhorn_svd_merge_adapters(
+    adapters: Sequence[tuple[Any, Any]],
+    *,
+    out_rank: int,
+    weights: Sequence[float] | None = None,
+    sinkhorn_iters: int = 20,
+    post_softcap: float = 3.0,
+    eps: float = 1e-6,
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Non-expansive doubly-stochastic spectral LoRA consolidation via Sinkhorn-Knopp + thin-QR SVD.
+
+    Computes the exact `K x K` pairwise `dW = B @ A` cosine affinity matrix in `O(K^2 n r^2)`,
+    projects `exp(affinity)` onto the Birkhoff polytope (`sinkhorn_iters=20`) to balance overlapping
+    vs orthogonal specialist directions, applies a smooth `post_softcap` tanh cap on effective
+    weights, and refactors the merged operator into an exact rank-`out_rank` PEFT `(A_out, B_out)`.
+    """
+    k_n = len(adapters)
+    if k_n < 1:
+        raise WeightSurgeryError("E_SINKHORN_EMPTY", "Need >= 1 LoRA adapter to merge")
+    parsed: list[tuple[np.ndarray, np.ndarray]] = []
+    norms: list[float] = []
+    out_dim = in_dim = -1
+    for idx, (la, lb) in enumerate(adapters):
+        a = _as_f64_2d(la, f"adapter[{idx}].a")
+        b = _as_f64_2d(lb, f"adapter[{idx}].b")
+        if b.shape[1] != a.shape[0]:
+            raise WeightSurgeryError("E_RANK_MISMATCH", f"adapter[{idx}] rank mismatch: {b.shape} vs {a.shape}")
+        if out_dim < 0:
+            out_dim, in_dim = b.shape[0], a.shape[1]
+        elif b.shape[0] != out_dim or a.shape[1] != in_dim:
+            raise WeightSurgeryError("E_SHAPE_MISMATCH", f"adapter[{idx}] dim mismatch: {(b.shape[0], a.shape[1])} != {(out_dim, in_dim)}")
+        parsed.append((a, b))
+        norms.append(float(np.sqrt(max(0.0, low_rank_inner_product(a, b, a, b)))))
+
+    if weights is None:
+        prior = np.full((k_n,), 1.0 / float(k_n), dtype=np.float64)
+    else:
+        if len(weights) != k_n:
+            raise WeightSurgeryError("E_WEIGHT_COUNT", f"weights len {len(weights)} != adapters len {k_n}")
+        prior = np.asarray([max(0.0, float(w)) for w in weights], dtype=np.float64)
+        w_sum = float(np.sum(prior))
+        if w_sum <= eps:
+            raise WeightSurgeryError("E_WEIGHT_SUM_ZERO", "Adapter prior weights sum to 0")
+        prior = prior / w_sum
+
+    # Exact O(n r^2) pairwise cosine affinity matrix -> doubly-stochastic Sinkhorn mixing
+    cos_mat = np.eye(k_n, dtype=np.float64)
+    for i in range(k_n):
+        for j in range(i + 1, k_n):
+            denom = norms[i] * norms[j]
+            c = (low_rank_inner_product(parsed[i][0], parsed[i][1], parsed[j][0], parsed[j][1]) / denom) if denom > 1e-12 else 0.0
+            c = max(-1.0, min(1.0, float(c)))
+            cos_mat[i, j] = c
+            cos_mat[j, i] = c
+
+    # Project similarity matrix `exp(2 * |cos|)` onto the Birkhoff polytope via Sinkhorn-Knopp:
+    # redundant/collinear adapters split mass across off-diagonal entries, lowering `diag(ds_mat)`,
+    # while unique orthogonal specialists retain high self-mass `diag(ds_mat)[i] <= 1.0`.
+    affinity = np.exp(2.0 * np.abs(cos_mat))
+    ds_mat = sinkhorn_doubly_stochastic(affinity, iters=sinkhorn_iters, eps=eps)
+    uniqueness = np.diag(ds_mat)
+    eff_w = prior * uniqueness
+    eff_w = eff_w / np.maximum(float(np.sum(eff_w)), eps)
+    # Smooth softcap on per-adapter gain multiplier
+    if post_softcap > 0.0:
+        cap = float(post_softcap)
+        eff_w = cap * np.tanh(eff_w / cap)
+        eff_w = eff_w / np.maximum(float(np.sum(eff_w)), eps)
+
+    b_cat = np.concatenate([parsed[i][1] * float(eff_w[i]) for i in range(k_n)], axis=1)
+    a_cat = np.concatenate([parsed[i][0] for i in range(k_n)], axis=0)
+    u, s, vt = low_rank_svd(a_cat, b_cat)
+    a_out, b_out = factor_svd_to_lora(u, s, vt, out_rank=out_rank)
+    total_e = float(np.sum(s * s))
+    kept_e = float(np.sum(s[:out_rank] * s[:out_rank]))
+    diag = {
+        "n_adapters": k_n,
+        "out_rank": int(out_rank),
+        "sinkhorn_iters": int(sinkhorn_iters),
+        "effective_weights": [round(float(x), 6) for x in eff_w.tolist()],
+        "max_row_col_err": round(
+            float(max(np.max(np.abs(ds_mat.sum(axis=1) - 1.0)), np.max(np.abs(ds_mat.sum(axis=0) - 1.0)))), 8
+        ),
+        "rank_energy_retained": round(kept_e / max(1e-24, total_e), 6) if total_e > 1e-24 else 1.0,
+        "merged_norm": round(float(np.sqrt(max(0.0, low_rank_inner_product(a_out, b_out, a_out, b_out)))), 6),
+    }
+    return a_out, b_out, diag
+
+
 def _extract_lora_pairs(state: Mapping[str, Any]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     pairs: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for k in sorted(state.keys()):

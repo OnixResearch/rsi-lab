@@ -1048,6 +1048,19 @@ class _ResidentTrainerSession:
                     self.lora_a.copy_(a_cpu.to(self.lora_a.device))
                     self.lora_b.zero_()
 
+            @property
+            def weight(self) -> Any:
+                # Supports fused kernels (e.g. HF NemotronHMamba2Mixer `outproj_weight=self.out_proj.weight`)
+                # with exact autograd flow into `lora_a` / `lora_b` when enabled and zero overhead when disabled.
+                if not self.lora_enabled:
+                    return self.base.weight
+                delta = (self.lora_b @ self.lora_a) * self.alpha_scale
+                return self.base.weight + delta.to(self.base.weight.dtype)
+
+            @property
+            def bias(self) -> Any:
+                return getattr(self.base, "bias", None)
+
             def forward(self, x: Any) -> Any:
                 base_out = self.base(x)
                 if not self.lora_enabled:
@@ -1573,8 +1586,26 @@ class _ResidentTrainerSession:
                     flush=True,
                 )
 
-            lora_params = [p for wr in self.wrappers.values() for p in (wr.lora_a, wr.lora_b)]
-            opt = torch.optim.AdamW(lora_params, lr=job_lr, weight_decay=0.0)
+            last_sixth_lr_scale = float(job.get("last_sixth_lr_scale", manifest.get("last_sixth_lr_scale", 1.0)))
+            if last_sixth_lr_scale <= 0.0 or last_sixth_lr_scale > 1.0:
+                raise RoutedSkillTrainError(
+                    "E_LAST_SIXTH_LR_BOUNDS",
+                    f"last_sixth_lr_scale must be in (0, 1], got {last_sixth_lr_scale}",
+                )
+            late_layer_cutoff = 43 if model_arch in (MODEL_ARCH_NEMOTRON, MODEL_ARCH_NEMOTRON_FULL) else 34
+            early_params: list[Any] = []
+            late_params: list[Any] = []
+            for mod_name, wr in self.wrappers.items():
+                m_idx = re.search(r"\.layers\.(\d+)\.", mod_name)
+                if last_sixth_lr_scale < 1.0 and m_idx is not None and int(m_idx.group(1)) >= late_layer_cutoff:
+                    late_params.extend([wr.lora_a, wr.lora_b])
+                else:
+                    early_params.extend([wr.lora_a, wr.lora_b])
+            lora_params = early_params + late_params
+            param_groups: list[dict[str, Any]] = [{"params": early_params, "lr": job_lr, "lr_scale": 1.0}]
+            if late_params:
+                param_groups.append({"params": late_params, "lr": job_lr * last_sixth_lr_scale, "lr_scale": last_sixth_lr_scale})
+            opt = torch.optim.AdamW(param_groups, lr=job_lr, weight_decay=0.0)
             self.model.train()
             t_j = time.perf_counter()
             losses: list[float] = []
@@ -1586,7 +1617,7 @@ class _ResidentTrainerSession:
             for step_i, mb in enumerate(batches):
                 lr_mult = cosine_lr_multiplier(step_i, len(batches))
                 for pg in opt.param_groups:
-                    pg["lr"] = job_lr * lr_mult
+                    pg["lr"] = job_lr * lr_mult * float(pg.get("lr_scale", 1.0))
                 opt.zero_grad(set_to_none=True)
                 step_loss = 0.0
                 step_kl = 0.0

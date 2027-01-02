@@ -51,11 +51,40 @@ def _sha256_json(obj: Any) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def tokenize_prompt_features(prompt: str) -> list[str]:
+def _splitmix64(x: int) -> int:
+    z = (int(x) + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    return (z ^ (z >> 31)) & 0xFFFFFFFFFFFFFFFF
+
+
+def splitmix64_ngram_hashes(
+    tokens: Sequence[str],
+    *,
+    max_ngram: int = 3,
+    num_buckets: int = 4096,
+) -> list[str]:
+    """Zero-VRAM CPU-side conditional hashed n-gram features (`2..max_ngram`) via SplitMix64."""
+    if max_ngram < 2 or len(tokens) < 2:
+        return []
+    out: list[str] = []
+    n_tok = len(tokens)
+    for n in range(2, int(max_ngram) + 1):
+        for i in range(0, n_tok - n + 1):
+            acc = n * 0xD6E8FEB86659FD93
+            for j in range(n):
+                tok_h = int.from_bytes(hashlib.blake2b(tokens[i + j].encode("utf-8"), digest_size=8).digest(), "little")
+                acc = _splitmix64(acc ^ tok_h)
+            out.append(f"__eng{n}_{acc % int(num_buckets):04d}__")
+    return out
+
+
+def tokenize_prompt_features(prompt: str, *, include_engram_ngrams: bool = False) -> list[str]:
     """Extract deterministic lexical + structural code-marker tokens strictly from raw prompt text.
 
     Explicitly strips any leading `Task ID:` / `Domain:` header lines before tokenization so routing
     generalizes 100% purely on problem/language/code vocabulary with zero metadata shortcuts.
+    When `include_engram_ngrams=True`, appends zero-VRAM SplitMix64 hashed 2/3-gram structural tags.
     """
     text = re.sub(r"(?im)^(?:task\s+id|domain)\s*:[^\n]*$", "", str(prompt or "")).lower()
     raw_toks = _TOKEN_RE.findall(text)
@@ -71,6 +100,8 @@ def tokenize_prompt_features(prompt: str) -> list[str]:
         if re.match(r"^(?:dev_search|eval_tier|ret24|oof)_", clean):
             continue
         feats.append(clean)
+    if include_engram_ngrams:
+        feats.extend(splitmix64_ngram_hashes(feats, max_ngram=3, num_buckets=4096))
     # Add short length bucket feature (helps separate 1-line general chat prompts from multi-paragraph specs)
     n_chars = len(text.strip())
     if n_chars < 220:
@@ -86,6 +117,7 @@ def _fit_tfidf_centroids(
     docs: Sequence[tuple[str, str]],
     *,
     max_vocab: int = 2048,
+    include_engram_ngrams: bool = False,
 ) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
     """Pure TF-IDF IDF + L2-normalized per-class centroid fitter."""
     n_docs = len(docs)
@@ -95,7 +127,7 @@ def _fit_tfidf_centroids(
     df: dict[str, int] = {}
     tokenized: list[tuple[str, dict[str, int]]] = []
     for cls_name, prompt in docs:
-        toks = tokenize_prompt_features(prompt)
+        toks = tokenize_prompt_features(prompt, include_engram_ngrams=include_engram_ngrams)
         tf: dict[str, int] = {}
         for t in toks:
             tf[t] = tf.get(t, 0) + 1
@@ -148,8 +180,10 @@ def _score_prompt_against_centroids(
     prompt: str,
     idf: Mapping[str, float],
     centroids: Mapping[str, Mapping[str, float]],
+    *,
+    include_engram_ngrams: bool = False,
 ) -> list[tuple[str, float]]:
-    toks = tokenize_prompt_features(prompt)
+    toks = tokenize_prompt_features(prompt, include_engram_ngrams=include_engram_ngrams)
     tf: dict[str, int] = {}
     for t in toks:
         if t in idf:
@@ -185,6 +219,7 @@ def fit_domain_specialist_router(
     frozen_adapter: str = "B0_v58_blend",
     min_cv_accuracy: float = 0.98,
     n_folds: int = 5,
+    include_engram_ngrams: bool = False,
 ) -> dict[str, Any]:
     """Fit prompt-only TF-IDF router strictly on DEV rows + verify leak-free 5-fold CV."""
     for slot in ("nssa", "triton", "pyfix_sys"):
@@ -234,10 +269,15 @@ def fit_domain_specialist_router(
                     val_fold.append(item)
                 else:
                     train_fold.append(item)
-        f_idf, f_cent = _fit_tfidf_centroids(train_fold)
+        f_idf, f_cent = _fit_tfidf_centroids(train_fold, include_engram_ngrams=include_engram_ngrams)
         for true_cls, prompt in val_fold:
             true_slot = CLASS_TO_SLOT[true_cls]
-            pred_cls = _score_prompt_against_centroids(prompt, f_idf, f_cent)[0][0]
+            pred_cls = _score_prompt_against_centroids(
+                prompt,
+                f_idf,
+                f_cent,
+                include_engram_ngrams=include_engram_ngrams,
+            )[0][0]
             pred_slot = CLASS_TO_SLOT[pred_cls]
             cv_total += 1
             cv_by_slot[true_slot]["total"] += 1
@@ -252,7 +292,7 @@ def fit_domain_specialist_router(
             f"Prompt-only DEV {eff_folds}-fold CV slot accuracy {cv_acc:.4f} < {min_cv_accuracy:.4f} ({cv_by_slot})",
         )
 
-    idf, centroids = _fit_tfidf_centroids(docs)
+    idf, centroids = _fit_tfidf_centroids(docs, include_engram_ngrams=include_engram_ngrams)
     cand_map = {
         "nssa": str(candidate_adapters["nssa"]),
         "triton": str(candidate_adapters["triton"]),
@@ -270,6 +310,7 @@ def fit_domain_specialist_router(
         "schema": SCHEMA_ROUTER_STATE,
         "prompt_only": True,
         "oracle_metadata_used": False,
+        "include_engram_ngrams": bool(include_engram_ngrams),
         "n_dev_docs": len(docs),
         "class_counts": {k: len(v) for k, v in sorted(by_class.items())},
         "class_to_slot": dict(CLASS_TO_SLOT),
@@ -347,7 +388,12 @@ def route_prompt(
     else:
         raise RouterError("E_ROUTER_INVALID_ROLE", f"Invalid router role {role!r}")
 
-    scores = _score_prompt_against_centroids(prompt, router_state["idf"], router_state["centroids"])
+    scores = _score_prompt_against_centroids(
+        prompt,
+        router_state["idf"],
+        router_state["centroids"],
+        include_engram_ngrams=bool(router_state.get("include_engram_ngrams", False)),
+    )
     best_cls, best_score = scores[0]
     second_score = scores[1][1] if len(scores) > 1 else 0.0
     slot = str(router_state["class_to_slot"][best_cls])
