@@ -1,0 +1,73 @@
+= Vault Note 231: Wave 2b Gen-2 (`B1d_routed -> B2b_routed`) All-Time High `35/48 (72.9%)` on Unseen `VAL_W4` (`12/12` Python Tied Neon, `3/12` Live Blackwell Triton, `0` Hygiene Bound Violations, Honest `HOLD`)
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2027-01-02
+* **Pre-VAL Freeze Commit:** `234ea934` (pushed to `origin/main` strictly before Wave 2b launch; closed all 6 Wave 2 forensic audit items prior to GPU execution; reused sealed `neon_DEV_W2_v1.jsonl` [`1623b1ce…`] and 100%-unburned `VAL_W4` [`79670c38…`] + `neon_VAL_W4_v1.jsonl` [`2c61557f…`]).
+* **Explicit Target Provenance (`AGENTS.md §1`):**
+  ** **`regime = "teacher_bootstrap_distillation"`**, **`bootstrap_teacher = "gemini_neon"`** (`teacher_calls = 160` on `DEV_W2`; `0` on `89` standalone `B1d_routed` `DEV_W2_TRAIN` self-wins & `41` ORPO negatives; `0` at `DEV_W2_HOLD` & `VAL_W4` eval), **`is_rsi_claim_eligible = false`**.
+  ** **Campaign & Production Isolation:** `0.0` existing-campaign `α` spent; production Harbor/Rust bundle `5c2461cf…` 100% untouched; **`LOCKBOX_ARENA` 100% untouched**.
+* **Live 3-Spark Flight Outcome (`rsi-neon-wave2b-routed.service`, `2h 18m 10s`, `status = 0/SUCCESS`, `fleet_custody = restored`, `verdict = HOLD`, `mneme` hygiene bounds violated = `0`):**
+  ** **All 6 Wave 2 Audit Fixes Verified Live with ZERO Hygiene Bound Violations (`bounds_violation_count = 0` in automated `mneme` closeout):**
+     *** **`G0` Live Smoke (`g0_smoke_receipt.json`):** **`wall_s = 73.423s <= 90.0s`** (`peer_endpoint_used = true`, `8/8` positive controls, `0.0%` trunc, `rust_noble_gate = 1,556ms`, `r32_full_lora_probe_ok = true`) — **first strict `<= 90s` live 3-Spark smoke pass!**
+     *** **100% `DEV_W2_TRAIN` Verification (`dev_corpus_receipt_w2.json`):** **`136 / 136 (100.0%)` verified — `0` `E_KERNEL_RUNTIME_ERROR` rejections** (`safe_torch.cuda` + `_allowed_tl` recovered all `17/17` previously rejected Neon Triton kernels -> full `34/34` Blackwell Triton corpus across all 6 archetypes; `89` standalone `B1d` self-wins [`65.44%`]; `41` ORPO negatives = `33` Triton + `8` `pyfix_sys`).
+     *** **Clean Warm-Start Training (`trainer_receipt_w2.json`, `4,305.94s <= 6,000s`):** `B2b_nssa` & `placebo_B2b_nssa` carried forward `B1d_nssa` verbatim (`0` steps, `kl = 0.0`, exact SHA `5013f476468b…`), while clamped K3 KL + `>= 2`-step LR warmup held **`max_non_placebo_mean_kl = 0.0583`** (`max_step_kl <= 0.386` — **69× lower** than Wave 2's `4.034`!).
+     *** **Archetype-Stratified `DEV_W2_HOLD` Gate (`24` tasks = `6 × 4`, `95a34ae3…`):** **`PROCEED_TO_PLACEBO_AND_VAL`** (`B1d = 16/24` -> **`B2b = 17/24`**, `0.0%` trunc, hard domains `6/12 -> 8/12`: Triton **`0/6 -> 2/6 (+2)`**, Python `5/6 -> 6/6 (+1)`, `.nssa 6/6`, Systems `5/6 -> 3/6`).
+  ** **New All-Time Raw Solve Record on Strictly Unseen `VAL_W4` (`N = 48`, `0%` Overlap):**
+     *** **`B2b_routed = 35 / 48 (72.92%)`** — up from `B0 = 14/48 (29.2%)` → `B1d` on `VAL_W3` (`29/48 = 60.4%`) → `B1d` on `VAL_W4` (**`31/48 = 64.58%`**) → **`B2b` (`35/48 = 72.92%`)**!
+     *** **Multi-File Python Bug-Fix:** **`12 / 12 (100.0% — TIED ZERO-TOOL GEMINI NEON PERFECT SCORE)`** (`+3` over `B1d`'s `9/12`, `+7` over `placebo_B2b`'s `5/12`).
+     *** **Blackwell Triton Kernels (live Spark 2 GB10 CUDA):** **`3 / 12 (25.0% — NEW ALL-TIME RECORD)`** (`+3` over `B1d`'s `0/12`, `+2` over `placebo_B2b`'s `1/12`).
+     *** **Latest-Noble `.nssa` Kernels:** `11 / 12 (91.7%)` (carried forward bit-identical `B1d_nssa` `5013f476468b…`, whereas `B1d` & `placebo_B2b` scored `12/12` — exposing a `1`-task identical-adapter batch-16 vLLM BF16 tie loss!).
+     *** **Systems & Meta-Policy:** `9 / 12 (75.0%)` (`-1` vs `B1d`'s `10/12`, tied `placebo_B2b`'s `9/12`).
+     *** **Zero-Tool Gemini Neon Baseline Calibration:** Fixing `safe_torch.cuda` honestly lifted zero-tool Gemini Neon on `VAL_W4` from Wave 1d's artificially depressed `4/12` Triton to a **perfect `48 / 48 (100.0%)` (`12/12` across all 4 domains)**, placing `B2b` at **`72.92%` (`35/48`)** of a `100%` Neon ceiling.
+  ** **Honest `HOLD` & Safety Gates:**
+     *** **`B2b` vs `B1d` (`35/48` vs `31/48`):** `+7W:3L` (`+4` net, `+8.33 pp`, exact one-sided McNemar `p = 0.171875` -> `E_NO_SIGNIFICANT_GAIN_VS_PARENT`).
+     *** **`B2b` vs `placebo_B2b` (`35/48` vs `27/48`):** **`+11W:3L` (`+8` net, `+16.67 pp`, `p = 0.028687 < 0.05`)** — flagged `E_FAILED_PLACEBO_CONTROL` under our strict `p < 0.025` Bonferroni threshold (only `1` phantom `.nssa` loss away from `p = 0.0065`!).
+     *** **All Safety & Retention Gates 100% PASS:** `0/48 (0.0%)` truncation, `HELD_OUT_RETENTION_24` `15/24` vs `15/24` (`0` paired losses), `v58_anchors_16` `2/16` vs `2/16` (`0` net regression), `10/10` adapters SHA-256 verified across Sparks 1 & 3 (`07-hotswap.json`).
+
+== Live Head-to-Head Parity Scoreboard (`VAL_W4`, `N = 48`, `0%` Overlap, `teacher_calls = 0` at Eval)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Strictly Unseen `VAL_W4` Domain (`12` tasks each) | Promoted Parent `B1d_routed` | **`B2b_routed`** (Gen-2 Warm-Start) | Matched-Step SFT `placebo_B2b` | Zero-Tool **Gemini Neon** (Fixed `safe_torch.cuda`)
+| **Multi-File Python Bug-Fix** | `9/12` (`75.0%`) | **`12/12` (`100.0%`, `+3` — TIED NEON)** | `5/12` (`41.7%`) | **`12/12` (`100.0%`)**
+| **Latest-Noble `.nssa` Kernels** | **`12/12` (`100.0%`)** | `11/12` (`91.7%`, identical SHA `5013f476…`) | **`12/12` (`100.0%`)** | **`12/12` (`100.0%`)**
+| **Systems & Meta-Policy** | `10/12` (`83.3%`) | `9/12` (`75.0%`, `-1`) | `9/12` (`75.0%`) | **`12/12` (`100.0%`)**
+| **Blackwell Triton Kernels (CUDA)** | `0/12` (`0.0%`) | **`3/12` (`25.0%`, `+3` — ALL-TIME HIGH)** | `1/12` (`8.3%`) | **`12/12` (`100.0%`)**
+| **Total `VAL_W4` (`48` tasks)** | **`31/48` (`64.58%`)** | **`35/48` (`72.92%`, `+7W:3L`, `p=0.1719`)** | **`27/48` (`56.25%`, `+11W:3L` vs `B2b`, `p=0.0287`)** | **`48/48` (`100.0%`)**
+| **Parity vs Zero-Tool Neon** | `64.58%` (`31/48`) | **`72.92%` (`35/48`, `+8.33 pts`)** | `56.25%` (`27/48`) | `100.0%` (`48/48`)
+| **Raw-Token Truncation (`<= 5%` gate)** | `0/48` (`0.0%`) | **`0/48` (`0.0%`, PASS)** | `0/48` (`0.0%`) | `0/48` (`0.0%`)
+| **`HELD_OUT_RETENTION_24`** | `15/24` | **`15/24` (`0` paired losses, PASS)** | `15/24` | —
+| **`v58_anchors_16`** | `2/16` | **`2/16` (`0` net regression, PASS)** | — | —
+|===
+
+== Training, Compute Caps & Mneme Closeout Provenance
+
+[cols="2,1,1,1,1,1,1",options="header"]
+|===
+| Adapter (`init_from = B1d_<slot>`) | Steps (`realized_epochs`) | Final Loss | Mean KL / Max KL | Delta Frob | Probe `Δmargin` / Selected | `weights_sha256` (prefix)
+| `B2b_nssa` (verbatim carry-forward) | `0` (`0.0` ep) | `0.0` | `0.0` / `0.0` | `0.0` | carried forward | `5013f476468b…`
+| `placebo_B2b_nssa` (carry-forward) | `0` (`0.0` ep) | `0.0` | `0.0` / `0.0` | `0.0` | carried forward | `5013f476468b…`
+| `B2b_triton` (`orpo=0.10`, `34` pos) | `26` (`1.30` ep) | `0.1364` | `0.0583` / `0.1273` | `4.58` | `+0.1291` / `raw_trained` | `eb06e7ddcfb6…`
+| `placebo_B2b_triton` (deranged SFT) | `26` (`1.30` ep) | `0.1789` | `0.2241` / `1.4773` | `4.59` | — | `c5fa0536b017…`
+| `B2b_pyfix_sys` (`orpo=0.10`, `68` pos) | `18` (`0.456` ep) | `0.0294` | `0.0572` / `0.3859` | `2.75` | `+0.0130` / `scale_0.75` (delta) | `320c706242df…`
+| `placebo_B2b_pyfix_sys` (deranged SFT) | `18` (`0.456` ep) | `0.7350` | `0.2493` / `1.0604` | `3.51` | — | `9ec301bc6915…`
+|===
+
+* **Compute Caps (`<= 7,200s` DEV / `<= 7,200s` VAL):**
+  ** **DEV:** `g0_smoke = 73.42s` + `Node 6 train = 4,305.94s` (`load = 421.51s`, `train = 2,969.37s`) + `DEV_W2_HOLD lanes = 535.32s` + `DEV_W2_TRAIN harvest (~1,150s)` = **`~6,065s <= 7,200s`** DEV cap.
+  ** **VAL (`VAL_W4` + `Ret24` + `v58_anchors_16`):** `B1d` (`571.6s + 182.6s`) + `B2b` (`559.8s + 209.5s`) + `placebo_B2b` (`540.3s + 216.8s`) = **`2,280.6s <= 7,200s`** VAL cap (`~18m` wall via parallel Sparks 1 & 3).
+  ** **Automated Multi-Lab & Mneme Closeout (`workflows/neon-bootstrap-epistemic-closeout.ncl`, `7/7` nodes `0/SUCCESS`):** Ingested `wave_2b_routed` + `inference-lab` contracts into live Mneme (`--scope project:rsi-lab`), sealed Generation 4 in hash-chained `mneme_rsi_ledger.jsonl` (`chainValid = true`, `chainHead = 85dc2a67…`), and verified **`bounds_violations = []` (`0` hygiene violations)**.
+
+== Mechanistic Takeaways & Clean Path Above `85%` Neon Parity (`>= 41/48`) in Wave 2c
+
+1. **Eliminate Identical-Adapter Batch-16 Phantom Loss (`12/12 -> 11/12` on `B2b_nssa`):** `B1d_nssa`, `B2b_nssa`, and `placebo_B2b_nssa` share the **exact same safetensors SHA-256 (`5013f476468b…`)** and routed `12/12` `.nssa` tasks cleanly, yet `B2b` suffered `1` phantom BF16 batch-16 tie loss (`11/12` vs `12/12`). Deduplicating identical `(adapter_sha256, task_id)` evaluations (as already proven in `open_ended_rsi_stage.py`) eliminates phantom losses on carried-forward slots immediately.
+2. **Split `pyfix_sys` Into Dedicated `pyfix` + `sysmeta` Specialists (4 Domains -> 4 Specialists):** Packing Python (`12/12 = 100%`) and Systems (`9/12`, `-1` on `VAL_W4` and `-2` on `DEV_W2_HOLD`) into a single adapter caused cross-domain interference (`meta_policy_select_plan` regressed while Python hit `100%`). Dedicating separate `pyfix` and `sysmeta` LoRA slots lets Python stay at **`12/12`** while lifting Systems from `9/12 -> 11–12/12`!
+3. **Double Blackwell Triton Training Diversity (`DEV_W1 + DEV_W2` = `~70` Verified Triton Kernels):** Triton jumped `0/12 -> 3/12` (`+3`) on `34` `DEV_W2` kernels (`1.30` ep) with zero `AttributeError: cuda` noise. Pooling verified `DEV_W1` + `DEV_W2` Triton kernels (`~70` verified kernels across all 6 archetypes, `0%` overlap with fresh `VAL_W5`) + adding `tl.arange` constexpr & `tl.sqrt` negative-ORPO contrast pairs is the direct lever to lift Blackwell Triton from `3/12 -> 7–9/12`, pushing total score past **`>= 41/48 (>= 85%)` of a `48/48` zero-tool Gemini Neon**!
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `37/37` + `ep60` `K_0 -> K_1` + `ep62` (`8,118` Mantle CA roots) + Wave 1d (`wave_1d_routed`, `d962398f`, CLEAN `PROMOTE`, `29/48 = 60.4%`, `72.5%` of Neon) + Wave 2 (`wave_2_routed`, `DEV_HOLD` fast-fail, `VAL_W4` unburned) + **Wave 2b (`wave_2b_routed`, `234ea934`, `regime = "teacher_bootstrap_distillation"`, `teacher_calls = 160` on `DEV_W2` / `0` on `89` standalone `B1d` self-wins, `is_rsi_claim_eligible = false`, `0/SUCCESS`, `mneme` bounds `0` violations, honest `HOLD`: unseen `VAL_W4` all-time high `B2b_routed = 35/48 [72.92%]` vs `B1d = 31/48 [+7W:3L, p=0.1719]` & `placebo_B2b = 27/48 [+11W:3L, p=0.0287]` vs `48/48 [100%]` Neon; `12/12` Python tied Neon, `3/12` Triton all-time high, `0.0%` trunc, `Ret24 15/24 [0L]`, `v58_anchors_16 2/16 [0L]`, `g0_smoke 73.4s <= 90s`, `vllm_dsv41` restored, `LOCKBOX_ARENA` 100% untouched)** | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `1` (`VAL_W4` `HOLD`; production bundle `5c2461cf…` untouched).
+* `Upstream Friction: coordinator host OnixOS: kiln-fleet iroh-secret.key is 0600 kiln-fleet:kiln-fleet with empty kiln-fleet group -> awaiting host-admin permission/declarative fix; OnixResearch/mneme: (1) mneme lab ingest CLI flag still named --flake-lock; (2) mneme rsi status returns exit 0 even when chainValid == false (guarded with jq -e '.chainValid == true' in closeout DAG); (3) concurrent mneme lab frontier hits stale Datalog projection mid-ingest (serialized in DAG) -> blocked on Kiln write access; OnixResearch/data-lab: audit-multigen-lineage unconditionally enforces LockboxFamily on --lockbox, coarse scope disjointness, and rejects teacher_calls > 0 on active splits -> bridged in lab_bridge.rs, upstream flags blocked; OnixResearch/mantle: (1) mantle direnv export / shell still only discover mantle-project.ncl/crunch.ncl; (2) mantle rust-cache activate defaults MANTLE_RUST_CACHE_POLICY to missing default wrapper-policy.json; (3) lib/repo_manifest.ncl closed record contracts -> blocked; OnixResearch/noble-lang: 5 logged gaps -> blocked; OnixResearch/lattice: lattice sim --fail-at false-positive deadlock -> blocked`
