@@ -52,9 +52,10 @@ def test_all_six_pools_disjoint_and_zero_frontier_overlap(tmp_path: Path) -> Non
         pag.PoolId.VAL_W1B: 48,
         pag.PoolId.VAL_W2: 48,
         pag.PoolId.VAL_W3: 48,
+        pag.PoolId.VAL_W4: 48,
         pag.PoolId.LOCKBOX_ARENA: 48,
     }
-    assert len(expected_counts) == len(pag.PoolId) == 8
+    assert len(expected_counts) == len(pag.PoolId) == 9
     for pid, n_exp in expected_counts.items():
         rc = pag.main(["generate-pool", "--pool", pid.value, "--out", str(tmp_path)])
         assert rc == 0
@@ -1532,4 +1533,74 @@ def test_manifest_job_sharding_disjoint_exhaustive_and_receipt_merge(tmp_path: P
     with pytest.raises(rst.RoutedSkillTrainError) as ei_inc:
         rst.main(["--merge-shard-receipts", str(out_rcpt), "--shard-count", "2"])
     assert ei_inc.value.code == "E_MERGE_INCOMPLETE_SHARDS"
+
+
+def test_wave2_parent_warmstart_manifest_and_routed_self_win_harvest(tmp_path: Path) -> None:
+    import domain_specialist_router as dsr
+
+    pools_dir = tmp_path / "pools"
+    pag.main(["generate-pool", "--pool", "DEV_W2", "--out", str(pools_dir)])
+    pag.main(["generate-pool", "--pool", "VAL_W4", "--out", str(pools_dir)])
+    dev_rows = pag.generate_pool_tasks(pag.PoolId.DEV_W2)
+    p_router = dsr.fit_domain_specialist_router(
+        list(dev_rows) + list(nbc.build_v58_dev_noble_replay_rows()) + list(nbc.build_oof36_chat_replay_rows()),
+        candidate_adapters={"nssa": "B1d_nssa", "triton": "B1d_triton", "pyfix_sys": "B1d_pyfix_sys"},
+        placebo_adapters={"nssa": "placebo_B1d_nssa", "triton": "placebo_B1d_triton", "pyfix_sys": "placebo_B1d_pyfix_sys"},
+        frozen_adapter="B0_v58_blend",
+        include_engram_ngrams=True,
+    )
+    p_router_path = dsr.save_router_state(tmp_path / "parent_router_state.json", p_router)
+
+    # 1. Routed parent DEV_W2 harvest emits teacher_calls=0 verified self-wins AND all rollouts (ORPO negatives)
+    rollouts_p, sw_p = tmp_path / "b1d_dev_rollouts.jsonl", tmp_path / "b1d_self_wins.jsonl"
+    assert pag.main([
+        "harvest-b0-dev-negatives", "--pool-file", str(pools_dir / "DEV_W2.jsonl"),
+        "--out", str(rollouts_p), "--self-wins-out", str(sw_p),
+        "--router-state", str(p_router_path), "--router-role", "candidate", "--mode", "cpu_smoke",
+    ]) == 0
+    all_rows = [json.loads(l) for l in rollouts_p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    sw_rows = [json.loads(l) for l in sw_p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(all_rows) == 160 and 0 < len(sw_rows) < 160
+    assert any(not r["passed"] for r in all_rows) and all(r["teacher_calls"] == 0 for r in all_rows)
+    assert {r["routed_adapter"] for r in sw_rows} == {"B1d_nssa", "B1d_triton", "B1d_pyfix_sys"}
+    for r in sw_rows:
+        assert r["verified"] is True and r["source"] == "self_win_parent" and r["teacher_calls"] == 0
+        assert r["prompt"] and r["completion"] and r["domain"] and r["task_id"]
+
+    # 2. Gen-2 warm-start verify-dev-corpus consumes self-wins + parent router & sets init_adapter_dir + kl_anchor on all 6 jobs
+    parent_ad_dir = "/workspace/nemotron-rsi-work/neon_bootstrap/wave_1d_routed/adapters"
+    out_w2 = tmp_path / "corpus_w2_warm"
+    assert nbc.main([
+        "verify-dev-corpus", "--regime", "sleep_consolidation", "--wave", "2",
+        "--dev-pool", str(pools_dir / "DEV_W2.jsonl"), "--exclude-pools-dir", str(pools_dir),
+        "--self-wins-jsonl", str(sw_p), "--b0-dev-rollouts", str(rollouts_p),
+        "--out-dir", str(out_w2), "--mode", "cpu_smoke", "--teacher-calls", "0", "--routed-specialists",
+        "--parent-adapters-dir", parent_ad_dir, "--parent-router-state", str(p_router_path),
+    ]) == 0
+    m = json.loads((out_w2 / "trainer_manifest_w2.json").read_text(encoding="utf-8"))
+    rcpt = json.loads((out_w2 / "dev_corpus_receipt_w2.json").read_text(encoding="utf-8"))
+    assert m["regime"] == "sleep_consolidation" and m["is_rsi_claim_eligible"] is True
+    assert m["kl_anchor_init_adapter"] is True and rcpt["kl_anchor_init_adapter"] is True
+    assert len(m["jobs"]) == 6
+    expected_init = {"nssa": f"{parent_ad_dir}/B1d_nssa", "triton": f"{parent_ad_dir}/B1d_triton", "pyfix_sys": f"{parent_ad_dir}/B1d_pyfix_sys"}
+    for j in m["jobs"]:
+        assert j["init_adapter_dir"] == expected_init[j["specialist_slot"]]
+
+    # 3. Fail-closed: missing slot in parent_slot_init_adapters or missing --parent-adapters-dir rejected
+    with pytest.raises(nbc.CorpusError) as ei_miss:
+        nbc.build_routed_specialist_trainer_manifest(
+            wave=2, regime_meta={"regime": "sleep_consolidation", "is_rsi_claim_eligible": True, "bootstrap_teacher": None, "teacher_calls": 0},
+            base_model_dir="/m", out_dir=tmp_path,
+            slot_files={s: {"sft_bk": tmp_path / "a", "replay_bk": tmp_path / "b", "sft_placebo": tmp_path / "c", "replay_placebo": tmp_path / "d"} for s in nbc.ROUTED_SPECIALIST_SLOTS},
+            candidate_adapters={s: f"B2_{s}" for s in nbc.ROUTED_SPECIALIST_SLOTS}, placebo_adapters={s: f"placebo_B2_{s}" for s in nbc.ROUTED_SPECIALIST_SLOTS},
+            parent_slot_init_adapters={"nssa": "/p/B1d_nssa"},
+        )
+    assert ei_miss.value.code == "E_PARENT_INIT_ADAPTER_MISSING"
+    assert nbc.main([
+        "verify-dev-corpus", "--regime", "sleep_consolidation", "--wave", "2",
+        "--dev-pool", str(pools_dir / "DEV_W2.jsonl"), "--self-wins-jsonl", str(sw_p),
+        "--out-dir", str(tmp_path / "bad_p"), "--mode", "cpu_smoke", "--routed-specialists",
+        "--parent-router-state", str(p_router_path),
+    ]) != 0
+
 

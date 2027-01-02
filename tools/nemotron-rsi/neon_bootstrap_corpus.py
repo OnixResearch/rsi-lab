@@ -246,10 +246,7 @@ def build_placebo_derangement(rows: Sequence[Mapping[str, Any]], *, seed: int = 
     """Create a strictly fixed-point-free prompt/target derangement (`target[i] != orig[i]`)."""
     n = len(rows)
     if n < 2:
-        raise CorpusError(
-            "E_PLACEBO_TOO_FEW_ROWS",
-            f"Need >= 2 verified rows to build a fixed-point-free placebo derangement (got {n})",
-        )
+        raise CorpusError("E_PLACEBO_TOO_FEW_ROWS", f"Need >= 2 verified rows to build a fixed-point-free placebo derangement (got {n})")
     rng = random.Random(seed)
     indices = list(range(n))
     for i in range(n - 1, 0, -1):
@@ -268,10 +265,7 @@ def build_placebo_derangement(rows: Sequence[Mapping[str, Any]], *, seed: int = 
                     found_alt = True
                     break
             if not found_alt:
-                raise CorpusError(
-                    "E_PLACEBO_DEGENERATE_TARGETS",
-                    f"Cannot build fixed-point-free derangement when all targets equal row {i}",
-                )
+                raise CorpusError("E_PLACEBO_DEGENERATE_TARGETS", f"Cannot build fixed-point-free derangement when all targets equal row {i}")
         rec = dict(src_row)
         rec["completion"] = str(rows[tgt_idx]["completion"])
         rec["placebo_source_task_id"] = str(rows[tgt_idx]["task_id"])
@@ -382,16 +376,10 @@ def build_v58_dev_noble_replay_rows(
             if not tid or not prompt or not comp:
                 continue
             if int(item.get("teacher_calls", 0)) != 0:
-                raise CorpusError(
-                    "E_V58_REPLAY_TEACHER_LEAK",
-                    f"v58 DEV replay row {tid} in {fname} has non-zero teacher_calls={item.get('teacher_calls')}",
-                )
+                raise CorpusError("E_V58_REPLAY_TEACHER_LEAK", f"v58 DEV replay row {tid} in {fname} has non-zero teacher_calls={item.get('teacher_calls')}")
             phash = pag.normalize_prompt_hash(prompt)
             if tid in forbidden_ids or phash in forbidden_hashes:
-                raise CorpusError(
-                    "E_V58_REPLAY_ANCHOR_OVERLAP",
-                    f"v58 DEV replay row {tid} in {fname} overlaps excluded anchors/eval pool",
-                )
+                raise CorpusError("E_V58_REPLAY_ANCHOR_OVERLAP", f"v58 DEV replay row {tid} in {fname} overlaps excluded anchors/eval pool")
             if tid in seen_ids or phash in seen_hashes:
                 continue
             seen_ids.add(tid)
@@ -480,29 +468,12 @@ def enforce_regime_policy(
     match regime:
         case BootstrapRegime.SLEEP_CONSOLIDATION:
             if total_teacher_calls != 0 or has_teacher_source:
-                raise CorpusError(
-                    "E_TEACHER_CALLS_FORBIDDEN",
-                    f"regime=sleep_consolidation requires teacher_calls==0 and zero teacher sources "
-                    f"(got teacher_calls={total_teacher_calls}, has_teacher_source={has_teacher_source})",
-                )
-            return {
-                "regime": regime.value,
-                "is_rsi_claim_eligible": True,
-                "bootstrap_teacher": None,
-                "teacher_calls": 0,
-            }
+                raise CorpusError("E_TEACHER_CALLS_FORBIDDEN", f"regime=sleep_consolidation requires teacher_calls==0 and zero teacher sources (got teacher_calls={total_teacher_calls}, has_teacher_source={has_teacher_source})")
+            return {"regime": regime.value, "is_rsi_claim_eligible": True, "bootstrap_teacher": None, "teacher_calls": 0}
         case BootstrapRegime.TEACHER_BOOTSTRAP_DISTILLATION:
             if wave in (1, 2) and total_teacher_calls <= 0:
-                raise CorpusError(
-                    "E_TEACHER_CALLS_REQUIRED_FOR_DISTILL",
-                    f"Wave {wave} teacher_bootstrap_distillation must log explicit teacher_calls > 0",
-                )
-            return {
-                "regime": regime.value,
-                "is_rsi_claim_eligible": False,
-                "bootstrap_teacher": "gemini_neon",
-                "teacher_calls": total_teacher_calls,
-            }
+                raise CorpusError("E_TEACHER_CALLS_REQUIRED_FOR_DISTILL", f"Wave {wave} teacher_bootstrap_distillation must log explicit teacher_calls > 0")
+            return {"regime": regime.value, "is_rsi_claim_eligible": False, "bootstrap_teacher": "gemini_neon", "teacher_calls": total_teacher_calls}
 
 
 def _validate_last_sixth_lr_scale(scale: float) -> float:
@@ -587,6 +558,7 @@ def build_routed_specialist_trainer_manifest(
     slot_files: Mapping[str, Mapping[str, Path]],
     candidate_adapters: Mapping[str, str],
     placebo_adapters: Mapping[str, str],
+    parent_slot_init_adapters: Mapping[str, str] | None = None,
     remote_work_dir: str = "",
     slot_steps: Mapping[str, int] | None = None,
     replay_every_n_steps: int = 4,
@@ -605,6 +577,14 @@ def build_routed_specialist_trainer_manifest(
             if int(v) <= 0:
                 raise CorpusError("E_INVALID_SLOT_STEPS", f"slot_steps[{k!r}] must be > 0 (got {v})")
             steps_map[str(k)] = int(v)
+    has_parent_init = bool(parent_slot_init_adapters)
+    init_by_slot: dict[str, str] = {}
+    if has_parent_init and parent_slot_init_adapters is not None:
+        for slot in ROUTED_SPECIALIST_SLOTS:
+            val = str(parent_slot_init_adapters.get(slot, "")).strip()
+            if not val:
+                raise CorpusError("E_PARENT_INIT_ADAPTER_MISSING", f"Missing parent init_adapter_dir for slot={slot!r}")
+            init_by_slot[slot] = val
 
     rdir = remote_work_dir.rstrip("/")
     eff_out_receipt = f"{rdir}/trainer_receipt_w{wave}.json" if rdir else str(out_dir / f"trainer_receipt_w{wave}.json")
@@ -616,19 +596,20 @@ def build_routed_specialist_trainer_manifest(
     for idx, slot in enumerate(ROUTED_SPECIALIST_SLOTS):
         sf = slot_files[slot]
         c_name, p_name, st = str(candidate_adapters[slot]), str(placebo_adapters[slot]), int(steps_map[slot])
+        slot_init = {"init_adapter_dir": init_by_slot[slot]} if has_parent_init else {}
         jobs.append({
             "job_id": f"job_{c_name.lower()}", "adapter_name": c_name, "specialist_slot": slot,
             "out_adapter_dir": _eff_ad(c_name), "sft_jsonl": _eff(sf["sft_bk"]), "replay_jsonl": _eff(sf["replay_bk"]),
             "max_steps": st, "replay_every_n_steps": int(replay_every_n_steps),
             "learning_rate": 2.0e-4, "last_sixth_lr_scale": l6_scale,
-            "seed": int(seed + wave * 101 + idx * 17), "placebo_shuffled": False, "promotable": True,
+            "seed": int(seed + wave * 101 + idx * 17), "placebo_shuffled": False, "promotable": True, **slot_init,
         })
         jobs.append({
             "job_id": f"job_{p_name.lower()}", "adapter_name": p_name, "specialist_slot": slot,
             "out_adapter_dir": _eff_ad(p_name), "sft_jsonl": _eff(sf["sft_placebo"]), "replay_jsonl": _eff(sf["replay_placebo"]),
             "max_steps": st, "replay_every_n_steps": int(replay_every_n_steps),
             "learning_rate": 2.0e-4, "seed": int(seed + wave * 101 + idx * 17 + 7),
-            "placebo_shuffled": True, "promotable": False,
+            "placebo_shuffled": True, "promotable": False, **slot_init,
         })
     return {
         "schema": SCHEMA_TRAINER_MANIFEST, "wave": int(wave), "routed_specialists": True,
@@ -637,7 +618,7 @@ def build_routed_specialist_trainer_manifest(
         "single_load_multi_job": True, "model_arch": MODEL_ARCH_NEMOTRON_FULL,
         "base_model_dir": str(base_model_dir), "out_receipt": eff_out_receipt,
         "use_chat_template": True, "system_prompt": pag.ARENA_SYSTEM_PROMPT,
-        "lora_rank": 32, "lora_alpha": 64.0, "kl_beta": 0.03, "kl_anchor_init_adapter": False,
+        "lora_rank": 32, "lora_alpha": 64.0, "kl_beta": 0.03, "kl_anchor_init_adapter": has_parent_init,
         "orpo_lambda": float(orpo_lambda), "orpo_beta": float(orpo_beta), "orpo_fast_2pass": True,
         "fail_on_truncate": True, "max_seq_len": 4096, "grad_accum": 2, "max_epochs": 2.5,
         "learning_rate": 2.0e-4, "enable_logit_margin_probe": True, "weight_surgery_sweep": True,
@@ -663,18 +644,10 @@ def _attach_b0_orpo_negatives(
             continue
         pid = str(row.get("pool_id", "")).strip()
         if pid and not pid.startswith("DEV_"):
-            raise CorpusError(
-                "E_ORPO_NEGATIVE_NON_DEV",
-                f"B0 ORPO negative rollout {tid} came from non-DEV pool {pid!r}",
-            )
+            raise CorpusError("E_ORPO_NEGATIVE_NON_DEV", f"B0 ORPO negative rollout {tid} came from non-DEV pool {pid!r}")
         if int(row.get("teacher_calls", 0)) != 0:
-            raise CorpusError(
-                "E_ORPO_NEGATIVE_TEACHER_LEAK",
-                f"B0 DEV negative rollout {tid} must have teacher_calls==0",
-            )
-        if bool(row.get("passed", False)):
-            continue
-        if bool(row.get("truncated", False)):
+            raise CorpusError("E_ORPO_NEGATIVE_TEACHER_LEAK", f"B0 DEV negative rollout {tid} must have teacher_calls==0")
+        if bool(row.get("passed", False)) or bool(row.get("truncated", False)):
             continue
         c_tok = int(row.get("completion_tokens", 0) or 0)
         if c_tok <= 0 or c_tok > 1280:
@@ -686,11 +659,7 @@ def _attach_b0_orpo_negatives(
     for rec in verified_rows:
         tid = str(rec["task_id"])
         rej = neg_by_tid.get(tid, "")
-        if (
-            rej
-            and rej.strip() != str(rec.get("completion", "")).strip()
-            and (len(str(rec.get("prompt", ""))) + len(rej)) <= 9000
-        ):
+        if rej and rej.strip() != str(rec.get("completion", "")).strip() and (len(str(rec.get("prompt", ""))) + len(rej)) <= 9000:
             rec["orpo_rejected"] = rej
             attached += 1
     return {"loaded": loaded, "attached": attached}
@@ -698,7 +667,7 @@ def _attach_b0_orpo_negatives(
 
 def _is_self_win_row(row: Mapping[str, Any]) -> bool:
     src = str(row.get("source", "")).strip()
-    return bool(row.get("is_self_win")) or src in ("b1_self_win", "self_play_verified") or src.endswith("_self_win")
+    return bool(row.get("is_self_win")) or src in ("b1_self_win", "self_play_verified", "self_win_parent") or src.endswith("_self_win")
 
 
 def _load_and_validate_self_win_rows(
@@ -735,7 +704,7 @@ def _load_and_validate_self_win_rows(
             raise CorpusError("E_SELF_WIN_EVAL_OVERLAP", f"Self-win row {tid} overlaps excluded VAL/LOCKBOX pool")
         rec = dict(row)
         rec["teacher_calls"] = 0
-        rec["source"] = src_raw if (src_raw in ("b1_self_win", "self_play_verified") or src_raw.endswith("_self_win")) else "self_play_verified"
+        rec["source"] = src_raw if (src_raw in ("b1_self_win", "self_play_verified", "self_win_parent") or src_raw.endswith("_self_win")) else "self_play_verified"
         rec["is_self_win"] = True
         out.append(rec)
     return out
@@ -960,6 +929,22 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
             slot_files[slot] = {"sft_bk": f_sft, "replay_bk": f_rep, "sft_placebo": f_pl_sft, "replay_placebo": f_pl_rep}
             slot_counts[slot] = {"n_pos": len(bucket), "n_replay": len(rep_s), "orpo_attached": sum(1 for r in bucket if r.get("orpo_rejected"))}
 
+        parent_slot_init_adapters: dict[str, str] | None = None
+        p_ad_dir = str(getattr(args, "parent_adapters_dir", "") or "").strip().rstrip("/")
+        p_router_path = str(getattr(args, "parent_router_state", "") or "").strip()
+        if p_router_path and not p_ad_dir:
+            raise CorpusError("E_PARENT_ADAPTERS_DIR_REQUIRED", "--parent-router-state requires --parent-adapters-dir")
+        if p_ad_dir:
+            if p_router_path:
+                p_rs = dsr.load_router_state(Path(p_router_path))
+                p_cand = p_rs["candidate_adapters"]
+                parent_slot_init_adapters = {s: f"{p_ad_dir}/{str(p_cand[s]).strip()}" for s in ROUTED_SPECIALIST_SLOTS}
+            else:
+                local_dir = Path(p_ad_dir)
+                parent_slot_init_adapters = {}
+                for s in ROUTED_SPECIALIST_SLOTS:
+                    found = sorted(d.name for d in local_dir.iterdir() if d.is_dir() and d.name.endswith(f"_{s}") and not d.name.startswith("placebo_")) if local_dir.is_dir() else []
+                    parent_slot_init_adapters[s] = f"{p_ad_dir}/{found[0] if len(found) == 1 else f'B{max(0, wave - 1)}_{s}'}"
         slot_steps: dict[str, int] = {}
         for slot_k, attr in (("nssa", "steps_nssa"), ("triton", "steps_triton"), ("pyfix_sys", "steps_pyfix")):
             val = getattr(args, attr, None)
@@ -968,6 +953,7 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
         trainer_manifest = build_routed_specialist_trainer_manifest(
             wave=wave, regime_meta=regime_meta, base_model_dir=base_model_dir, out_dir=out_dir,
             slot_files=slot_files, candidate_adapters=candidate_adapters, placebo_adapters=placebo_adapters,
+            parent_slot_init_adapters=parent_slot_init_adapters,
             remote_work_dir=args.remote_work_dir, slot_steps=slot_steps or None,
             replay_every_n_steps=int(getattr(args, "routed_replay_every_n_steps", 4)),
             orpo_lambda=float(getattr(args, "orpo_lambda", 0.10)), last_sixth_lr_scale=l6_scale,
@@ -982,6 +968,8 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
             "rejected_by_reason": rejected_by_reason, "rejected_detail_samples": rejected_detail_samples,
             "n_self_wins": self_wins, "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
             "last_sixth_lr_scale": l6_scale, "include_engram_ngrams": bool(router_state.get("include_engram_ngrams", use_engrams)),
+            "kl_anchor_init_adapter": bool(trainer_manifest["kl_anchor_init_adapter"]),
+            "parent_slot_init_adapters": parent_slot_init_adapters,
             "orpo_negative_stats": orpo_stats, "specialist_buckets": slot_counts,
             "router_state_path": str(router_state_path), "router_sha256": str(router_state["router_sha256"]),
             "router_dev_cv_accuracy": float(router_state["dev_cv_slot_accuracy"]),
@@ -1071,6 +1059,8 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--steps-pyfix", type=int, default=None, help="Override pyfix_sys specialist max_steps (default: 14)")
     vc.add_argument("--last-sixth-lr-scale", type=float, default=1.0, help="River-1 last-sixth LR scale in (0, 1] for non-placebo jobs")
     vc.add_argument("--engram-ngrams", action="store_true", default=False, help="Enable SplitMix64 Engram n-grams in domain specialist router")
+    vc.add_argument("--parent-adapters-dir", default="", help="Promoted parent adapters dir for Gen-2 per-slot warm-start + KL anchoring")
+    vc.add_argument("--parent-router-state", default="", help="Promoted parent router_state.json mapping slots to parent adapter names")
     vc.set_defaults(func=cmd_verify_dev_corpus)
     return p
 

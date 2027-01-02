@@ -248,7 +248,7 @@ pub fn is_valid_hex64(s: &str) -> bool {
 /// Validate and normalize a 64-character hexadecimal digest to lowercase.
 pub fn normalize_hex64(field: &'static str, raw: &str) -> Result<String, IrohCaError> {
     let trimmed = raw.trim();
-    if !is_valid_hex64(trimmed) {
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(IrohCaError::InvalidHexDigest {
             field,
             value: trimmed.to_owned(),
@@ -267,7 +267,7 @@ fn require_non_empty(field: &'static str, raw: &str) -> Result<String, IrohCaErr
 
 fn normalize_digest_or_label(field: &'static str, raw: &str) -> Result<String, IrohCaError> {
     let trimmed = require_non_empty(field, raw)?;
-    if is_valid_hex64(&trimmed) {
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(trimmed.to_ascii_lowercase())
     } else {
         Ok(trimmed)

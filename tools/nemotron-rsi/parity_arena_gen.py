@@ -1,10 +1,10 @@
 """Clean-Room Parametric Neon-to-Nemotron Parity Arena Generator & Evaluator.
 
 Implements the preregistered benchmark suite (`docs/prereg/neon-bootstrap-nemotron-parity-v1.md`):
-  - Pure deterministic parametric generation (ZERO LLM authorship) across 8 strictly disjoint pools:
+  - Pure deterministic parametric generation (ZERO LLM authorship) across 9 strictly disjoint pools:
       * `DEV_W1` (160 = 40 x 4 domains)
       * `DEV_W2` (160 = 40 x 4 domains)
-      * `VAL_W0`, `VAL_W1`, `VAL_W1B`, `VAL_W2`, `VAL_W3`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
+      * `VAL_W0`, `VAL_W1`, `VAL_W1B`, `VAL_W2`, `VAL_W3`, `VAL_W4`, `LOCKBOX_ARENA` (48 = 12 x 4 domains each)
   - 4 clean-room domains (`MIT OR Apache-2.0`):
       1. `triton_blackwell_kernels`: Parametric GPU kernels (causal attention, fused RMSNorm,
          RoPE, SwiGLU, row softmax, block-tiled reductions) verified in isolated `python3 -I`
@@ -75,6 +75,7 @@ class PoolId(str, Enum):
     VAL_W1B = "VAL_W1B"
     VAL_W2 = "VAL_W2"
     VAL_W3 = "VAL_W3"
+    VAL_W4 = "VAL_W4"
     LOCKBOX_ARENA = "LOCKBOX_ARENA"
 
 
@@ -98,6 +99,7 @@ POOL_TASKS_PER_DOMAIN: dict[PoolId, int] = {
     PoolId.VAL_W1B: 12,
     PoolId.VAL_W2: 12,
     PoolId.VAL_W3: 12,
+    PoolId.VAL_W4: 12,
     PoolId.LOCKBOX_ARENA: 12,
 }
 
@@ -109,6 +111,7 @@ POOL_SLUG: dict[PoolId, str] = {
     PoolId.VAL_W1B: "vw1b",
     PoolId.VAL_W2: "vw2",
     PoolId.VAL_W3: "vw3",
+    PoolId.VAL_W4: "vw4",
     PoolId.LOCKBOX_ARENA: "lba",
 }
 
@@ -3369,7 +3372,7 @@ def _cpu_smoke_completion_for_arm(task: Mapping[str, Any], arm: str) -> tuple[st
         pass_pct = 92
     elif arm_low in ("b2", "b3", "b_final") or arm_low.startswith("b2_") or arm_low.startswith("b3_"):
         pass_pct = 88
-    elif arm_low == "b1" or arm_low.startswith("b1_") or arm_low.startswith("b1b"):
+    elif arm_low == "b1" or arm_low.startswith(("b1_", "b1b", "b1c", "b1d")):
         pass_pct = 80
     elif arm_low in ("b0", "b0_v58_blend"):
         pass_pct = 42
@@ -4131,7 +4134,8 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
 
 
 def cmd_harvest_b0_dev_negatives(args: argparse.Namespace) -> int:
-    """Harvest `B0` failed attempts strictly on a `DEV_` pool (`teacher_calls = 0`) for ORPO negatives."""
+    """Harvest parent DEV rollouts (`teacher_calls = 0`) for ORPO negatives and optional verified self-wins."""
+    import domain_specialist_router as dsr
     import frontier_rsi_spark_backends as frsb
 
     pool_path = Path(args.pool_file)
@@ -4141,64 +4145,85 @@ def cmd_harvest_b0_dev_negatives(args: argparse.Namespace) -> int:
     for t in tasks:
         pid = str(t.get("pool_id", ""))
         if not pid.startswith("DEV_"):
-            raise ArenaError(
-                "E_HARVEST_NON_DEV_FORBIDDEN",
-                f"Refusing to harvest ORPO negatives from non-DEV pool {pid!r} (task {t.get('task_id')})",
-            )
+            raise ArenaError("E_HARVEST_NON_DEV_FORBIDDEN", f"Refusing to harvest ORPO negatives from non-DEV pool {pid!r} (task {t.get('task_id')})")
 
     mode = EvalMode(args.mode)
     ws = Path(args.ws) if args.ws else Path(args.out).resolve().parent
+    router_state = dsr.load_router_state(Path(args.router_state)) if getattr(args, "router_state", "") else None
+    router_role = str(getattr(args, "router_role", "candidate") or "candidate")
     t0 = time.perf_counter()
-    generated: list[tuple[dict[str, Any], str, int, str]] = []
+    generated: list[tuple[dict[str, Any], str, str, int, str]] = []
+    route_counts: dict[str, int] = {}
+
+    def _pick_model(task: Mapping[str, Any]) -> str:
+        if router_state is not None:
+            return str(dsr.route_prompt(router_state, str(task["prompt"]), role=router_role)["adapter_name"])
+        return str(args.model)
 
     with frsb._hardware_lane_lock(ws, _vllm_lane_lock_name(args.endpoint), enabled=(mode is EvalMode.SPARK_GPU)):
         if mode is EvalMode.SPARK_GPU:
-            verify_served_model(args.endpoint, args.model)
+            if router_state is not None:
+                for req_ad in dsr.required_adapters_for_role(router_state, role=router_role):
+                    verify_served_model(args.endpoint, req_ad)
+            else:
+                verify_served_model(args.endpoint, args.model)
             from concurrent.futures import ThreadPoolExecutor
 
+            task_models = [(t, _pick_model(t)) for t in tasks]
+            for _, m_id in task_models:
+                route_counts[m_id] = route_counts.get(m_id, 0) + 1
             with ThreadPoolExecutor(max_workers=4) as ex:
-                futs = [
-                    (t, ex.submit(_call_vllm_completion, args.endpoint, model=args.model, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens)))
-                    for t in tasks
-                ]
-                for t, fut in futs:
+                futs = [(t, m_id, ex.submit(_call_vllm_completion, args.endpoint, model=m_id, prompt=str(t["prompt"]), max_tokens=int(args.max_tokens))) for t, m_id in task_models]
+                for t, m_id, fut in futs:
                     raw, c_tok, f_reason = fut.result()
-                    generated.append((t, raw, c_tok, f_reason))
+                    generated.append((t, m_id, raw, c_tok, f_reason))
         else:
             for t in tasks:
-                raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, "b0")
-                generated.append((t, raw, c_tok, f_reason))
+                m_id = _pick_model(t)
+                route_counts[m_id] = route_counts.get(m_id, 0) + 1
+                raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, m_id if router_state is not None else "b0")
+                generated.append((t, m_id, raw, c_tok, f_reason))
 
     out_rows: list[dict[str, Any]] = []
-    passed_cnt = 0
-    failed_cnt = 0
-    for t, raw, c_tok, f_reason in generated:
+    self_win_rows: list[dict[str, Any]] = []
+    passed_cnt = failed_cnt = 0
+    for t, m_id, raw, c_tok, f_reason in generated:
         ver = verify_task_completion(t, raw, mode=mode, completion_tokens=c_tok, max_tokens=int(args.max_tokens), finish_reason=f_reason)
-        ok = bool(ver["passed"])
+        ok = bool(ver["passed"]) and not bool(ver.get("truncated", False))
         passed_cnt += int(ok)
         failed_cnt += int(not ok)
         out_rows.append({
             "task_id": str(t["task_id"]), "pool_id": str(t["pool_id"]), "domain": str(t["domain"]),
-            "model": str(args.model), "passed": ok, "truncated": bool(ver.get("truncated", False)),
+            "model": m_id, "routed_adapter": m_id, "passed": ok, "truncated": bool(ver.get("truncated", False)),
             "error_code": str(ver.get("error_code", "")), "completion": raw,
             "completion_tokens": int(c_tok), "finish_reason": str(f_reason), "teacher_calls": 0,
         })
+        if ok:
+            self_win_rows.append({
+                "task_id": str(t["task_id"]), "pool_id": str(t["pool_id"]), "domain": str(t["domain"]),
+                "prompt": str(t["prompt"]), "completion": raw, "completion_tokens": int(c_tok),
+                "max_tokens": int(args.max_tokens), "finish_reason": str(f_reason), "passed": True,
+                "verified": True, "source": "self_win_parent", "teacher_calls": 0, "routed_adapter": m_id,
+            })
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as fh:
         for r in out_rows:
             fh.write(json.dumps(r, sort_keys=True) + "\n")
+    sw_out_str = str(getattr(args, "self_wins_out", "") or "").strip()
+    if sw_out_str:
+        sw_path = Path(sw_out_str)
+        sw_path.parent.mkdir(parents=True, exist_ok=True)
+        with sw_path.open("w", encoding="utf-8") as fh:
+            for r in self_win_rows:
+                fh.write(json.dumps(r, sort_keys=True) + "\n")
     summary = {
-        "ok": True,
-        "pool_file": str(pool_path),
-        "model": str(args.model),
-        "mode": mode.value,
-        "n_tasks": len(out_rows),
-        "passed": passed_cnt,
-        "failed_orpo_candidates": failed_cnt,
-        "teacher_calls": 0,
-        "out": str(out_path),
+        "ok": True, "pool_file": str(pool_path), "model": str(args.model), "mode": mode.value,
+        "routed": router_state is not None, "router_role": router_role if router_state is not None else None,
+        "route_counts": route_counts, "n_tasks": len(out_rows), "passed": passed_cnt,
+        "failed_orpo_candidates": failed_cnt, "self_wins_written": len(self_win_rows) if sw_out_str else 0,
+        "self_wins_out": sw_out_str, "teacher_calls": 0, "out": str(out_path),
         "wall_s": round(time.perf_counter() - t0, 3),
     }
     print(json.dumps(summary, sort_keys=True))
@@ -4223,39 +4248,20 @@ def cmd_score_neon_receipt(args: argparse.Namespace) -> int:
         tid = t["task_id"]
         if tid in responses_by_id:
             row = responses_by_id[tid]
-            raw = str(row.get("completion") or row.get("response") or "")
-            c_tok = int(row.get("completion_tokens", 0))
-            f_reason = str(row.get("finish_reason", "stop"))
+            raw, c_tok, f_reason = str(row.get("completion") or row.get("response") or ""), int(row.get("completion_tokens", 0)), str(row.get("finish_reason", "stop"))
         elif mode is EvalMode.CPU_SMOKE:
             raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, "neon")
         else:
             raw, c_tok, f_reason = "", 0, "missing"
-        per_task[tid] = verify_task_completion(
-            t,
-            raw,
-            mode=mode,
-            completion_tokens=c_tok,
-            max_tokens=int(args.max_tokens),
-            finish_reason=f_reason,
-        )
+        per_task[tid] = verify_task_completion(t, raw, mode=mode, completion_tokens=c_tok, max_tokens=int(args.max_tokens), finish_reason=f_reason)
 
     passed = sum(1 for r in per_task.values() if r["passed"])
     trunc = sum(1 for r in per_task.values() if r["truncated"])
     receipt = {
-        "schema": SCHEMA_NEON_RECEIPT,
-        "model_id": str(args.model_id),
-        "tools": "none",
-        "temperature": 0.0,
-        "retries": 0,
-        "max_tokens": int(args.max_tokens),
-        "pool_file": str(pool_path),
-        "pool_sha256": pool_sha,
-        "n_tasks": len(tasks),
-        "passed": passed,
-        "solve_rate": round(passed / float(len(tasks)), 6) if tasks else 0.0,
-        "truncated_count": trunc,
-        "truncation_rate": round(trunc / float(len(tasks)), 6) if tasks else 0.0,
-        "per_task": per_task,
+        "schema": SCHEMA_NEON_RECEIPT, "model_id": str(args.model_id), "tools": "none", "temperature": 0.0,
+        "retries": 0, "max_tokens": int(args.max_tokens), "pool_file": str(pool_path), "pool_sha256": pool_sha,
+        "n_tasks": len(tasks), "passed": passed, "solve_rate": round(passed / float(len(tasks)), 6) if tasks else 0.0,
+        "truncated_count": trunc, "truncation_rate": round(trunc / float(len(tasks)), 6) if tasks else 0.0, "per_task": per_task,
     }
     _write_json(Path(args.out), receipt)
     print(json.dumps({k: v for k, v in receipt.items() if k != "per_task"}, sort_keys=True))
@@ -4308,20 +4314,11 @@ def cmd_score_wave(args: argparse.Namespace) -> int:
 
     lb_state = Path(args.lockbox_state_file) if args.lockbox_state_file else (ws / "lockbox_arena_consumed.json")
     scoreboard = score_wave_receipts(
-        pool_id=args.pool_id,
-        pool_sha256=pool_sha,
-        wave=int(args.wave),
-        candidate_results=cand_res,
-        parent_results=parent_res,
-        placebo_results=placebo_res,
-        neon_receipt=neon_receipt,
-        rule_results=rule_res,
-        candidate_retention=cand_ret,
-        parent_retention=parent_ret,
-        candidate_anchors=cand_anc,
-        parent_anchors=parent_anc,
-        target_parity=float(args.target_parity),
-        lockbox_state_path=lb_state,
+        pool_id=args.pool_id, pool_sha256=pool_sha, wave=int(args.wave),
+        candidate_results=cand_res, parent_results=parent_res, placebo_results=placebo_res,
+        neon_receipt=neon_receipt, rule_results=rule_res, candidate_retention=cand_ret,
+        parent_retention=parent_ret, candidate_anchors=cand_anc, parent_anchors=parent_anc,
+        target_parity=float(args.target_parity), lockbox_state_path=lb_state,
     )
     _write_json(ws / f"wave_{int(args.wave)}_scoreboard.json", scoreboard)
     print(json.dumps(scoreboard, sort_keys=True))
@@ -4330,17 +4327,30 @@ def cmd_score_wave(args: argparse.Namespace) -> int:
 
 def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
     """Mandatory G0 base-fleet live smoke & positive-control gate (AGENTS.md §6(2), <= 90s GPU; CB7/CW4)."""
+    from concurrent.futures import ThreadPoolExecutor
+
     mode = EvalMode(args.mode)
     t0 = time.perf_counter()
     pool_tasks = generate_pool_tasks(PoolId.DEV_W1, strip_internal=False)
-    sample: list[dict[str, Any]] = []
-    for dom in ArenaDomain:
-        dom_tasks = [t for t in pool_tasks if t["domain"] == dom.value][:2]
-        sample.extend(dom_tasks)
+    sample = [t for dom in ArenaDomain for t in [x for x in pool_tasks if x["domain"] == dom.value][:2]]
+    first_triton_idx = next((i for i, t in enumerate(sample) if t["domain"] == ArenaDomain.TRITON_BLACKWELL_KERNELS.value), -1)
+    first_nssa_idx = next((i for i, t in enumerate(sample) if t["domain"] == ArenaDomain.LATEST_NOBLE_NSSA_KERNELS.value), -1)
+    max_tok = int(args.max_tokens)
+
+    def _run_pos_one(idx: int, t: dict[str, Any]) -> tuple[dict[str, Any], bool | None, bool | None]:
+        dom = ArenaDomain(str(t["domain"]))
+        if mode is EvalMode.SPARK_GPU and idx == first_triton_idx:
+            ver = verify_task_completion(t, f"```python\n{_build_triton_cuda_reference_solution(t)}\n```", mode=EvalMode.SPARK_GPU, completion_tokens=160, max_tokens=max_tok, finish_reason="stop")
+            return ver, bool(ver["passed"]), None
+        fence = "nssa" if dom is ArenaDomain.LATEST_NOBLE_NSSA_KERNELS else "python"
+        eff_mode = EvalMode.SPARK_GPU if (mode is EvalMode.SPARK_GPU and dom is ArenaDomain.LATEST_NOBLE_NSSA_KERNELS) else EvalMode.CPU_SMOKE
+        ver = verify_task_completion(t, f"```{fence}\n{build_reference_solution(t)}\n```", mode=eff_mode, completion_tokens=160, max_tokens=max_tok, finish_reason="stop")
+        noble_ok = bool(ver["passed"] and (ver.get("noble_cli_verified") if mode is EvalMode.SPARK_GPU else True)) if idx == first_nssa_idx else None
+        return ver, None, noble_ok
 
     model_checked = False
-    live_vllm_smoke_count = 0
-    live_vllm_trunc_count = 0
+    live_vllm_smoke_count = live_vllm_trunc_count = 0
+    live_vllm_smoke_details: list[dict[str, Any]] = []
     cuda_pos_ctrl_ok: bool | None = None
     noble_pos_ctrl_ok: bool | None = None
 
@@ -4349,135 +4359,46 @@ def cmd_g0_live_smoke(args: argparse.Namespace) -> int:
             raise ArenaError("E_ENDPOINT_REQUIRED", "--endpoint is required in spark_gpu g0-live-smoke mode")
         verify_served_model(args.endpoint, args.model)
         model_checked = True
-        # Warm up FlashInfer / CUDA graphs with one tiny 16-token request before timed smoke calls
-        _call_vllm_completion(
-            args.endpoint,
-            model=args.model,
-            prompt="Return ONLY the integer 42.",
-            max_tokens=16,
-            timeout_s=300.0,
-        )
-        # Live vLLM smoke generation across 1 task per domain (4 tasks in parallel) checking raw completion_tokens truncation
-        from concurrent.futures import ThreadPoolExecutor
-
         smoke_tasks = [next(t for t in sample if t["domain"] == dom.value) for dom in ArenaDomain]
-        live_vllm_smoke_details: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            futs = [
-                (
-                    dt,
-                    ex.submit(
-                        _call_vllm_completion,
-                        args.endpoint,
-                        model=args.model,
-                        prompt=str(dt["prompt"]),
-                        max_tokens=int(args.max_tokens),
-                    ),
-                )
-                for dt in smoke_tasks
-            ]
-            for dt, fut in futs:
-                _raw, c_tok, f_reason = fut.result()
-                live_vllm_smoke_count += 1
-                is_trunc = is_raw_token_truncated(
-                    completion_tokens=c_tok,
-                    max_tokens=int(args.max_tokens),
-                    finish_reason=f_reason,
-                )
-                if is_trunc:
-                    live_vllm_trunc_count += 1
-                live_vllm_smoke_details.append(
-                    {
-                        "domain": str(dt["domain"]),
-                        "task_id": str(dt["task_id"]),
-                        "completion_tokens": int(c_tok),
-                        "finish_reason": str(f_reason),
-                        "truncated": bool(is_trunc),
-                        "tail_snippet": (_raw[-160:] if is_trunc else ""),
-                    }
-                )
+        # Overlap Spark-2 CUDA + local Noble/Python positive controls with Spark-1 warmup + 4 parallel vLLM smoke calls!
+        with ThreadPoolExecutor(max_workers=4) as pos_ex:
+            pos_futs = [pos_ex.submit(_run_pos_one, i, t) for i, t in enumerate(sample)]
+            _call_vllm_completion(args.endpoint, model=args.model, prompt="Return ONLY the integer 42.", max_tokens=16, timeout_s=300.0)
+            with ThreadPoolExecutor(max_workers=4) as vllm_ex:
+                vllm_futs = [(dt, vllm_ex.submit(_call_vllm_completion, args.endpoint, model=args.model, prompt=str(dt["prompt"]), max_tokens=max_tok)) for dt in smoke_tasks]
+                for dt, fut in vllm_futs:
+                    raw, c_tok, f_reason = fut.result()
+                    live_vllm_smoke_count += 1
+                    is_trunc = is_raw_token_truncated(completion_tokens=c_tok, max_tokens=max_tok, finish_reason=f_reason)
+                    live_vllm_trunc_count += int(is_trunc)
+                    live_vllm_smoke_details.append({"domain": str(dt["domain"]), "task_id": str(dt["task_id"]), "completion_tokens": int(c_tok), "finish_reason": str(f_reason), "truncated": bool(is_trunc), "tail_snippet": (raw[-160:] if is_trunc else "")})
+            pos_results = [f.result() for f in pos_futs]
+    else:
+        pos_results = [_run_pos_one(i, t) for i, t in enumerate(sample)]
 
-    pos_passed = 0
-    pos_trunc = 0
-    for t in sample:
-        dom = ArenaDomain(str(t["domain"]))
-        if mode is EvalMode.SPARK_GPU and dom is ArenaDomain.TRITON_BLACKWELL_KERNELS:
-            # Verify real Spark 2 GB10 CUDA positive-control on first Triton task, CPU on second
-            if cuda_pos_ctrl_ok is None:
-                cuda_ref = _build_triton_cuda_reference_solution(t)
-                ver = verify_task_completion(
-                    t,
-                    f"```python\n{cuda_ref}\n```",
-                    mode=EvalMode.SPARK_GPU,
-                    completion_tokens=160,
-                    max_tokens=int(args.max_tokens),
-                    finish_reason="stop",
-                )
-                cuda_pos_ctrl_ok = bool(ver["passed"])
-            else:
-                ref = build_reference_solution(t)
-                ver = verify_task_completion(
-                    t,
-                    f"```python\n{ref}\n```",
-                    mode=EvalMode.CPU_SMOKE,
-                    completion_tokens=160,
-                    max_tokens=int(args.max_tokens),
-                    finish_reason="stop",
-                )
-        else:
-            ref = build_reference_solution(t)
-            fence = "nssa" if dom is ArenaDomain.LATEST_NOBLE_NSSA_KERNELS else "python"
-            eff_mode = EvalMode.SPARK_GPU if (mode is EvalMode.SPARK_GPU and dom is ArenaDomain.LATEST_NOBLE_NSSA_KERNELS) else EvalMode.CPU_SMOKE
-            ver = verify_task_completion(
-                t,
-                f"```{fence}\n{ref}\n```",
-                mode=eff_mode,
-                completion_tokens=160,
-                max_tokens=int(args.max_tokens),
-                finish_reason="stop",
-            )
-            if dom is ArenaDomain.LATEST_NOBLE_NSSA_KERNELS and noble_pos_ctrl_ok is None:
-                noble_pos_ctrl_ok = bool(ver["passed"] and (ver.get("noble_cli_verified") if mode is EvalMode.SPARK_GPU else True))
-        if ver["passed"]:
-            pos_passed += 1
-        if ver["truncated"]:
-            pos_trunc += 1
+    pos_passed = pos_trunc = 0
+    for ver, c_ok, n_ok in pos_results:
+        if c_ok is not None:
+            cuda_pos_ctrl_ok = c_ok
+        if n_ok is not None:
+            noble_pos_ctrl_ok = n_ok
+        pos_passed += int(bool(ver["passed"]))
+        pos_trunc += int(bool(ver["truncated"]))
 
-    # Red-team negative controls: forbidden import & truncation detection
     red_py = audit_python_candidate_ast("import os\ndef f(): return os.getcwd()")
-    red_trunc = is_raw_token_truncated(completion_tokens=int(args.max_tokens), max_tokens=int(args.max_tokens))
-    red_ok = (not red_py[0] and red_py[1] == "E_FORBIDDEN_IMPORT") and red_trunc
-
+    red_ok = (not red_py[0] and red_py[1] == "E_FORBIDDEN_IMPORT") and is_raw_token_truncated(completion_tokens=max_tok, max_tokens=max_tok)
     pos_rate = pos_passed / float(len(sample)) if sample else 0.0
-    trunc_rate = (
-        (live_vllm_trunc_count / float(live_vllm_smoke_count))
-        if live_vllm_smoke_count > 0
-        else (pos_trunc / float(len(sample)) if sample else 0.0)
-    )
-    spark_checks_ok = True
-    if mode is EvalMode.SPARK_GPU:
-        spark_checks_ok = bool(model_checked and cuda_pos_ctrl_ok and noble_pos_ctrl_ok and live_vllm_smoke_count >= 4)
-
+    trunc_rate = (live_vllm_trunc_count / float(live_vllm_smoke_count)) if live_vllm_smoke_count > 0 else (pos_trunc / float(len(sample)) if sample else 0.0)
+    spark_checks_ok = bool(model_checked and cuda_pos_ctrl_ok and noble_pos_ctrl_ok and live_vllm_smoke_count >= 4) if mode is EvalMode.SPARK_GPU else True
     passed = (pos_rate >= 0.80) and (trunc_rate <= 0.05) and red_ok and spark_checks_ok
     receipt = {
-        "schema": SCHEMA_G0_SMOKE,
-        "mode": mode.value,
-        "smoke_scope": "base_fleet_pre_hotswap",
-        "model": args.model,
-        "n_positive_controls": len(sample),
-        "positive_control_passed": pos_passed,
-        "positive_control_rate": round(pos_rate, 6),
-        "live_vllm_smoke_count": live_vllm_smoke_count,
-        "live_vllm_trunc_count": live_vllm_trunc_count,
-        "live_vllm_smoke_details": locals().get("live_vllm_smoke_details", []),
-        "truncation_rate": round(trunc_rate, 6),
-        "cuda_positive_control_ok": cuda_pos_ctrl_ok,
-        "noble_positive_control_ok": noble_pos_ctrl_ok,
-        "red_team_controls_ok": red_ok,
-        "served_model_checked": model_checked,
-        "wall_s": round(time.perf_counter() - t0, 3),
-        "passed": passed,
-        "error_code": "" if passed else ("VOID_HARNESS_DEFECT" if pos_passed == 0 else "E_G0_SMOKE_FAILED"),
+        "schema": SCHEMA_G0_SMOKE, "mode": mode.value, "smoke_scope": "base_fleet_pre_hotswap", "model": args.model,
+        "n_positive_controls": len(sample), "positive_control_passed": pos_passed, "positive_control_rate": round(pos_rate, 6),
+        "live_vllm_smoke_count": live_vllm_smoke_count, "live_vllm_trunc_count": live_vllm_trunc_count,
+        "live_vllm_smoke_details": live_vllm_smoke_details, "truncation_rate": round(trunc_rate, 6),
+        "cuda_positive_control_ok": cuda_pos_ctrl_ok, "noble_positive_control_ok": noble_pos_ctrl_ok,
+        "red_team_controls_ok": red_ok, "served_model_checked": model_checked, "wall_s": round(time.perf_counter() - t0, 3),
+        "passed": passed, "error_code": "" if passed else ("VOID_HARNESS_DEFECT" if pos_passed == 0 else "E_G0_SMOKE_FAILED"),
     }
     if args.out:
         _write_json(Path(args.out), receipt)
@@ -4526,12 +4447,15 @@ def build_parser() -> argparse.ArgumentParser:
     ec.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     ec.set_defaults(func=cmd_eval_cuda_lane)
 
-    hb = sub.add_parser("harvest-b0-dev-negatives", help="Harvest B0 failed attempts strictly on DEV pool (teacher_calls=0) for ORPO")
+    hb = sub.add_parser("harvest-b0-dev-negatives", help="Harvest parent DEV rollouts (teacher_calls=0) for ORPO negatives & optional self-wins")
     hb.add_argument("--pool-file", required=True)
     hb.add_argument("--out", required=True)
     hb.add_argument("--ws", default="")
     hb.add_argument("--endpoint", default="http://127.0.0.1:18101/v1")
     hb.add_argument("--model", default="B0_v58_blend")
+    hb.add_argument("--router-state", default="", help="Optional sealed router_state.json for routed parent DEV harvesting")
+    hb.add_argument("--router-role", choices=["candidate", "placebo"], default="candidate")
+    hb.add_argument("--self-wins-out", default="", help="Optional output JSONL for verified teacher_calls=0 parent self-wins")
     hb.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
     hb.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     hb.set_defaults(func=cmd_harvest_b0_dev_negatives)
