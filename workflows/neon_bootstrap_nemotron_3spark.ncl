@@ -15,8 +15,14 @@
 #     (`RSI_LAST_SIXTH_LR_SCALE`, `RSI_ENGRAM_NGRAMS`), and verified zero-teacher self-wins
 #     (`RSI_SELF_WINS_JSONL`).
 #   - Pure-Rust `rsi-tools` CLI wiring (`RSI_USE_RUST_TOOLS=1`, auto-detected from `$HOME/.cargo-target`
-#     or `PATH`): `noble-gate smoke` in Node 3, `domain-router verify` / `parity-gate dev-hold-split`
-#     in Node 5, `parity-gate dev-hold-eval` in Node 7, and optional `ca-memo` in Node 8.
+#     or `PATH`): `noble-gate smoke` in Node 3, `domain-router verify` / `parity-gate dev-hold-split` /
+#     `lab-bridge export-data-lab` in Node 5, `parity-gate dev-hold-eval` in Node 7, and optional `ca-memo` in Node 8.
+#   - Auto-detected `inference-lab` & `data-lab` fail-closed gates (`RSI_USE_INFERENCE_LAB` / `RSI_INFERENCE_LAB_BIN`
+#     with `E_INFERENCE_LAB_NOT_FOUND`; `RSI_USE_DATA_LAB` / `RSI_DATA_LAB_BIN` with `E_DATA_LAB_NOT_FOUND`):
+#     Node 3 runs `<1s` `inference-lab tokenizer` + `inference-lab lifecycle` contracts (requiring both `COMPLETE`
+#     markers and recording `inference_lab_contracts_ok` in `g0_smoke_receipt.json`); Node 5 runs
+#     `rsi-tools lab-bridge export-data-lab` (archetype-survival wipeout gate) + `data-lab audit-multigen-lineage`
+#     + `data-lab lint-noble-sft` (requiring `COMPLETE` markers) strictly BEFORE Spark 2 loads 60 GB BF16 in Node 6.
 #   - Node 7 hot-swaps `PARENT_ARM`, `CAND_ARM`, and `PLACEBO_ARM` onto BOTH Sparks 1 & 3 with
 #     fail-closed `require_prefix_cache_reset=True`, SHA-256 verification, and optional fast-fail
 #     `RSI_DEV_HOLD_GATE=1` pre-VAL gate (halting before VAL burn while preserving `Merge(Settled)`).
@@ -30,9 +36,9 @@
 #    0. boot-3spark-fleet           : Boot Sparks 1 & 3 vLLM (--enable-lora, float32 SSM), free Spark 2
 #    1. seal-and-verify-b0          : Generate/audit 0% pool overlap + materialize/seal B0_v58_blend SHA-256
 #    2. seal-gate                   : Condition (pass -> 3 | fail -> 16)
-#    3. g0-live-smoke-gate          : <=90s base-fleet live smoke + Rust `rsi-tools noble-gate smoke` + r=32 probe
+#    3. g0-live-smoke-gate          : <=90s base-fleet live smoke + Rust `noble-gate smoke` + `inference-lab` contracts + r=32 probe
 #    4. smoke-gate                  : Condition (pass -> 5 | fail -> 16)
-#    5. verify-dev-corpus           : Verify DEV_Wk + self-wins + optional DEV_HOLD split + Wave 2 knobs + Rust router verify
+#    5. verify-dev-corpus           : Verify DEV_Wk + self-wins + DEV_HOLD split + Rust router verify + `data-lab` lineage/lint gates
 #    6. train-bk-and-placebo-spark2 : SCP corpus+trainer -> Single-load (or sharded) BF16 trainer -> verify receipt
 #    7. hotswap-adapters-sparks13   : vllm_hot_lora SHA-256 sync (Sparks 1 & 3) + HTTP 200 reset + optional DEV_HOLD gate
 #    8. eval-arena-vllm-lane        : Parallel Spark 1 (CAND) + Spark 3 (PLACEBO) vLLM Arena + CA memo + Retention + Anchors
@@ -50,7 +56,7 @@ let L = import "./lib/rsi_lattice.ncl" in
 let py_init = "PY=\"${RSI_PYTHON:-python3}\"; " in
 let ws_init =
   "W=\"${RSI_BOOTSTRAP_WS_DIR:?set RSI_BOOTSTRAP_WS_DIR}\"; "
-  ++ "mkdir -p \"$W/logs\" \"$W/pools\" \"$W/evals\" \"$W/b0_v58_blend\"; "
+  ++ "mkdir -p \"$W/logs\" \"$W/pools\" \"$W/evals\" \"$W/b0_v58_blend\" \"$W/lab_receipts\"; "
   ++ "MODE=\"${RSI_BOOTSTRAP_MODE:-spark_gpu}\"; "
   ++ "WAVE=\"${RSI_BOOTSTRAP_WAVE:-1}\"; "
   ++ "PREV_WAVE=$((WAVE - 1)); "
@@ -87,6 +93,22 @@ let ws_init =
   ++ "elif [ \"$USE_RUST_TOOLS\" = \"1\" ] && { [ -z \"$RSI_TOOLS_BIN\" ] || [ ! -x \"$RSI_TOOLS_BIN\" ]; }; then "
   ++ "  echo 'E_RSI_TOOLS_NOT_FOUND: RSI_USE_RUST_TOOLS=1 but rsi-tools binary is not executable' >&2; exit 1; "
   ++ "fi; "
+  ++ "DATA_LAB_BIN=\"${RSI_DATA_LAB_BIN:-$(command -v data-lab 2>/dev/null || true)}\"; "
+  ++ "if [ -z \"$DATA_LAB_BIN\" ] && [ -x \"$HOME/.local/bin/data-lab\" ]; then DATA_LAB_BIN=\"$HOME/.local/bin/data-lab\"; fi; "
+  ++ "USE_DATA_LAB=\"${RSI_USE_DATA_LAB:-}\"; "
+  ++ "if [ -z \"$USE_DATA_LAB\" ]; then "
+  ++ "  if [ -n \"$DATA_LAB_BIN\" ] && [ -x \"$DATA_LAB_BIN\" ]; then USE_DATA_LAB=1; else USE_DATA_LAB=0; fi; "
+  ++ "elif [ \"$USE_DATA_LAB\" = \"1\" ] && { [ -z \"$DATA_LAB_BIN\" ] || [ ! -x \"$DATA_LAB_BIN\" ]; }; then "
+  ++ "  echo 'E_DATA_LAB_NOT_FOUND: RSI_USE_DATA_LAB=1 but data-lab binary is not executable' >&2; exit 1; "
+  ++ "fi; "
+  ++ "INFERENCE_LAB_BIN=\"${RSI_INFERENCE_LAB_BIN:-$(command -v inference-lab 2>/dev/null || true)}\"; "
+  ++ "if [ -z \"$INFERENCE_LAB_BIN\" ] && [ -x \"$HOME/.local/bin/inference-lab\" ]; then INFERENCE_LAB_BIN=\"$HOME/.local/bin/inference-lab\"; fi; "
+  ++ "USE_INFERENCE_LAB=\"${RSI_USE_INFERENCE_LAB:-}\"; "
+  ++ "if [ -z \"$USE_INFERENCE_LAB\" ]; then "
+  ++ "  if [ -n \"$INFERENCE_LAB_BIN\" ] && [ -x \"$INFERENCE_LAB_BIN\" ]; then USE_INFERENCE_LAB=1; else USE_INFERENCE_LAB=0; fi; "
+  ++ "elif [ \"$USE_INFERENCE_LAB\" = \"1\" ] && { [ -z \"$INFERENCE_LAB_BIN\" ] || [ ! -x \"$INFERENCE_LAB_BIN\" ]; }; then "
+  ++ "  echo 'E_INFERENCE_LAB_NOT_FOUND: RSI_USE_INFERENCE_LAB=1 but inference-lab binary is not executable' >&2; exit 1; "
+  ++ "fi; "
   ++ "JOPT=\"\"; if [ -n \"${RSI_SSH_PROXY_JUMP:-}\" ]; then JOPT=\"-J ${RSI_SSH_PROXY_JUMP}\"; fi; "
   ++ "export RSI_BOOTSTRAP_MODE=\"$MODE\"; "
 in
@@ -106,9 +128,9 @@ in
 {
   meta = {
     name = "neon-bootstrap-nemotron-3spark",
-    description = "18-node Neon-to-Nemotron staged weight-bootstrap & Parity Arena 3-Spark DGX GB10 DAG with 0%-overlap parametric benchmark pools, Spark-2 B0 SVD materialization, base-fleet + pure-Rust rsi-tools noble-gate live smoke, multi-epoch hard-domain & clean-room River-1 single-load/sharded LoRA + placebo training, dual-Spark hot-swap with fail-closed prefix-cache reset & optional DEV_HOLD fast-fail gate, parallel Spark 1 + Spark 3 vLLM evaluation with optional Iroh CA memo, zero-tool Neon reference scoring, paired McNemar/retention promotion gating, and unconditional Merge(Settled) 3-Spark custody restoration.",
+    description = "18-node Neon-to-Nemotron staged weight-bootstrap & Parity Arena 3-Spark DGX GB10 DAG with 0%-overlap parametric benchmark pools, Spark-2 B0 SVD materialization, base-fleet + pure-Rust rsi-tools noble-gate + inference-lab tokenizer/lifecycle live smoke, fail-closed data-lab archetype-balance/lineage/Noble-SFT lint gates, multi-epoch hard-domain & clean-room River-1 single-load/sharded LoRA + placebo training, dual-Spark hot-swap with fail-closed prefix-cache reset & optional DEV_HOLD fast-fail gate, parallel Spark 1 + Spark 3 vLLM evaluation with optional Iroh CA memo, zero-tool Neon reference scoring, paired McNemar/retention promotion gating, and unconditional Merge(Settled) 3-Spark custody restoration.",
     created = "2027-01-01T10:05:00Z",
-    modified = "2027-01-02T05:05:00Z",
+    modified = "2027-01-02T17:35:00Z",
   },
   nodes = [
     L.shell_node 0 "boot-3spark-fleet" 0 0 1,
@@ -331,6 +353,25 @@ in
       ++ "    d['error_code'] = 'E_RUST_NOBLE_GATE_SMOKE_FAILED'\n"
       ++ "p.write_text(json.dumps(d, indent=2, sort_keys=True) + '\\n', encoding='utf-8')\n"
       ++ "EOF_RUST_SMOKE\n"
+      ++ "fi; "
+      ++ "if [ \"$USE_INFERENCE_LAB\" = \"1\" ]; then "
+      ++ "  INF_OK=true; "
+      ++ "  mkdir -p \"$W/lab_receipts\"; "
+      ++ "  rm -rf \"$W/lab_receipts/inference_tokenizer\" \"$W/lab_receipts/inference_lifecycle\"; "
+      ++ "  \"$INFERENCE_LAB_BIN\" tokenizer --out \"$W/lab_receipts/inference_tokenizer\" > \"$W/logs/03-inference-lab-tokenizer.out\" 2> \"$W/logs/03-inference-lab-tokenizer.err\" || INF_OK=false; "
+      ++ "  \"$INFERENCE_LAB_BIN\" lifecycle --out \"$W/lab_receipts/inference_lifecycle\" > \"$W/logs/03-inference-lab-lifecycle.out\" 2> \"$W/logs/03-inference-lab-lifecycle.err\" || INF_OK=false; "
+      ++ "  if [ ! -f \"$W/lab_receipts/inference_tokenizer/COMPLETE\" ] || [ ! -f \"$W/lab_receipts/inference_lifecycle/COMPLETE\" ]; then INF_OK=false; fi; "
+      ++ "  \"$PY\" - \"$W/g0_smoke_receipt.json\" \"$INF_OK\" \"$W/lab_receipts/inference_tokenizer/COMPLETE\" \"$W/lab_receipts/inference_lifecycle/COMPLETE\" <<'EOF_INF_SMOKE'\n"
+      ++ "import json, pathlib, sys\n"
+      ++ "p, ok_s, tok_c, life_c = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4])\n"
+      ++ "ok = (ok_s == 'true') and tok_c.is_file() and life_c.is_file()\n"
+      ++ "d = json.loads(p.read_text(encoding='utf-8'))\n"
+      ++ "d['inference_lab_contracts_ok'] = ok\n"
+      ++ "if not ok:\n"
+      ++ "    d['passed'] = False\n"
+      ++ "    d['error_code'] = 'E_INFERENCE_LAB_CONTRACTS_FAILED'\n"
+      ++ "p.write_text(json.dumps(d, indent=2, sort_keys=True) + '\\n', encoding='utf-8')\n"
+      ++ "EOF_INF_SMOKE\n"
       ++ "fi; "
       ++ "if [ \"$MODE\" = \"spark_gpu\" ] && [ \"$ROUTED\" = \"1\" ]; then "
       ++ "  H1=\"${RSI_PARENT_HOST:?RSI_PARENT_HOST required for r=32 full LoRA smoke}\"; "
@@ -563,6 +604,42 @@ in
       ++ "if [ \"$ROUTED\" = \"1\" ] && [ \"$USE_RUST_TOOLS\" = \"1\" ] && [ -f \"$W/corpus_w$WAVE/router_state.json\" ]; then "
       ++ "  if ! \"$RSI_TOOLS_BIN\" domain-router verify --state \"$W/corpus_w$WAVE/router_state.json\" > \"$W/logs/05-router-verify.json\" 2> \"$W/logs/05-router-verify.err\"; then "
       ++ "    cat \"$W/logs/05-router-verify.err\" >&2; exit 1; "
+      ++ "  fi; "
+      ++ "fi; "
+      ++ "if [ \"$USE_RUST_TOOLS\" = \"1\" ] && \"$RSI_TOOLS_BIN\" lab-bridge --help >/dev/null 2>&1; then "
+      ++ "  DL_EXP=\"$W/lab_receipts/data_lab_export\"; "
+      ++ "  mkdir -p \"$W/lab_receipts\"; rm -rf \"$DL_EXP\"; "
+      ++ "  DL_EXP_ARGS=\"--dev-pool $DEV_POOL_EFF --sft-dir $W/corpus_w$WAVE --out-dir $DL_EXP --min-archetype-survival-pct ${RSI_MIN_ARCHETYPE_SURVIVAL_PCT:-50}\"; "
+      ++ "  if [ -f \"$W/dev_hold_split/dev_hold.jsonl\" ]; then DL_EXP_ARGS=\"$DL_EXP_ARGS --dev-hold $W/dev_hold_split/dev_hold.jsonl\"; fi; "
+      ++ "  if [ -f \"$W/pools/${POOL_ID}.jsonl\" ]; then DL_EXP_ARGS=\"$DL_EXP_ARGS --val-pool $W/pools/${POOL_ID}.jsonl\"; fi; "
+      ++ "  if [ -f \"$W/pools/LOCKBOX_ARENA.jsonl\" ]; then DL_EXP_ARGS=\"$DL_EXP_ARGS --lockbox-pool $W/pools/LOCKBOX_ARENA.jsonl\"; fi; "
+      ++ "  if [ \"$MODE\" = \"cpu_smoke\" ]; then DL_EXP_ARGS=\"$DL_EXP_ARGS --fail-on-wipeout false\"; else DL_EXP_ARGS=\"$DL_EXP_ARGS --fail-on-wipeout true\"; fi; "
+      ++ "  if ! \"$RSI_TOOLS_BIN\" lab-bridge export-data-lab $DL_EXP_ARGS > \"$W/logs/05-data-lab-export.json\" 2> \"$W/logs/05-data-lab-export.err\"; then "
+      ++ "    cat \"$W/logs/05-data-lab-export.err\" >&2; exit 1; "
+      ++ "  fi; "
+      ++ "  if [ \"$USE_DATA_LAB\" = \"1\" ] && [ -s \"$DL_EXP/gen_train.jsonl\" ]; then "
+      ++ "    DL_LIN=\"$W/lab_receipts/data_lab_lineage\"; "
+      ++ "    rm -rf \"$DL_LIN\"; "
+      ++ "    DL_LIN_ARGS=\"--gen G${WAVE}=$DL_EXP/gen_train.jsonl --corpus-id ${WAVE_TAG}_${DEV_POOL_ID} --out $DL_LIN\"; "
+      ++ "    if [ -s \"$DL_EXP/dev_guard.jsonl\" ]; then DL_LIN_ARGS=\"$DL_LIN_ARGS --dev-guard $DL_EXP/dev_guard.jsonl\"; fi; "
+      ++ "    if [ -s \"$DL_EXP/eval_confirm.jsonl\" ]; then DL_LIN_ARGS=\"$DL_LIN_ARGS --eval-confirm $DL_EXP/eval_confirm.jsonl\"; fi; "
+      ++ "    if [ -s \"$DL_EXP/lockbox.jsonl\" ]; then DL_LIN_ARGS=\"$DL_LIN_ARGS --lockbox $DL_EXP/lockbox.jsonl\"; fi; "
+      ++ "    if ! \"$DATA_LAB_BIN\" audit-multigen-lineage $DL_LIN_ARGS > \"$W/logs/05-data-lab-lineage.out\" 2> \"$W/logs/05-data-lab-lineage.err\"; then "
+      ++ "      cat \"$W/logs/05-data-lab-lineage.err\" >&2; exit 1; "
+      ++ "    fi; "
+      ++ "    if [ ! -f \"$DL_LIN/COMPLETE\" ]; then "
+      ++ "      echo \"E_DATA_LAB_LINEAGE_INCOMPLETE: missing $DL_LIN/COMPLETE\" >&2; exit 1; "
+      ++ "    fi; "
+      ++ "  fi; "
+      ++ "  if [ \"$USE_DATA_LAB\" = \"1\" ] && [ -s \"$DL_EXP/nssa_sft.jsonl\" ]; then "
+      ++ "    DL_LINT=\"$W/lab_receipts/data_lab_noble_lint\"; "
+      ++ "    rm -rf \"$DL_LINT\"; "
+      ++ "    if ! \"$DATA_LAB_BIN\" lint-noble-sft --input \"$DL_EXP/nssa_sft.jsonl\" --corpus-id \"${WAVE_TAG}_nssa\" --out \"$DL_LINT\" > \"$W/logs/05-data-lab-noble-lint.out\" 2> \"$W/logs/05-data-lab-noble-lint.err\"; then "
+      ++ "      cat \"$W/logs/05-data-lab-noble-lint.err\" >&2; exit 1; "
+      ++ "    fi; "
+      ++ "    if [ ! -f \"$DL_LINT/COMPLETE\" ]; then "
+      ++ "      echo \"E_DATA_LAB_NOBLE_LINT_INCOMPLETE: missing $DL_LINT/COMPLETE\" >&2; exit 1; "
+      ++ "    fi; "
       ++ "  fi; "
       ++ "fi; "
       ++ "printf '%s' \"$W\""

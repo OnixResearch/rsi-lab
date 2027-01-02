@@ -8,6 +8,10 @@ declare functional crate_layer
 declare functional orchestration_dsl
 declare functional agents_md_ratchet
 declare functional lifecycle_root
+declare functional data_lab_corpus_gate
+declare functional inference_lab_contract_gate
+declare functional mneme_epistemic_closeout
+declare functional environment_lab_lockbox_authority
 declare inertial unsafe_policy
 
 propose c_rsi_governance: rsi-governance crate_layer pure-core source "Cargo.toml"
@@ -54,6 +58,18 @@ ratify c_agents_md_ratchet by architecture-owner because "AGENTS.md must remain 
 
 propose c_lifecycle_root: repo lifecycle_root dot-cairn source ".cairn/claim-units.ncl"
 ratify c_lifecycle_root by architecture-owner because "Narrow claim-unit manifest and Cairn lifecycle artifacts live under .cairn/"
+
+propose c_data_lab_corpus_gate: data-lab data_lab_corpus_gate pre-train-lineage-and-zero-overlap source "AGENTS.md"
+ratify c_data_lab_corpus_gate by architecture-owner because "All sleep-consolidation and DEV SFT/replay corpora must pass data-lab lineage, deduplication, and 0% VAL/lockbox overlap gating before GPU training"
+
+propose c_inference_lab_contract_gate: inference-lab inference_lab_contract_gate tokenizer-and-lifecycle-parity source "workflows/neon-bootstrap-epistemic-closeout.ncl"
+ratify c_inference_lab_contract_gate by architecture-owner because "Serving tokenizer parity and centralized model-lifecycle contracts are verified by inference-lab and ingested alongside rsi-lab wave receipts"
+
+propose c_mneme_epistemic_closeout: mneme mneme_epistemic_closeout lattice-dag-aggregate-closeout source "workflows/neon-bootstrap-epistemic-closeout.ncl"
+ratify c_mneme_epistemic_closeout by architecture-owner because "Post-wave epistemic closeout runs via typed Lattice Nickel DAG ingesting strictly aggregate-only wave receipts into Mneme lab store, hash-chained RSI ledger, frontier, and ALBI bounds with zero VAL/lockbox trajectory inspection"
+
+propose c_environment_lab_lockbox_authority: environment-lab environment_lab_lockbox_authority blind-single-use-lockbox source "AGENTS.md"
+ratify c_environment_lab_lockbox_authority by architecture-owner because "Blind single-use external lockbox evaluation (expected == {}, second replay refused) under environment-lab is mandatory before any promotion or WEIGHT_RSI_CONFIRMED claim"
 
 event e_unsafe_repo at 2026-12-29T00:00:00Z accepted { sets repo unsafe_policy forbidden-outside-audited-boundaries; }
 event e_unsafe_rsi_governance at 2026-12-29T00:00:00Z accepted { sets rsi-governance unsafe_policy forbidden; }

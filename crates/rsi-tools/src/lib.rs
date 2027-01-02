@@ -13,6 +13,7 @@
 //! - [`domain_router`]: prompt-only DEV-fitted TF-IDF + optional SplitMix64 Engram n-gram domain specialist router with SHA-256 tamper seal.
 //! - [`lora_surgery`]: dependency-free `f64` thin-QR/Jacobi low-rank SVD and Sinkhorn-Knopp Birkhoff polytope LoRA consolidation.
 //! - [`iroh_ca_cli`]: pure-Rust content-addressed deterministic eval memoization (`ca-memo`) and Bao/Iroh-verified P2P adapter sync (`ca-sync`).
+//! - [`lab_bridge`]: pure-Rust Data Lab lineage/archetype-survival exporter, `mneme.lab-run.v1` wave bundler, and cross-wave Albi summary emitter.
 
 pub mod ablation;
 pub mod compiler;
@@ -22,6 +23,7 @@ pub mod domain_router;
 pub mod gate;
 pub mod gdn;
 pub mod iroh_ca_cli;
+pub mod lab_bridge;
 pub mod lora_surgery;
 pub mod noble_gate_shell;
 pub mod parity_cli;

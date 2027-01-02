@@ -1,8 +1,8 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use rsi_tools::{
-    ablation, compiler, counterfactual, custody, gate, gdn, iroh_ca_cli, parity_cli, projection,
-    qp, ratchet, round, strategy, trace, vjp, world,
+    ablation, compiler, counterfactual, custody, gate, gdn, iroh_ca_cli, lab_bridge, parity_cli,
+    projection, qp, ratchet, round, strategy, trace, vjp, world,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -135,6 +135,11 @@ enum Cmd {
     CaSync {
         #[command(subcommand)]
         sub: iroh_ca_cli::CaSyncCmd,
+    },
+    /// Pure-Rust Data Lab & Mneme / Albi cross-lab artifact bridge (`export-data-lab`, `pack-wave-run`, `emit-albi-summary`).
+    LabBridge {
+        #[command(subcommand)]
+        sub: lab_bridge::LabBridgeCmd,
     },
 }
 
@@ -633,6 +638,10 @@ fn main() -> Result<()> {
             if exit_code != iroh_ca_cli::CliExitCode::Ok {
                 std::process::exit(exit_code.as_i32());
             }
+        }
+        Cmd::LabBridge { sub } => {
+            let out = lab_bridge::execute_lab_bridge_cmd(sub)?;
+            println!("{out}");
         }
     }
     Ok(())
