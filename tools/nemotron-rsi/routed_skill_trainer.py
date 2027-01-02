@@ -36,12 +36,36 @@ class RoutedSkillTrainError(RuntimeError):
 
 
 MODEL_ARCH_NEMOTRON = "nemotron_moe_surgical"
+MODEL_ARCH_NEMOTRON_FULL = "nemotron_moe_full_mamba_shared"
 MODEL_ARCH_QWEN4 = "qwen4_moe_fp8"
-SUPPORTED_TRAINER_ARCHS: frozenset[str] = frozenset({MODEL_ARCH_NEMOTRON, MODEL_ARCH_QWEN4})
+SUPPORTED_TRAINER_ARCHS: frozenset[str] = frozenset(
+    {MODEL_ARCH_NEMOTRON, MODEL_ARCH_NEMOTRON_FULL, MODEL_ARCH_QWEN4}
+)
 
 LOCKED_ATTN_LAYERS: frozenset[int] = frozenset({26, 33, 42})
 LOCKED_SHARED_MOE_LAYERS: frozenset[int] = frozenset({27, 29, 31, 34, 36, 38, 40, 43, 45, 47, 49, 51})
 LOCKED_TARGET_MODULES: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj", "up_proj", "down_proj")
+
+# Expanded full-depth Nemotron-3.5-Lightning-30B-A3B LoRA targets (93 unpacked vLLM-native linear modules):
+#   - All 6 Attention layers [5, 12, 19, 26, 33, 42]: mixer.{q_proj, k_proj, v_proj, o_proj} (24 modules)
+#   - All 23 Shared-Expert MLP layers: mixer.shared_experts.{up_proj, down_proj} (46 modules)
+#   - All 23 Mamba-2 layers: unpacked RowParallelLinear mixer.out_proj (23 modules; skips packed in_proj)
+FULL_NEMOTRON_ATTN_LAYERS: frozenset[int] = frozenset({5, 12, 19, 26, 33, 42})
+FULL_NEMOTRON_SHARED_MOE_LAYERS: frozenset[int] = frozenset(
+    {1, 3, 6, 8, 10, 13, 15, 17, 20, 22, 24, 27, 29, 31, 34, 36, 38, 40, 43, 45, 47, 49, 51}
+)
+FULL_NEMOTRON_MAMBA_LAYERS: frozenset[int] = frozenset(
+    {0, 2, 4, 7, 9, 11, 14, 16, 18, 21, 23, 25, 28, 30, 32, 35, 37, 39, 41, 44, 46, 48, 50}
+)
+FULL_NEMOTRON_TARGET_MODULES: tuple[str, ...] = (
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "up_proj",
+    "down_proj",
+    "out_proj",
+)
 
 # Qwen4-35B-A3B-FP8 upper native-BF16 LoRA targets (68 modules, 3.69M trainable params at r=16):
 #   - Full-attention QSA layers [23, 27, 31, 35, 39]: self_attn.{q,k,v,o}_proj (20 modules)
@@ -61,6 +85,7 @@ QWEN4_SHARED_ONLY_TARGET_MODULES: tuple[str, ...] = ("gate_proj", "up_proj", "do
 
 _RE_ATTN_UPPER = re.compile(r"^(?:backbone|model)\.layers\.(\d+)\.mixer\.(q_proj|k_proj|v_proj|o_proj)\.weight$")
 _RE_SHARED_UPPER = re.compile(r"^(?:backbone|model)\.layers\.(\d+)\.mixer\.shared_experts\.(up_proj|down_proj)\.weight$")
+_RE_MAMBA_OUT = re.compile(r"^(?:backbone|model)\.layers\.(\d+)\.mixer\.(out_proj)\.weight$")
 _RE_QWEN4_ATTN_UPPER = re.compile(
     r"^model\.language_model\.layers\.(\d+)\.self_attn\.(q_proj|k_proj|v_proj|o_proj)\.weight$"
 )
@@ -73,6 +98,8 @@ def target_modules_for_arch(model_arch: str = MODEL_ARCH_NEMOTRON, *, shared_exp
     """Return exact PEFT `target_modules` tuple for the selected model architecture."""
     if model_arch == MODEL_ARCH_NEMOTRON:
         return ("up_proj", "down_proj") if shared_experts_only else LOCKED_TARGET_MODULES
+    if model_arch == MODEL_ARCH_NEMOTRON_FULL:
+        return ("up_proj", "down_proj") if shared_experts_only else FULL_NEMOTRON_TARGET_MODULES
     if model_arch == MODEL_ARCH_QWEN4:
         return QWEN4_SHARED_ONLY_TARGET_MODULES if shared_experts_only else QWEN4_LOCKED_TARGET_MODULES
     raise RoutedSkillTrainError("E_UNSUPPORTED_MODEL_ARCH", f"Unsupported model_arch={model_arch!r}")
@@ -85,9 +112,15 @@ def resolve_locked_peft_targets(
     model_arch: str = MODEL_ARCH_NEMOTRON,
 ) -> list[str]:
     """Return exact sorted module names (without `.weight`) authorized for PEFT LoRA."""
+    re_mamba: re.Pattern[str] | None = None
+    mb_layers: frozenset[int] = frozenset()
     if model_arch == MODEL_ARCH_NEMOTRON:
         re_shared, sh_layers = _RE_SHARED_UPPER, LOCKED_SHARED_MOE_LAYERS
         re_attn, at_layers = _RE_ATTN_UPPER, LOCKED_ATTN_LAYERS
+    elif model_arch == MODEL_ARCH_NEMOTRON_FULL:
+        re_shared, sh_layers = _RE_SHARED_UPPER, FULL_NEMOTRON_SHARED_MOE_LAYERS
+        re_attn, at_layers = _RE_ATTN_UPPER, FULL_NEMOTRON_ATTN_LAYERS
+        re_mamba, mb_layers = _RE_MAMBA_OUT, FULL_NEMOTRON_MAMBA_LAYERS
     elif model_arch == MODEL_ARCH_QWEN4:
         re_shared, sh_layers = _RE_QWEN4_SHARED_UPPER, QWEN4_LOCKED_SHARED_MOE_LAYERS
         re_attn, at_layers = _RE_QWEN4_ATTN_UPPER, QWEN4_LOCKED_ATTN_LAYERS
@@ -105,6 +138,11 @@ def resolve_locked_peft_targets(
         m_at = re_attn.match(pname)
         if m_at and int(m_at.group(1)) in at_layers:
             out.append(pname[: -len(".weight")])
+            continue
+        if re_mamba is not None:
+            m_mb = re_mamba.match(pname)
+            if m_mb and int(m_mb.group(1)) in mb_layers:
+                out.append(pname[: -len(".weight")])
     return sorted(set(out))
 
 
@@ -1027,7 +1065,11 @@ class _ResidentTrainerSession:
             setattr(parent, attr, wr)
             self.wrappers[mod_name] = wr
 
-        self.backbone = getattr(model, "backbone", None) if model_arch == MODEL_ARCH_NEMOTRON else None
+        self.backbone = (
+            getattr(model, "backbone", None)
+            if model_arch in (MODEL_ARCH_NEMOTRON, MODEL_ARCH_NEMOTRON_FULL)
+            else None
+        )
         self.lm_head = getattr(model, "lm_head", None) if self.backbone is not None else None
         self._use_chunked_backbone = bool(
             self.backbone is not None

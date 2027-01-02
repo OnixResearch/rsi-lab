@@ -1120,14 +1120,226 @@ def test_wave1b_v58_dev_noble_replay_zero_anchor_overlap_and_per_row_system_prom
         nbc.build_v58_dev_noble_replay_rows(exclude_ids={rows[0]["task_id"]})
     assert exc_ov.value.code == "E_V58_REPLAY_ANCHOR_OVERLAP"
 
-    # OOF_36 replay rows carry exact RETENTION_SYSTEM_PROMPT
+    # OOF_36 replay rows carry exact RETENTION_SYSTEM_PROMPT and non-empty expected_answers completions
     oof_rows = nbc.build_oof36_chat_replay_rows()
     assert len(oof_rows) == 36
     assert all(r["system_prompt"] == nbc.RETENTION_SYSTEM_PROMPT for r in oof_rows)
+    assert all(bool(str(r["completion"]).strip()) for r in oof_rows)
 
     # Per-row system_prompt resolver in routed_skill_trainer.py honors override, empty string, and fallback
     assert rst._resolve_row_system_prompt({"system_prompt": nvt.NOBLE_V3_SYSTEM_PROMPT}, pag.ARENA_SYSTEM_PROMPT) == nvt.NOBLE_V3_SYSTEM_PROMPT
     assert rst._resolve_row_system_prompt({"system_prompt": ""}, pag.ARENA_SYSTEM_PROMPT) == ""
     assert rst._resolve_row_system_prompt({"prompt": "hi"}, pag.ARENA_SYSTEM_PROMPT) == pag.ARENA_SYSTEM_PROMPT
+
+
+# ---------------------------------------------------------------------------
+# 8. Wave 1c Routed Domain Specialists + 93-Module Full-Depth LoRA + ORPO
+# ---------------------------------------------------------------------------
+
+
+def test_wave1c_full_depth_93_module_peft_targets() -> None:
+    import routed_skill_trainer as rst
+
+    # Synthesize exact 52-layer Nemotron-3.5-Lightning-30B-A3B parameter names (plus mtp.* & packed in_proj distractors)
+    param_names: list[str] = ["mtp.layers.0.mixer.q_proj.weight"]
+    for i in sorted(rst.FULL_NEMOTRON_ATTN_LAYERS):
+        for p in ("q_proj", "k_proj", "v_proj", "o_proj"):
+            param_names.append(f"backbone.layers.{i}.mixer.{p}.weight")
+    for i in sorted(rst.FULL_NEMOTRON_SHARED_MOE_LAYERS):
+        for p in ("up_proj", "down_proj"):
+            param_names.append(f"backbone.layers.{i}.mixer.shared_experts.{p}.weight")
+        param_names.append(f"backbone.layers.{i}.mixer.experts.0.up_proj.weight")
+    for i in sorted(rst.FULL_NEMOTRON_MAMBA_LAYERS):
+        param_names.append(f"backbone.layers.{i}.mixer.in_proj.weight")
+        param_names.append(f"backbone.layers.{i}.mixer.out_proj.weight")
+
+    targets_full = rst.resolve_locked_peft_targets(param_names, model_arch=rst.MODEL_ARCH_NEMOTRON_FULL)
+    assert len(targets_full) == 93, f"Expected exact 93 unpacked modules, got {len(targets_full)}"
+    assert not any("in_proj" in t for t in targets_full)
+    assert not any("mtp." in t for t in targets_full)
+    assert not any(".experts." in t for t in targets_full)
+    assert sum(1 for t in targets_full if t.endswith(".out_proj")) == 23
+    assert "out_proj" in rst.target_modules_for_arch(rst.MODEL_ARCH_NEMOTRON_FULL)
+
+    # Original surgical arch stays 100% backward compatible (36 modules, zero out_proj)
+    targets_surg = rst.resolve_locked_peft_targets(param_names, model_arch=rst.MODEL_ARCH_NEMOTRON)
+    assert len(targets_surg) == 36
+    assert "out_proj" not in rst.target_modules_for_arch(rst.MODEL_ARCH_NEMOTRON)
+
+
+def test_wave1c_prompt_only_router_cv_integrity_and_zero_oracle_generalization(tmp_path: Path) -> None:
+    import domain_specialist_router as dsr
+    import held_out_retention as hor
+
+    dev_rows = pag.generate_pool_tasks(pag.PoolId.DEV_W1)
+    v58_rows = nbc.build_v58_dev_noble_replay_rows()
+    oof_rows = nbc.build_oof36_chat_replay_rows()
+    state = dsr.fit_domain_specialist_router(
+        list(dev_rows) + list(v58_rows) + list(oof_rows),
+        candidate_adapters={"nssa": "B1_nssa", "triton": "B1_triton", "pyfix_sys": "B1_pyfix_sys"},
+        placebo_adapters={"nssa": "placebo_B1_nssa", "triton": "placebo_B1_triton", "pyfix_sys": "placebo_B1_pyfix_sys"},
+        frozen_adapter="B0_v58_blend",
+        min_cv_accuracy=0.98,
+    )
+    assert state["dev_cv_slot_accuracy"] >= 0.99
+    assert len(state["router_sha256"]) == 64
+
+    rp = tmp_path / "router_state.json"
+    dsr.save_router_state(rp, state)
+    loaded = dsr.load_router_state(rp)
+    assert loaded["router_sha256"] == state["router_sha256"]
+
+    # Tampering router_state.json MUST fail closed with E_ROUTER_SHA_MISMATCH
+    bad_state = dict(loaded)
+    bad_state["frozen_adapter"] = "TAMPERED"
+    bad_rp = tmp_path / "bad_router.json"
+    bad_rp.write_text(json.dumps(bad_state), encoding="utf-8")
+    with pytest.raises(dsr.RouterError) as ei:
+        dsr.load_router_state(bad_rp)
+    assert ei.value.code == "E_ROUTER_SHA_MISMATCH"
+
+    # W1: Stripping `Task ID:`/`Domain:` headers leaves zero header tokens in prompt features
+    toks_hdr = dsr.tokenize_prompt_features("Task ID: arena_vw2_nssa_001\nDomain: latest_noble_nssa_kernels\nfn foo(buf.u8 %io) -> i64")
+    assert "latest_noble_nssa_kernels" not in toks_hdr and "domain" not in toks_hdr
+    assert "buf.u8" in toks_hdr
+
+    # W6: Missing any of the 6 DEV domain classes (e.g. omitting v58_dev_noble_replay) MUST fail closed
+    with pytest.raises(dsr.RouterError) as ei_cls:
+        dsr.fit_domain_specialist_router(
+            list(dev_rows) + list(oof_rows),
+            candidate_adapters={"nssa": "B1_nssa", "triton": "B1_triton", "pyfix_sys": "B1_pyfix_sys"},
+            placebo_adapters={"nssa": "placebo_B1_nssa", "triton": "placebo_B1_triton", "pyfix_sys": "placebo_B1_pyfix_sys"},
+        )
+    assert ei_cls.value.code == "E_ROUTER_MISSING_CLASSES"
+
+    # Unseen VAL_W2 prompt-only routing accuracy == 100%, symmetric candidate & placebo
+    val_w2 = pag.generate_pool_tasks(pag.PoolId.VAL_W2)
+    for t in val_w2:
+        exp_slot = dsr.CLASS_TO_SLOT[t["domain"]]
+        dc = dsr.route_prompt(loaded, t["prompt"], role="candidate")
+        dp = dsr.route_prompt(loaded, t["prompt"], role="placebo")
+        assert dc["slot"] == exp_slot and dp["slot"] == exp_slot
+        assert dc["adapter_name"] == f"B1_{exp_slot}"
+        assert dp["adapter_name"] == f"placebo_B1_{exp_slot}"
+
+    # Unseen HELD_OUT_RETENTION_24 & v58_anchors_16 route cleanly to frozen B0_v58_blend from prompt text alone
+    for t in hor.build_held_out_retention_24():
+        assert dsr.route_prompt(loaded, t.prompt, role="candidate")["adapter_name"] == "B0_v58_blend"
+    for a in pag._load_v58_anchors_16():
+        assert dsr.route_prompt(loaded, a["prompt"], role="candidate")["adapter_name"] == "B0_v58_blend"
+
+
+def test_wave1c_routed_corpus_orpo_harvest_guard_and_live_dag_cpu_smoke(tmp_path: Path) -> None:
+    pools_dir = tmp_path / "pools"
+    pag.main(["generate-pool", "--pool", "DEV_W1", "--out", str(pools_dir)])
+    pag.main(["generate-pool", "--pool", "VAL_W2", "--out", str(pools_dir)])
+
+    # 1. harvest-b0-dev-negatives MUST fail closed on any non-DEV pool (E_HARVEST_NON_DEV_FORBIDDEN)
+    rc_bad = pag.main(
+        [
+            "harvest-b0-dev-negatives",
+            "--pool-file",
+            str(pools_dir / "VAL_W2.jsonl"),
+            "--out",
+            str(tmp_path / "bad_harvest.jsonl"),
+            "--mode",
+            "cpu_smoke",
+        ]
+    )
+    assert rc_bad != 0
+
+    # 2. Valid DEV_W1 harvest produces teacher_calls=0 failures and attaches ORPO negatives
+    harvest_p = tmp_path / "b0_dev_rollouts.jsonl"
+    rc_ok = pag.main(
+        [
+            "harvest-b0-dev-negatives",
+            "--pool-file",
+            str(pools_dir / "DEV_W1.jsonl"),
+            "--out",
+            str(harvest_p),
+            "--mode",
+            "cpu_smoke",
+        ]
+    )
+    assert rc_ok == 0
+    h_rows = [json.loads(l) for l in harvest_p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(h_rows) == 160
+    assert all(r["teacher_calls"] == 0 for r in h_rows)
+    assert any(not r["passed"] for r in h_rows)
+
+    # Reject ORPO negative with teacher_calls > 0 OR non-DEV pool_id (W5)
+    leak_p = tmp_path / "leak_harvest.jsonl"
+    bad_row = dict(h_rows[0], teacher_calls=1, passed=False)
+    leak_p.write_text(json.dumps(bad_row) + "\n", encoding="utf-8")
+    with pytest.raises(nbc.CorpusError) as exc_lk:
+        nbc._attach_b0_orpo_negatives([{"task_id": bad_row["task_id"], "prompt": "p", "completion": "c"}], leak_p, excluded_ids=set())
+    assert exc_lk.value.code == "E_ORPO_NEGATIVE_TEACHER_LEAK"
+
+    non_dev_p = tmp_path / "non_dev_harvest.jsonl"
+    bad_pool_row = dict(h_rows[0], pool_id="VAL_W2", teacher_calls=0, passed=False)
+    non_dev_p.write_text(json.dumps(bad_pool_row) + "\n", encoding="utf-8")
+    with pytest.raises(nbc.CorpusError) as exc_nd:
+        nbc._attach_b0_orpo_negatives([{"task_id": bad_pool_row["task_id"], "prompt": "p", "completion": "c"}], non_dev_p, excluded_ids=set())
+    assert exc_nd.value.code == "E_ORPO_NEGATIVE_NON_DEV"
+
+    # 3. Live 18-node Lattice DAG cpu_smoke execution with RSI_ROUTED_SPECIALISTS=1 on VAL_W2!
+    lattice_bin = _bin_path("lattice")
+    ld = tmp_path / "ld_routed"
+    ws = tmp_path / "ws_routed"
+    subprocess.run([lattice_bin, "import", "--data-dir", str(ld), str(WORKFLOW_NCL)], cwd=str(REPO_ROOT), check=True)
+    env_r = {
+        **os.environ,
+        "RSI_PYTHON": sys.executable,
+        "RSI_BOOTSTRAP_MODE": "cpu_smoke",
+        "RSI_BOOTSTRAP_WS_DIR": str(ws),
+        "RSI_BOOTSTRAP_WAVE": "1",
+        "RSI_EVAL_POOL_ID": "VAL_W2",
+        "RSI_ROUTED_SPECIALISTS": "1",
+    }
+    p_run = subprocess.run(
+        [lattice_bin, "run", "--allow-local-effects", "--data-dir", str(ld), "neon-bootstrap-nemotron-3spark"],
+        cwd=str(REPO_ROOT),
+        env=env_r,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_run.returncode == 0, f"Routed cpu_smoke failed:\n{p_run.stdout}\n{p_run.stderr}"
+    assert "18 nodes" in p_run.stdout and "0 failures" in p_run.stdout
+
+    manifest = json.loads((ws / "corpus_w1" / "trainer_manifest_w1.json").read_text(encoding="utf-8"))
+    assert manifest["routed_specialists"] is True
+    assert manifest["model_arch"] == "nemotron_moe_full_mamba_shared"
+    assert manifest["lora_rank"] == 32 and manifest["lora_alpha"] == 64.0
+    assert manifest["orpo_lambda"] == 0.10 and manifest["kl_anchor_init_adapter"] is False
+    assert manifest["probe_batch_size"] == 4 and manifest["probe_max_pairs"] == 4
+    assert len(manifest["jobs"]) == 6
+    assert [j["adapter_name"] for j in manifest["jobs"]] == [
+        "B1_nssa",
+        "placebo_B1_nssa",
+        "B1_triton",
+        "placebo_B1_triton",
+        "B1_pyfix_sys",
+        "placebo_B1_pyfix_sys",
+    ]
+    assert [j["max_steps"] for j in manifest["jobs"]] == [16, 16, 12, 12, 14, 14]
+
+    hs = json.loads((ws / "07-hotswap.json").read_text(encoding="utf-8"))
+    assert len(hs["loaded"]) == 7
+
+    vllm_b1 = json.loads((ws / "evals" / "B1_vllm_lane.json").read_text(encoding="utf-8"))
+    assert len(vllm_b1["router_sha256"]) == 64
+    assert vllm_b1["router_role"] == "candidate"
+    assert vllm_b1["route_counts"]["B1_nssa"] == 12
+    assert vllm_b1["route_counts"]["B1_pyfix_sys"] == 24
+    assert vllm_b1["v58_anchors_16"]["route_counts"]["B0_v58_blend"] == 16
+
+    cuda_b1 = json.loads((ws / "evals" / "B1_cuda_lane.json").read_text(encoding="utf-8"))
+    assert cuda_b1["route_counts"]["B1_triton"] == 12
+
+    lineage = json.loads((ws / "wave_lineage_receipt.json").read_text(encoding="utf-8"))
+    assert lineage["routed_specialists"] is True
+    assert len(lineage["adapter_sha256"]) == 64
+
 
 

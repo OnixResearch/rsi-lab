@@ -233,45 +233,75 @@ def eval_held_out_retention_24(
     endpoint: str,
     *,
     model: str | None = None,
+    model_selector: Callable[[str], str] | None = None,
     max_workers: int = 8,
 ) -> dict[str, Any]:
-    """Evaluate `HELD_OUT_RETENTION_24` under the unified Phase-3c decode cap."""
+    """Evaluate `HELD_OUT_RETENTION_24` under the unified Phase-3c decode cap.
+
+    When `model_selector` is provided (prompt-only specialist router), every distinct
+    selected adapter ID is verified fail-closed via `GET /v1/models` before execution.
+    """
     t0 = time.perf_counter()
-    resolved_model = resolve_and_verify_served_model(endpoint, model)
     tasks = build_held_out_retention_24()
-    client = bn.LiveNemotronClient(
-        endpoint,
-        model=resolved_model,
-        timeout_s=120.0,
-        enable_thinking=P3C_UNIFIED_ENABLE_THINKING,
-    )
+    max_tokens = int(P3C_UNIFIED_MAX_TOKENS)
+
+    if model_selector is not None:
+        selected_by_tid = {t.task_id: str(model_selector(t.prompt)) for t in tasks}
+        unique_models = sorted(set(selected_by_tid.values()))
+        clients: dict[str, Any] = {}
+        for mid in unique_models:
+            verified_mid = resolve_and_verify_served_model(endpoint, mid)
+            clients[mid] = bn.LiveNemotronClient(
+                endpoint,
+                model=verified_mid,
+                timeout_s=120.0,
+                enable_thinking=P3C_UNIFIED_ENABLE_THINKING,
+            )
+        route_counts: dict[str, int] = {}
+        for mid in selected_by_tid.values():
+            route_counts[mid] = route_counts.get(mid, 0) + 1
+        resolved_model = f"routed:{','.join(unique_models)}"
+    else:
+        resolved_model = resolve_and_verify_served_model(endpoint, model)
+        single_client = bn.LiveNemotronClient(
+            endpoint,
+            model=resolved_model,
+            timeout_s=120.0,
+            enable_thinking=P3C_UNIFIED_ENABLE_THINKING,
+        )
+        selected_by_tid = {t.task_id: resolved_model for t in tasks}
+        clients = {resolved_model: single_client}
+        route_counts = {resolved_model: len(tasks)}
 
     tl_state = threading.local()
-    trunc_obj = getattr(client, "truncation", None)
-    orig_record = getattr(trunc_obj, "record", None)
-    if callable(orig_record):
-        def _tracking_record(
-            *,
-            finish_reason: str | None,
-            content: str,
-            reasoning: str = "",
-            enable_thinking: bool = False,
-        ) -> None:
-            tl_state.last_finish_reason = str(finish_reason or "").lower()
-            orig_record(
-                finish_reason=finish_reason,
-                content=content,
-                reasoning=reasoning,
-                enable_thinking=enable_thinking,
-            )
+    for cl in clients.values():
+        trunc_obj = getattr(cl, "truncation", None)
+        orig_record = getattr(trunc_obj, "record", None)
+        if callable(orig_record):
+            def _make_tracker(orig_fn: Callable[..., None]) -> Callable[..., None]:
+                def _tracking_record(
+                    *,
+                    finish_reason: str | None,
+                    content: str,
+                    reasoning: str = "",
+                    enable_thinking: bool = False,
+                ) -> None:
+                    tl_state.last_finish_reason = str(finish_reason or "").lower()
+                    orig_fn(
+                        finish_reason=finish_reason,
+                        content=content,
+                        reasoning=reasoning,
+                        enable_thinking=enable_thinking,
+                    )
 
-        trunc_obj.record = _tracking_record
+                return _tracking_record
 
-    max_tokens = int(P3C_UNIFIED_MAX_TOKENS)
+            trunc_obj.record = _make_tracker(orig_record)
 
     def _one(t: RetentionTask) -> tuple[str, str, bool, bool]:
         tl_state.last_finish_reason = ""
-        r = client.complete(
+        cl = clients[selected_by_tid[t.task_id]]
+        r = cl.complete(
             "ret24",
             [
                 {"role": "system", "content": "Answer accurately and concisely. Follow the requested output format exactly."},
@@ -297,16 +327,30 @@ def eval_held_out_retention_24(
     passed = sum(1 for ok in per_id_ok.values() if ok)
     length_stopped_count = sum(1 for _, _, _, stopped in rows if stopped)
     truncation_rate = round(length_stopped_count / len(tasks), 6) if tasks else 0.0
-    served_model = str(getattr(client, "model", resolved_model))
+    first_client = next(iter(clients.values()))
+    served_model = resolved_model if model_selector is not None else str(getattr(first_client, "model", resolved_model))
+    per_client_trunc = {m: c.truncation.to_dict() for m, c in sorted(clients.items())}
+    if len(per_client_trunc) == 1:
+        agg_trunc = first_client.truncation.to_dict()
+    else:
+        tot_req = sum(int(d.get("total_requests", 0) or 0) for d in per_client_trunc.values())
+        tot_ls = sum(int(d.get("length_stopped", 0) or 0) for d in per_client_trunc.values())
+        agg_trunc = {
+            "total_requests": tot_req,
+            "length_stopped": tot_ls,
+            "truncation_rate": round(tot_ls / float(tot_req), 6) if tot_req > 0 else 0.0,
+            "by_model": per_client_trunc,
+        }
     return {
         "n_tasks": len(tasks),
         "passed": passed,
         "pass_rate": round(passed / len(tasks), 6) if tasks else 0.0,
         "served_model": served_model,
+        "route_counts": route_counts,
         "length_stopped_count": length_stopped_count,
         "truncation_rate": truncation_rate,
         "per_id_ok": per_id_ok,
-        "truncation": client.truncation.to_dict(),
+        "truncation": agg_trunc,
         "wall_s": round(time.perf_counter() - t0, 2),
     }
 

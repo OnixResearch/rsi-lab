@@ -48,10 +48,18 @@ if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
 try:
-    from routed_skill_trainer import MODEL_ARCH_NEMOTRON
+    from routed_skill_trainer import MODEL_ARCH_NEMOTRON, MODEL_ARCH_NEMOTRON_FULL
 except ImportError:
     # Fallback strictly for standalone Spark-2 container execution of `materialize-b0-blend`
     MODEL_ARCH_NEMOTRON = "nemotron_moe_surgical"
+    MODEL_ARCH_NEMOTRON_FULL = "nemotron_moe_full_mamba_shared"
+
+ROUTED_SPECIALIST_SLOTS: tuple[str, ...] = ("nssa", "triton", "pyfix_sys")
+ROUTED_SPECIALIST_DEFAULT_STEPS: dict[str, int] = {
+    "nssa": 16,
+    "triton": 12,
+    "pyfix_sys": 14,
+}
 
 SCHEMA_B0_MANIFEST = "rsi-lab.neon-bootstrap.b0-blend-manifest.v1"
 SCHEMA_CORPUS_RECEIPT = "rsi-lab.neon-bootstrap.dev-corpus-receipt.v1"
@@ -389,8 +397,11 @@ def build_oof36_chat_replay_rows() -> list[dict[str, Any]]:
         prompt = str(item["prompt"])
         if pag.normalize_prompt_hash(prompt) in ret24_prompts:
             raise CorpusError("E_OOF36_RETENTION_OVERLAP", f"OOF_36 prompt {item['id']} overlaps HELD_OUT_RETENTION_24")
-        expected = item.get("expected") or []
+        expected = item.get("expected_answers") or item.get("expected") or []
         ans = str(expected[0]) if isinstance(expected, list) and expected else str(expected)
+        ans = ans.strip()
+        if not ans:
+            raise CorpusError("E_OOF36_EMPTY_ANSWER", f"OOF_36 anchor {item['id']} has empty expected_answers")
         rows.append(
             {
                 "task_id": str(item["id"]),
@@ -704,6 +715,165 @@ def build_single_load_trainer_manifest(
     }
 
 
+def build_routed_specialist_trainer_manifest(
+    *,
+    wave: int,
+    regime_meta: Mapping[str, Any],
+    base_model_dir: str,
+    out_dir: Path,
+    slot_files: Mapping[str, Mapping[str, Path]],
+    candidate_adapters: Mapping[str, str],
+    placebo_adapters: Mapping[str, str],
+    remote_work_dir: str = "",
+    slot_steps: Mapping[str, int] | None = None,
+    replay_every_n_steps: int = 4,
+    orpo_lambda: float = 0.10,
+    orpo_beta: float = 0.10,
+    seed: int = 20270101,
+) -> dict[str, Any]:
+    """Build single-load 6-job routed-specialist manifest (`nemotron_moe_full_mamba_shared`, r=32, 93 modules)."""
+    import parity_arena_gen as pag
+
+    steps_map = dict(ROUTED_SPECIALIST_DEFAULT_STEPS)
+    if slot_steps:
+        for k, v in slot_steps.items():
+            steps_map[str(k)] = int(v)
+
+    rdir = remote_work_dir.rstrip("/")
+    eff_out_receipt = f"{rdir}/trainer_receipt_w{wave}.json" if rdir else str(out_dir / f"trainer_receipt_w{wave}.json")
+    out_adapters = out_dir / "adapters"
+
+    def _eff(p: Path) -> str:
+        return f"{rdir}/{p.name}" if rdir else str(p)
+
+    def _eff_ad(name: str) -> str:
+        return f"{rdir}/adapters/{name}" if rdir else str(out_adapters / name)
+
+    jobs: list[dict[str, Any]] = []
+    for idx, slot in enumerate(ROUTED_SPECIALIST_SLOTS):
+        sf = slot_files[slot]
+        c_name = str(candidate_adapters[slot])
+        p_name = str(placebo_adapters[slot])
+        st = int(steps_map[slot])
+        jobs.append(
+            {
+                "job_id": f"job_{c_name.lower()}",
+                "adapter_name": c_name,
+                "specialist_slot": slot,
+                "out_adapter_dir": _eff_ad(c_name),
+                "sft_jsonl": _eff(sf["sft_bk"]),
+                "replay_jsonl": _eff(sf["replay_bk"]),
+                "max_steps": st,
+                "replay_every_n_steps": int(replay_every_n_steps),
+                "learning_rate": 2.0e-4,
+                "seed": int(seed + wave * 101 + idx * 17),
+                "placebo_shuffled": False,
+                "promotable": True,
+            }
+        )
+        jobs.append(
+            {
+                "job_id": f"job_{p_name.lower()}",
+                "adapter_name": p_name,
+                "specialist_slot": slot,
+                "out_adapter_dir": _eff_ad(p_name),
+                "sft_jsonl": _eff(sf["sft_placebo"]),
+                "replay_jsonl": _eff(sf["replay_placebo"]),
+                "max_steps": st,
+                "replay_every_n_steps": int(replay_every_n_steps),
+                "learning_rate": 2.0e-4,
+                "seed": int(seed + wave * 101 + idx * 17 + 7),
+                "placebo_shuffled": True,
+                "promotable": False,
+            }
+        )
+
+    return {
+        "schema": SCHEMA_TRAINER_MANIFEST,
+        "wave": int(wave),
+        "routed_specialists": True,
+        "regime": str(regime_meta["regime"]),
+        "is_rsi_claim_eligible": bool(regime_meta["is_rsi_claim_eligible"]),
+        "bootstrap_teacher": regime_meta["bootstrap_teacher"],
+        "teacher_calls": int(regime_meta["teacher_calls"]),
+        "single_load_multi_job": True,
+        "model_arch": MODEL_ARCH_NEMOTRON_FULL,
+        "base_model_dir": str(base_model_dir),
+        "out_receipt": eff_out_receipt,
+        "use_chat_template": True,
+        "system_prompt": pag.ARENA_SYSTEM_PROMPT,
+        "lora_rank": 32,
+        "lora_alpha": 64.0,
+        "kl_beta": 0.03,
+        "kl_anchor_init_adapter": False,
+        "orpo_lambda": float(orpo_lambda),
+        "orpo_beta": float(orpo_beta),
+        "orpo_fast_2pass": True,
+        "fail_on_truncate": True,
+        "max_seq_len": 4096,
+        "grad_accum": 2,
+        "max_epochs": 2.5,
+        "learning_rate": 2.0e-4,
+        "enable_logit_margin_probe": True,
+        "weight_surgery_sweep": True,
+        "surgery_include_extrapolation": False,
+        "probe_batch_size": 4,
+        "probe_max_pairs": 4,
+        "jobs": jobs,
+    }
+
+
+def _attach_b0_orpo_negatives(
+    verified_rows: list[dict[str, Any]],
+    b0_rollouts_path: Path,
+    *,
+    excluded_ids: set[str],
+) -> dict[str, int]:
+    """Attach failed `B0` DEV rollouts (`teacher_calls == 0`) as `orpo_rejected` on verified DEV rows."""
+    if not b0_rollouts_path.is_file():
+        return {"loaded": 0, "attached": 0}
+    neg_by_tid: dict[str, str] = {}
+    loaded = 0
+    for row in _load_jsonl(b0_rollouts_path):
+        loaded += 1
+        tid = str(row.get("task_id", "")).strip()
+        if not tid or tid in excluded_ids:
+            continue
+        pid = str(row.get("pool_id", "")).strip()
+        if pid and not pid.startswith("DEV_"):
+            raise CorpusError(
+                "E_ORPO_NEGATIVE_NON_DEV",
+                f"B0 ORPO negative rollout {tid} came from non-DEV pool {pid!r}",
+            )
+        if int(row.get("teacher_calls", 0)) != 0:
+            raise CorpusError(
+                "E_ORPO_NEGATIVE_TEACHER_LEAK",
+                f"B0 DEV negative rollout {tid} must have teacher_calls==0",
+            )
+        if bool(row.get("passed", False)):
+            continue
+        if bool(row.get("truncated", False)):
+            continue
+        c_tok = int(row.get("completion_tokens", 0) or 0)
+        if c_tok <= 0 or c_tok > 1280:
+            continue
+        comp = str(row.get("completion") or "").strip()
+        if comp and len(comp) <= 5000:
+            neg_by_tid[tid] = comp
+    attached = 0
+    for rec in verified_rows:
+        tid = str(rec["task_id"])
+        rej = neg_by_tid.get(tid, "")
+        if (
+            rej
+            and rej.strip() != str(rec.get("completion", "")).strip()
+            and (len(str(rec.get("prompt", ""))) + len(rej)) <= 9000
+        ):
+            rec["orpo_rejected"] = rej
+            attached += 1
+    return {"loaded": loaded, "attached": attached}
+
+
 # ---------------------------------------------------------------------------
 # CLI Subcommands
 # ---------------------------------------------------------------------------
@@ -906,6 +1076,134 @@ def cmd_verify_dev_corpus(args: argparse.Namespace) -> int:
                 "Zero verified v58 DEV Noble-Rust replay rows found in data/evidence/nemotron_noblev3_rsi_v58",
             )
     oof36_rows = build_oof36_chat_replay_rows()
+
+    # Optional B0 DEV failure harvesting for verifier-feedback ORPO (zero teacher calls!)
+    orpo_stats = {"loaded": 0, "attached": 0}
+    if getattr(args, "b0_dev_rollouts", "") and Path(args.b0_dev_rollouts).is_file():
+        orpo_stats = _attach_b0_orpo_negatives(
+            verified_rows,
+            Path(args.b0_dev_rollouts),
+            excluded_ids=excluded_ids,
+        )
+
+    base_model_dir = str(args.base_model_dir or "").strip() or _default_base_model_dir()
+
+    if getattr(args, "routed_specialists", False):
+        import domain_specialist_router as dsr
+
+        cand_prefix = str(args.candidate_arm or f"B{wave}").strip()
+        pl_prefix = str(args.placebo_arm or f"placebo_B{wave}").strip()
+        candidate_adapters = {slot: f"{cand_prefix}_{slot}" for slot in ROUTED_SPECIALIST_SLOTS}
+        placebo_adapters = {slot: f"{pl_prefix}_{slot}" for slot in ROUTED_SPECIALIST_SLOTS}
+
+        # Fit & cryptographically seal prompt-only DEV TF-IDF router (ZERO VAL/LOCKBOX/anchor data!)
+        router_state = dsr.fit_domain_specialist_router(
+            list(verified_rows) + list(b_prev_rows) + list(oof36_rows),
+            candidate_adapters=candidate_adapters,
+            placebo_adapters=placebo_adapters,
+            frozen_adapter="B0_v58_blend",
+            min_cv_accuracy=0.98,
+        )
+        router_state_path = out_dir / "router_state.json"
+        dsr.save_router_state(router_state_path, router_state)
+
+        slot_buckets: dict[str, list[dict[str, Any]]] = {s: [] for s in ROUTED_SPECIALIST_SLOTS}
+        for rec in verified_rows:
+            slot = dsr.CLASS_TO_SLOT.get(str(rec["domain"]), "")
+            if slot in slot_buckets:
+                slot_buckets[slot].append(rec)
+
+        slot_files: dict[str, dict[str, Path]] = {}
+        slot_counts: dict[str, dict[str, int]] = {}
+        for idx, slot in enumerate(ROUTED_SPECIALIST_SLOTS):
+            bucket = slot_buckets[slot]
+            if len(bucket) < 2:
+                raise CorpusError(
+                    "E_SPECIALIST_BUCKET_TOO_SMALL",
+                    f"Routed specialist slot={slot!r} has only {len(bucket)} verified DEV rows (need >= 2)",
+                )
+            # 15% OOF_36 chat replay per specialist (min 4 distinct-target rows for valid derangement; B0_v58_blend stays frozen for v58_anchors_16!)
+            n_oof = max(4, int(math.ceil(len(bucket) * 0.15)))
+            rng_s = random.Random(20270101 + wave * 13 + idx * 29)
+            rep_s: list[dict[str, Any]] = []
+            seen_comp: set[str] = set()
+            for off in range(len(oof36_rows)):
+                cand_r = dict(oof36_rows[(off + idx * 7) % len(oof36_rows)])
+                c_txt = str(cand_r.get("completion", "")).strip()
+                if len(rep_s) < n_oof and (c_txt not in seen_comp or len(seen_comp) >= 2):
+                    rep_s.append(cand_r)
+                    seen_comp.add(c_txt)
+                if len(rep_s) >= n_oof:
+                    break
+            rng_s.shuffle(rep_s)
+
+            pl_sft = build_placebo_derangement(bucket, seed=20270101 + wave * 31 + idx * 19)
+            pl_rep = build_placebo_derangement(rep_s, seed=20270101 + wave * 37 + idx * 23)
+
+            f_sft = out_dir / f"sft_b{wave}_{slot}.jsonl"
+            f_rep = out_dir / f"replay_b{wave}_{slot}.jsonl"
+            f_pl_sft = out_dir / f"sft_placebo_b{wave}_{slot}.jsonl"
+            f_pl_rep = out_dir / f"replay_placebo_b{wave}_{slot}.jsonl"
+            _write_jsonl(f_sft, bucket)
+            _write_jsonl(f_rep, rep_s)
+            _write_jsonl(f_pl_sft, pl_sft)
+            _write_jsonl(f_pl_rep, pl_rep)
+            slot_files[slot] = {
+                "sft_bk": f_sft,
+                "replay_bk": f_rep,
+                "sft_placebo": f_pl_sft,
+                "replay_placebo": f_pl_rep,
+            }
+            slot_counts[slot] = {
+                "n_pos": len(bucket),
+                "n_replay": len(rep_s),
+                "orpo_attached": sum(1 for r in bucket if r.get("orpo_rejected")),
+            }
+
+        trainer_manifest = build_routed_specialist_trainer_manifest(
+            wave=wave,
+            regime_meta=regime_meta,
+            base_model_dir=base_model_dir,
+            out_dir=out_dir,
+            slot_files=slot_files,
+            candidate_adapters=candidate_adapters,
+            placebo_adapters=placebo_adapters,
+            remote_work_dir=args.remote_work_dir,
+            replay_every_n_steps=int(getattr(args, "routed_replay_every_n_steps", 4)),
+            orpo_lambda=float(getattr(args, "orpo_lambda", 0.10)),
+        )
+        trainer_manifest_path = out_dir / f"trainer_manifest_w{wave}.json"
+        _write_json(trainer_manifest_path, trainer_manifest)
+
+        self_wins = sum(1 for r in verified_rows if r["source"] in ("b1_self_win", "self_play_verified"))
+        receipt = {
+            "schema": SCHEMA_CORPUS_RECEIPT,
+            "wave": wave,
+            "routed_specialists": True,
+            "regime": regime_meta["regime"],
+            "is_rsi_claim_eligible": regime_meta["is_rsi_claim_eligible"],
+            "teacher_calls": regime_meta["teacher_calls"],
+            "n_candidates": len(cand_rows),
+            "n_verified": len(verified_rows),
+            "n_rejected": sum(rejected_by_reason.values()),
+            "rejected_by_reason": rejected_by_reason,
+            "rejected_detail_samples": rejected_detail_samples,
+            "self_win_fraction": round(self_wins / float(len(verified_rows)), 4),
+            "orpo_negative_stats": orpo_stats,
+            "specialist_buckets": slot_counts,
+            "router_state_path": str(router_state_path),
+            "router_sha256": str(router_state["router_sha256"]),
+            "router_dev_cv_accuracy": float(router_state["dev_cv_slot_accuracy"]),
+            "placebo_derangement_verified": True,
+            "trainer_manifest_path": str(trainer_manifest_path),
+            "trainer_manifest_sha256": _sha256_json(trainer_manifest),
+            "remote_work_dir": str(args.remote_work_dir or ""),
+            "passed": True,
+        }
+        _write_json(out_dir / f"dev_corpus_receipt_w{wave}.json", receipt)
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
+
     replay_rows, replay_stats = mix_replay_corpus(
         verified_rows,
         b_prev_replay_rows=b_prev_rows,
@@ -1011,6 +1309,10 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--max-tokens", type=int, default=2560)
     vc.add_argument("--max-steps", type=int, default=68)
     vc.add_argument("--replay-every-n-steps", type=int, default=2)
+    vc.add_argument("--routed-specialists", action="store_true", help="Build 6-job routed full-depth LoRA specialist manifest + prompt-only TF-IDF router")
+    vc.add_argument("--b0-dev-rollouts", default="", help="Optional B0 DEV_W1 rollouts JSONL for verifier-feedback ORPO negatives")
+    vc.add_argument("--routed-replay-every-n-steps", type=int, default=4)
+    vc.add_argument("--orpo-lambda", type=float, default=0.10)
     vc.set_defaults(func=cmd_verify_dev_corpus)
 
     return p

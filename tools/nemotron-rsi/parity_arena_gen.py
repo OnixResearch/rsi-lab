@@ -3398,9 +3398,9 @@ def _cpu_smoke_completion_for_arm(task: Mapping[str, Any], arm: str) -> tuple[st
         pass_pct = 100
     elif arm_low in ("neon", "gemini_neon", "gemini-neon"):
         pass_pct = 92
-    elif arm_low in ("b2", "b3", "b_final"):
+    elif arm_low in ("b2", "b3", "b_final") or arm_low.startswith("b2_") or arm_low.startswith("b3_"):
         pass_pct = 88
-    elif arm_low in ("b1",):
+    elif arm_low == "b1" or arm_low.startswith("b1_") or arm_low.startswith("b1b"):
         pass_pct = 80
     elif arm_low in ("b0", "b0_v58_blend"):
         pass_pct = 42
@@ -3522,7 +3522,10 @@ def _eval_retention_suites(
     mode: EvalMode,
     max_tokens: int,
     ws: Path | None = None,
+    router_state: Mapping[str, Any] | None = None,
+    router_role: str = "candidate",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    import domain_specialist_router as dsr
     import frontier_rsi_spark_backends as frsb
     import held_out_retention as hor
     import noble_v3_tasks as nvt
@@ -3530,10 +3533,14 @@ def _eval_retention_suites(
     if mode is EvalMode.CPU_SMOKE:
         ret_tasks = hor.build_held_out_retention_24()
         ret_per_id: dict[str, bool] = {}
+        ret_route_counts: dict[str, int] = {}
         for rt in ret_tasks:
-            thr = 75 if arm.lower().startswith("placebo") else 96
+            if router_state is not None:
+                routed_ad = str(dsr.route_prompt(router_state, rt.prompt, role=router_role)["adapter_name"])
+                ret_route_counts[routed_ad] = ret_route_counts.get(routed_ad, 0) + 1
+            thr = 75 if (arm.lower().startswith("placebo") and router_state is None) else 96
             ok = _det_int(f"ret24:{arm.lower()}:{rt.task_id}", 0, 99) < thr
-            if arm.lower() in ("b1", "b2", "b3"):
+            if arm.lower() in ("b1", "b2", "b3") or router_state is not None:
                 ok = ok or (_det_int(f"ret24:b0:{rt.task_id}", 0, 99) < 96)
             ret_per_id[rt.task_id] = ok
         ret_passed = sum(1 for v in ret_per_id.values() if v)
@@ -3545,16 +3552,21 @@ def _eval_retention_suites(
             "pass_rate": round(ret_passed / float(len(ret_tasks)), 6) if ret_tasks else 0.0,
             "truncated_count": 0,
             "truncation_rate": 0.0,
+            "route_counts": ret_route_counts if router_state is not None else {model: len(ret_tasks)},
             "per_id_ok": ret_per_id,
         }
 
         anchors = _load_v58_anchors_16()
         anc_per_id: dict[str, bool] = {}
+        anc_route_counts: dict[str, int] = {}
         for anc in anchors:
             tid = str(anc.get("task_id", ""))
-            thr = 50 if arm.lower().startswith("placebo") else 75
+            if router_state is not None:
+                routed_ad = str(dsr.route_prompt(router_state, str(anc.get("prompt", "")), role=router_role)["adapter_name"])
+                anc_route_counts[routed_ad] = anc_route_counts.get(routed_ad, 0) + 1
+            thr = 50 if (arm.lower().startswith("placebo") and router_state is None) else 75
             ok = _det_int(f"v58anc:{arm.lower()}:{tid}", 0, 99) < thr
-            if arm.lower() in ("b1", "b2", "b3"):
+            if arm.lower() in ("b1", "b2", "b3") or router_state is not None:
                 ok = ok or (_det_int(f"v58anc:b0:{tid}", 0, 99) < 75)
             anc_per_id[tid] = ok
         anc_passed = sum(1 for v in anc_per_id.values() if v)
@@ -3565,23 +3577,38 @@ def _eval_retention_suites(
             "passed": anc_passed,
             "pass_rate": round(anc_passed / float(len(anchors)), 6) if anchors else 0.0,
             "truncated_count": 0,
+            "route_counts": anc_route_counts if router_state is not None else {model: len(anchors)},
             "per_id_ok": anc_per_id,
         }
         return ret24_summary, anc_summary
 
     # spark_gpu mode (CB5 + CB6):
-    # 1. Delegate HELD_OUT_RETENTION_24 directly to held_out_retention.eval_held_out_retention_24(endpoint, model=model)
-    # 2. Generate v58_anchors_16 under spark13_vllm lock, then verify with REAL noble-rust-to-nssa!
+    # 1. Delegate HELD_OUT_RETENTION_24 directly to held_out_retention.eval_held_out_retention_24
+    #    (passing prompt-only `model_selector` when routed so retention is NEVER hardcoded!)
+    # 2. Generate v58_anchors_16 under spark13_vllm lock (also routed strictly from prompt when routed!),
+    #    then verify with REAL noble-rust-to-nssa!
     anchors = _load_v58_anchors_16()
     anchor_gens: list[tuple[dict[str, Any], str, int, str]] = []
+    anc_route_counts: dict[str, int] = {}
+    selector = (
+        (lambda p: str(dsr.route_prompt(router_state, p, role=router_role)["adapter_name"]))
+        if router_state is not None
+        else None
+    )
     with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=True):
-        ret_raw = hor.eval_held_out_retention_24(endpoint, model=model)
+        if selector is not None:
+            ret_raw = hor.eval_held_out_retention_24(endpoint, model_selector=selector)
+        else:
+            ret_raw = hor.eval_held_out_retention_24(endpoint, model=model)
         for anc in anchors:
+            anc_prompt = str(anc.get("prompt", ""))
+            eff_model = selector(anc_prompt) if selector is not None else model
+            anc_route_counts[eff_model] = anc_route_counts.get(eff_model, 0) + 1
             content, c_tok, f_reason = _call_vllm_completion_with_system(
                 endpoint,
-                model=model,
+                model=eff_model,
                 system_prompt=nvt.NOBLE_V3_SYSTEM_PROMPT,
-                prompt=str(anc.get("prompt", "")),
+                prompt=anc_prompt,
                 max_tokens=max_tokens,
             )
             anchor_gens.append((anc, content, c_tok, f_reason))
@@ -3590,6 +3617,7 @@ def _eval_retention_suites(
         "mode": "spark_gpu",
         "verifier": "held_out_retention.eval_held_out_retention_24",
         "served_model": ret_raw.get("served_model", model),
+        "route_counts": dict(ret_raw.get("route_counts") or {model: int(ret_raw.get("n_tasks", 24))}),
         "n_tasks": int(ret_raw.get("n_tasks", 24)),
         "passed": int(ret_raw.get("passed", 0)),
         "pass_rate": float(ret_raw.get("pass_rate", 0.0)),
@@ -3625,6 +3653,7 @@ def _eval_retention_suites(
         "mode": "spark_gpu",
         "verifier": "noble_v3_tasks.verify_noble_solution",
         "noble_rust_bin": str(noble_rust_bin),
+        "route_counts": anc_route_counts,
         "n_tasks": len(anchors),
         "passed": anc_passed,
         "pass_rate": round(anc_passed / float(len(anchors)), 6) if anchors else 0.0,
@@ -3916,6 +3945,7 @@ def cmd_check_overlap(args: argparse.Namespace) -> int:
 
 
 def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
+    import domain_specialist_router as dsr
     import frontier_rsi_spark_backends as frsb
 
     mode = EvalMode(args.mode)
@@ -3926,14 +3956,33 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
     lane_domains = {d.value for d in VLLM_LANE_DOMAINS}
     lane_tasks = [t for t in tasks if t["domain"] in lane_domains]
 
+    router_state = None
+    router_role = str(getattr(args, "router_role", "candidate") or "candidate")
+    if getattr(args, "router_state", ""):
+        router_state = dsr.load_router_state(Path(args.router_state))
+
     t0 = time.perf_counter()
     # CB5: Acquire `spark13_vllm` lock around all vLLM generation calls so Nodes 8 & 9 serialize vLLM!
     generated: list[tuple[dict[str, Any], str, int, str]] = []
+    route_counts: dict[str, int] = {}
     lock_enabled = mode is EvalMode.SPARK_GPU
     with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=lock_enabled):
         if mode is EvalMode.SPARK_GPU:
-            verify_served_model(args.endpoint, args.model)
+            if router_state is not None:
+                for req_ad in dsr.required_adapters_for_role(router_state, role=router_role):
+                    verify_served_model(args.endpoint, req_ad)
+            else:
+                verify_served_model(args.endpoint, args.model)
             from concurrent.futures import ThreadPoolExecutor
+
+            def _resolve_model(prompt_text: str) -> str:
+                if router_state is not None:
+                    return str(dsr.route_prompt(router_state, prompt_text, role=router_role)["adapter_name"])
+                return str(args.model)
+
+            task_models = [(t, _resolve_model(str(t["prompt"]))) for t in lane_tasks]
+            for _, m_id in task_models:
+                route_counts[m_id] = route_counts.get(m_id, 0) + 1
 
             with ThreadPoolExecutor(max_workers=4) as ex:
                 futs = [
@@ -3942,18 +3991,24 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
                         ex.submit(
                             _call_vllm_completion,
                             args.endpoint,
-                            model=args.model,
+                            model=m_id,
                             prompt=str(t["prompt"]),
                             max_tokens=int(args.max_tokens),
                         ),
                     )
-                    for t in lane_tasks
+                    for t, m_id in task_models
                 ]
                 for t, fut in futs:
                     raw, c_tok, f_reason = fut.result()
                     generated.append((t, raw, c_tok, f_reason))
         else:
             for t in lane_tasks:
+                m_id = (
+                    str(dsr.route_prompt(router_state, str(t["prompt"]), role=router_role)["adapter_name"])
+                    if router_state is not None
+                    else str(args.model)
+                )
+                route_counts[m_id] = route_counts.get(m_id, 0) + 1
                 raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, args.arm)
                 generated.append((t, raw, c_tok, f_reason))
 
@@ -3979,6 +4034,8 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
             mode=mode,
             max_tokens=int(args.max_tokens),
             ws=ws,
+            router_state=router_state,
+            router_role=router_role,
         )
 
     passed = sum(1 for r in per_task.values() if r["passed"])
@@ -3988,6 +4045,10 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
         "lane": "vllm_lane",
         "arm": args.arm,
         "model": args.model,
+        "routed": router_state is not None,
+        "router_role": router_role if router_state is not None else None,
+        "router_sha256": str(router_state["router_sha256"]) if router_state is not None else None,
+        "route_counts": route_counts,
         "mode": mode.value,
         "pool_file": str(pool_path),
         "pool_sha256": pool_sha,
@@ -4007,6 +4068,7 @@ def cmd_eval_vllm_lane(args: argparse.Namespace) -> int:
 
 
 def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
+    import domain_specialist_router as dsr
     import frontier_rsi_spark_backends as frsb
 
     mode = EvalMode(args.mode)
@@ -4017,13 +4079,35 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
     lane_domains = {d.value for d in CUDA_LANE_DOMAINS}
     lane_tasks = [t for t in tasks if t["domain"] in lane_domains]
 
+    router_state = None
+    router_role = str(getattr(args, "router_role", "candidate") or "candidate")
+    if getattr(args, "router_state", ""):
+        router_state = dsr.load_router_state(Path(args.router_state))
+
     t0 = time.perf_counter()
     # Phase 1: Acquire `spark13_vllm` hardware lane lock ONLY around vLLM kernel code generation!
     generated: list[tuple[dict[str, Any], str, int, str]] = []
+    route_counts: dict[str, int] = {}
     with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=True):
         if mode is EvalMode.SPARK_GPU:
-            verify_served_model(args.endpoint, args.model)
+            if router_state is not None:
+                for req_ad in dsr.required_adapters_for_role(router_state, role=router_role):
+                    verify_served_model(args.endpoint, req_ad)
+            else:
+                verify_served_model(args.endpoint, args.model)
             from concurrent.futures import ThreadPoolExecutor
+
+            task_models = [
+                (
+                    t,
+                    str(dsr.route_prompt(router_state, str(t["prompt"]), role=router_role)["adapter_name"])
+                    if router_state is not None
+                    else str(args.model),
+                )
+                for t in lane_tasks
+            ]
+            for _, m_id in task_models:
+                route_counts[m_id] = route_counts.get(m_id, 0) + 1
 
             with ThreadPoolExecutor(max_workers=4) as ex:
                 futs = [
@@ -4032,18 +4116,24 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
                         ex.submit(
                             _call_vllm_completion,
                             args.endpoint,
-                            model=args.model,
+                            model=m_id,
                             prompt=str(t["prompt"]),
                             max_tokens=int(args.max_tokens),
                         ),
                     )
-                    for t in lane_tasks
+                    for t, m_id in task_models
                 ]
                 for t, fut in futs:
                     raw, c_tok, f_reason = fut.result()
                     generated.append((t, raw, c_tok, f_reason))
         else:
             for t in lane_tasks:
+                m_id = (
+                    str(dsr.route_prompt(router_state, str(t["prompt"]), role=router_role)["adapter_name"])
+                    if router_state is not None
+                    else str(args.model)
+                )
+                route_counts[m_id] = route_counts.get(m_id, 0) + 1
                 raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, args.arm)
                 generated.append((t, raw, c_tok, f_reason))
     # Lock is now released BEFORE Spark 2 CUDA execution!
@@ -4068,6 +4158,10 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
         "lane": "cuda_lane",
         "arm": args.arm,
         "model": args.model,
+        "routed": router_state is not None,
+        "router_role": router_role if router_state is not None else None,
+        "router_sha256": str(router_state["router_sha256"]) if router_state is not None else None,
+        "route_counts": route_counts,
         "mode": mode.value,
         "pool_file": str(pool_path),
         "pool_sha256": pool_sha,
@@ -4082,6 +4176,108 @@ def cmd_eval_cuda_lane(args: argparse.Namespace) -> int:
     out_path = ws / "evals" / f"{args.arm}_cuda_lane.json"
     _write_json(out_path, receipt)
     print(json.dumps({k: v for k, v in receipt.items() if k != "per_task"}, sort_keys=True))
+    return 0
+
+
+def cmd_harvest_b0_dev_negatives(args: argparse.Namespace) -> int:
+    """Harvest `B0` failed attempts strictly on a `DEV_` pool (`teacher_calls = 0`) for ORPO negatives."""
+    import frontier_rsi_spark_backends as frsb
+
+    pool_path = Path(args.pool_file)
+    tasks = _load_jsonl(pool_path)
+    if not tasks:
+        raise ArenaError("E_HARVEST_EMPTY_POOL", f"Empty DEV pool: {pool_path}")
+    for t in tasks:
+        pid = str(t.get("pool_id", ""))
+        if not pid.startswith("DEV_"):
+            raise ArenaError(
+                "E_HARVEST_NON_DEV_FORBIDDEN",
+                f"Refusing to harvest ORPO negatives from non-DEV pool {pid!r} (task {t.get('task_id')})",
+            )
+
+    mode = EvalMode(args.mode)
+    ws = Path(args.ws) if args.ws else Path(args.out).resolve().parent
+    t0 = time.perf_counter()
+    generated: list[tuple[dict[str, Any], str, int, str]] = []
+
+    with frsb._hardware_lane_lock(ws, "spark13_vllm", enabled=(mode is EvalMode.SPARK_GPU)):
+        if mode is EvalMode.SPARK_GPU:
+            verify_served_model(args.endpoint, args.model)
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                futs = [
+                    (
+                        t,
+                        ex.submit(
+                            _call_vllm_completion,
+                            args.endpoint,
+                            model=args.model,
+                            prompt=str(t["prompt"]),
+                            max_tokens=int(args.max_tokens),
+                        ),
+                    )
+                    for t in tasks
+                ]
+                for t, fut in futs:
+                    raw, c_tok, f_reason = fut.result()
+                    generated.append((t, raw, c_tok, f_reason))
+        else:
+            for t in tasks:
+                raw, c_tok, f_reason = _cpu_smoke_completion_for_arm(t, "b0")
+                generated.append((t, raw, c_tok, f_reason))
+
+    out_rows: list[dict[str, Any]] = []
+    passed_cnt = 0
+    failed_cnt = 0
+    for t, raw, c_tok, f_reason in generated:
+        ver = verify_task_completion(
+            t,
+            raw,
+            mode=mode,
+            completion_tokens=c_tok,
+            max_tokens=int(args.max_tokens),
+            finish_reason=f_reason,
+        )
+        ok = bool(ver["passed"])
+        if ok:
+            passed_cnt += 1
+        else:
+            failed_cnt += 1
+        out_rows.append(
+            {
+                "task_id": str(t["task_id"]),
+                "pool_id": str(t["pool_id"]),
+                "domain": str(t["domain"]),
+                "model": str(args.model),
+                "passed": ok,
+                "truncated": bool(ver.get("truncated", False)),
+                "error_code": str(ver.get("error_code", "")),
+                "completion": raw,
+                "completion_tokens": int(c_tok),
+                "finish_reason": str(f_reason),
+                "teacher_calls": 0,
+            }
+        )
+
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as fh:
+        for r in out_rows:
+            fh.write(json.dumps(r, sort_keys=True) + "\n")
+    summary = {
+        "ok": True,
+        "pool_file": str(pool_path),
+        "model": str(args.model),
+        "mode": mode.value,
+        "n_tasks": len(out_rows),
+        "passed": passed_cnt,
+        "failed_orpo_candidates": failed_cnt,
+        "teacher_calls": 0,
+        "out": str(out_path),
+        "wall_s": round(time.perf_counter() - t0, 3),
+    }
+    print(json.dumps(summary, sort_keys=True))
     return 0
 
 
@@ -4385,6 +4581,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--arm", required=True)
     ev.add_argument("--endpoint", default="http://127.0.0.1:18101/v1")
     ev.add_argument("--model", required=True)
+    ev.add_argument("--router-state", default="", help="Optional sealed router_state.json for prompt-only specialist routing")
+    ev.add_argument("--router-role", choices=["candidate", "placebo"], default="candidate")
     ev.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
     ev.add_argument("--include-retention", action="store_true")
     ev.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
@@ -4396,9 +4594,21 @@ def build_parser() -> argparse.ArgumentParser:
     ec.add_argument("--arm", required=True)
     ec.add_argument("--endpoint", default="http://127.0.0.1:18101/v1")
     ec.add_argument("--model", required=True)
+    ec.add_argument("--router-state", default="", help="Optional sealed router_state.json for prompt-only specialist routing")
+    ec.add_argument("--router-role", choices=["candidate", "placebo"], default="candidate")
     ec.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
     ec.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     ec.set_defaults(func=cmd_eval_cuda_lane)
+
+    hb = sub.add_parser("harvest-b0-dev-negatives", help="Harvest B0 failed attempts strictly on DEV pool (teacher_calls=0) for ORPO")
+    hb.add_argument("--pool-file", required=True)
+    hb.add_argument("--out", required=True)
+    hb.add_argument("--ws", default="")
+    hb.add_argument("--endpoint", default="http://127.0.0.1:18101/v1")
+    hb.add_argument("--model", default="B0_v58_blend")
+    hb.add_argument("--mode", choices=[m.value for m in EvalMode], default=EvalMode.CPU_SMOKE.value)
+    hb.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
+    hb.set_defaults(func=cmd_harvest_b0_dev_negatives)
 
     sn = sub.add_parser("score-neon-receipt", help="Score zero-tool Neon completions through exact same verifiers")
     sn.add_argument("--pool-file", required=True)
