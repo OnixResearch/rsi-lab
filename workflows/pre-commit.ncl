@@ -4,7 +4,7 @@
 # `.git/hooks/pre-commit` via `cargo xtask install-hooks`).
 #
 # Routes staged changes concurrently across specialized shift-left gates:
-#   - Always: fast No-New-Python ratchet (`python_ratchet.json`) -> `lattice pre-commit hygiene` (host paths, lockfile SSH, secrets, vault policy)
+#   - Always: fast No-New-Python ratchet (`python_ratchet.json`) -> zero-Nix & Mantle manifest gate (`mantle eval`) -> `lattice pre-commit hygiene` (host paths, lockfile SSH, secrets, vault policy)
 #   - `*.rs`                                 -> `vein pre-commit` + fail-closed `cargo-octet guard --stdin --fail-on-errors`
 #   - `*.nssa`, `*.nsrc`                     -> `noble guard-nssa --stdin --file <rel> --fastvc` (`.nssa`) + `noble playground --file <blob> --json` / offline syntax check (`.nsrc`)
 #   - `docs/architecture.mneme`, `.cairn/**` -> `cairn validate --mneme-check` + `.cairn/claim-units.ncl` Nickel check
@@ -168,6 +168,7 @@ let route_contracts = 5 in
 let route_vault_agents = 6 in
 let route_nemotron_py = 7 in
 let python_ratchet = 8 in
+let zero_nix_mantle = 9 in
 let check_rust = 10 in
 let check_nssa = 11 in
 let check_contracts = 12 in
@@ -179,14 +180,15 @@ let merge_settled = 20 in
   {
     meta = {
       name = "rsi-lab-pre-commit",
-      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: zero-compile-latency No-New-Python ratchet, hygiene shield, Rust vein pre-commit + fail-closed Octet guard, staged-blob .nssa FastVC + .nsrc Noble validation, Cairn + Mneme architecture contract validation, AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene, and shift-left Python compile + AST undefined-name gate for legacy tools/nemotron-rsi/*.py.",
+      description = "Unified Lattice ac8b8e40 diff-routed shift-left pre-commit DAG for OnixResearch/rsi-lab: zero-compile-latency No-New-Python ratchet, zero-Nix + Mantle eval validation gate, hygiene shield, Rust vein pre-commit + fail-closed Octet guard, staged-blob .nssa FastVC + .nsrc Noble validation, Cairn + Mneme architecture contract validation, AGENTS.md 22 KB size-cap + Mneme vault AsciiDoc hygiene, and shift-left Python compile + AST undefined-name gate for legacy tools/nemotron-rsi/*.py.",
       created = "2026-12-29T00:00:00Z",
-      modified = "2027-01-02T02:20:00Z",
+      modified = "2027-01-02T03:15:00Z",
     },
     nodes = [
       root_shell_node classify "classify-staged" 0 200,
       root_shell_node python_ratchet "python-ratchet-gate" 0 0,
-      routed_shell_node hygiene "hygiene-shield" 220 0,
+      routed_shell_node zero_nix_mantle "zero-nix-mantle-gate" 220 0,
+      routed_shell_node hygiene "hygiene-shield" 480 0,
       route_node route_rust "route-rust" 220 120 "run_rust",
       route_node route_nssa "route-nssa" 220 220 "run_nssa",
       route_node route_contracts "route-contracts" 220 320 "run_contracts",
@@ -226,7 +228,8 @@ let merge_settled = 20 in
       { source = route_contracts * 10 + 1, target = check_contracts * 10 },
       { source = route_vault_agents * 10 + 1, target = check_vault_agents * 10 },
       { source = route_nemotron_py * 10 + 1, target = check_nemotron_py * 10 },
-      { source = python_ratchet * 10 + 1, target = hygiene * 10 },
+      { source = python_ratchet * 10 + 1, target = zero_nix_mantle * 10 },
+      { source = zero_nix_mantle * 10 + 1, target = hygiene * 10 },
       { source = hygiene * 10 + 1, target = 200 },
       { source = check_rust * 10 + 1, target = 201 },
       { source = check_nssa * 10 + 1, target = 202 },
@@ -428,6 +431,71 @@ if [ "$violations" -gt 0 ]; then
   exit 1
 fi
 echo "python-ratchet: PASS (py_files=${cur_files}/${max_files}, py_loc=${cur_loc}/${max_loc}, staged_new_py=0)"
+"%%,
+      shell_config
+        zero_nix_mantle
+        30
+        []
+        m%%"
+set -eu
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+git -c core.quotepath=false ls-files -z > "$tmp_dir/index.nul"
+git -c core.quotepath=false -c diff.renames=false diff --cached --no-renames --diff-filter=ACMT --name-only -z > "$tmp_dir/staged.nul"
+check_nul_for_nix() {
+  nul_file="$1"
+  if [ -s "$nul_file" ]; then
+    xargs -0 sh -eu -c '
+      for rel in "$@"; do
+        base="${rel##*/}"
+        lower="$(printf "%s" "$base" | tr "[:upper:]" "[:lower:]")"
+        case "$lower" in
+          *.nix|flake.lock|devenv.lock|devenv.yaml)
+            printf "%s\n" "$rel"
+            ;;
+        esac
+      done
+    ' _ < "$nul_file"
+  fi
+}
+{
+  check_nul_for_nix "$tmp_dir/index.nul"
+  check_nul_for_nix "$tmp_dir/staged.nul"
+} | sort -u > "$tmp_dir/nix_bad.txt"
+if [ -s "$tmp_dir/nix_bad.txt" ]; then
+  while IFS= read -r rel; do
+    echo "zero-nix-gate FAILED [NixFileForbidden]: $rel (zero-Nix policy: *.nix, flake.lock, devenv.lock, and devenv.yaml are forbidden; use mantle.ncl / mantle.devshell.ncl)" >&2
+  done < "$tmp_dir/nix_bad.txt"
+  exit 1
+fi
+git -c core.quotepath=false -c diff.renames=false diff --cached --no-renames --diff-filter=ACMT --name-only -z -- mantle.ncl mantle.devshell.ncl > "$tmp_dir/mantle_staged.nul"
+if [ -s "$tmp_dir/mantle_staged.nul" ]; then
+  if command -v mantle >/dev/null 2>&1; then
+    if git diff --quiet -- mantle.ncl mantle.devshell.ncl 2>/dev/null; then
+      xargs -0 -r -n 1 sh -eu -c '
+        rel="$1"
+        mantle eval "$rel" >/dev/null
+      ' _ < "$tmp_dir/mantle_staged.nul"
+    else
+      if git cat-file -e :mantle.ncl 2>/dev/null; then
+        git show :mantle.ncl > "$tmp_dir/mantle.ncl"
+      fi
+      if git cat-file -e :mantle.devshell.ncl 2>/dev/null; then
+        git show :mantle.devshell.ncl > "$tmp_dir/mantle.devshell.ncl"
+      fi
+      export RSI_MANTLE_TMP="$tmp_dir"
+      xargs -0 -r -n 1 sh -eu -c '
+        rel="$1"
+        mantle eval "$RSI_MANTLE_TMP/$rel" >/dev/null
+      ' _ < "$tmp_dir/mantle_staged.nul"
+    fi
+    echo "zero-nix-mantle-gate: PASS (zero-Nix verified + mantle eval passed)"
+  else
+    echo "zero-nix-mantle-gate: PASS (zero-Nix verified; mantle binary not on PATH, skipped mantle eval)"
+  fi
+else
+  echo "zero-nix-mantle-gate: PASS (zero-Nix verified)"
+fi
 "%%,
       shell_config
         hygiene
@@ -740,11 +808,15 @@ if ! command -v cairn >/dev/null 2>&1; then
   echo "pre-commit: cairn not found on PATH" >&2
   exit 1
 fi
-cairn validate --mneme-check
-if [ -f .cairn/claim-units.ncl ] && command -v nickel >/dev/null 2>&1; then
-  nickel eval .cairn/claim-units.ncl >/dev/null
+cairn validate --strict >/dev/null
+if [ -f .cairn/claim-units.ncl ]; then
+  if command -v mantle >/dev/null 2>&1; then
+    mantle eval .cairn/claim-units.ncl >/dev/null
+  elif command -v nickel >/dev/null 2>&1; then
+    nickel eval .cairn/claim-units.ncl >/dev/null
+  fi
 fi
-echo "contracts-gate: PASS (cairn validate --mneme-check)"
+echo "contracts-gate: PASS (cairn validate --strict + claim-units.ncl)"
 "%,
       shell_config
         check_vault_agents

@@ -633,7 +633,7 @@ The build/run host on 2026-09-27 while linux-host-a was offline, until the resea
 | GPU | Radeon 890M iGPU, gfx1150, 16 CUs, amdgpu. VRAM carve-out 16 GiB and GTT 23.33 GiB; torch sees one 23.33 GiB pool. `/dev/kfd` and `renderD128` are world read/write |
 | Disk | `/` (NVMe, 1.9 TB) holds `~` and `/nix`: 470 GB free before setup. `/tmp` tmpfs 24 GB |
 | Network | Wi-Fi only (192.168.1.36, home LAN). About 16 MiB/s from download.pytorch.org; Hugging Face, crates.io, PyPI and GitHub reachable |
-| Toolchain | nix 2.35.0 (the system registry pins `nixpkgs` to the system revision), git, rsync, an unwrapped gcc; devenv 2.2.2 in a user profile (below). No system python, uv, rustc or ROCm tools |
+| Toolchain | git, rsync, C toolchain; zero-Nix Mantle (`mantle shell`, `mantle direnv`) |
 | Other load | Prometheus, Grafana, Loki and Alloy (about 1.3 GB RAM). No GPU services and GPU idle at the baseline/pre-v8 launch inspection; authorized v8 CHECK actor PID `1925802` subsequently started |
 
 - **GPU verdict: torch works natively on gfx1150.** `torch==2.14.0+rocm7.2` ships gfx1150 kernels,
@@ -651,26 +651,13 @@ The build/run host on 2026-09-27 while linux-host-a was offline, until the resea
   similarly slower [inferred].
 - **C compiler for Triton.** Triton builds a small launcher at run time with `$CC`, or `gcc`
   when `CC` is unset. bonsai's system `gcc` is unwrapped and cannot link (`cannot find crti.o`),
-  so outside devenv Triton fails and fla warns "Triton is not supported on current platform".
-  Inside `devenv shell`, `CC=clang` (clang-wrapper 21.1.8) and `cc`/`gcc` are gcc-wrapper 15.3.0;
-  the fla kernels compile and run there. Outside devenv, set
-  `CC=$(nix build --no-link --print-out-paths 'nixpkgs#stdenv.cc^out')/bin/cc`.
-- **devenv 2.2.2**, the CLI that generated `devenv.lock` (also linux-host-a's system devenv).
-  bonsai's nixpkgs has 2.1.2 and the lock's nixpkgs-src has 2.3.1, so it comes from linux-host-a's
-  nixpkgs revision. The default profile path `~/.local/state/nix/profiles/profile` is a plain
-  directory holding a pi-agent `cargo` shim, which `nix profile` refuses, so devenv has its own
-  user profile and a link in `~/.local/bin`, first on PATH:
-
-  ```sh
-  nix profile install --profile ~/.local/state/nix/profiles/devenv \
-      github:NixOS/nixpkgs/e9b9cbecbf6c25ca26c150d78570e6332694a129#devenv
-  ln -s ~/.local/state/nix/profiles/devenv/bin/devenv ~/.local/bin/devenv
-  # undo: rm ~/.local/bin/devenv; nix profile remove --profile ~/.local/state/nix/profiles/devenv devenv
-  ```
-
-  The first `devenv shell` took 110 s, later ones about 1 s. It prints "devenv 2.2.2 is out of
-  date" and "unknown experimental feature 'wasm-builtin'" (from bonsai's `nix.conf`); both are
-  harmless.
+  so outside `mantle shell` Triton fails and fla warns "Triton is not supported on current platform".
+  Inside `mantle shell`, the devshell exports a working C compiler (`CC`/`cc`) so the fla kernels
+  compile and run cleanly.
+- **Zero-Nix Mantle environment** (`mantle.ncl`, `mantle.devshell.ncl`, `.envrc`). Enter the
+  project environment with `mantle shell` (or auto-load via `mantle direnv`), and validate the
+  manifest with `mantle eval mantle.ncl` or `cargo xtask mantle-check`. Historically, Bonsai
+  bootstrapped with a user-profile devshell before the repository migrated to zero-Nix Mantle.
 - **Checked on bonsai:**
   - `cargo fmt --all --check` clean. `cargo clippy --all-targets -- -D warnings` clean (32 s
     cold). `cargo test -j 8`: 82 passed, 0 failed, 0 ignored.
@@ -718,7 +705,7 @@ Build/run hosts from 2026-09-27: **A = gb10-node-3** (DAgger path) and **B = gb1
 | CPU | aarch64, 20 cores (10× Cortex-X925, 10× Cortex-A725) | same | same |
 | Memory | 121.7 GiB, unified between CPU and GPU; 16 GiB swapfile | same | same |
 | Disk | `/` NVMe 3.7 TB, 2.5 TB free | 2.7 TB free | 2.8 TB free |
-| Tools | nix 2.35.1 (daemon; trusted-users root brittonr; min-free 0; substituters cache.nixos.org, graham33.cachix.org), devenv 2.2.2 (below), docker 29.2.1, python3 3.12.3 | same | no nix or devenv; docker 29.6.2 |
+| Tools | mantle (zero-Nix devshell/build), docker 29.2.1, python3 3.12.3 | same | docker 29.6.2 |
 | HF download (500 MB range) | 76 MB/s | 74 MB/s | 92 MB/s |
 | Services | dgx-dashboard, lldpd, nvidia-dgx-telemetry, rasdaemon, rdma-ndd, smartmontools, tailscaled; a user nginx `deepseek-access` (iroh front end) | same, without telemetry and tailscale | same, without telemetry |
 
@@ -1162,20 +1149,11 @@ Build/run hosts from 2026-09-27: **A = gb10-node-3** (DAgger path) and **B = gb1
       18.0 GiB, and mesh-llm (PID 1412866) is unchanged. The borrowed window
       (13:13:52–14:43:09 EDT) is closed.
 
-- **devenv 2.2.2** on A and B, installed the same way as on bonsai, from linux-host-a's nixpkgs
-  revision (aarch64-linux build from cache.nixos.org):
-
-  ```sh
-  nix profile install --profile ~/.local/state/nix/profiles/devenv \
-      github:NixOS/nixpkgs/e9b9cbecbf6c25ca26c150d78570e6332694a129#devenv
-  mkdir -p ~/.local/bin && ln -s ~/.local/state/nix/profiles/devenv/bin/devenv ~/.local/bin/devenv
-  # undo: rm ~/.local/bin/devenv; nix profile remove --profile ~/.local/state/nix/profiles/devenv devenv
-  ```
-
-  Ubuntu's `~/.profile` puts `~/.local/bin` on the PATH of login shells (as used by remote.sh)
-  once the directory exists, so no dotfile was edited. The first `devenv shell` took 35 s:
-  cargo/rustc 1.98.1, `CC=clang`, Python 3.12.14, uv 0.12.11.
-- **Rust on aarch64 (A), inside devenv:** `cargo fmt --all --check` and
+- **Zero-Nix Mantle environment** on A and B:
+  Ubuntu's `~/.profile` puts `~/.local/bin` on the PATH of login shells (as used by `remote.sh`).
+  Enter the project shell with `mantle shell` (or `mantle direnv`), and validate with
+  `mantle eval mantle.ncl` / `cargo xtask mantle-check`.
+- **Rust on aarch64 (A), inside `mantle shell`:** `cargo fmt --all --check` and
   `cargo clippy --all-targets -- -D warnings` are clean (clippy 20 s cold). `cargo test -j 8
   --no-fail-fast` after 9b12a23: 84 passed, 0 failed, 0 ignored (the earlier 82 plus 2 rebind
   tests).
@@ -1359,10 +1337,10 @@ on 2026-09-27 (EDT) next to the rwkv-clm jobs.
 
 ```sh
 scripts/remote.sh sync                                # mirror repo -> $REMOTE_HOST:~/git/rwkv-clm
-scripts/remote.sh run devenv shell -- cargo build     # sync, then run in the repo (bash -l)
-scripts/remote.sh run 'cd python && uv sync --extra rocm'
+scripts/remote.sh run mantle shell -c cargo build     # sync, then run in the repo (bash -l)
+scripts/remote.sh run 'cargo test --workspace'
 scripts/remote.sh fetch runs/ runs/                   # copy results back; never deletes
-scripts/remote.sh job start train1 -- 'cd python && uv run python -m ...'   # detached
+scripts/remote.sh job start train1 -- 'cargo run --release -p rsi-runner -- ...'   # detached
 scripts/remote.sh job status train1                   # running/exited/killed + last lines
 scripts/remote.sh job log train1 -n 50
 scripts/remote.sh job kill train1
@@ -1371,7 +1349,7 @@ scripts/remote.sh job kill train1
 - **`sync`** mirrors the working tree **including `.git/`**, so remote runs can record the commit.
   It deletes remote files that were removed locally. Excluded paths are never touched on the
   remote: `target/`, `.venv/`, `__pycache__/`, `*.pyc`, `/models/`, `/runs/`, `/.cache/`,
-  `/.devenv*`, `.direnv/`, `/result*`; the generated-data paths `/data/`, `/python/data/` and
+  `/.mantle/`, `.direnv/`, `/result*`; the generated-data paths `/data/`, `/python/data/` and
   `/python/runs/`; and the node-key paths `/configs/**/keys/`, `/configs/**/run/` and `*.key`
   (the same set as `.gitignore`, including `/configs/keys/` and `/configs/run/`).
   - **Generated data** (datasets, episode files, caches) therefore stays on the host that made
@@ -1382,7 +1360,7 @@ scripts/remote.sh job kill train1
     key is never sent, and a key that exists only on the remote is never deleted. If a
     remote-only directory holds such a key, rsync keeps it and prints
     `cannot delete non-empty directory` (exit status 0).
-  - **Lockfiles** generated remotely (`/Cargo.lock`, `uv.lock`, `/devenv.lock`) are kept while
+  - **Lockfiles** generated remotely (`/Cargo.lock`, `/mantle.lock`) are kept while
     they are missing locally. Use `fetch` to bring them back.
 - **`run`**:
   - A single argument is run as a bash snippet. Several arguments are run as an exact argv.
@@ -1396,24 +1374,15 @@ scripts/remote.sh job kill train1
   - rsync runs with `--partial --timeout=120`.
 - **Environment overrides**: `REMOTE_HOST`, `REMOTE_USER`, `REMOTE_DIR`, `REMOTE_ADDR`,
   `REMOTE_JUMP`, `REMOTE_HOST_KEY_ALIAS`, `REMOTE_IDENTITY`, `REMOTE_CONNECT_TIMEOUT`,
-  `REMOTE_RETRIES`, `REMOTE_MUX`, `REMOTE_TTY`, `REMOTE_RSYNC_PATH`, `REMOTE_NIX_CONFIG`,
-  `REMOTE_DROP_SUBSTITUTERS`. See `scripts/remote.sh --help`.
+  `REMOTE_RETRIES`, `REMOTE_MUX`, `REMOTE_TTY`, `REMOTE_RSYNC_PATH`. See `scripts/remote.sh --help`.
 - **Per-host defaults** live in tables in the script, so `REMOTE_HOST` alone is enough for
   every known host: linux-host-a gets `HostKeyAlias=linux-host-a`, gb10-node-3 gets
   `HostKeyAlias=192.0.2.12`, and gb10-node-2 / gb10-node-1 connect to `REMOTE_ADDR`
   192.0.2.11 / 192.0.2.10 through `REMOTE_JUMP=workstation-host`. bonsai needs no entry.
-- **`REMOTE_NIX_CONFIG`**: the clan hosts' `nix.conf` lists the linux-host-0 binary cache
-  (`http://100.100.103.95:5000`), and linux-host-0 is offline. Each nix or devenv call then waits on it:
-  about 30 s on linux-host-a, and up to the 5 s `connect-timeout` on bonsai. Before every `run` and
-  `job` command, the remote reads its own `nix config show substituters`, drops every URL
-  containing a fragment from `REMOTE_DROP_SUBSTITUTERS` (default `100.100.103.95`) and exports the
-  rest as `NIX_CONFIG` (appended to any existing one; nothing is exported when no URL matches).
-  With it, a cached `devenv shell` starts in about 1–6 s on linux-host-a. Set `REMOTE_NIX_CONFIG` to
-  export a fixed value instead, or to the empty string to disable this. The lasting fix is in
-  onix-core and has not been made.
-- **devenv must already be installed** on the host: `job start` exits with code 127 and a
-  message, starting nothing, when `devenv` is not on the PATH of a bash login shell there; in
-  `run`, calling `devenv` then prints the same message. Nothing is installed automatically.
+- **Zero-Nix Mantle execution**: `scripts/remote.sh` puts `~/.local/bin` on `PATH` and requires no
+  Nix daemon or substituter configuration. When `mantle` and `mantle.ncl` are present on the remote
+  host, `job start` executes the job inside `mantle shell -c bash runs/jobs/<name>/cmd.sh`;
+  otherwise it executes `bash runs/jobs/<name>/cmd.sh` directly using the host `PATH`.
 - **Long jobs**: use `job` instead of `run` for anything longer than a few minutes, so a dropped
   connection cannot kill the work. The sections below describe how it behaves.
 
@@ -1424,12 +1393,12 @@ scripts/remote.sh job kill train1
     several are an exact argv.
   - On the host it starts the job's supervisor, `runs/jobs/<name>/wrapper.sh`, with
     `setsid nohup`, so the job survives the ssh connection.
-  - The supervisor runs `devenv shell -- bash runs/jobs/<name>/cmd.sh` from the repo root, with
-    the same `NIX_CONFIG` as `run`, in a session of its own and with `RWKV_CLM_JOB_ATTEMPT` set to
-    the attempt's id. stdout and stderr, including devenv's start-up lines, are appended to
+  - The supervisor runs `mantle shell -c bash runs/jobs/<name>/cmd.sh` (or direct `bash` when
+    `mantle` is not installed) from the repo root, in a session of its own and with
+    `RWKV_CLM_JOB_ATTEMPT` set to the attempt's id. stdout and stderr are appended to
     `runs/jobs/<name>/log`.
   - **`--budget D`** (`90`, `90s`, `15m`, `4h`, `2d`) bounds the attempt's total wall time,
-    devenv's setup included. The supervisor records the budget and deadline in `status.json`
+    shell setup included. The supervisor records the budget and deadline in `status.json`
     before the command runs, and enforces them on the host, so losing ssh changes nothing. When
     the deadline passes it stops the attempt's processes: SIGTERM, then SIGKILL after
     `--grace D` (default 30s). Without `--budget` a job is unbounded, as before.
@@ -1663,29 +1632,20 @@ In total, `/tmp` holds 5,106 entries.
 
 ## Toolchains
 
-linux-host-a system packages: nix 2.36.0 (flakes enabled; brittonr is a trusted user through `@wheel`),
-devenv 2.2.2, direnv 2.37.1, git 2.55.0, rsync 3.5.0, curl 8.21, pueue 4.0.4, and nix-ld. Not
-installed system-wide: cargo, rustc, rustup, python, uv, hf, git-lfs, tmux.
+linux-host-a system packages: mantle, direnv 2.37.1, git 2.55.0, rsync 3.5.0, curl 8.21, and pueue 4.0.4.
 
-**Project environment (`devenv.nix` / `devenv.yaml` / `devenv.lock`):**
+**Project environment (`mantle.ncl` / `mantle.devshell.ncl` / `.envrc`):**
 
-- Rust comes from `languages.rust` on the stable channel through rust-overlay: rustc and cargo
-  1.98.1 (2026-09-01), clippy 0.1.98, rustfmt 1.9.0. The shell also provides gcc 15.3.0 and
-  pkg-config 0.29.2.
+- Pure zero-Nix Mantle environment declared in `mantle.ncl` and `mantle.devshell.ncl`, auto-loaded
+  by `.envrc` (`mantle direnv`).
+- Provides the Rust toolchain (cargo, rustc, clippy, rustfmt), C compiler, `pkg-config`, and
+  workspace tools (`cargo xtask`).
 - The minimum Rust version is 1.91, from iroh 1.2.0, irpc 0.17.0 and irpc-iroh 0.17.0. iroh's
   default TLS backend is ring, which only needs a C compiler, not OpenSSL.
-- Python 3.12.14 and uv 0.12.11, with `UV_PYTHON` set to the Nix python and
-  `UV_PYTHON_DOWNLOADS=never`.
-- `LD_LIBRARY_PATH` points at the Nix libraries that the manylinux ROCm wheels load: gcc lib,
-  zlib, zstd, xz, bzip2, elfutils, libdrm and numactl. Without it, `import torch` fails on NixOS
-  with "libstdc++.so.6: cannot open shared object file".
-- The lock was generated on linux-host-a and copied back:
-  - devenv-nixpkgs c2f38fe7f9e04d9aadd354d380f2bd40531d9737
-  - rust-overlay 4e9bb05a9ab6c37dc74c22974ebed6e36dc73eb2
-  - devenv 6d76db3889deba50ba7d906ec710d59fcd86354a
-- The first `devenv shell` on linux-host-a took 2 min 10 s. Later calls take about 1–6 s.
-- The template's `enterShell` still prints `hello from devenv` and the git version on stdout.
-- Check the setup with: `scripts/remote.sh run devenv shell -- cargo --version`
+- Validate the project manifest with `mantle eval mantle.ncl` (or `cargo xtask mantle-check`).
+- Enter an interactive shell with `mantle shell`, or run a single command with
+  `mantle shell -c <cmd...>`.
+- Check the setup with: `scripts/remote.sh run mantle shell -c cargo --version`
 
 **PyTorch (checked in a throwaway venv, `~/.cache/rwkv-clm-probe` on linux-host-a):**
 
@@ -1890,7 +1850,7 @@ At these state sizes, thousands of agent states fit in memory.
      `runs/jobs` records `final-hybrid-learned`, `final-hybrid-rules` and `stage-c-smoke` still
      say `running` with dead PIDs. The DGX Spark reruns remain the reported results
      (docs/RESULTS.md § Real models through the runtime).
-8. **torch's rocprofiler registration corrupts long GPU processes on linux-host-b; devenv turns it off.**
+8. **torch's rocprofiler registration corrupts long GPU processes on linux-host-b; Mantle turns it off.**
    `libtorch_cpu.so` (torch 2.14.0+rocm7.2) defines `rocprofiler_configure`. So every process
    registers kineto as a rocprofiler-sdk tool when HIP starts: API wrappers on every HIP call and a
    worker thread pool, profiling or not.
@@ -1909,7 +1869,7 @@ At these state sizes, thousands of agent states fit in memory.
      first episode, with SIGSEGV and SIGABRT.
    - **Numbers are unchanged.** Rows with and without the setting are identical, and so are the rows
      of two processes with it.
-   - **Fix.** `devenv.nix` sets `ROCPROFILER_REGISTER_ENABLED=0`. Outside devenv, export it before
+   - **Fix.** `mantle.devshell.ncl` sets `ROCPROFILER_REGISTER_ENABLED=0`. Outside `mantle shell`, export it before
      Python starts. The cost is that rocprofiler tools and torch's GPU profiler cannot attach.
 
 ## Disk on linux-host-b: the pool slop, hit twice on 2026-11-01

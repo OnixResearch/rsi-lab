@@ -1,4 +1,7 @@
-# Devenv
+# Mantle
+.mantle/
+
+# Legacy devenv local caches (migrated to Mantle)
 .devenv*
 devenv.local.nix
 devenv.local.yaml

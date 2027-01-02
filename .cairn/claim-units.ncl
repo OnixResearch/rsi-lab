@@ -16,11 +16,13 @@
   ],
   generated = [
     "Cargo.lock",
-    "flake.lock",
+    "mantle.lock",
   ],
   shared_append = [
     "Cargo.toml",
-    "flake.nix",
+    "mantle.ncl",
+    "mantle.devshell.ncl",
+    ".envrc",
     "README.md",
     "docs/RESULTS.md",
   ],

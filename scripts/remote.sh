@@ -14,20 +14,20 @@ usage: scripts/remote.sh sync
 sync   Mirror this repo (including .git/) to $REMOTE_HOST:$REMOTE_DIR. Remote files
        that no longer exist locally are deleted, EXCEPT excluded paths, which are
        never touched remotely: target/ .venv/ __pycache__/ *.pyc /models/ /runs/
-       /.cache/ /.devenv* .direnv/ /result*, generated data (/data/ /python/data/
+       /.cache/ /.mantle/ .direnv/ /result*, generated data (/data/ /python/data/
        /python/runs/) and node keys (/configs/**/keys/ /configs/**/run/ *.key):
        never sent, never deleted. Remotely generated lockfiles (/Cargo.lock,
-       uv.lock, /devenv.lock) are kept when absent locally.
-run    sync, then run <cmd> in $REMOTE_DIR under a bash login shell (NixOS profile,
-       nix, devenv, uv on PATH). One argument is a bash snippet
+       /mantle.lock) are kept when absent locally.
+run    sync, then run <cmd> in $REMOTE_DIR under a bash login shell (system/user
+       profile, mantle, cargo on PATH). One argument is a bash snippet
        ('cargo build && cargo test'); several arguments are an exact argv
-       (python -c 'print(1)'). Exits with the remote status; 255 = ssh failure.
+       (cargo test --workspace). Exits with the remote status; 255 = ssh failure.
 fetch  Copy <remote-path> (relative to $REMOTE_DIR unless absolute) to <local-path>
        with rsync semantics (a trailing / copies directory contents). Never deletes.
 job    Detached jobs that survive a dropped connection. `start` syncs, then runs
-       <cmd> (snippet/argv as for run) inside `devenv shell` under a supervisor in its
-       own session (setsid), logging to runs/jobs/<name>/log; it fails if devenv is not
-       installed on the remote (nothing is installed for you). --budget D (90, 90s, 15m,
+       <cmd> (snippet/argv as for run) inside `mantle shell` (when `mantle` and
+       `mantle.ncl` are present, else direct `bash` with PATH) under a supervisor in its
+       own session (setsid), logging to runs/jobs/<name>/log. --budget D (90, 90s, 15m,
        4h, 2d) bounds the job's total wall time, setup included: the supervisor records
        the deadline before anything runs and, when it passes, stops the job's processes
        (SIGTERM, then SIGKILL after --grace D, default 30s) and records budget_exhausted.
@@ -54,13 +54,6 @@ Environment (defaults in brackets):
   REMOTE_MUX [1]          share one ControlMaster connection (idle timeout 2 h)
   REMOTE_TTY [auto]       allocate a tty when stdin and stdout are terminals (1/0 to force)
   REMOTE_RSYNC_PATH [rsync]  rsync command on the remote host
-  REMOTE_NIX_CONFIG       exported as NIX_CONFIG for `run`/`job`. Unset: computed on the remote
-                          at run time as its own substituters minus every URL containing one of
-                          REMOTE_DROP_SUBSTITUTERS (nothing exported when none match); set
-                          empty to disable
-  REMOTE_DROP_SUBSTITUTERS [100.100.103.95]  space-separated URL fragments; the default is
-                          the offline linux-host-0 cache, which costs up to ~30 s of timeouts per
-                          nix/devenv call on hosts that still list it
 EOF
   exit 2
 }
@@ -87,7 +80,6 @@ declare -A HOST_JUMPS=([gb10-node-2]=workstation-host [gb10-node-1]=workstation-
 REMOTE_ADDR=${REMOTE_ADDR:-${HOST_ADDRS[$REMOTE_HOST]-$REMOTE_HOST}}
 REMOTE_JUMP=${REMOTE_JUMP-${HOST_JUMPS[$REMOTE_HOST]-}}
 REMOTE_HOST_KEY_ALIAS=${REMOTE_HOST_KEY_ALIAS-${HOST_KEY_ALIASES[$REMOTE_HOST]-}}
-REMOTE_DROP_SUBSTITUTERS=${REMOTE_DROP_SUBSTITUTERS-100.100.103.95}
 REMOTE_IDENTITY=${REMOTE_IDENTITY:-$HOME/.ssh/framework}
 REMOTE_CONNECT_TIMEOUT=${REMOTE_CONNECT_TIMEOUT:-180}
 REMOTE_RETRIES=${REMOTE_RETRIES:-5}
@@ -186,10 +178,10 @@ cmd_sync() {
   # Mirrors .gitignore; unlike gitignore, rsync's `/configs/**/keys/` needs at least
   # one directory in between, hence both forms.
   local filters=(
-    --filter='P /Cargo.lock' --filter='P uv.lock' --filter='P /devenv.lock'
+    --filter='P /Cargo.lock' --filter='P /mantle.lock'
     --exclude=target/ --exclude=.venv/ --exclude=__pycache__/ --exclude='*.pyc'
     --exclude=/models/ --exclude=/runs/ --exclude=/.cache/
-    --exclude='/.devenv*' --exclude=.direnv/ --exclude='/result' --exclude='/result-*'
+    --exclude='/.mantle/' --exclude=.direnv/ --exclude='/result' --exclude='/result-*'
     --exclude=/data/ --exclude=/python/data/ --exclude=/python/runs/
     --exclude='/configs/keys/' --exclude='/configs/**/keys/'
     --exclude='/configs/run/' --exclude='/configs/**/run/' --exclude='*.key'
@@ -221,49 +213,11 @@ snippet() {
   if (($# == 1)); then printf '%s' "$1"; else printf '%q ' "$@"; fi
 }
 
-# Remote script prologue: enter the repo, set NIX_CONFIG (REMOTE_NIX_CONFIG, or the host's
-# substituters minus REMOTE_DROP_SUBSTITUTERS), and turn a missing devenv into a clear error.
+# Remote script prologue: enter the repo and ensure ~/.local/bin is on PATH.
 remote_prelude() {
-  local pats=()
   printf 'cd -- %q || exit\n' "$REMOTE_DIR"
-  printf '%s\n' "$PRELUDE_LIB"
-  if [[ -n ${REMOTE_NIX_CONFIG+set} ]]; then
-    [[ -z $REMOTE_NIX_CONFIG ]] || printf 'export NIX_CONFIG=%q\n' "$REMOTE_NIX_CONFIG"
-  else
-    read -ra pats <<<"$REMOTE_DROP_SUBSTITUTERS"
-    if ((${#pats[@]})); then
-      printf 'drop_substituters'
-      printf ' %q' "${pats[@]}"
-      printf '\n'
-    fi
-  fi
-  printf 'type -P devenv >/dev/null || devenv() { require_devenv; }\n'
+  printf 'export PATH="$HOME/.local/bin:$PATH"\n'
 }
-
-# Remote half of the prologue, evaluated by bash on the remote before every command.
-read -r -d '' PRELUDE_LIB <<'EOF' || true
-# drop_substituters <fragment...>: export NIX_CONFIG with the host's substituters minus every
-# URL that contains one of <fragment>; nothing changes when no URL matches.
-drop_substituters() {
-  local subs url frag kept=() dropped=0 nl=$'\n'
-  subs=$(nix config show substituters 2>/dev/null) || return 0
-  for url in $subs; do
-    for frag in "$@"; do
-      if [[ $url == *"$frag"* ]]; then dropped=1; continue 2; fi
-    done
-    kept+=("$url")
-  done
-  ((dropped)) || return 0
-  NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG$nl}substituters = ${kept[*]}"
-  export NIX_CONFIG
-}
-# require_devenv: fail with a clear message if devenv is not installed (never install it).
-require_devenv() {
-  type -P devenv >/dev/null && return 0
-  printf 'remote.sh: devenv is not installed on %s (not on the PATH of a bash login shell); install it first, see docs/ENVIRONMENT.md\n' "$HOSTNAME" >&2
-  return 127
-}
-EOF
 
 # Remote half of `job`, evaluated by bash in the remote repo root. status.json is
 # written one key per line by write_status, which `field` relies on.
@@ -338,7 +292,8 @@ write_status() { # <state> <exit_code|null> <ended_at json|null> <reason json|nu
 }
 
 # Body of runs/jobs/<name>/wrapper.sh, the job's supervisor. It records the attempt, its budget and
-# its deadline before anything runs, then runs the command inside devenv in a session of its own with
+# its deadline before anything runs, then runs the command inside `mantle shell` (when `mantle`
+# and `mantle.ncl` are present, else direct `bash`) in a session of its own with
 # RWKV_CLM_JOB_ATTEMPT set. It stops the attempt's processes (stop_attempt) when the deadline passes,
 # when it is cancelled (`job kill` sends it SIGTERM), and after the command exits, for whatever the
 # command left running. The terminal reason is recorded apart from whether that cleanup is settled.
@@ -359,7 +314,11 @@ job_main() { # <name> <dir> <attempt> <budget s, 0 = none> <grace s>
   printf '[job %s] %s start (git %s, attempt %s, budget %s, grace %s s)\n' "$JOB_NAME" "$JOB_STARTED" \
     "$JOB_GIT" "$JOB_ATTEMPT" "$( ((budget > 0)) && echo "$budget s" || echo none)" "$JOB_GRACE" >>"$JOB_DIR/log"
   # Not a process-group leader, so setsid starts a new session without forking: its sid is $!.
-  RWKV_CLM_JOB_ATTEMPT=$JOB_ATTEMPT setsid devenv shell -- bash "$JOB_DIR/cmd.sh" >>"$JOB_DIR/log" 2>&1 </dev/null &
+  if type -P mantle >/dev/null && [[ -f mantle.ncl ]]; then
+    RWKV_CLM_JOB_ATTEMPT=$JOB_ATTEMPT setsid mantle shell -c bash "$JOB_DIR/cmd.sh" >>"$JOB_DIR/log" 2>&1 </dev/null &
+  else
+    RWKV_CLM_JOB_ATTEMPT=$JOB_ATTEMPT setsid bash "$JOB_DIR/cmd.sh" >>"$JOB_DIR/log" 2>&1 </dev/null &
+  fi
   cpid=$!
   JOB_CMD_SID=$cpid
   write_status running null null null null
@@ -406,7 +365,6 @@ reconcile() {
 
 job_start() { # <name> <command> <budget s, 0 = none> <grace s>
   local name=$1 dir=runs/jobs/$1 attempt state i
-  require_devenv || return
   # The supervisor finds the job's processes by session (ps -s) and by the attempt marker in their
   # environment (/proc); a host without both could not keep the promise of a deadline or a cleanup.
   if ! type -P ps setsid >/dev/null || [[ ! -r /proc/self/environ ]]; then

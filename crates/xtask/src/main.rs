@@ -1,3 +1,4 @@
+mod mantle_gate;
 mod python_ratchet;
 
 use anyhow::{Context, Result, bail};
@@ -36,6 +37,8 @@ pub enum Commands {
     InstallHooks(InstallHooksArgs),
     /// Enforce the No-New-Python monotonic ratchet (python_ratchet.json)
     PythonRatchet,
+    /// Enforce zero-Nix policy and validate Mantle manifests (mantle.ncl, mantle.devshell.ncl)
+    MantleCheck,
 }
 
 #[derive(Args, Debug, PartialEq, Default)]
@@ -601,6 +604,9 @@ fn main() -> Result<()> {
         Commands::PythonRatchet => {
             python_ratchet::run_python_ratchet(&repo_root)?;
         }
+        Commands::MantleCheck => {
+            mantle_gate::run_mantle_check(&repo_root)?;
+        }
     }
 
     Ok(())
@@ -691,6 +697,10 @@ mod tests {
         // python-ratchet
         let cli = Cli::try_parse_from(["xtask", "python-ratchet"]).unwrap();
         assert_eq!(cli.command, Commands::PythonRatchet);
+
+        // mantle-check
+        let cli = Cli::try_parse_from(["xtask", "mantle-check"]).unwrap();
+        assert_eq!(cli.command, Commands::MantleCheck);
     }
 
     #[test]

@@ -40,7 +40,7 @@
 - Attach event-driven completion hooks (`systemd-run --user --wait` in a background task, D-Bus/`inotifywait`/`ExecStopPost`) to wake immediately on job exit — never park on guessed check-in timers or `sleep` loops.
 - **Never** use `linux-host-a`, **never** disturb incumbent services (`vllm_dsv41`, `deepseek-mesh-llm.service`), and **never** use `rsync --delete` on shared/evidence roots.
 - Maintain `>= 2` independently `rsi-tools registry verify`-checked host copies for canonical runs in `data/registry.jsonl` (`rsi-tools ratchet check --quick` clean), and commit + push progress to `origin/main` after every milestone.
-- Offload heavy `cargo build`/`clippy`/`test`, `nix flake check`, and GPU runs onto the 3-Spark fleet rather than saturating `linux-host-b`.
+- Offload heavy `cargo build`/`clippy`/`test`, `cargo xtask mantle-check` / `mantle eval mantle.ncl` (zero-Nix Mantle environment), and GPU runs onto the 3-Spark fleet rather than saturating `linux-host-b`.
 
 ## 5. Durable Research Memory (Committed Source-First Mneme Vault)
 - After every completed wave, significant finding, or negative result, record both **what was found** (metrics, commit SHAs, artifact SHA-256s, verdicts) and **how we got there** (failed hypotheses, audit catches, root-cause fixes) in aggregate-only AsciiDoc notes under `docs/vault/*.adoc` (zero VAL/lockbox trajectory details, zero host-local absolute paths).

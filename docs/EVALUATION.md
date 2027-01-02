@@ -95,7 +95,7 @@ executes commands the environment proposes and the swarm selects
 module path, so no launcher change is involved:
 
 ```sh
-devenv shell -- tools/harbor/.venv/bin/harbor run -d terminal-bench-sample@2.0 -i regex-log \
+mantle shell -c tools/harbor/.venv/bin/harbor run -d terminal-bench-sample@2.0 -i regex-log \
   --agent rwkv_clm_harbor.terminal_agent:TerminalSwarmAgent \
   --ak swarm_binary=target/release/swarm --ak proposer=solution \
   --ak solution_script=~/.cache/harbor/tasks/<hash>/regex-log/solution/solve.sh \
@@ -112,18 +112,18 @@ Docker must be available noninteractively, including any registry credential hel
 Use the build-environment exports from [ENVIRONMENT.md](ENVIRONMENT.md), then:
 
 ```sh
-devenv shell -- uv sync --locked --project tools/harbor
-devenv shell -- cargo build --release --locked -j 4 -p swarm-cli
+mantle shell -c uv sync --locked --project tools/harbor
+mantle shell -c cargo build --release --locked -j 4 -p swarm-cli
 
 # Real Rust runtime, no model weights: infrastructure and negative-control smoke.
-devenv shell -- tools/harbor/.venv/bin/python -m rwkv_clm_harbor \
+mantle shell -c tools/harbor/.venv/bin/python -m rwkv_clm_harbor \
   --task eval/harbor/fetch-retirement --swarm-binary target/release/swarm \
   --backend deterministic-test --budget 256 --timeout-ms 5000 \
   --request-timeout-ms 2000 --out runs/harbor/fetch-retirement-cpu
 
 # With an already running real adapter and an explicitly authorized GPU window.
 # Capture its info response as adapter_info.json; do not substitute a stand-in.
-devenv shell -- tools/harbor/.venv/bin/python -m rwkv_clm_harbor \
+mantle shell -c tools/harbor/.venv/bin/python -m rwkv_clm_harbor \
   --task eval/harbor/fetch-retirement --swarm-binary target/release/swarm \
   --backend hybrid --adapter-socket "$SOCKET" --adapter-info adapter_info.json \
   --comm-policy deterministic --budget 256 --timeout-ms 120000 \
@@ -191,8 +191,8 @@ returns 143 with an interrupted report.
 Focused checks, in addition to the normal repository gate:
 
 ```sh
-devenv shell -- tools/harbor/.venv/bin/python -m unittest discover -s tools/harbor/tests
-devenv shell -- python/.venv/bin/python -m pytest -q python/tests/test_harbor_verifiers.py
+mantle shell -c tools/harbor/.venv/bin/python -m unittest discover -s tools/harbor/tests
+mantle shell -c python/.venv/bin/python -m pytest -q python/tests/test_harbor_verifiers.py
 ```
 
 ### Native TRAIN action-selection diagnostic
@@ -295,9 +295,9 @@ deploy these. In particular, do not sync with `remote.sh run`/`job start`
 against the existing checkout or a frozen source snapshot: these commands run
 rsync `--delete` outside exclusions. Use a separately prepared prospective
 workspace on each host, never the immutable v3–v7 roots.
-Weights and complete compatible Python/CUDA/devenv environment also must already
+Weights and complete compatible Python/CUDA/Mantle environment also must already
 exist on every host. `prepare` hashes the binary, selected bundle tree, Python
-adapter source/uv+devenv locks, **this shard launcher**, runtime launcher,
+adapter source/environment locks, **this shard launcher**, runtime launcher,
 ingest-prewarm helper, memory watchdog, shared second TRAIN source and model
 manifest, and fixes the model file SHA-256 entries
 for all three models. `commands`, `run-shard` and local `merge` refuse a

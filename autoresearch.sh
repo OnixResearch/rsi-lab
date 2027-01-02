@@ -24,7 +24,6 @@ ROOT=$PWD
 export LC_ALL=C
 
 export TMPDIR="$HOME/.cache/rwkv-clm-tmp" RUSTC_WRAPPER= CARGO_TARGET_DIR="$ROOT/target"
-export NIX_CONFIG=$'min-free = 0'
 mkdir -p "$TMPDIR"
 
 OUT="$ROOT/target/autoresearch"
@@ -33,8 +32,11 @@ mkdir -p "$OUT/runs"
 
 # ---- build ------------------------------------------------------------------------------
 t0=$SECONDS
-if ! nice -n 5 devenv shell -- bash -c 'cargo build --release --locked -j 6 -p swarm-cli' \
-  >"$OUT/build.log" 2>&1; then
+build_cmd=(cargo build --release --locked -j 6 -p swarm-cli)
+if type -P mantle >/dev/null && [[ -f "$ROOT/mantle.ncl" ]]; then
+  build_cmd=(mantle shell -c "${build_cmd[@]}")
+fi
+if ! nice -n 5 "${build_cmd[@]}" >"$OUT/build.log" 2>&1; then
   tail -n 60 "$OUT/build.log" >&2
   echo "build failed" >&2
   exit 1

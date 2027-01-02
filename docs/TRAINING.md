@@ -110,8 +110,8 @@ The existing a0a0 venv runs with `PYTHONPATH` pointing to that private source;
 `runtime.env` verifies read-only Nix library directories and private driver
 symlinks, then sets `LD_LIBRARY_PATH` and `TRITON_LIBCUDA_PATH`. All tmp,
 Hugging Face, uv, Triton, TorchInductor, CUDA and extension caches are private.
-No `devenv shell` or uv sync runs: the former's shared
-`.devenv/state/nvidia-driver-libs` hook violates private-only execution.
+No devshell wrapper or uv sync runs: the legacy shared
+driver-libs hook violated private-only execution.
 Archived CPU smoke imported the private module without initializing CUDA and
 exercised tiny `--phase qwen` on eight decisions (seven teacher keys per
 template and twelve action keys per namespace). Earlier scoped local CPU
@@ -238,7 +238,7 @@ tool and source revisions, the seed, the budget and the limits. A restarted run 
 recorded step and re-runs an interrupted trial from its parent, keeping the partial output
 aside.
 
-**Isolation** (`sandbox.py`; bubblewrap is part of the devenv shell, and without it trials
+**Isolation** (`sandbox.py`; bubblewrap is provided by `mantle shell`, and without it trials
 are refused):
 
 - Filesystem: a fresh root with `/nix/store`, the Python environment and the source tree
@@ -277,7 +277,7 @@ to the checkpoint digest, the parameter bytes and each partition's sha256.
   in-process score changes; an altered checkpoint is refused.
 
 Run: `python scripts/optpilot.py run --protocol configs/optpilot/protocol-v1.json --out
-<run dir>` (from `python/`, inside `devenv shell`). `optpilot.py verify --run <run dir>`
+<run dir>` (from `python/`, inside `mantle shell`). `optpilot.py verify --run <run dir>`
 re-checks the hash chain, every retained checkpoint, the pinned protocol and partitions, and
 the report.
 
@@ -332,8 +332,8 @@ Run it from the bridged transformers-5 venv, inside the repo's library environme
         rwkv_clm_adapter.train.convert.stage_a --layers 6 --steps 300 --seq 1024 \
         --out ../runs/convert/stage-a-1024.json
 
-`gate_env.sh` is devenv.nix's `env.LD_LIBRARY_PATH`, copied out of the newest `.devenv/shell-*.sh`
-(`grep -o "LD_LIBRARY_PATH=[^ ;]*"`), so torch imports without a `devenv shell` evaluation. Keep it
+`gate_env.sh` caches the devshell's `LD_LIBRARY_PATH` (exported via `mantle shell --print-env sh`),
+so torch imports without re-evaluating `mantle shell`. Keep it
 outside `/tmp`: on linux-host-b `/tmp` and `/dev/shm` are cleared, which also deletes the teacher snapshot
 (re-fetch with `snapshot_download(revision=15852e8c...)`) and the sampled corpus (re-sample; its
 sha256 is in docs/RESULTS.md).
@@ -913,7 +913,7 @@ deterministic-test action space, run on linux-host-b):
 
 ```sh
 # generate + prepare + train (hybrid, hybrid+facts) + bench + evaluate + LoRA smoke
-scripts/remote.sh job start stage-c-smoke -- bash -c 'devenv shell -- bash -c "cd python && \
+scripts/remote.sh job start stage-c-smoke -- bash -c 'mantle shell -c bash -c "cd python && \
   uv run --extra rocm python -m rwkv_clm_adapter.train.cli generate --config configs/gen_smoke_runtime.json \
     --out ../runs/stage_c/smoke/episodes.jsonl && cd .. && \
   DATA=runs/stage_c/smoke/episodes.jsonl OUT=runs/stage_c/smoke CONFIG=python/configs/train_smoke.json \
@@ -923,7 +923,7 @@ scripts/remote.sh fetch runs/stage_c/smoke/eval_test.json runs/stage_c/smoke/
 scripts/remote.sh fetch runs/stage_c/smoke/bench.json runs/stage_c/smoke/
 
 # run the Rust runtime demo against the real adapter (reference, then the trained hybrid)
-scripts/remote.sh job start stage-c-demos -- bash -c 'devenv shell -- bash -c "\
+scripts/remote.sh job start stage-c-demos -- bash -c 'mantle shell -c bash -c "\
   BACKEND=reference OUT=runs/stage_c/demo_reference TIMEOUT_MS=600000 bash python/scripts/run_runtime_demo.sh; \
   BACKEND=hybrid PROJECTION=runs/stage_c/smoke/train/hybrid/best OUT=runs/stage_c/demo_hybrid \
     TIMEOUT_MS=600000 bash python/scripts/run_runtime_demo.sh"'
@@ -1162,7 +1162,7 @@ message, and the send rate. The JSON carries explicit labels: `synthetic`, `scor
 
 ```sh
 # GPU (linux-host-a): pool -> embed -> warm -> rl -> eval, OOM-retried; resumes when re-run
-scripts/remote.sh job start stage-d-smoke -- bash -c 'devenv shell -- bash -c "\
+scripts/remote.sh job start stage-d-smoke -- bash -c 'mantle shell -c bash -c "\
   STAGE_C=runs/stage_c/smoke_v5 OUT=runs/stage_d/smoke CONFIG=python/configs/stage_d_smoke.json \
   bash python/scripts/stage_d_pipeline.sh"'
 scripts/remote.sh job status stage-d-smoke; scripts/remote.sh job log stage-d-smoke -n 50
@@ -1203,11 +1203,11 @@ uv run --extra rocm python -m rwkv_clm_adapter.server --socket ../runs/stage_d/a
 S="configs/eval/suite-v2/random-2026006078-n2.json configs/eval/suite-v2/random-2026006082-n2-dependent.json \
    configs/eval/suite-v2/random-2026006084-n3.json configs/eval/suite-v2/random-2026006087-n3-dependent.json"
 P=runs/stage_d/smoke/rl/policy/best
-scripts/remote.sh job start rt-hybrid-learned -- bash -c "devenv shell -- bash -c \"BACKEND=hybrid COMM=learned \
+scripts/remote.sh job start rt-hybrid-learned -- bash -c "mantle shell -c bash -c \"BACKEND=hybrid COMM=learned \
   POLICY=$P OUT=runs/stage_d/rt_hybrid_learned TIMEOUT_MS=180000 SUITE='$S' bash python/scripts/run_runtime_eval.sh\""
-scripts/remote.sh job start rt-hybrid-rules -- bash -c "devenv shell -- bash -c \"BACKEND=hybrid COMM=deterministic \
+scripts/remote.sh job start rt-hybrid-rules -- bash -c "mantle shell -c bash -c \"BACKEND=hybrid COMM=deterministic \
   POLICY=$P OUT=runs/stage_d/rt_hybrid_rules TIMEOUT_MS=180000 SUITE='$S' bash python/scripts/run_runtime_eval.sh\""
-scripts/remote.sh job start rt-reference -- bash -c "devenv shell -- bash -c \"BACKEND=reference COMM=deterministic \
+scripts/remote.sh job start rt-reference -- bash -c "mantle shell -c bash -c \"BACKEND=reference COMM=deterministic \
   OUT=runs/stage_d/rt_reference TIMEOUT_MS=180000 SUITE='$S' bash python/scripts/run_runtime_eval.sh\""
 # runtime demo with the Stage D checkpoint (COMM=deterministic|learned)
 BACKEND=hybrid POLICY=$P COMM=deterministic OUT=runs/liveness/demo_hybrid bash python/scripts/run_runtime_demo.sh
@@ -1405,7 +1405,7 @@ test-pool entries.
 # dagger_smoke.json has eval.learned_comm off (rules communication only, no Stage D RL needed). With it on,
 # add COMM_POLICY=runs/stage_d/smoke/rl/policy/best for the multi_learned_comm condition.
 # On bonsai: REMOTE_HOST=bonsai (see "GPU host memory" below for the whole hypothesis-test path).
-scripts/remote.sh job start dagger-smoke -- bash -c 'devenv shell -- bash -c "\
+scripts/remote.sh job start dagger-smoke -- bash -c 'mantle shell -c bash -c "\
   STAGE_C=runs/stage_c/smoke_v5 POOL=runs/stage_d/smoke/pool OUT=runs/dagger/smoke \
   CONFIG=python/configs/dagger_smoke.json bash python/scripts/dagger_pipeline.sh"'
 scripts/remote.sh job status dagger-smoke; scripts/remote.sh job log dagger-smoke -n 50
@@ -1429,7 +1429,7 @@ uv run --extra rocm python -m rwkv_clm_adapter.train.cli dagger-eval --config co
 
 # large (needs a Stage C large run and the Stage D large pool; the pipeline builds + embeds the pool from
 # POOL_CONFIG if it is missing, which loads Qwen3 once)
-scripts/remote.sh job start dagger-large -- bash -c 'devenv shell -- bash -c "\
+scripts/remote.sh job start dagger-large -- bash -c 'mantle shell -c bash -c "\
   STAGE_C=runs/stage_c/large POOL=runs/stage_d/large/pool POOL_CONFIG=python/configs/stage_d_large.json \
   OUT=runs/dagger/large CONFIG=python/configs/dagger_large.json COMM_POLICY=runs/stage_d/large/rl/policy/best \
   bash python/scripts/dagger_pipeline.sh"'
@@ -1567,11 +1567,11 @@ export REMOTE_HOST=bonsai
 scripts/remote.sh run 'mkdir -p runs/suites'
 rsync -a runs/suites/random_s11_v2/ bonsai:git/rwkv-clm/runs/suites/random_s11_v2/
 # does GTT count toward a memcg? (2 GiB GPU allocation inside a user scope)
-scripts/remote.sh run 'devenv shell -- bash python/scripts/gpu_memcg_probe.sh 2'
+scripts/remote.sh run 'mantle shell -c bash python/scripts/gpu_memcg_probe.sh 2'
 
 # 1. Stage C v5: generate (CPU; must reproduce data_sha256 e8c4ad5eb1352272861c0d54e0040417574a071fd92b9b0cb297ff041fb891d1) and
 #    prepare (Qwen3 phase, then RWKV phase) -> train -> bench -> evaluate, no LoRA smoke
-scripts/remote.sh job start stage-c-v5 -- bash -c 'devenv shell -- bash -c "cd python && \
+scripts/remote.sh job start stage-c-v5 -- bash -c 'mantle shell -c bash -c "cd python && \
   uv run --extra rocm python -m rwkv_clm_adapter.train.cli generate --config configs/gen_smoke_runtime.json \
     --out ../runs/stage_c/smoke_v5/episodes.jsonl && cd .. && \
   jq -r .data_sha256 runs/stage_c/smoke_v5/episodes.jsonl.manifest.json && \
@@ -1583,7 +1583,7 @@ scripts/remote.sh fetch runs/stage_c/smoke_v5/eval_test.json runs/stage_c/bonsai
 scripts/remote.sh fetch runs/stage_c/smoke_v5/bench.json runs/stage_c/bonsai_v5/
 
 # 2. DAgger: Stage D smoke pool + embed (Qwen3 only) -> round-0 eval -> rounds 1..3 -> eval (RWKV only)
-scripts/remote.sh job start dagger-smoke -- bash -c 'devenv shell -- bash -c "\
+scripts/remote.sh job start dagger-smoke -- bash -c 'mantle shell -c bash -c "\
   STAGE_C=runs/stage_c/smoke_v5 POOL=runs/stage_d/smoke/pool OUT=runs/dagger/smoke \
   CONFIG=python/configs/dagger_smoke.json bash python/scripts/dagger_pipeline.sh"'
 scripts/remote.sh job log dagger-smoke -n 30
@@ -1915,7 +1915,7 @@ eval scenario may reach train/val, or nothing is written. Only runtime points co
 ## Commands
 
 ```sh
-# inside python/ (CPU; `devenv shell`, TMPDIR=$HOME/.cache/rwkv-clm-tmp)
+# inside python/ (CPU; `mantle shell`, TMPDIR=$HOME/.cache/rwkv-clm-tmp)
 uv run --frozen python -m rwkv_clm_adapter.train.cli generate --config configs/teach_sim_pilot.json \
   --out ../runs/teach/sim/episodes.jsonl
 uv run --frozen python -m rwkv_clm_adapter.train.cli teach-extract --root .. \
@@ -1978,16 +1978,16 @@ default `REQUEST_TIMEOUT_MS=60000`.
 
 ```sh
 # CPU: write the generated suites (deterministic-test backend; only --write-suite matters)
-scripts/remote.sh run 'devenv shell -- bash -c "cargo build --release -q -p swarm-cli && \
+scripts/remote.sh run 'mantle shell -c bash -c "cargo build --release -q -p swarm-cli && \
   target/release/swarm eval --generate 24 --seed 31 --write-suite runs/teach/collect/suite_s31 \
     --condition multi-comm --out runs/teach/collect/suite_s31.det.jsonl"'
 # GPU, one at a time
-scripts/remote.sh job start teach-rt-r3 -- bash -c 'devenv shell -- bash -c "BACKEND=hybrid COMM=deterministic \
+scripts/remote.sh job start teach-rt-r3 -- bash -c 'mantle shell -c bash -c "BACKEND=hybrid COMM=deterministic \
   PROJECTION=runs/dagger/smoke/round_03/train/step_0000600 OUT=runs/teach/collect/rt_r3 TRACES_DIR=runs/teach/collect/rt_r3/traces \
   TIMEOUT_MS=180000 SUITE=\"$S31\" CONDITIONS=\"multi-comm drop:finding,evidence_response:0.5\" bash python/scripts/run_runtime_eval.sh && \
   BACKEND=hybrid COMM=deterministic PROJECTION=runs/dagger/smoke/round_03/train/step_0000600 OUT=runs/teach/collect/rt_r3_v2 \
   TRACES_DIR=runs/teach/collect/rt_r3_v2/traces TIMEOUT_MS=180000 SUITE=\"$V2\" CONDITIONS=multi-comm bash python/scripts/run_runtime_eval.sh"'
-scripts/remote.sh job start teach-rt-learned -- bash -c 'devenv shell -- bash -c "BACKEND=hybrid COMM=learned \
+scripts/remote.sh job start teach-rt-learned -- bash -c 'mantle shell -c bash -c "BACKEND=hybrid COMM=learned \
   POLICY=runs/stage_d/smoke/rl/policy/best OUT=runs/teach/collect/rt_learned TRACES_DIR=runs/teach/collect/rt_learned/traces \
   TIMEOUT_MS=180000 SUITE=\"$S31\" CONDITIONS=multi-comm bash python/scripts/run_runtime_eval.sh"'
 scripts/remote.sh fetch runs/teach/collect/ runs/teach/collect/
@@ -2128,7 +2128,7 @@ whole rendered view. The optimizers are therefore limited to 2 demos, and demos 
 uv run --frozen python -m rwkv_clm_adapter.train.cli teach-coord-data --points ../runs/teach/points.jsonl \
   --config configs/teach_calibration.json --out ../runs/teach/pilot --data-out ../runs/teach/coord/data.jsonl
 cd tools/coord-opt && RUSTC_WRAPPER= CARGO_TARGET_DIR=$HOME/.cache/rwkv-clm-tmp/coord-opt-target cargo test
-# djev reads on gb10-node-3 (read-only HTTP); the proposal LM via the omp bridge (run inside devenv: uv)
+# djev reads on gb10-node-3 (read-only HTTP); the proposal LM via the omp bridge (run inside mantle shell)
 coord-opt eval --data ../../runs/teach/coord/data.jsonl --split test --out ../../runs/teach/coord/zeroshot/test.json
 coord-opt --calls-log ../../runs/teach/coord/calls.jsonl optimize --data ../../runs/teach/coord/data.jsonl \
   --optimizer gepa --iterations 6 --minibatch 16 --out-dir ../../runs/teach/coord/gepa
@@ -2399,7 +2399,7 @@ The research moved to three NVIDIA DGX Sparks. A = `gb10-node-3` runs the DAgger
 access are in docs/ENVIRONMENT.md.
 
 In short: DGX OS / Ubuntu 24.04, aarch64, NVIDIA GB10 (compute capability 12.1), driver
-580.173.02 (CUDA 13.0), 121.7 GiB of unified memory, and devenv 2.2.2 as a user install. The
+580.173.02 (CUDA 13.0), 121.7 GiB of unified memory, and zero-Nix Mantle (`mantle shell`). The
 local `~/git/nixos-dgx-spark` repo (a NixOS module with driver 595.91.07, CUDA 13.2 and Nix torch
 2.12 / vLLM 1.0) is not what the Sparks run.
 
@@ -2412,8 +2412,8 @@ local `~/git/nixos-dgx-spark` repo (a NixOS module with driver 595.91.07, CUDA 1
 - The cu130 aarch64 wheel, parsed from `libtorch_cuda.so`'s fatbins, carries SASS for sm_80, 90,
   100, 103, 110 and 120 (plus 1 sm_121 kernel) and no PTX. GB10 runs the sm_120 cubins: same major
   version, higher minor. `torch.cuda.get_arch_list()` on A reports sm_80…sm_120.
-- Triton's `ptxas-blackwell` (CUDA 13.3) runs as-is on Ubuntu. On a NixOS host without nix-ld,
-  devenv would wrap Triton's bundled tools with the Nix loader instead (see devenv.nix).
+- Triton's `ptxas-blackwell` (CUDA 13.3) runs as-is on Ubuntu. The repository now uses zero-Nix
+  Mantle (`mantle.ncl` / `mantle.devshell.ncl`), avoiding Nix loader wrapping of Triton's tools.
 - The `cpu` / `rocm` / `cuda` extras are mutually exclusive (uv conflicts), and the lock covers
   linux x86_64 and aarch64.
 - `--extra rocm` on aarch64 falls back to the CPU wheel rather than an unpinned PyPI torch.
@@ -2574,7 +2574,7 @@ scripts/remote.sh job start stage-c-v5 -- bash -c 'cd python && \
 mkdir -p runs/cross_host
 rsync -a bonsai:git/rwkv-clm/runs/cache/features.sqlite runs/cross_host/bonsai-features.sqlite
 rsync -a -e "$E" runs/cross_host/ gb10-node-3:git/rwkv-clm/runs/cross_host/
-scripts/remote.sh run 'devenv shell -- bash -c "cd python && uv run --extra cuda --frozen python \
+scripts/remote.sh run 'mantle shell -c bash -c "cd python && uv run --extra cuda --frozen python \
   scripts/compare_feature_caches.py ../runs/cache/features.sqlite ../runs/cross_host/bonsai-features.sqlite"'
 # 4. Stage D smoke (about 25-35 min): pool + embed + warm + PPO + eval; its policy is what B needs
 scripts/remote.sh job start stage-d-smoke -- bash -c 'MEMGUARD_MIN_AVAIL_GB=12 STAGE_C=runs/stage_c/smoke_v5 \
@@ -2699,14 +2699,14 @@ when the frozen sources are present and **no final paired report exists**:
 ```sh
 E='ssh -o IdentitiesOnly=yes -i ~/.ssh/framework -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=192.0.2.12'
 $E user@gb10-node-3 'free -g; cd ~/git/rwkv-clm &&
-  NIX_CONFIG="min-free = 0" "$HOME/.local/bin/devenv" shell -- python/.venv/bin/python -c \
+  mantle shell -c python/.venv/bin/python -c \
   "import torch; free,total=torch.cuda.mem_get_info(); print(free//(1<<30),total//(1<<30))"'
 $E user@gb10-node-3 'set -euo pipefail; cd ~/git/rwkv-clm;
   test ! -e runs/coord/rsi_next/learner_continuation/branches.json;
-  export NIX_CONFIG="min-free = 0" TMPDIR="$HOME/.cache/rwkv-clm-tmp" \
+  export TMPDIR="$HOME/.cache/rwkv-clm-tmp" \
     MEMGUARD_MIN_AVAIL_GB=12 GPU_BUDGET_GB=35;
   source python/scripts/pipeline_lib.sh;
-  memguard "$HOME/.local/bin/devenv" shell -- python/.venv/bin/python \
+  memguard mantle shell -c python/.venv/bin/python \
     runs/coord/rsi_next/paired_topology.py'
 ```
 
@@ -2848,8 +2848,8 @@ Its executable source and private artifacts live in
 The historical one-shot command was:
 
 ```sh
-NIX_CONFIG='min-free = 0' TMPDIR="$HOME/.cache/rwkv-clm-tmp" \
-  devenv shell -- python/.venv/bin/python runs/coord/rsi_route_20261005/fit.py
+TMPDIR="$HOME/.cache/rwkv-clm-tmp" \
+  mantle shell -c python/.venv/bin/python runs/coord/rsi_route_20261005/fit.py
 ```
 
 Do **not** rerun it in that directory: it refuses existing
@@ -3531,7 +3531,7 @@ unchanged. An independent reviewer then authored once the exact
 mode `0600`) bound to this plan, five source SHAs, proof and canonical
 CHECK terminal/result. Its scope is `CPU_ONLY_NO_V7_VAL_NO_GPU`.
 The first attempt to exercise production authorize was only a
-*harness* failure: `devenv shell` consumed the heredoc given to
+*harness* failure: the legacy devshell wrapper consumed the heredoc given to
 `python -`, so the mode-`0600`
 [`preserved no-Python-output log`](../runs/coord/rsi_route_20261007/heldout_v7_r2_actual_authorize_cpu.log)
 (SHA-256 `dc36be500f5c7bafa59e1c8b6a012ec4caff95eaec13aec9f821a5fb580bfe5a`)
