@@ -1,0 +1,58 @@
+= Vault Note 230: Wave 2 Gen-2 (`B1d_routed -> B2_routed`) Shift-Left `DEV_HOLD` Fast-Fail (`val_pool_burned = false`), `72.4%` Standalone `B1d` Self-Wins, and `safe_torch.cuda` Sandbox Bug Catch
+:toc: macro
+:sectnums:
+
+== Summary
+
+* **Date:** 2027-01-02
+* **Pre-VAL Freeze Commit:** `1f6a2040` (pushed to `origin/main` strictly before generating fresh unseen `VAL_W4` and sealing `neon_VAL_W4_v1.jsonl`; Stage-0 adversarial audit closed all blockers prior to spending GPU budget).
+* **Explicit Target Provenance (`AGENTS.md §1`):**
+  ** **`regime = "teacher_bootstrap_distillation"`**, **`bootstrap_teacher = "gemini_neon"`** (`teacher_calls = 160` on `DEV_W2`; `0` on `B1d_routed` standalone `DEV_W2_TRAIN` self-wins & ORPO negatives; `0` at `DEV_W2_HOLD` eval), **`is_rsi_claim_eligible = false`** (hybrid Gen-2 warm-start wave combining `B1d_routed` `teacher_calls = 0` self-wins with `DEV_W2` Neon demonstrations on missed tasks).
+  ** **Campaign & Production Isolation:** `0.0` existing-campaign `α` spent; production Harbor/Rust bundle `5c2461cf…` 100% untouched; **fresh unseen `VAL_W4` (`pool_sha256 = 79670c38ed9ba3dd…`, `48` tasks) 100% UNBURNED (`val_pool_burned = false`)**; **`LOCKBOX_ARENA` 100% untouched**.
+* **Live 3-Spark Flight Outcome (`rsi-neon-wave2-routed.service`, `2h 04m 45s`, intentional `DEV_HOLD` exit `1`, `fleet_custody = restored`, `decision = FAST_FAIL_NO_LEARNING`, `val_pool_burned = false`):**
+  ** **Shift-Left `DEV_HOLD` Fast-Fail Worked Exactly As Engineered:** Instead of burning fresh unseen `VAL_W4` (`48` tasks + `Ret24` + `v58_anchors_16` + placebo arm), the `DEV_W2_HOLD` preflight gate (`16` tasks = `4 × 4`, `receipt_sha256 = c2d3849b1ca2330c…`) evaluated `B1d_routed` vs `B2_routed` in `287.4s`, detected `+0W:0L` (`12/16` vs `12/16`, `0.0%` trunc), halted cleanly with `NET_GAIN_BELOW_MIN`, preserved **`VAL_W4` 100% unburned**, and automatically restored `vllm_dsv41` across all 3 Sparks (`wave_custody_summary.json`: `fleet_custody = "restored"`).
+  ** **Major Gen-1 Generalization Signal (`B1d_routed` Standalone Self-Wins):** On brand-new unseen `DEV_W2_TRAIN` (`144` tasks), promoted **`B1d_routed`** solved **`92 / 144` tasks standalone with `teacher_calls = 0`** (**`72.44%` of the `127` verified training rows!**): **`36/36 (100.0%)` Noble `.nssa`**, **`29/36 (80.6%)` Systems & Meta-Policy**, **`27/36 (75.0%)` Multi-File Python Bug-Fix**, and `0/36` Blackwell Triton (`32` failed rollouts attached as ORPO negatives).
+  ** **All 3 Non-Triton Domains Saturated `12/12 (100%)` on `DEV_W2_HOLD`:** Both `B1d_routed` and warm-started `B2_routed` scored **`4/4` Noble `.nssa`, `4/4` Python Bug-Fix, `4/4` Systems & Meta-Policy (`12/12 = 100%`, `0` losses, `0.0%` trunc)** on `DEV_W2_HOLD`, leaving **only the `4` Blackwell Triton tasks (`0/4` vs `0/4`)** with headroom.
+  ** **Critical Instrument Catch (`safe_torch` Missing `cuda`):** Inspecting `corpus_w2/dev_corpus_receipt_w2.json` immediately exposed why `B2_triton` failed to lift `0/4` on `DEV_W2_HOLD`: **`17 / 36 (47.2%)` of Gemini Neon's `DEV_W2` Triton demonstrations were rejected by `E_KERNEL_RUNTIME_ERROR: AttributeError: cuda`!** The frozen `safe_torch` proxy in `tools/nemotron-rsi/parity_arena_gen.py:2348-2359` omits `"cuda"`, causing any valid Triton kernel that calls `torch.cuda.synchronize()`, `torch.cuda.current_device()`, `torch.cuda.device(...)`, or `torch.cuda.is_available()` to crash inside the sandbox — starving `B2_triton` down to only `19` surviving examples (`2.087` epochs on a truncated corpus).
+
+== `DEV_W2_TRAIN` Self-Win Harvest & `DEV_W2_HOLD` Gate Scoreboard (`VAL_W4` = 0% Burned)
+
+[cols="2,1,1,1,1",options="header"]
+|===
+| Domain | `B1d_routed` Standalone `DEV_W2_TRAIN` Self-Wins (`teacher_calls = 0`) | Verified `DEV_W2_TRAIN` Positives (`n_pos` / `orpo_attached`) | `DEV_W2_HOLD` `B1d_routed` (`4` tasks/domain) | `DEV_W2_HOLD` `B2_routed` (`4` tasks/domain)
+| **Latest-Noble `.nssa` Kernels** | **`36/36` (`100.0%`)** | `36` pos / `0` ORPO | **`4/4` (`100.0%`)** | **`4/4` (`100.0%`, `0L`)**
+| **Systems & Meta-Policy** | **`29/36` (`80.6%`)** | `72` combined (`pyfix_sys`) / `13` ORPO | **`4/4` (`100.0%`)** | **`4/4` (`100.0%`, `0L`)**
+| **Multi-File Python Bug-Fix** | **`27/36` (`75.0%`)** | _(included in `pyfix_sys` `72`)_ | **`4/4` (`100.0%`)** | **`4/4` (`100.0%`, `0L`)**
+| **Blackwell Triton Kernels** | `0/36` (`0.0%`) | **`19` pos** (`17` killed by `AttributeError: cuda`) / `19` ORPO | `0/4` (`0.0%`) | `0/4` (`0.0%`)
+| **Total** | **`92/144` (`72.44%` of `127` verified)** | **`127` verified** (`17` `AttributeError: cuda`, `16` `DEV_W2_HOLD` excluded) | **`12/16` (`75.0%`, `0.0%` trunc)** | **`12/16` (`75.0%`, `+0W:0L`, `0.0%` trunc)**
+|===
+
+== Gen-2 Warm-Start Training & Artifact Provenance (`93`-Module `r=32`, `kl_anchor = init_adapter`)
+
+[cols="2,1,1,1,1,1,1",options="header"]
+|===
+| Adapter (`init_from = B1d_<slot>`) | Steps (`realized_epochs`) | Final Loss | Mean KL | Delta Frob | Probe `Δmargin` / Selected | `weights_sha256` (prefix)
+| `B2_nssa` (`orpo=0.10`, `0` ORPO pairs) | `10` (`0.476` ep) | `0.0192` | **`4.0343`** | `3.73` | `+0.0408` / `raw_trained` | `2b80497766e2…`
+| `placebo_B2_nssa` (deranged SFT) | `10` (`0.476` ep) | `0.3705` | `0.1987` | `3.86` | — | `49740e1ef225…`
+| `B2_triton` (`orpo=0.10`, `42` ORPO pairs) | `24` (`2.087` ep on `19` pos) | `0.0750` | `0.0627` | `4.42` | `+0.1305` / `svd_denoise_0.92` | `d0ec33266e06…`
+| `placebo_B2_triton` (deranged SFT) | `24` (`2.087` ep) | `1.1786` | `0.2440` | `4.53` | — | `4068f85ed300…`
+| `B2_pyfix_sys` (`orpo=0.10`, `7` ORPO pairs) | `18` (`0.434` ep on `72` pos) | `0.1281` | `0.9016` | `2.31` | `+0.0106` / `scale_0.75` | `f12b24c04a5b…`
+| `placebo_B2_pyfix_sys` (deranged SFT) | `18` (`0.434` ep) | `0.7897` | `0.2520` | `3.52` | — | `87d42a672ebe…`
+|===
+
+* **Compute Caps & Receipt Hashes:**
+  ** **Node 6 Spark 2 Training:** `total_elapsed_secs = 4,601.21s <= 6,000s` (`load = 441.26s`, `train = 3,280.47s`, `104` total steps, `trainer_manifest_sha256 = 33cb035ac433d5df…`, `router_sha256 = fb9a61f2ac133b46…`, `router_dev_cv_accuracy = 1.0`).
+  ** **Dual-Spark 10-Adapter Hot-Swap (`07-hotswap.json`):** `10/10` adapters SHA-256 verified across Spark 1 (`106.59s` sync+swap, `2.41s` load) & Spark 3 (`106.12s` sync+swap, `2.84s` load), `prefix_cache_reset = "ok"`.
+  ** **`DEV_W2_HOLD` Gate (`dev_hold_gate_receipt.json`, `c2d3849b1ca2330c…`):** `B1d` (`55.62s` CPU/vLLM + `79.56s` CUDA = `135.18s`) + `B2` (`62.49s` CPU/vLLM + `89.71s` CUDA = `152.20s`) = `287.4s`; `VAL` worker-seconds = **`0.0s`** (`val_pool_burned = false`).
+  ** **G0 Smoke Disclosure (`g0_smoke_receipt.json`):** Passed `8/8` (`100%`) positive controls, `0.0%` trunc (`0/4`), `r32_full_lora_probe_ok = true`, `rust_noble_gate_smoke_ok = true` (`1,633ms`), `wall_s = 119.633s` (`+29.6s` above `<= 90s` §6(2) guideline because the single cold Triton smoke prompt emitted `1,743` tokens).
+
+== Root-Cause Findings & Surgical Wave 2b Unlock Plan
+
+1. **Fix `safe_torch.cuda` Sandbox Proxy (`tools/nemotron-rsi/parity_arena_gen.py:2348-2359`):** Expose a strictly read-only/synchronization `safe_cuda` proxy (`is_available`, `current_device`, `device_count`, `device`, `synchronize`, `current_stream`, `get_device_capability`, `get_device_properties`) on `safe_torch` (zero filesystem/network/escape surface) with regression tests. This immediately recovers the **`17/36 (47.2%)`** valid Neon `DEV_W2` Triton demonstrations rejected with `AttributeError: cuda`, nearly **doubling** verified Blackwell Triton training diversity (`19 -> ~36` kernels) without spending any extra Neon API calls.
+2. **Eliminate Triton `math.sqrt` Inside `@triton.jit` & Prevent `.nssa` KL Drift:** On `DEV_W2_HOLD`, `B2_triton` failed `3` Triton tasks with Triton `CompilationError` and `1` with `RuntimeError: Unsupported function referenced: <built-in function sqrt>` (calling Python `math.sqrt` instead of `tl.sqrt` inside `@triton.jit`). Meanwhile, `B2_nssa` drifted to `mean_kl = 4.0343` during `10` warm-start steps on an already-`100%`-solved `.nssa` slot (`0` ORPO negatives). In **Wave 2b**, freeze or lightly anchor `.nssa` (`kl_beta >= 0.08` or low step budget) and concentrate Spark 2 training budget on **`B2b_triton` (`~28` steps over the recovered `~36` Triton positives)** + **`B2b_pyfix_sys` (`18` steps)**, keeping net Python LOC `<= 0` under `python_ratchet.json`.
+3. **Reuse Sealed Unburned Assets in Wave 2b:** Reuse Wave 2's already-sealed `neon_DEV_W2_v1.jsonl` (`1623b1ce…`), `b0_dev_rollouts.jsonl` / `parent_self_wins.jsonl`, and **100% unburned `VAL_W4` (`79670c38…`) + `neon_VAL_W4_v1.jsonl` (`2c61557f…`)** to target **`>= 85%` Gemini Neon parity** before opening `LOCKBOX_ARENA`.
+
+== Campaign Governance Footer (`AGENTS.md §2.8`) & Upstream Friction
+
+* **Campaign Ledger (`§2.8`):** `WEIGHT_RSI_CONFIRMED` (`v58`) + `PROMOTE` (`v59`) + `12/12` Stage-A streak + `M_3` undefeated `37/37` + `ep60` `K_0 -> K_1` + `ep62` (`v6`, `8,118` Mantle CA roots) + Vault Note 225 (`HOLD` erratum) + Wave 1/1b/1c (`HOLD`) + Wave 1d (`wave_1d_routed`, `d962398f`, CLEAN `PROMOTE`, `29/48 = 60.42%`, `72.5%` of Neon) + **Wave 2 (`wave_2_routed`, `1f6a2040`, `regime = "teacher_bootstrap_distillation"`, `teacher_calls = 160` on `DEV_W2` / `0` on `92` standalone `B1d` self-wins [`72.44%`], `is_rsi_claim_eligible = false`, intentional `DEV_HOLD` `FAST_FAIL_NO_LEARNING`: `DEV_W2_HOLD` `12/16` vs `12/16` [`12/12` non-Triton saturated, `0/4` Triton], `val_pool_burned = false`, `VAL_W4` & `LOCKBOX_ARENA` 100% untouched, `vllm_dsv41` restored across all 3 Sparks; root cause isolated: `safe_torch` missing `cuda` rejected `17/36` Neon Triton `DEV_W2` kernels)** | **Remaining `α`:** `0.0` existing-campaign `α` spent | **`no_advance_streak`:** `0` (`DEV_HOLD` fast-fail, `VAL_W4` unburned; production bundle `5c2461cf…` untouched).
+* `Upstream Friction: coordinator host OnixOS: kiln-fleet iroh-secret.key is 0600 kiln-fleet:kiln-fleet with empty kiln-fleet group -> awaiting host-admin permission/declarative fix; OnixResearch/mantle: (1) mantle direnv export / shell still only discover mantle-project.ncl/crunch.ncl; (2) mantle rust-cache activate defaults MANTLE_RUST_CACHE_POLICY to missing default rust-cache wrapper-policy.json (instead of host mantle-rust-cache-policy.json); (3) lib/repo_manifest.ncl closed record contracts -> blocked on Kiln write access; mneme: mneme lab ingest CLI flag still named --flake-lock -> logged; OnixResearch/noble-lang: 5 logged gaps -> blocked; OnixResearch/lattice: lattice sim --fail-at false-positive deadlock -> blocked`
