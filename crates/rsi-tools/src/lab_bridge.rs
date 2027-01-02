@@ -41,6 +41,10 @@ pub const MAX_G0_SMOKE_WALL_S: f64 = 90.0;
 pub const MAX_NON_PLACEBO_MEAN_KL: f64 = 0.50;
 /// Maximum permitted candidate truncation rate before flagging hygiene bound.
 pub const MAX_TRUNC_RATE: f64 = 0.05;
+/// Maximum permitted trainer total elapsed runtime in seconds before flagging hygiene bound.
+pub const MAX_TRAINER_ELAPSED_S: f64 = 6_000.0;
+/// Maximum permitted cumulative DEV wall-clock runtime (`g0_smoke + trainer`) in seconds.
+pub const MAX_DEV_CAP_S: f64 = 7_200.0;
 /// Threshold for Triton `E_KERNEL_RUNTIME_ERROR` corpus rejects (`>= 5` flags hygiene bound).
 pub const MIN_TRITON_REJECTS_FOR_BOUND: u64 = 5;
 
@@ -59,9 +63,9 @@ pub enum LabBridgeCmd {
     /// Export DEV/SFT/split pools into canonical `data-lab` lineage & Noble SFT hygiene files
     /// with fail-closed per-`(domain, archetype)` survival & wipeout verification.
     ExportDataLab {
-        /// DEV pool JSONL manifest (e.g. `DEV_W2.jsonl` or `dev_train.jsonl`).
-        #[arg(long)]
-        dev_pool: PathBuf,
+        /// One or more DEV pool JSONL manifests (repeatable, e.g. `--dev-pool DEV_W1.jsonl --dev-pool DEV_W2.jsonl`).
+        #[arg(long = "dev-pool", required = true)]
+        dev_pools: Vec<PathBuf>,
         /// Directory containing `sft_*.jsonl` files (non-placebo files are scanned).
         #[arg(long)]
         sft_dir: PathBuf,
@@ -101,7 +105,7 @@ pub enum LabBridgeCmd {
         /// Target repository recorded in `inputs.json` / `results.json`.
         #[arg(long, default_value = "OnixResearch/rsi-lab")]
         target_repo: String,
-        /// Target git revision recorded in `inputs.json` / `results.json`.
+        /// Target git revision recorded in `inputs.json` / `results.json` (`auto` / `HEAD` / empty resolves per-wave frozen `git_rev`).
         #[arg(long, default_value = "HEAD")]
         target_rev: String,
     },
@@ -121,7 +125,7 @@ pub enum LabBridgeCmd {
 pub fn execute_lab_bridge_cmd(cmd: LabBridgeCmd) -> Result<String> {
     match cmd {
         LabBridgeCmd::ExportDataLab {
-            dev_pool,
+            dev_pools,
             sft_dir,
             dev_hold,
             val_pool,
@@ -131,7 +135,7 @@ pub fn execute_lab_bridge_cmd(cmd: LabBridgeCmd) -> Result<String> {
             fail_on_wipeout,
         } => {
             let summary = execute_export_data_lab(ExportDataLabConfig {
-                dev_pool,
+                dev_pools,
                 sft_dir,
                 dev_hold,
                 val_pool,
@@ -165,12 +169,16 @@ pub fn execute_lab_bridge_cmd(cmd: LabBridgeCmd) -> Result<String> {
 // Core Typed Enums & Data Structures
 // ---------------------------------------------------------------------------
 
-/// Quantitative non-blocking hygiene bound codes evaluated across wave receipts.
+/// Quantitative hygiene bound codes evaluated across wave receipts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum BoundsViolationCode {
     G0SmokeOver90s,
+    G0SmokeFailed,
     MeanKlOver0p5,
     TruncOver5Pct,
+    DevHoldB0TruncOver5Pct,
+    TrainerOver6000s,
+    DevCapOver7200s,
     CustodyNotRestored,
     TritonRejectsHigh,
 }
@@ -181,8 +189,12 @@ impl BoundsViolationCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::G0SmokeOver90s => "E_BOUND_G0_SMOKE_OVER_90S",
+            Self::G0SmokeFailed => "E_BOUND_G0_SMOKE_FAILED",
             Self::MeanKlOver0p5 => "E_BOUND_MEAN_KL_OVER_0P5",
             Self::TruncOver5Pct => "E_BOUND_TRUNC_OVER_5PCT",
+            Self::DevHoldB0TruncOver5Pct => "E_BOUND_DEV_HOLD_B0_TRUNC_OVER_5PCT",
+            Self::TrainerOver6000s => "E_BOUND_TRAINER_OVER_6000S",
+            Self::DevCapOver7200s => "E_BOUND_DEV_CAP_OVER_7200S",
             Self::CustodyNotRestored => "E_BOUND_CUSTODY_NOT_RESTORED",
             Self::TritonRejectsHigh => "E_BOUND_TRITON_REJECTS_HIGH",
         }
@@ -243,7 +255,7 @@ impl RsiRecordVerdict {
 /// Configuration for [`execute_export_data_lab`].
 #[derive(Debug, Clone)]
 pub struct ExportDataLabConfig {
-    pub dev_pool: PathBuf,
+    pub dev_pools: Vec<PathBuf>,
     pub sft_dir: PathBuf,
     pub dev_hold: Option<PathBuf>,
     pub val_pool: Option<PathBuf>,
@@ -292,8 +304,6 @@ impl PoolTaskMeta {
 #[derive(Debug, Clone, Deserialize)]
 struct SftRowInput {
     task_id: String,
-    #[serde(default)]
-    domain: String,
     #[serde(default)]
     source: String,
     #[serde(default)]
@@ -401,6 +411,8 @@ struct G0SmokeReceipt {
     model: Option<String>,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    git_rev: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -537,6 +549,8 @@ struct WaveCustodySummary {
     promoted: Option<bool>,
     #[serde(default)]
     held: Option<bool>,
+    #[serde(default)]
+    git_rev: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -639,6 +653,8 @@ struct WaveLineageReceipt {
     adapter_sha256: Option<String>,
     #[serde(default)]
     decision: Option<String>,
+    #[serde(default)]
+    git_rev: Option<String>,
 }
 
 /// Collection of strictly aggregate-only wave receipts loaded from one `wave_*` directory.
@@ -716,6 +732,7 @@ impl WaveAggregateReceipts {
 pub struct PackWaveRunSummary {
     pub schema: String,
     pub wave_name: String,
+    pub target_rev: String,
     pub outcome: String,
     pub rsi_verdict: String,
     pub decision: String,
@@ -755,6 +772,8 @@ pub struct AlbiWaveSummary {
     pub neon_solve_rate: Option<f64>,
     pub vs_parent_net_gain: Option<i64>,
     pub mcnemar_p_onesided: Option<f64>,
+    pub vs_placebo_net_gain: Option<i64>,
+    pub vs_placebo_mcnemar_p_onesided: Option<f64>,
     pub dev_hold_decision: Option<String>,
     pub dev_hold_net_gain: Option<i64>,
     pub g0_smoke_wall_s: Option<f64>,
@@ -895,22 +914,106 @@ pub fn compute_archetype_coverage(
     })
 }
 
+#[must_use]
+fn non_empty_known_rev(opt: Option<&str>) -> Option<&str> {
+    opt.map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown"))
+}
+
+#[must_use]
+fn historical_wave_freeze_rev(wave_dir_name: &str) -> Option<&'static str> {
+    match wave_dir_name {
+        "wave_1c_routed" => Some("f4cdb46a"),
+        "wave_1d_routed" => Some("d962398f"),
+        "wave_2_routed" => Some("1f6a2040"),
+        "wave_2b_routed" => Some("234ea934"),
+        _ => None,
+    }
+}
+
+/// Resolve the per-wave frozen git revision when `requested_rev` is `"auto"`, `"HEAD"`, or empty.
+#[must_use]
+fn resolve_wave_target_rev(receipts: &WaveAggregateReceipts, requested_rev: &str) -> String {
+    let trimmed = requested_rev.trim();
+    let needs_auto = trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("auto")
+        || trimmed.eq_ignore_ascii_case("HEAD");
+    if !needs_auto {
+        return trimmed.to_owned();
+    }
+    if let Some(rev) =
+        non_empty_known_rev(receipts.custody.as_ref().and_then(|c| c.git_rev.as_deref()))
+    {
+        return rev.to_owned();
+    }
+    if let Some(rev) =
+        non_empty_known_rev(receipts.g0_smoke.as_ref().and_then(|g| g.git_rev.as_deref()))
+    {
+        return rev.to_owned();
+    }
+    if let Some(rev) =
+        non_empty_known_rev(receipts.lineage.as_ref().and_then(|l| l.git_rev.as_deref()))
+    {
+        return rev.to_owned();
+    }
+    if let Some(rev) = historical_wave_freeze_rev(&receipts.wave_dir_name) {
+        return rev.to_owned();
+    }
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        "unknown".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 /// Pure quantitative hygiene bounds evaluator across aggregate wave receipts.
 fn evaluate_wave_bounds(receipts: &WaveAggregateReceipts) -> Vec<BoundsViolationDetail> {
     let mut violations = Vec::new();
 
-    if let Some(wall_s) = receipts.g0_smoke.as_ref().and_then(|g| g.wall_s)
-        && wall_s.is_finite()
-        && wall_s > MAX_G0_SMOKE_WALL_S
-    {
-        violations.push(BoundsViolationDetail {
-            code: BoundsViolationCode::G0SmokeOver90s.as_str().to_owned(),
-            observed: wall_s,
-            threshold: MAX_G0_SMOKE_WALL_S,
-            detail: format!(
-                "g0_smoke.wall_s={wall_s:.3}s exceeds {MAX_G0_SMOKE_WALL_S:.1}s ceiling"
-            ),
-        });
+    if let Some(g0) = receipts.g0_smoke.as_ref() {
+        if let Some(wall_s) = g0.wall_s
+            && wall_s.is_finite()
+            && wall_s > MAX_G0_SMOKE_WALL_S
+        {
+            violations.push(BoundsViolationDetail {
+                code: BoundsViolationCode::G0SmokeOver90s.as_str().to_owned(),
+                observed: wall_s,
+                threshold: MAX_G0_SMOKE_WALL_S,
+                detail: format!(
+                    "g0_smoke.wall_s={wall_s:.3}s exceeds {MAX_G0_SMOKE_WALL_S:.1}s ceiling"
+                ),
+            });
+        }
+
+        let passed_false = g0.passed == Some(false);
+        let trunc_over = g0
+            .truncation_rate
+            .filter(|v| v.is_finite() && *v > MAX_TRUNC_RATE);
+        match (passed_false, trunc_over) {
+            (true, Some(tr)) => violations.push(BoundsViolationDetail {
+                code: BoundsViolationCode::G0SmokeFailed.as_str().to_owned(),
+                observed: tr,
+                threshold: MAX_TRUNC_RATE,
+                detail: format!(
+                    "g0_smoke.passed=false and g0_smoke.truncation_rate={tr:.4} exceeds {MAX_TRUNC_RATE:.2}"
+                ),
+            }),
+            (true, None) => violations.push(BoundsViolationDetail {
+                code: BoundsViolationCode::G0SmokeFailed.as_str().to_owned(),
+                observed: 0.0,
+                threshold: 1.0,
+                detail: "g0_smoke.passed=false".to_owned(),
+            }),
+            (false, Some(tr)) => violations.push(BoundsViolationDetail {
+                code: BoundsViolationCode::G0SmokeFailed.as_str().to_owned(),
+                observed: tr,
+                threshold: MAX_TRUNC_RATE,
+                detail: format!(
+                    "g0_smoke.truncation_rate={tr:.4} exceeds {MAX_TRUNC_RATE:.2} (5% cap)"
+                ),
+            }),
+            (false, None) => {}
+        }
     }
 
     if let Some(trainer) = receipts.trainer.as_ref() {
@@ -944,6 +1047,44 @@ fn evaluate_wave_bounds(receipts: &WaveAggregateReceipts) -> Vec<BoundsViolation
                 ),
             });
         }
+
+        if let Some(elapsed) = trainer.total_elapsed_secs
+            && elapsed.is_finite()
+            && elapsed > MAX_TRAINER_ELAPSED_S
+        {
+            violations.push(BoundsViolationDetail {
+                code: BoundsViolationCode::TrainerOver6000s.as_str().to_owned(),
+                observed: elapsed,
+                threshold: MAX_TRAINER_ELAPSED_S,
+                detail: format!(
+                    "trainer.total_elapsed_secs={elapsed:.3}s exceeds {MAX_TRAINER_ELAPSED_S:.1}s ceiling"
+                ),
+            });
+        }
+    }
+
+    let g0_wall_s = receipts
+        .g0_smoke
+        .as_ref()
+        .and_then(|g| g.wall_s)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0);
+    let trainer_elapsed_s = receipts
+        .trainer
+        .as_ref()
+        .and_then(|t| t.total_elapsed_secs)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0);
+    let dev_cap_total_s = g0_wall_s + trainer_elapsed_s;
+    if dev_cap_total_s.is_finite() && dev_cap_total_s > MAX_DEV_CAP_S {
+        violations.push(BoundsViolationDetail {
+            code: BoundsViolationCode::DevCapOver7200s.as_str().to_owned(),
+            observed: dev_cap_total_s,
+            threshold: MAX_DEV_CAP_S,
+            detail: format!(
+                "g0_smoke.wall_s({g0_wall_s:.3}s) + trainer.total_elapsed_secs({trainer_elapsed_s:.3}s) = {dev_cap_total_s:.3}s exceeds {MAX_DEV_CAP_S:.1}s DEV cap"
+            ),
+        });
     }
 
     let scoreboard_trunc = receipts
@@ -971,6 +1112,24 @@ fn evaluate_wave_bounds(receipts: &WaveAggregateReceipts) -> Vec<BoundsViolation
             threshold: MAX_TRUNC_RATE,
             detail: format!(
                 "cand_trunc_rate={trunc:.4} exceeds {MAX_TRUNC_RATE:.2} (5% cap)"
+            ),
+        });
+    }
+
+    if let Some(b0_trunc) = receipts
+        .dev_hold_gate
+        .as_ref()
+        .and_then(|g| g.b0_trunc_rate)
+        .filter(|v| v.is_finite() && *v > MAX_TRUNC_RATE)
+    {
+        violations.push(BoundsViolationDetail {
+            code: BoundsViolationCode::DevHoldB0TruncOver5Pct
+                .as_str()
+                .to_owned(),
+            observed: b0_trunc,
+            threshold: MAX_TRUNC_RATE,
+            detail: format!(
+                "dev_hold.b0_trunc_rate={b0_trunc:.4} exceeds {MAX_TRUNC_RATE:.2} (5% cap)"
             ),
         });
     }
@@ -1007,46 +1166,81 @@ fn evaluate_wave_bounds(receipts: &WaveAggregateReceipts) -> Vec<BoundsViolation
 }
 
 #[must_use]
-fn contains_anchor_regression_marker(s: &str) -> bool {
+fn contains_falsification_marker(s: &str) -> bool {
     let upper = s.to_ascii_uppercase();
-    upper.contains("E_ANCHOR_REGRESSION") || upper.contains("ANCHOR_REGRESSION")
+    upper.contains("E_ANCHOR_REGRESSION")
+        || upper.contains("ANCHOR_REGRESSION")
+        || upper.contains("E_RETENTION_REGRESSION")
+        || upper.contains("RETENTION_REGRESSION")
+        || upper.contains("E_TRUNCATION_CAP_EXCEEDED")
+        || upper.contains("TRUNCATION_CAP_EXCEEDED")
+        || upper.contains("E_VOID_RULE_SOLVABLE")
+        || upper.contains("VOID_RULE_SOLVABLE")
 }
 
 #[must_use]
-fn has_anchor_regression(receipts: &WaveAggregateReceipts) -> bool {
+fn has_falsification_gate_failure(receipts: &WaveAggregateReceipts) -> bool {
     if let Some(sb) = receipts.scoreboard.as_ref() {
         if sb
             .failed_gates
             .iter()
-            .any(|g| contains_anchor_regression_marker(g))
+            .any(|g| contains_falsification_marker(g))
         {
             return true;
         }
         if sb
             .decision
             .as_deref()
-            .is_some_and(contains_anchor_regression_marker)
+            .is_some_and(contains_falsification_marker)
             || sb
                 .verdict
                 .as_deref()
-                .is_some_and(contains_anchor_regression_marker)
+                .is_some_and(contains_falsification_marker)
+        {
+            return true;
+        }
+        if let Some(ret) = sb.retention.as_ref()
+            && (ret
+                .held_out_retention_24
+                .as_ref()
+                .is_some_and(|b| b.ok == Some(false))
+                || ret
+                    .v58_anchors_16
+                    .as_ref()
+                    .is_some_and(|b| b.ok == Some(false)))
         {
             return true;
         }
     }
     if let Some(dh) = receipts.dev_hold_gate.as_ref()
-        && dh
+        && (dh
             .failure_reasons
             .iter()
-            .any(|r| contains_anchor_regression_marker(r))
+            .any(|r| contains_falsification_marker(r))
+            || dh
+                .decision
+                .as_deref()
+                .is_some_and(contains_falsification_marker))
     {
         return true;
     }
     if let Some(pf) = receipts.dev_hold_preflight.as_ref()
-        && pf
+        && (pf
             .failure_reasons
             .iter()
-            .any(|r| contains_anchor_regression_marker(r))
+            .any(|r| contains_falsification_marker(r))
+            || pf
+                .decision
+                .as_deref()
+                .is_some_and(contains_falsification_marker))
+    {
+        return true;
+    }
+    if let Some(lin) = receipts.lineage.as_ref()
+        && lin
+            .decision
+            .as_deref()
+            .is_some_and(contains_falsification_marker)
     {
         return true;
     }
@@ -1069,7 +1263,10 @@ fn classify_wave_outcome(
     let custody_failed = violations
         .iter()
         .any(|v| v.code == BoundsViolationCode::CustodyNotRestored.as_str());
-    let anchor_regressed = has_anchor_regression(receipts);
+    let g0_smoke_failed = violations
+        .iter()
+        .any(|v| v.code == BoundsViolationCode::G0SmokeFailed.as_str());
+    let falsification_gate_tripped = has_falsification_gate_failure(receipts);
 
     let decision = receipts
         .scoreboard
@@ -1101,7 +1298,7 @@ fn classify_wave_outcome(
             }
         });
 
-    let outcome = if anchor_regressed || custody_failed {
+    let outcome = if falsification_gate_tripped || custody_failed || g0_smoke_failed {
         LabRunOutcome::Falsified
     } else if scoreboard_promoted {
         LabRunOutcome::Verified
@@ -1157,8 +1354,20 @@ fn build_rsi_record_metrics(
             if let Some(ng) = vp.net_gain {
                 metrics.insert("vs_parent_net_gain".to_owned(), ng as f64);
             }
-            if let Some(p) = vp.mcnemar_p_onesided {
+            if let Some(p) = vp.mcnemar_p_onesided
+                && p.is_finite()
+            {
                 metrics.insert("vs_parent_mcnemar_p_onesided".to_owned(), p);
+            }
+        }
+        if let Some(vpl) = sb.vs_placebo.as_ref() {
+            if let Some(ng) = vpl.net_gain {
+                metrics.insert("vs_placebo_net_gain".to_owned(), ng as f64);
+            }
+            if let Some(p) = vpl.mcnemar_p_onesided
+                && p.is_finite()
+            {
+                metrics.insert("vs_placebo_mcnemar_p_onesided".to_owned(), p);
             }
         }
     }
@@ -1271,6 +1480,7 @@ fn build_albi_facts(
 #[must_use]
 fn render_wave_summary_markdown(
     receipts: &WaveAggregateReceipts,
+    target_rev: &str,
     outcome: LabRunOutcome,
     rsi_verdict: RsiRecordVerdict,
     decision: &str,
@@ -1281,6 +1491,7 @@ fn render_wave_summary_markdown(
     let _ = writeln!(md, "# Wave Run Summary: `{}`", receipts.wave_dir_name);
     let _ = writeln!(md);
     let _ = writeln!(md, "- **Schema**: `{MNEME_LAB_RUN_SCHEMA}`");
+    let _ = writeln!(md, "- **Target Rev**: `{target_rev}`");
     let _ = writeln!(md, "- **Outcome**: `{}`", outcome.as_str());
     let _ = writeln!(md, "- **Decision**: `{decision}`");
     let _ = writeln!(md, "- **RSI Record Verdict**: `{}`", rsi_verdict.as_str());
@@ -1485,10 +1696,30 @@ pub fn execute_export_data_lab(cfg: ExportDataLabConfig) -> Result<DataLabExport
             cfg.min_archetype_survival_pct
         );
     }
+    if cfg.dev_pools.is_empty() {
+        bail!("at least one --dev-pool manifest must be supplied");
+    }
 
-    let dev_tasks = read_pool_metadata_jsonl(&cfg.dev_pool)?;
+    let mut dev_tasks: Vec<PoolTaskMeta> = Vec::new();
+    let mut seen_dev_ids: BTreeSet<String> = BTreeSet::new();
+    for dev_pool_path in &cfg.dev_pools {
+        let pool_tasks = read_pool_metadata_jsonl(dev_pool_path)?;
+        for task in pool_tasks {
+            if seen_dev_ids.insert(task.task_id.clone()) {
+                if dev_tasks.len() >= MAX_JSONL_RECORDS {
+                    bail!(
+                        "merged --dev-pool manifests exceeded MAX_JSONL_RECORDS ({MAX_JSONL_RECORDS})"
+                    );
+                }
+                dev_tasks.push(task);
+            }
+        }
+    }
     if dev_tasks.is_empty() {
-        bail!("--dev-pool contained zero tasks: {}", cfg.dev_pool.display());
+        bail!(
+            "--dev-pool manifests contained zero tasks across {} file(s)",
+            cfg.dev_pools.len()
+        );
     }
     let dev_by_id: BTreeMap<String, &PoolTaskMeta> = dev_tasks
         .iter()
@@ -1497,12 +1728,14 @@ pub fn execute_export_data_lab(cfg: ExportDataLabConfig) -> Result<DataLabExport
 
     let sft_files = discover_non_placebo_sft_files(&cfg.sft_dir)?;
 
+    const MAX_UNMATCHED_SAMPLES: usize = 8;
     let mut sft_files_scanned = Vec::with_capacity(sft_files.len());
     let mut gen_train_rows: Vec<DataLabLineageRow> = Vec::new();
     let mut nssa_rows: Vec<NobleSftLintRow> = Vec::new();
     let mut has_nssa_file = false;
     let mut survived_dev_task_ids: BTreeSet<String> = BTreeSet::new();
     let mut unmatched_sft_rows: usize = 0;
+    let mut unmatched_samples: Vec<String> = Vec::new();
 
     for sft_path in &sft_files {
         let filename = sft_path
@@ -1554,6 +1787,12 @@ pub fn execute_export_data_lab(cfg: ExportDataLabConfig) -> Result<DataLabExport
 
             let (family, scope, normalized_parent) = if let Some(meta) = dev_by_id.get(&row.task_id)
             {
+                if meta.normalized_prompt_sha256.trim().is_empty() {
+                    bail!(
+                        "E_EMPTY_NORMALIZED_PARENT: matched DEV task '{}' has empty normalized_prompt_sha256",
+                        row.task_id
+                    );
+                }
                 survived_dev_task_ids.insert(row.task_id.clone());
                 (
                     meta.canonical_family().to_owned(),
@@ -1562,11 +1801,10 @@ pub fn execute_export_data_lab(cfg: ExportDataLabConfig) -> Result<DataLabExport
                 )
             } else {
                 unmatched_sft_rows = unmatched_sft_rows.saturating_add(1);
-                let dom = {
-                    let d = row.domain.trim();
-                    if d.is_empty() { "unknown" } else { d }
-                };
-                (dom.to_owned(), dom.to_owned(), String::new())
+                if unmatched_samples.len() < MAX_UNMATCHED_SAMPLES {
+                    unmatched_samples.push(row.task_id.clone());
+                }
+                continue;
             };
 
             let (teacher_calls, bootstrap_teacher_calls) = if row.teacher_calls == 0 {
@@ -1597,6 +1835,14 @@ pub fn execute_export_data_lab(cfg: ExportDataLabConfig) -> Result<DataLabExport
                 });
             }
         }
+    }
+
+    if unmatched_sft_rows > 0 {
+        bail!(
+            "E_UNMATCHED_SFT_ROWS: {unmatched_sft_rows} SFT row(s) had task_id absent from all {} supplied --dev-pool manifest(s) (samples: [{}]); pass every contributing --dev-pool manifest",
+            cfg.dev_pools.len(),
+            unmatched_samples.join(", ")
+        );
     }
 
     fs::create_dir_all(&cfg.out_dir)
@@ -1865,9 +2111,6 @@ pub fn execute_pack_wave_run(
     if target_repo.trim().is_empty() {
         bail!("--target-repo must be non-empty");
     }
-    if target_rev.trim().is_empty() {
-        bail!("--target-rev must be non-empty");
-    }
 
     let receipts = load_wave_aggregate_receipts(wave_dir)?;
     if receipts.receipts_loaded.is_empty() {
@@ -1877,6 +2120,7 @@ pub fn execute_pack_wave_run(
         );
     }
 
+    let resolved_target_rev = resolve_wave_target_rev(&receipts, target_rev);
     let violation_details = evaluate_wave_bounds(&receipts);
     let bounds_violations: Vec<String> = violation_details
         .iter()
@@ -1893,7 +2137,7 @@ pub fn execute_pack_wave_run(
         "wave_name": receipts.wave_dir_name,
         "wave": receipts.wave_number(),
         "target_repo": target_repo,
-        "target_rev": target_rev,
+        "target_rev": resolved_target_rev,
         "receipts_loaded": receipts.receipts_loaded,
         "regime": receipts.dev_corpus.as_ref().and_then(|d| d.regime.clone()),
         "is_rsi_claim_eligible": receipts.is_rsi_claim_eligible(),
@@ -1937,7 +2181,7 @@ pub fn execute_pack_wave_run(
         "wave_name": receipts.wave_dir_name,
         "wave": receipts.wave_number(),
         "target_repo": target_repo,
-        "target_rev": target_rev,
+        "target_rev": resolved_target_rev,
         "outcome": outcome.as_str(),
         "rsi_verdict": rsi_verdict.as_str(),
         "decision": decision,
@@ -1973,6 +2217,7 @@ pub fn execute_pack_wave_run(
             "fleet_custody": c.fleet_custody,
             "promoted": c.promoted,
             "held": c.held,
+            "git_rev": c.git_rev,
         })),
         "lineage": receipts.lineage,
         "bounds_violations": bounds_violations,
@@ -1982,6 +2227,7 @@ pub fn execute_pack_wave_run(
 
     let summary_md = render_wave_summary_markdown(
         &receipts,
+        &resolved_target_rev,
         outcome,
         rsi_verdict,
         &decision,
@@ -1990,7 +2236,7 @@ pub fn execute_pack_wave_run(
     );
 
     let rsi_summary_text = format!(
-        "wave={} outcome={} decision={} promoted={} bounds_violations={}",
+        "rev={resolved_target_rev} wave={} outcome={} decision={} promoted={} bounds_violations={}",
         receipts.wave_dir_name,
         outcome.as_str(),
         decision,
@@ -2003,7 +2249,7 @@ pub fn execute_pack_wave_run(
         kind: "parity_arena_wave".to_owned(),
         verdict: rsi_verdict.as_str().to_owned(),
         target_repo: target_repo.to_owned(),
-        target_rev: target_rev.to_owned(),
+        target_rev: resolved_target_rev.clone(),
         summary: rsi_summary_text,
         metrics: build_rsi_record_metrics(&receipts, &violation_details),
         non_claims,
@@ -2031,6 +2277,7 @@ pub fn execute_pack_wave_run(
     Ok(PackWaveRunSummary {
         schema: MNEME_LAB_RUN_SCHEMA.to_owned(),
         wave_name: receipts.wave_dir_name,
+        target_rev: resolved_target_rev,
         outcome: outcome.as_str().to_owned(),
         rsi_verdict: rsi_verdict.as_str().to_owned(),
         decision,
@@ -2145,6 +2392,16 @@ pub fn execute_emit_albi_summary(evidence_root: &Path, out: &Path) -> Result<Alb
             .as_ref()
             .and_then(|s| s.vs_parent.as_ref())
             .and_then(|vp| vp.mcnemar_p_onesided);
+        let vs_placebo_net_gain = receipts
+            .scoreboard
+            .as_ref()
+            .and_then(|s| s.vs_placebo.as_ref())
+            .and_then(|vp| vp.net_gain);
+        let vs_placebo_mcnemar_p_onesided = receipts
+            .scoreboard
+            .as_ref()
+            .and_then(|s| s.vs_placebo.as_ref())
+            .and_then(|vp| vp.mcnemar_p_onesided);
         let pool_id = receipts.effective_pool_id();
 
         if let Some(pr) = parity_ratio
@@ -2181,6 +2438,8 @@ pub fn execute_emit_albi_summary(evidence_root: &Path, out: &Path) -> Result<Alb
             neon_solve_rate,
             vs_parent_net_gain,
             mcnemar_p_onesided,
+            vs_placebo_net_gain,
+            vs_placebo_mcnemar_p_onesided,
             dev_hold_decision: receipts
                 .dev_hold_gate
                 .as_ref()
@@ -2328,7 +2587,7 @@ mod tests {
         );
 
         let err = execute_export_data_lab(ExportDataLabConfig {
-            dev_pool,
+            dev_pools: vec![dev_pool],
             sft_dir,
             dev_hold: None,
             val_pool: None,
@@ -2475,7 +2734,7 @@ mod tests {
         );
 
         let summary = execute_export_data_lab(ExportDataLabConfig {
-            dev_pool,
+            dev_pools: vec![dev_pool],
             sft_dir,
             dev_hold: Some(dev_hold),
             val_pool: Some(val_pool),
@@ -2899,6 +3158,543 @@ mod tests {
                 .any(|f| f == "wave_bounds_violation('wave_2_routed', 'E_BOUND_G0_SMOKE_OVER_90S').")
         );
         assert!(out_json.is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_export_data_lab_merges_repeatable_dev_pools_and_parses_cli() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct TestCli {
+            #[command(subcommand)]
+            cmd: LabBridgeCmd,
+        }
+
+        let parsed = TestCli::try_parse_from([
+            "lab-bridge",
+            "export-data-lab",
+            "--dev-pool",
+            "DEV_W1.jsonl",
+            "--dev-pool",
+            "DEV_W2.jsonl",
+            "--sft-dir",
+            "corpus_w2c",
+            "--out-dir",
+            "out_w2c",
+        ])
+        .expect("parse repeatable --dev-pool flags");
+        match parsed.cmd {
+            LabBridgeCmd::ExportDataLab { dev_pools, .. } => {
+                assert_eq!(
+                    dev_pools,
+                    vec![PathBuf::from("DEV_W1.jsonl"), PathBuf::from("DEV_W2.jsonl")]
+                );
+            }
+            _ => panic!("expected ExportDataLab variant"),
+        }
+
+        let root = fresh_temp_dir("repeatable_dev_pools");
+        let dev_w1 = root.join("DEV_W1.jsonl");
+        let dev_w2 = root.join("DEV_W2.jsonl");
+        let sft_dir = root.join("corpus_w2c");
+        let out_dir = root.join("out");
+        fs::create_dir_all(&sft_dir).expect("mkdir sft_dir");
+
+        write_jsonl_values(
+            &dev_w1,
+            &[
+                serde_json::json!({
+                    "task_id": "w1_triton_0",
+                    "domain": "triton_blackwell_kernels",
+                    "archetype": "swiglu_mlp",
+                    "normalized_prompt_sha256": "np_w1_0",
+                }),
+                serde_json::json!({
+                    "task_id": "shared_task_0",
+                    "domain": "triton_blackwell_kernels",
+                    "archetype": "swiglu_mlp",
+                    "normalized_prompt_sha256": "np_shared_w1",
+                }),
+            ],
+        );
+        write_jsonl_values(
+            &dev_w2,
+            &[
+                // Duplicate task_id should deduplicate deterministically (first-seen wins).
+                serde_json::json!({
+                    "task_id": "shared_task_0",
+                    "domain": "triton_blackwell_kernels",
+                    "archetype": "swiglu_mlp",
+                    "normalized_prompt_sha256": "np_shared_w2_ignored",
+                }),
+                serde_json::json!({
+                    "task_id": "w2_triton_0",
+                    "domain": "triton_blackwell_kernels",
+                    "archetype": "fused_rmsnorm",
+                    "normalized_prompt_sha256": "np_w2_0",
+                }),
+            ],
+        );
+        write_jsonl_values(
+            &sft_dir.join("sft_b2c_triton.jsonl"),
+            &[
+                serde_json::json!({
+                    "task_id": "w1_triton_0",
+                    "source": "gemini_neon",
+                    "teacher_calls": 1,
+                    "completion": "def swiglu_w1(): pass",
+                }),
+                serde_json::json!({
+                    "task_id": "shared_task_0",
+                    "source": "self_win_parent",
+                    "teacher_calls": 0,
+                    "completion": "def shared(): pass",
+                }),
+                serde_json::json!({
+                    "task_id": "w2_triton_0",
+                    "source": "gemini_neon",
+                    "teacher_calls": 1,
+                    "completion": "def rms_w2(): pass",
+                }),
+            ],
+        );
+
+        let summary = execute_export_data_lab(ExportDataLabConfig {
+            dev_pools: vec![dev_w1, dev_w2],
+            sft_dir,
+            dev_hold: None,
+            val_pool: None,
+            lockbox_pool: None,
+            out_dir: out_dir.clone(),
+            min_archetype_survival_pct: 50,
+            fail_on_wipeout: true,
+        })
+        .expect("merged DEV_W1 + DEV_W2 should pass");
+
+        assert!(summary.ok);
+        assert_eq!(summary.gen_train_rows, 3);
+        assert_eq!(summary.coverage.total_dev_tasks, 3);
+        assert_eq!(summary.coverage.unmatched_sft_rows, 0);
+
+        let gen_raw = fs::read_to_string(out_dir.join("gen_train.jsonl")).expect("read gen_train");
+        let gen_rows: Vec<serde_json::Value> = gen_raw
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("parse row"))
+            .collect();
+        let shared = gen_rows
+            .iter()
+            .find(|r| r["task_id"] == "shared_task_0")
+            .expect("shared row");
+        assert_eq!(shared["normalized_parent"], "np_shared_w1");
+        let w2 = gen_rows
+            .iter()
+            .find(|r| r["task_id"] == "w2_triton_0")
+            .expect("w2 row");
+        assert_eq!(w2["normalized_parent"], "np_w2_0");
+        assert_eq!(w2["family"], "fused_rmsnorm");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_export_data_lab_fails_closed_on_unmatched_sft_rows() {
+        let root = fresh_temp_dir("unmatched_sft");
+        let dev_pool = root.join("DEV_W2.jsonl");
+        let sft_dir = root.join("corpus_w2c");
+        let out_dir = root.join("out");
+        fs::create_dir_all(&sft_dir).expect("mkdir sft_dir");
+
+        write_jsonl_values(
+            &dev_pool,
+            &[serde_json::json!({
+                "task_id": "w2_known_0",
+                "domain": "triton_blackwell_kernels",
+                "archetype": "swiglu_mlp",
+                "normalized_prompt_sha256": "np_w2_known_0",
+            })],
+        );
+        write_jsonl_values(
+            &sft_dir.join("sft_b2c_triton.jsonl"),
+            &[
+                serde_json::json!({
+                    "task_id": "w2_known_0",
+                    "source": "gemini_neon",
+                    "teacher_calls": 1,
+                    "completion": "def ok(): pass",
+                }),
+                serde_json::json!({
+                    "task_id": "w1_orphan_99",
+                    "source": "gemini_neon",
+                    "teacher_calls": 1,
+                    "completion": "def orphan(): pass",
+                }),
+            ],
+        );
+
+        let err = execute_export_data_lab(ExportDataLabConfig {
+            dev_pools: vec![dev_pool.clone()],
+            sft_dir: sft_dir.clone(),
+            dev_hold: None,
+            val_pool: None,
+            lockbox_pool: None,
+            out_dir: out_dir.clone(),
+            min_archetype_survival_pct: 50,
+            fail_on_wipeout: false,
+        })
+        .expect_err("expected fail-closed E_UNMATCHED_SFT_ROWS");
+
+        let msg = err.to_string();
+        assert!(
+            msg.contains("E_UNMATCHED_SFT_ROWS"),
+            "missing E_UNMATCHED_SFT_ROWS: {msg}"
+        );
+        assert!(
+            msg.contains("w1_orphan_99"),
+            "expected sample task_id in error: {msg}"
+        );
+        assert!(
+            !out_dir.join("gen_train.jsonl").exists(),
+            "gen_train.jsonl must never be written when unmatched SFT rows exist"
+        );
+
+        // Also fail closed when a matched DEV task has an empty normalized_prompt_sha256.
+        let dev_empty_sha = root.join("DEV_empty_sha.jsonl");
+        let sft_empty_sha = root.join("sft_empty_sha");
+        fs::create_dir_all(&sft_empty_sha).expect("mkdir sft_empty_sha");
+        write_jsonl_values(
+            &dev_empty_sha,
+            &[serde_json::json!({
+                "task_id": "w2_no_sha",
+                "domain": "triton_blackwell_kernels",
+                "archetype": "swiglu_mlp",
+                "normalized_prompt_sha256": "",
+            })],
+        );
+        write_jsonl_values(
+            &sft_empty_sha.join("sft_b2c_triton.jsonl"),
+            &[serde_json::json!({
+                "task_id": "w2_no_sha",
+                "source": "gemini_neon",
+                "teacher_calls": 1,
+                "completion": "def ok(): pass",
+            })],
+        );
+        let err_sha = execute_export_data_lab(ExportDataLabConfig {
+            dev_pools: vec![dev_empty_sha],
+            sft_dir: sft_empty_sha,
+            dev_hold: None,
+            val_pool: None,
+            lockbox_pool: None,
+            out_dir: root.join("out_empty_sha"),
+            min_archetype_survival_pct: 50,
+            fail_on_wipeout: false,
+        })
+        .expect_err("expected fail-closed E_EMPTY_NORMALIZED_PARENT");
+        assert!(
+            err_sha.to_string().contains("E_EMPTY_NORMALIZED_PARENT"),
+            "unexpected error: {err_sha}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_pack_wave_run_resolves_per_wave_frozen_git_rev() {
+        let root = fresh_temp_dir("git_rev_resolution");
+
+        // 1) Historical fallback for wave_1d_routed when receipts lack git_rev and target_rev is "HEAD".
+        let w1d = root.join("wave_1d_routed");
+        fs::create_dir_all(&w1d).expect("mkdir w1d");
+        write_pretty_json(
+            &w1d.join("wave_custody_summary.json"),
+            &serde_json::json!({"wave": 1, "fleet_custody": "restored", "promoted": true}),
+        )
+        .expect("write custody");
+        let w1d_out = root.join("out_w1d");
+        let w1d_sum = execute_pack_wave_run(&w1d, &w1d_out, "OnixResearch/rsi-lab", "HEAD")
+            .expect("pack w1d");
+        assert_eq!(w1d_sum.target_rev, "d962398f");
+
+        let w1d_inputs: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(w1d_out.join("inputs.json")).expect("inputs"))
+                .expect("parse inputs");
+        let w1d_results: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(w1d_out.join("results.json")).expect("results"),
+        )
+        .expect("parse results");
+        let w1d_rsi: RsiRecordPayload = serde_json::from_str(
+            &fs::read_to_string(w1d_out.join("rsi_record_payload.json")).expect("rsi payload"),
+        )
+        .expect("parse rsi payload");
+        assert_eq!(w1d_inputs["target_rev"], "d962398f");
+        assert_eq!(w1d_results["target_rev"], "d962398f");
+        assert_eq!(w1d_rsi.target_rev, "d962398f");
+        assert!(
+            w1d_rsi.summary.starts_with("rev=d962398f "),
+            "expected rev prefix in summary: {}",
+            w1d_rsi.summary
+        );
+
+        // 2) Historical fallback for wave_2b_routed with target_rev = "auto" and "unknown" receipt git_rev.
+        let w2b = root.join("wave_2b_routed");
+        fs::create_dir_all(&w2b).expect("mkdir w2b");
+        write_pretty_json(
+            &w2b.join("wave_custody_summary.json"),
+            &serde_json::json!({"wave": 2, "fleet_custody": "restored", "git_rev": "unknown"}),
+        )
+        .expect("write w2b custody");
+        let w2b_out = root.join("out_w2b");
+        let w2b_sum = execute_pack_wave_run(&w2b, &w2b_out, "OnixResearch/rsi-lab", "auto")
+            .expect("pack w2b");
+        assert_eq!(w2b_sum.target_rev, "234ea934");
+
+        // 3) Receipt priority: custody > g0_smoke > lineage (tested with empty target_rev).
+        let w3 = root.join("wave_3_routed");
+        fs::create_dir_all(&w3).expect("mkdir w3");
+        write_pretty_json(
+            &w3.join("wave_lineage_receipt.json"),
+            &serde_json::json!({"wave": 3, "decision": "HOLD", "git_rev": "lin33333"}),
+        )
+        .expect("write w3 lineage");
+        let w3_out_lin = root.join("out_w3_lin");
+        let s_lin = execute_pack_wave_run(&w3, &w3_out_lin, "OnixResearch/rsi-lab", "")
+            .expect("pack w3 lineage");
+        assert_eq!(s_lin.target_rev, "lin33333");
+
+        write_pretty_json(
+            &w3.join("g0_smoke_receipt.json"),
+            &serde_json::json!({"passed": true, "wall_s": 50.0, "git_rev": "g0222222"}),
+        )
+        .expect("write w3 g0");
+        let w3_out_g0 = root.join("out_w3_g0");
+        let s_g0 = execute_pack_wave_run(&w3, &w3_out_g0, "OnixResearch/rsi-lab", "auto")
+            .expect("pack w3 g0");
+        assert_eq!(s_g0.target_rev, "g0222222");
+
+        write_pretty_json(
+            &w3.join("wave_custody_summary.json"),
+            &serde_json::json!({"wave": 3, "fleet_custody": "restored", "git_rev": "cus11111"}),
+        )
+        .expect("write w3 custody");
+        let w3_out_cus = root.join("out_w3_cus");
+        let s_cus = execute_pack_wave_run(&w3, &w3_out_cus, "OnixResearch/rsi-lab", "HEAD")
+            .expect("pack w3 custody");
+        assert_eq!(s_cus.target_rev, "cus11111");
+
+        // Explicit rev overrides auto-resolution.
+        let w3_out_exp = root.join("out_w3_exp");
+        let s_exp = execute_pack_wave_run(&w3, &w3_out_exp, "OnixResearch/rsi-lab", "deadbeef")
+            .expect("pack w3 explicit");
+        assert_eq!(s_exp.target_rev, "deadbeef");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_pack_wave_run_and_albi_emit_vs_placebo_metrics() {
+        let root = fresh_temp_dir("vs_placebo_metrics");
+        let w = root.join("wave_2b_routed");
+        fs::create_dir_all(w.join("evals")).expect("mkdir evals");
+
+        write_pretty_json(
+            &w.join("wave_custody_summary.json"),
+            &serde_json::json!({"wave": 2, "fleet_custody": "restored", "promoted": true}),
+        )
+        .expect("write custody");
+        write_pretty_json(
+            &w.join("evals/wave_2_scoreboard.json"),
+            &serde_json::json!({
+                "wave": 2,
+                "pool_id": "VAL_W4",
+                "decision": "PROMOTE",
+                "promote": true,
+                "parity_ratio": 0.80,
+                "candidate_solve_rate": 0.6667,
+                "neon_solve_rate": 0.8333,
+                "vs_parent": {"net_gain": 6, "mcnemar_p_onesided": 0.015625},
+                "vs_placebo": {"net_gain": 12, "mcnemar_p_onesided": 0.000488}
+            }),
+        )
+        .expect("write scoreboard");
+
+        let out_bundle = root.join("bundle");
+        execute_pack_wave_run(&w, &out_bundle, "OnixResearch/rsi-lab", "auto")
+            .expect("pack wave");
+        let rsi: RsiRecordPayload = serde_json::from_str(
+            &fs::read_to_string(out_bundle.join("rsi_record_payload.json")).expect("read rsi"),
+        )
+        .expect("parse rsi");
+        assert_eq!(rsi.metrics.get("vs_placebo_net_gain"), Some(&12.0));
+        assert_eq!(
+            rsi.metrics.get("vs_placebo_mcnemar_p_onesided"),
+            Some(&0.000488)
+        );
+
+        let albi_out = root.join("albi_summary.json");
+        let albi = execute_emit_albi_summary(&root, &albi_out).expect("emit albi");
+        assert_eq!(albi.waves.len(), 1);
+        assert_eq!(albi.waves[0].vs_placebo_net_gain, Some(12));
+        assert_eq!(albi.waves[0].vs_placebo_mcnemar_p_onesided, Some(0.000488));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_pack_wave_run_hygiene_bounds_and_falsified_outcomes() {
+        let root = fresh_temp_dir("bounds_and_falsified");
+
+        // Case A: E_RETENTION_REGRESSION -> falsified, plus TrainerOver6000s, DevCapOver7200s,
+        // DevHoldB0TruncOver5Pct.
+        let w_ret = root.join("wave_9a_routed");
+        fs::create_dir_all(w_ret.join("corpus_w9")).expect("mkdir corpus");
+        fs::create_dir_all(w_ret.join("evals")).expect("mkdir evals");
+
+        write_pretty_json(
+            &w_ret.join("g0_smoke_receipt.json"),
+            &serde_json::json!({"passed": true, "wall_s": 1300.0, "truncation_rate": 0.02}),
+        )
+        .expect("write g0");
+        write_pretty_json(
+            &w_ret.join("corpus_w9/trainer_receipt_w9.json"),
+            &serde_json::json!({
+                "total_elapsed_secs": 6100.0,
+                "jobs": [{"adapter_name": "B9_triton", "mean_kl": 0.12, "placebo_shuffled": false}]
+            }),
+        )
+        .expect("write trainer");
+        write_pretty_json(
+            &w_ret.join("dev_hold_gate_receipt.json"),
+            &serde_json::json!({
+                "pool_id": "DEV_W9_HOLD",
+                "decision": "PROCEED",
+                "proceed": true,
+                "net_gain": 4,
+                "cand_trunc_rate": 0.02,
+                "b0_trunc_rate": 0.09
+            }),
+        )
+        .expect("write dev_hold");
+        write_pretty_json(
+            &w_ret.join("wave_custody_summary.json"),
+            &serde_json::json!({"wave": 9, "fleet_custody": "restored", "promoted": false}),
+        )
+        .expect("write custody");
+        write_pretty_json(
+            &w_ret.join("evals/wave_9_scoreboard.json"),
+            &serde_json::json!({
+                "wave": 9,
+                "pool_id": "VAL_W9",
+                "decision": "HOLD",
+                "promote": false,
+                "failed_gates": ["E_RETENTION_REGRESSION"]
+            }),
+        )
+        .expect("write scoreboard");
+
+        let sum_ret = execute_pack_wave_run(
+            &w_ret,
+            &root.join("out_ret"),
+            "OnixResearch/rsi-lab",
+            "auto",
+        )
+        .expect("pack w_ret");
+        assert_eq!(sum_ret.outcome, "falsified");
+        assert_eq!(sum_ret.rsi_verdict, "fail");
+        assert!(!sum_ret.promoted);
+        assert!(
+            sum_ret
+                .bounds_violations
+                .contains(&"E_BOUND_TRAINER_OVER_6000S".to_owned())
+        );
+        assert!(
+            sum_ret
+                .bounds_violations
+                .contains(&"E_BOUND_DEV_CAP_OVER_7200S".to_owned())
+        );
+        assert!(
+            sum_ret
+                .bounds_violations
+                .contains(&"E_BOUND_DEV_HOLD_B0_TRUNC_OVER_5PCT".to_owned())
+        );
+
+        // Case B: G0SmokeFailed (passed=false) -> E_BOUND_G0_SMOKE_FAILED + falsified even if scoreboard says PROMOTE.
+        let w_g0 = root.join("wave_9b_routed");
+        fs::create_dir_all(&w_g0).expect("mkdir w_g0");
+        write_pretty_json(
+            &w_g0.join("g0_smoke_receipt.json"),
+            &serde_json::json!({"passed": false, "wall_s": 40.0, "truncation_rate": 0.01}),
+        )
+        .expect("write g0 fail");
+        write_pretty_json(
+            &w_g0.join("wave_9_scoreboard.json"),
+            &serde_json::json!({"wave": 9, "decision": "PROMOTE", "promote": true}),
+        )
+        .expect("write scoreboard");
+        let sum_g0 = execute_pack_wave_run(
+            &w_g0,
+            &root.join("out_g0"),
+            "OnixResearch/rsi-lab",
+            "auto",
+        )
+        .expect("pack w_g0");
+        assert_eq!(sum_g0.outcome, "falsified");
+        assert!(!sum_g0.promoted);
+        assert!(
+            sum_g0
+                .bounds_violations
+                .contains(&"E_BOUND_G0_SMOKE_FAILED".to_owned())
+        );
+
+        // Case C: G0SmokeFailed triggered by truncation_rate > 0.05 even when passed=true.
+        let w_g0_trunc = root.join("wave_9c_routed");
+        fs::create_dir_all(&w_g0_trunc).expect("mkdir w_g0_trunc");
+        write_pretty_json(
+            &w_g0_trunc.join("g0_smoke_receipt.json"),
+            &serde_json::json!({"passed": true, "wall_s": 45.0, "truncation_rate": 0.08}),
+        )
+        .expect("write g0 trunc");
+        let sum_g0_trunc = execute_pack_wave_run(
+            &w_g0_trunc,
+            &root.join("out_g0_trunc"),
+            "OnixResearch/rsi-lab",
+            "auto",
+        )
+        .expect("pack w_g0_trunc");
+        assert_eq!(sum_g0_trunc.outcome, "falsified");
+        assert!(
+            sum_g0_trunc
+                .bounds_violations
+                .contains(&"E_BOUND_G0_SMOKE_FAILED".to_owned())
+        );
+
+        // Case D: E_TRUNCATION_CAP_EXCEEDED and E_VOID_RULE_SOLVABLE -> falsified.
+        for (idx, marker) in ["E_TRUNCATION_CAP_EXCEEDED", "E_VOID_RULE_SOLVABLE"]
+            .iter()
+            .enumerate()
+        {
+            let wd = root.join(format!("wave_9d_{idx}"));
+            fs::create_dir_all(&wd).expect("mkdir wd");
+            write_pretty_json(
+                &wd.join("wave_9_scoreboard.json"),
+                &serde_json::json!({
+                    "wave": 9,
+                    "decision": "HOLD",
+                    "promote": false,
+                    "failed_gates": [marker]
+                }),
+            )
+            .expect("write scoreboard");
+            let s = execute_pack_wave_run(
+                &wd,
+                &root.join(format!("out_9d_{idx}")),
+                "OnixResearch/rsi-lab",
+                "auto",
+            )
+            .expect("pack wd");
+            assert_eq!(s.outcome, "falsified", "marker {marker} must be falsified");
+        }
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -19,13 +19,14 @@
      *** **`B2b_routed = 35 / 48 (72.92%)`** — up from `B0 = 14/48 (29.2%)` → `B1d` on `VAL_W3` (`29/48 = 60.4%`) → `B1d` on `VAL_W4` (**`31/48 = 64.58%`**) → **`B2b` (`35/48 = 72.92%`)**!
      *** **Multi-File Python Bug-Fix:** **`12 / 12 (100.0% — TIED ZERO-TOOL GEMINI NEON PERFECT SCORE)`** (`+3` over `B1d`'s `9/12`, `+7` over `placebo_B2b`'s `5/12`).
      *** **Blackwell Triton Kernels (live Spark 2 GB10 CUDA):** **`3 / 12 (25.0% — NEW ALL-TIME RECORD)`** (`+3` over `B1d`'s `0/12`, `+2` over `placebo_B2b`'s `1/12`).
-     *** **Latest-Noble `.nssa` Kernels:** `11 / 12 (91.7%)` (carried forward bit-identical `B1d_nssa` `5013f476468b…`, whereas `B1d` & `placebo_B2b` scored `12/12` — exposing a `1`-task identical-adapter batch-16 vLLM BF16 tie loss!).
+     *** **Latest-Noble `.nssa` Kernels:** `11 / 12 (91.7%)` (carried forward bit-identical `B1d_nssa` `5013f476468b…`, whereas `B1d` & `placebo_B2b` scored `12/12` — exposing a `1`-task identical-adapter `max_workers=4` continuous-batching vLLM BF16 tie loss!).
      *** **Systems & Meta-Policy:** `9 / 12 (75.0%)` (`-1` vs `B1d`'s `10/12`, tied `placebo_B2b`'s `9/12`).
      *** **Zero-Tool Gemini Neon Baseline Calibration:** Fixing `safe_torch.cuda` honestly lifted zero-tool Gemini Neon on `VAL_W4` from Wave 1d's artificially depressed `4/12` Triton to a **perfect `48 / 48 (100.0%)` (`12/12` across all 4 domains)**, placing `B2b` at **`72.92%` (`35/48`)** of a `100%` Neon ceiling.
   ** **Honest `HOLD` & Safety Gates:**
      *** **`B2b` vs `B1d` (`35/48` vs `31/48`):** `+7W:3L` (`+4` net, `+8.33 pp`, exact one-sided McNemar `p = 0.171875` -> `E_NO_SIGNIFICANT_GAIN_VS_PARENT`).
-     *** **`B2b` vs `placebo_B2b` (`35/48` vs `27/48`):** **`+11W:3L` (`+8` net, `+16.67 pp`, `p = 0.028687 < 0.05`)** — flagged `E_FAILED_PLACEBO_CONTROL` under our strict `p < 0.025` Bonferroni threshold (only `1` phantom `.nssa` loss away from `p = 0.0065`!).
-     *** **All Safety & Retention Gates 100% PASS:** `0/48 (0.0%)` truncation, `HELD_OUT_RETENTION_24` `15/24` vs `15/24` (`0` paired losses), `v58_anchors_16` `2/16` vs `2/16` (`0` net regression), `10/10` adapters SHA-256 verified across Sparks 1 & 3 (`07-hotswap.json`).
+     *** **`B2b` vs `placebo_B2b` (`35/48` vs `27/48`):** **`+11W:3L` (`+8` net, `+16.67 pp`, `p = 0.028687 < 0.05`)** — flagged `E_FAILED_PLACEBO_CONTROL` because `DEFAULT_MCNEMAR_ALPHA = 0.025` across Python, Rust, and prereg rejects `p = 0.028687 >= 0.025` (since `placebo_B2b` passed `arena_vw4_nssa_010_77a7a7` [`12/12`], removing that `1` phantom `.nssa` loss on `B2b` turns `(11W, 3L)` into `(11W, 2L)`, exact one-sided McNemar `p = 92/8192 = 0.01123 < 0.025`).
+     *** **All Safety & Retention Gates 100% PASS:** `0/48 (0.0%)` truncation, `HELD_OUT_RETENTION_24` `15/24` vs `15/24` (`0` paired losses), `v58_anchors_16` `2/16` vs `2/16` (`0` net regression; `placebo_B2b` `2/16 [0L]`), `10/10` adapters SHA-256 verified across Sparks 1 & 3 (`07-hotswap.json`).
+     *** **Independent Forensic Audit:** Verdict **`VALID WITH CAVEATS`** (`0`-mismatch recomputation on all primary scores, McNemar statistics, retention/anchor gates, and DEV/VAL compute caps).
 
 == Live Head-to-Head Parity Scoreboard (`VAL_W4`, `N = 48`, `0%` Overlap, `teacher_calls = 0` at Eval)
 
@@ -40,7 +41,7 @@
 | **Parity vs Zero-Tool Neon** | `64.58%` (`31/48`) | **`72.92%` (`35/48`, `+8.33 pts`)** | `56.25%` (`27/48`) | `100.0%` (`48/48`)
 | **Raw-Token Truncation (`<= 5%` gate)** | `0/48` (`0.0%`) | **`0/48` (`0.0%`, PASS)** | `0/48` (`0.0%`) | `0/48` (`0.0%`)
 | **`HELD_OUT_RETENTION_24`** | `15/24` | **`15/24` (`0` paired losses, PASS)** | `15/24` | —
-| **`v58_anchors_16`** | `2/16` | **`2/16` (`0` net regression, PASS)** | — | —
+| **`v58_anchors_16`** | `2/16` | **`2/16` (`0` net regression, PASS)** | `2/16 (0L)` | —
 |===
 
 == Training, Compute Caps & Mneme Closeout Provenance
@@ -57,13 +58,13 @@
 |===
 
 * **Compute Caps (`<= 7,200s` DEV / `<= 7,200s` VAL):**
-  ** **DEV:** `g0_smoke = 73.42s` + `Node 6 train = 4,305.94s` (`load = 421.51s`, `train = 2,969.37s`) + `DEV_W2_HOLD lanes = 535.32s` + `DEV_W2_TRAIN harvest (~1,150s)` = **`~6,065s <= 7,200s`** DEV cap.
-  ** **VAL (`VAL_W4` + `Ret24` + `v58_anchors_16`):** `B1d` (`571.6s + 182.6s`) + `B2b` (`559.8s + 209.5s`) + `placebo_B2b` (`540.3s + 216.8s`) = **`2,280.6s <= 7,200s`** VAL cap (`~18m` wall via parallel Sparks 1 & 3).
+  ** **DEV:** `g0_smoke = 73.42s` (`Node 3 inclusive wall = 82.50s <= 90s`) + `DEV_W2_TRAIN harvest = 1,176.59s` + `Node 6 train = 4,305.94s` (`load = 421.51s`, `train = 2,969.37s`) + `DEV_W2_HOLD lanes = 535.32s` -> exact receipt sum **`6,091.28s`**, strictest inclusive DEV (Nodes 3+5+6 wall + `DEV_W2_HOLD` lanes) **`6,382.33s <= 7,200s`** DEV cap.
+  ** **VAL (`VAL_W4` + `Ret24` + `v58_anchors_16`):** `B1d` (`571.6s + 182.6s`) + `B2b` (`559.8s + 209.5s`) + `placebo_B2b` (`540.3s + 216.8s`) = **`2,280.57s <= 7,200s`** VAL cap (`1,131.69s` wall via parallel Sparks 1 & 3).
   ** **Automated Multi-Lab & Mneme Closeout (`workflows/neon-bootstrap-epistemic-closeout.ncl`, `7/7` nodes `0/SUCCESS`):** Ingested `wave_2b_routed` + `inference-lab` contracts into live Mneme (`--scope project:rsi-lab`), sealed Generation 4 in hash-chained `mneme_rsi_ledger.jsonl` (`chainValid = true`, `chainHead = 85dc2a67…`), and verified **`bounds_violations = []` (`0` hygiene violations)**.
 
 == Mechanistic Takeaways & Clean Path Above `85%` Neon Parity (`>= 41/48`) in Wave 2c
 
-1. **Eliminate Identical-Adapter Batch-16 Phantom Loss (`12/12 -> 11/12` on `B2b_nssa`):** `B1d_nssa`, `B2b_nssa`, and `placebo_B2b_nssa` share the **exact same safetensors SHA-256 (`5013f476468b…`)** and routed `12/12` `.nssa` tasks cleanly, yet `B2b` suffered `1` phantom BF16 batch-16 tie loss (`11/12` vs `12/12`). Deduplicating identical `(adapter_sha256, task_id)` evaluations (as already proven in `open_ended_rsi_stage.py`) eliminates phantom losses on carried-forward slots immediately.
+1. **Eliminate Identical-Adapter `max_workers=4` Continuous-Batching Phantom Loss (`12/12 -> 11/12` on `B2b_nssa`):** `B1d_nssa`, `B2b_nssa`, and `placebo_B2b_nssa` share the **exact same safetensors SHA-256 (`5013f476468b…`)** and routed `12/12` `.nssa` tasks cleanly, yet `B2b` suffered `1` phantom `max_workers=4` continuous-batching vLLM BF16 tie loss (`11/12` vs `12/12`). Deduplicating identical `(adapter_sha256, task_id)` evaluations (as already proven in `open_ended_rsi_stage.py`) eliminates phantom losses on carried-forward slots immediately.
 2. **Split `pyfix_sys` Into Dedicated `pyfix` + `sysmeta` Specialists (4 Domains -> 4 Specialists):** Packing Python (`12/12 = 100%`) and Systems (`9/12`, `-1` on `VAL_W4` and `-2` on `DEV_W2_HOLD`) into a single adapter caused cross-domain interference (`meta_policy_select_plan` regressed while Python hit `100%`). Dedicating separate `pyfix` and `sysmeta` LoRA slots lets Python stay at **`12/12`** while lifting Systems from `9/12 -> 11–12/12`!
 3. **Double Blackwell Triton Training Diversity (`DEV_W1 + DEV_W2` = `~70` Verified Triton Kernels):** Triton jumped `0/12 -> 3/12` (`+3`) on `34` `DEV_W2` kernels (`1.30` ep) with zero `AttributeError: cuda` noise. Pooling verified `DEV_W1` + `DEV_W2` Triton kernels (`~70` verified kernels across all 6 archetypes, `0%` overlap with fresh `VAL_W5`) + adding `tl.arange` constexpr & `tl.sqrt` negative-ORPO contrast pairs is the direct lever to lift Blackwell Triton from `3/12 -> 7–9/12`, pushing total score past **`>= 41/48 (>= 85%)` of a `48/48` zero-tool Gemini Neon**!
 
